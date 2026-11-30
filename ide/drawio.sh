@@ -1,5 +1,5 @@
 #!/bin/bash
-# install-drawio.sh - Draw.io Desktop 安装脚本
+# drawio.sh - Draw.io Desktop 安装脚本
 # 支持: macOS, Linux
 # 版本: 29.0.3
 
@@ -188,11 +188,11 @@ install_macos() {
     # 删除旧安装
     if [[ -d "/Applications/draw.io.app" ]]; then
         info "删除旧版本..."
-        rm -rf "/Applications/draw.io.app"
+        safe_rm_app "/Applications/draw.io.app" || return 1
     fi
     if [[ -d "/Applications/Draw.io.app" ]]; then
         info "删除旧版本..."
-        rm -rf "/Applications/Draw.io.app"
+        safe_rm_app "/Applications/Draw.io.app" || return 1
     fi
 
     # 下载
@@ -383,6 +383,15 @@ EOF
 }
 
 # 卸载
+# 安全卸载: 变量非空 + 必须是 /Applications 下的 draw.io.app
+safe_rm_app() {
+    local target="$1"
+    [[ -n "$target" ]] || { error "目标路径为空，拒绝删除"; return 1; }
+    [[ "$target" == "/Applications/"* ]] || { error "非法目标路径: $target"; return 1; }
+    [[ "$(basename "$target")" == "draw.io.app" || "$(basename "$target")" == "Draw.io.app" ]] || { error "非预期 app 名: $target"; return 1; }
+    rm -rf "$target" 2>/dev/null || sudo rm -rf "$target" 2>/dev/null || { error "删除失败: $target"; return 1; }
+}
+
 uninstall() {
     local os
     os=$(detect_os)
@@ -392,11 +401,11 @@ uninstall() {
     case "$os" in
         macOS)
             if [[ -d "/Applications/draw.io.app" ]]; then
-                rm -rf "/Applications/draw.io.app"
+                safe_rm_app "/Applications/draw.io.app" || return 1
                 success "已卸载 /Applications/draw.io.app"
             fi
             if [[ -d "/Applications/Draw.io.app" ]]; then
-                rm -rf "/Applications/Draw.io.app"
+                safe_rm_app "/Applications/Draw.io.app" || return 1
                 success "已卸载 /Applications/Draw.io.app"
             fi
             ;;
@@ -409,7 +418,7 @@ uninstall() {
                 fi
             fi
             if [[ -f "$HOME/.local/bin/drawio" ]]; then
-                rm -f "$HOME/.local/bin/drawio"
+                [[ -n "$HOME/.local/bin/drawio" && "$HOME/.local/bin/drawio" == "$HOME"/* ]] && rm -f "$HOME/.local/bin/drawio"
                 success "已卸载 ~/.local/bin/drawio"
             fi
             ;;
