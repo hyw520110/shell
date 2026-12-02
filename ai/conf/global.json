@@ -3,7 +3,7 @@
   "description": "AI CLI 工具安装器全局配置 V2",
   "global": {
     "npm_registry": "https://registry.npmmirror.com",
-    "docs_dir": "./ai-cli-docs",
+    "docs_dir": "./docs",
     "cache_ttl": 300,
     "max_concurrent_procs": 5,
     "key_input_timeout": 0.15,

@@ -425,14 +425,20 @@ cleanup_with_progress() {
 # ============================================
 
 # @description 带超时执行命令（macOS 无 timeout 命令，用后台进程+kill 替代）
-# @param timeout_sec 超时秒数
+# @param timeout_sec 超时秒数；<=0 表示不设超时，前台直接执行（无 Terminated 噪音）
 # @param ... 要执行的命令及参数
 # @return 0=成功, 124=超时, 其他=命令自身退出码
 run_with_timeout() {
     local timeout_sec="$1"
     shift
     local cmd="$*"
-    
+
+    # 无超时模式：前台直接执行，不做后台/kill（避免 eval "$cmd" 被信号波及报 Terminated: 15）
+    if [[ "$timeout_sec" -le 0 ]]; then
+        eval "$cmd"
+        return $?
+    fi
+
     # 优先使用系统 timeout（Linux）或 gtimeout（macOS + coreutils）
     if command -v timeout &> /dev/null; then
         timeout "$timeout_sec" "$@"
@@ -1627,21 +1633,16 @@ cleanup_homebrew() {
             fi
         fi
         
-        echo -e "  - 正在执行 brew cleanup（最多等待 60 秒）..."
-        if run_with_timeout 60 brew cleanup --prune=all -s 2>&1; then
+        echo -e "  - 正在执行 brew cleanup...（不设超时，等待完成）"
+        if run_with_timeout 0 brew cleanup --prune=all -s 2>&1; then
             local cache_size_after
             cache_size_after=$(get_dir_size "$brew_cache_dir")
             echo -e "  ${GREEN}✓${NC} 已清理 Homebrew 缓存: $cache_size -> $cache_size_after"
             log_action "SUCCESS" "清理 Homebrew 缓存: $cache_size -> $cache_size_after"
         else
             local rc=$?
-            if [[ $rc -eq 124 ]]; then
-                echo -e "  ${YELLOW}⚠${NC} Homebrew cleanup 超时（60s），已跳过"
-                echo -e "     可手动执行: brew cleanup --prune=all"
-            else
-                echo -e "  ${RED}✗${NC} 清理 Homebrew 缓存时出现错误 (exit=$rc)"
-                log_action "ERROR" "清理 Homebrew 缓存失败 (exit=$rc)"
-            fi
+            echo -e "  ${RED}✗${NC} 清理 Homebrew 缓存时出现错误 (exit=$rc)"
+            log_action "ERROR" "清理 Homebrew 缓存失败 (exit=$rc)"
         fi
     else
         echo -e "  ${YELLOW}-${NC} 未检测到 Homebrew，跳过"
@@ -6778,9 +6779,6 @@ while true; do
     success_count=0
     fail_count=0
     
-    # 记录清理前的磁盘可用空间（用于计算实际释放）
-    avail_before=$(df -k / 2>/dev/null | awk 'NR==2{print $4}')
-    
     for item_num in "${items_to_clean[@]}"; do
         if execute_single_item "$item_num"; then
             ((success_count++))
@@ -6791,46 +6789,11 @@ while true; do
     
     BATCH_MODE=0
     
-    echo -e "\n${GREEN}执行完成!${NC} 成功: $success_count, 失败: $fail_count"
-    
-    # 计算实际释放空间（清理前后的 df 可用空间差值）
-    avail_after=$(df -k / 2>/dev/null | awk 'NR==2{print $4}')
-    if [[ -n "$avail_before" && -n "$avail_after" ]]; then
-        freed_kb=$((avail_after - avail_before))
-        if [[ $freed_kb -gt 0 ]]; then
-            freed_str=$(format_size_kb "$freed_kb")
-            echo -e "${GREEN}实际释放空间: ${YELLOW}${freed_str}${NC}"
-        elif [[ $freed_kb -eq 0 ]]; then
-            echo -e "${YELLOW}实际释放空间: 0 (磁盘可用空间无变化)${NC}"
-        else
-            echo -e "${YELLOW}注意: 清理后磁盘可用空间减少 ${freed_kb}KB${NC}"
-            echo -e "       (可能因其他进程写入数据，或 APSS 快照占用)"
-        fi
-        # 同时显示扫描预计值供参考
-        if [[ "$total_size_str" != "0 MB" ]]; then
-            echo -e "${BLUE}扫描预计可清理: ${total_size_str} (含未删除/部分清理的目录)${NC}"
-        fi
-    elif [[ "$total_size_str" != "0 MB" ]]; then
-        echo -e "${GREEN}预计可清理: ${YELLOW}${total_size_str}${NC}"
-    fi
-    
-    show_disk_usage
-    
-    echo -e "\n${YELLOW}=================================${NC}"
-    echo -e "${YELLOW}本次执行的操作:${NC}"
-    for item_num in "${items_to_clean[@]}"; do
-        idx=$(get_scan_index "$item_num")
-        echo "  ✓ ${SCAN_RESULT_NAMES[$idx]}"
-    done
-    echo "[$(date '+%Y-%m-%d %H:%M:%S')] 成功: $success_count, 失败: $fail_count"
-    echo ""
-    echo "注意：此脚本不会删除系统关键文件，仅清理可安全删除的缓存和临时文件。"
-    echo -e "${BLUE}提示: 扫描预计值为目录总大小，实际仅清理其中的缓存/临时文件，"
-    echo -e "       因此实际释放空间通常小于预计值。${NC}"
-    
-    echo ""
-    read -p "按回车键返回主菜单，或输入 q 退出: " exit_input
-    if [[ "$exit_input" == "q" || "$exit_input" == "Q" ]]; then
-        exit_script
-    fi
+    echo -e "\n${GREEN}=================================${NC}"
+    echo -e "${GREEN}执行完成!${NC} 成功: $success_count, 失败: $fail_count"
+    echo -e "${GREEN}=================================${NC}"
+    # 清理完成后自动返回主菜单（不阻塞等待用户回车，避免误以为卡死）
+    echo -e "${BLUE}2 秒后自动返回主菜单...${NC}"
+    sleep 2
+    continue
 done

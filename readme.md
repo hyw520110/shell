@@ -110,9 +110,7 @@ bash java/jdk/switch-java.sh --version 11
 
 | 目录/文件 | 名称 | 说明 | 状态 |
 |----------|------|------|------|
-| `ai/ai-hub.sh` | AI Hub 主入口 | 统一管理 60+ AI 工具的安装、更新、卸载 | ✅ |
-| `ai/ai-cli.sh` | AI CLI 启动器 | AI 命令行工具快速启动 | ✅ |
-| `ai/ai-cli.json` | AI CLI 配置 | CLI 工具参数与模型配置 | ✅ |
+| `ai/ai-hub.sh` | AI Hub 主入口（唯一入口） | 统一管理 60+ AI 工具的安装、更新、卸载 | ✅ |
 | **CLI 客户端** | | | |
 | `ai/conf/tools/cli/claude/` | Claude CLI | Anthropic Claude 命令行客户端 | ✅ |
 | `ai/conf/tools/cli/gemini/` | Gemini CLI | Google Gemini 命令行客户端 | ✅ |
