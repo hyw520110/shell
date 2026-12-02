@@ -3836,7 +3836,7 @@ render_skill_markdown() {
     command_exists jq || return 1
     [[ -f "$file" ]] || return 1
 
-    local sid sname sdesc scat tips notes homepage
+    local sid sname sdesc scat tips notes homepage recommended unsuitable
     sid=$(jq -r '.id // empty' "$file")
     sname=$(jq -r '.name // .id // empty' "$file")
     sdesc=$(jq -r '.description // ""' "$file")
@@ -3844,7 +3844,20 @@ render_skill_markdown() {
     tips=$(jq -r '.tips // ""' "$file")
     notes=$(jq -r '.notes // ""' "$file")
     homepage=$(jq -r '.homepage // ""' "$file")
+    recommended=$(jq -r '.recommended_scenarios // ""' "$file")
+    unsuitable=$(jq -r '.unsuitable_scenarios // ""' "$file")
     [[ -z "$sid" ]] && return 1
+
+    # 旧配置中部分边界字段仍是占位文本；生成给 Codex 的 SKILL.md 时提供
+    # 一个保守的分类/标签兜底，避免隐式匹配时只有宽泛描述而没有禁用边界。
+    local tags_fallback
+    tags_fallback=$(jq -r '(.tags // [])[:4] | join("、")' "$file" 2>/dev/null)
+    if [[ -z "$recommended" || "$recommended" == *待补充* ]]; then
+        recommended="任务属于「$scat」分类，并且确实需要${tags_fallback:+$tags_fallback相关}能力时。"
+    fi
+    if [[ -z "$unsuitable" || "$unsuitable" == *待补充* ]]; then
+        unsuitable="任务不属于「$scat」分类、不需要${tags_fallback:+$tags_fallback相关}能力，或存在更直接的本地工具时。"
+    fi
 
     if [[ "$kind" == "hermes" ]]; then
         echo "---"
@@ -3878,6 +3891,31 @@ render_skill_markdown() {
     [[ -n "$tips" ]] && echo "- Tips: $tips"
     [[ -n "$homepage" ]] && echo "- Homepage: $homepage"
     echo ""
+    if [[ -n "$recommended" || -n "$unsuitable" ]]; then
+        echo "## Routing Boundary"
+        echo ""
+        [[ -n "$recommended" ]] && echo "- Use when: $recommended"
+        [[ -n "$unsuitable" ]] && echo "- Do not use when: $unsuitable"
+        echo "- If the request does not match the boundary, do not invoke this Skill implicitly."
+        echo ""
+    fi
+    if jq -e '.routing and (.routing | type == "object")' "$file" >/dev/null 2>&1; then
+        echo "## Routing Policy"
+        echo ""
+        jq -r '
+            [
+              (if ((.routing.use_when // []) | length) > 0 then "### Use when\n\n" + ((.routing.use_when | map("- " + tostring)) | join("\n")) + "\n" else "" end),
+              (if ((.routing.avoid_when // []) | length) > 0 then "### Avoid when\n\n" + ((.routing.avoid_when | map("- " + tostring)) | join("\n")) + "\n" else "" end),
+              (if ((.routing.scope // []) | length) > 0 then "### Scope\n\n- " + ((.routing.scope | join(", "))) + "\n" else "" end),
+              (if ((.routing.activation // "") | length) > 0 then "### Activation\n\n- " + (.routing.activation | tostring) + "\n" else "" end),
+              (if ((.routing.risk // "") | length) > 0 then "### Risk\n\n- " + (.routing.risk | tostring) + "\n" else "" end),
+              (if ((.routing.preferred_over // []) | length) > 0 then "### Prefer over\n\n- " + ((.routing.preferred_over | join(", "))) + "\n" else "" end),
+              (if ((.routing.conflicts_with // []) | length) > 0 then "### Conflicts with\n\n- " + ((.routing.conflicts_with | join(", "))) + "\n" else "" end),
+              "### Confirmation\n\n- requires_confirmation: " + ((.routing.requires_confirmation // false) | tostring) + "\n"
+            ] | .[] | select(length > 0)
+        ' "$file"
+        echo ""
+    fi
     echo "## Workflow"
     echo ""
     echo "Follow this skill's method explicitly. Apply the prompts, checks, and expected deliverables below."

@@ -1,0 +1,45 @@
+{
+  "id": "src-web-review",
+  "version": "1.0.0",
+  "name": "SRC Web Review",
+  "description": "补天公益 SRC 的授权 Web 复核、ZAP 被动分析、浏览器流程和证据整理。",
+  "mcp_enabled": [
+    "fetch",
+    "playwright",
+    "zap"
+  ],
+  "mcp_default_disabled": [
+    "browser-use",
+    "burp",
+    "chrome-devtools",
+    "pentest-mcp",
+    "tscanplus"
+  ],
+  "skill_always": [
+    "security-audit"
+  ],
+  "skill_explicit_only": [
+    "playwright",
+    "security-auditor",
+    "skillspector",
+    "tscanplus"
+  ],
+  "mutual_exclusion_groups": [
+    {
+      "id": "dast-proxy",
+      "description": "ZAP 与 Burp 只选择一个主代理/扫描入口。",
+      "members": ["zap", "burp"]
+    },
+    {
+      "id": "browser-entry",
+      "description": "浏览器验证只使用一个入口。",
+      "members": ["playwright", "chrome-devtools", "browser-use"]
+    }
+  ],
+  "policy": [
+    "ZAP MCP 只允许监听 localhost，默认先使用 baseline/被动模式。",
+    "主动扫描、请求重放、参数变异和 OAST 必须先确认授权范围。",
+    "不得把扫描器命中直接作为漏洞结论，必须验证实际影响。",
+    "报告不得保存真实 Token、Cookie、密码或无关个人数据。"
+  ]
+}

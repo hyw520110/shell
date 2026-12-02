@@ -1,0 +1,43 @@
+{
+  "id": "src-recon",
+  "version": "1.0.0",
+  "name": "SRC Recon",
+  "description": "补天公益 SRC 的授权资产发现、低影响探测和候选结果整理。",
+  "mcp_enabled": [
+    "fetch"
+  ],
+  "mcp_default_disabled": [
+    "burp",
+    "pentest-mcp",
+    "playwright",
+    "tscanplus",
+    "zap"
+  ],
+  "skill_always": [
+    "security-audit"
+  ],
+  "skill_explicit_only": [
+    "security-auditor",
+    "skillspector",
+    "playwright",
+    "tscanplus"
+  ],
+  "mutual_exclusion_groups": [
+    {
+      "id": "recon-orchestrator",
+      "description": "同一轮侦察只选择一个主编排入口。",
+      "members": ["tscanplus", "pentest-mcp", "subfinder", "amass"]
+    },
+    {
+      "id": "browser-entry",
+      "description": "浏览器验证只使用一个入口。",
+      "members": ["playwright", "chrome-devtools", "browser-use"]
+    }
+  ],
+  "policy": [
+    "必须使用独立授权目标文件；补天公开目标列表不替代独立授权。",
+    "默认只做被动发现、HTTP 存活探测、低影响爬取和低速率候选扫描。",
+    "不得自动执行弱口令、爆破、DoS、内网跳板扫描或漏洞提交。",
+    "发现结果必须人工复核并保存脱敏证据。"
+  ]
+}

@@ -43,3 +43,14 @@ gives you structural context (callers, dependents, test coverage) that file sear
 3. Use `get_affected_flows_tool` to understand impact.
 4. Use `query_graph_tool` pattern="tests_for" to check coverage.
 <!-- /code-review-graph MCP tools -->
+
+## MCP 与 Skill 路由规则
+
+- 普通代码搜索优先使用 `rg`；不要为文本搜索调用浏览器、OCR、Appium 或安全扫描 MCP。
+- 代码结构分析优先选择一个主工具：`code-review-graph`、`codegraph`、`gitnexus`、`graphify` 不要在同一任务中重复调用。
+- 上下文优化工具优先选择一个：`context-mode`、`headroom`、`token-savior`、`context-curator` 不要叠加接管上下文。
+- 浏览器任务只选择一个入口：`playwright`、`chrome-devtools`、`browser-use`；普通代码任务不使用它们。
+- `pentest-mcp`、`tscanplus`、`security-auditor`、安全审计 Skill 只有在用户明确授权安全测试、目标和范围后才能调用。
+- `appium` 仅用于移动端测试；`umi-ocr` 仅用于图像/PDF 文字识别；`next-ai-drawio` 仅用于图表交付。
+- 涉及外部网络、文件上传、表单提交、数据修改或账号操作时，先说明目标、范围和副作用并请求确认。
+- 高风险 Skill 必须显式调用；不因关键词相似而隐式启用高风险工具。

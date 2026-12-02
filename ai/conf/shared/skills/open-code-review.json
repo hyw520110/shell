@@ -27,6 +27,22 @@
       "git (>= 2.41)"
     ]
   },
+  "routing": {
+    "use_when": [
+      "需要对当前工作区、分支区间或提交执行 OCR 原生代码审查",
+      "已配置 OCR provider/model，并需要规则 + LLM 的逐行发现"
+    ],
+    "avoid_when": [
+      "没有 OCR LLM 配置且不准备配置 API Key",
+      "只需要宿主 Agent 自身模型审查，或任务不是代码审查"
+    ],
+    "scope": ["local_repository", "git_diff", "configured_llm"],
+    "activation": "explicit_or_review_task",
+    "risk": "medium",
+    "preferred_over": ["open-code-review-delegate"],
+    "conflicts_with": [],
+    "requires_confirmation": false
+  },
   "recommended_extension_commands": [
     {
       "name": "OpenCodeReview CLI (ocr)",

@@ -481,11 +481,13 @@ action_uninstall() {
         pkill -f "$DAEMON_PATTERN" 2>/dev/null || true
         print_info "已停止 daemon"
     fi
-    # Kiri 自带清理（LaunchAgent/context/PATH）
-    if [[ -x "$KIRI_BIN" ]]; then
-        "$KIRI_BIN" setup --uninstall >/dev/null 2>&1 || true
-        print_info "已执行 kiri setup --uninstall"
-    fi
+    # Kiri 自带清理命令会挂起, 改为跳过: PATH 残留指向已删目录无害, LaunchAgent 由下方统一清理
+    print_warn "跳过 kiri setup --uninstall (该命令会挂起), 直接清理 PATH 与残留"
+    for rc in "$HOME/.zshrc" "$HOME/.bash_profile"; do
+        if [[ -f "$rc" ]] && grep -q "\.kiri/bin" "$rc" 2>/dev/null; then
+            sed -i '' '/\.kiri\/bin/d' "$rc" 2>/dev/null || true
+        fi
+    done
     # 删除 app（已校验精确路径）
     if [[ -d "$APP_PATH" ]]; then
         rm -rf "$APP_PATH"

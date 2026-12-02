@@ -100,26 +100,8 @@ case "$EARLY_ACTION" in
             # quiet 模式仍需提供函数，避免后续 run_non_interactive 调用未定义
             show_disk_usage() { :; }
         else
-            # 交互/非交互清理: 显示 banner + df
-            echo -e "${BLUE}==================================================${NC}"
-            echo -e "${BLUE}          ${SCRIPT_NAME} (安全版)${NC}"
-            if [[ "$OS_TYPE" == "Linux" ]]; then
-                echo -e "${BLUE}       仅清理用户可安全删除的缓存和临时文件${NC}"
-            else
-                echo -e "${BLUE}      仅清理用户可安全删除的缓存和临时文件${NC}"
-            fi
-            echo -e "${BLUE}      不会删除系统关键文件${NC}"
-            echo -e "${BLUE}==================================================${NC}"
-
-            # 显示当前磁盘使用情况
-            show_disk_usage() {
-                echo -e "\\n${YELLOW}当前磁盘使用情况:${NC}"
-                df -h /
-                echo -e "\\n${YELLOW}当前可用磁盘空间:${NC}"
-                df -h / | awk 'NR==2 {print $4 "B (" $5 " 已使用)"}'
-            }
-
-            show_disk_usage
+            # 交互/非交互清理: 精简 banner (去分割线/安全版等冗余), 顺序: 标题 → 快速命令 → 磁盘信息
+            echo -e "${BLUE}${SCRIPT_NAME}${NC}"
 
             # CLI 快速提示 (仅交互模式显示, 引导用户了解非交互/定时功能)
             if [[ -t 0 && -t 1 ]]; then
@@ -131,6 +113,16 @@ case "$EARLY_ACTION" in
                 echo -e "  定时清理:                      ${0##*/} --install-cron (每周日 03:00)"
                 echo -e "  查看帮助:                      ${0##*/} --help"
             fi
+
+            # 显示当前磁盘使用情况 (放在快速命令之后)
+            show_disk_usage() {
+                echo -e "\\n${YELLOW}当前磁盘使用情况:${NC}"
+                df -h /
+                echo -e "\\n${YELLOW}当前可用磁盘空间:${NC}"
+                df -h / | awk 'NR==2 {print $4 "B (" $5 " 已使用)"}'
+            }
+
+            show_disk_usage
         fi
         ;;
 esac
@@ -334,14 +326,17 @@ get_dir_size_kb() {
 confirm_action() {
     local message="$1"
     local size="${2:-}"
-    
+
+    # 扫描结果已整体确认 (用户按回车执行) 后, 执行阶段不再逐项重复确认
+    [[ "${CLEANUP_CONFIRMED:-0}" == "1" ]] && { echo -e "  - ${YELLOW}✓${NC} ${message}${size:+ (大小: ${YELLOW}${size}${NC})}"; return 0; }
+
     # 先显示带颜色的消息
     if [[ -n "$size" ]]; then
         echo -ne "  - 确认${message} (大小: ${YELLOW}${size}${NC})"
     else
         echo -ne "  - 确认${message}"
     fi
-    
+
     # 再读取输入
     read -r -p "? [y/N] " response
     [[ "$response" =~ ^[Yy]$ ]]
@@ -4158,12 +4153,53 @@ cleanup_uv_tool_data() {
             return 0
         fi
     fi
-    if rm -rf "${tools_dir:?}/"* 2>/dev/null; then
-        echo -e "  ${GREEN}✓${NC} 已清理 uv tool 工具 ($size)"
-        log_action "SUCCESS" "清理 uv tool 工具: $size"
+    # 修复: 不再盲删整个 tools 目录 (会连在用工具如 headroom-ai 一起删, 导致 Hermes 上下文压缩失效)
+    # 改为: 用 uv tool list 识别"在用工具", 仅卸载标记为 malformed 的损坏工具 + 未在用且可安全移除的工具
+    # 1) 收集在用工具名 (uv tool list 正常行首列的工具名)
+    local in_use=""
+    local tool_line tool_name
+    if command -v uv >/dev/null 2>&1; then
+        while IFS= read -r tool_line; do
+            # 正常工具行: "toolname vX.Y.Z" (忽略 warning: 行与缩进行)
+            if [[ "$tool_line" =~ ^[A-Za-z0-9._-]+[[:space:]]+v[0-9] ]]; then
+                tool_name="${tool_line%%[[:space:]]*}"
+                in_use="$in_use $tool_name"
+            fi
+        done < <(uv tool list 2>/dev/null)
+    fi
+    # 2) 遍历 tools 目录, 删除不在 in_use 中的工具目录 (损坏/残留)
+    local removed=0 kept=0 d name
+    for d in "$tools_dir"/*; do
+        [[ -d "$d" ]] || continue
+        name="$(basename "$d")"
+        # .lock 或隐藏文件跳过
+        [[ "$name" == .* ]] && continue
+        if [[ " $in_use " == *" $name "* ]]; then
+            kept=$((kept + 1))
+            echo -e "  ${GREEN}保留(在用):${NC} $name ($(get_dir_size "$d"))"
+        else
+            # 不在在用列表 -> 损坏/残留工具, 优先用 uv 官方卸载, 失败则 rm
+            if command -v uv >/dev/null 2>&1 && uv tool uninstall "$name" >/dev/null 2>&1; then
+                removed=$((removed + 1))
+                echo -e "  ${GREEN}✓${NC} 已卸载损坏工具: $name"
+            else
+                if rm -rf "$d" 2>/dev/null; then
+                    removed=$((removed + 1))
+                    echo -e "  ${GREEN}✓${NC} 已清理残留工具: $name"
+                else
+                    echo -e "  ${RED}✗${NC} 清理失败: $name"
+                fi
+            fi
+        fi
+    done
+    if [[ $removed -gt 0 ]]; then
+        local new_size
+        new_size=$(get_dir_size "$tools_dir")
+        echo -e "  ${GREEN}✓${NC} 已清理 uv tool 损坏/残留工具 ($removed 个)，保留在用 $kept 个 ($size → $new_size)"
+        log_action "SUCCESS" "清理 uv tool 损坏工具: $removed 个 (原 $size)"
     else
-        echo -e "  ${RED}✗${NC} 清理 uv tool 工具失败"
-        log_action "ERROR" "清理 uv tool 工具失败: $tools_dir"
+        echo -e "  ${YELLOW}-${NC} 未发现可清理的 uv tool 工具 (在用 $kept 个)"
+        log_action "INFO" "uv tool 无损坏工具可清理 (在用 $kept 个)"
     fi
 }
 
@@ -6123,10 +6159,8 @@ run_non_interactive() {
         echo -e "${RED}错误: 没有可执行的清理项${NC}" >&2
         return 2
     fi
-    echo -e "${BLUE}================================================${NC}"
-    echo -e "${BLUE} 非交互模式开始 (模式: $CLI_MODE)${NC}"
-    echo -e "${BLUE}================================================${NC}"
-    show_disk_usage
+    # 非交互模式: 精简输出 (去分割线), 磁盘信息已在启动 banner 显示, 此处不再重复
+    echo -e "\n${BLUE}${SCRIPT_NAME} (非交互模式: $CLI_MODE)${NC}"
 
     # 扫描 (无论是否 dry-run 都显示预计)
     echo -e "\n${YELLOW}扫描可清理项目...${NC}"
@@ -6740,6 +6774,7 @@ while true; do
     fi
 
     BATCH_MODE=1
+    CLEANUP_CONFIRMED=1   # 扫描结果已整体确认, 执行阶段 confirm_action 不再逐项重复询问
     success_count=0
     fail_count=0
     

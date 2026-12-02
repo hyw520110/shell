@@ -1,0 +1,249 @@
+{
+  "id": "coding-default",
+  "version": "1.0.0",
+  "name": "Coding Default",
+  "description": "面向日常代码开发、测试、代码审查和本地仓库分析的默认路由策略。",
+  "mcp_enabled": [
+    "code-review-graph",
+    "codegraph",
+    "context-mode",
+    "fetch",
+    "filesystem",
+    "gitnexus",
+    "headroom",
+    "node_repl",
+    "playwright",
+    "rtk-mcp",
+    "sequential-thinking",
+    "token-savior"
+  ],
+  "mcp_default_disabled": [
+    "appium",
+    "browser-use",
+    "chrome-devtools",
+    "computer-use",
+    "next-ai-drawio",
+    "pentest-mcp",
+    "tscanplus",
+    "umi-ocr"
+  ],
+  "mcp_routing": {
+    "code-review-graph": {
+      "use_when": ["需要按变更分析影响范围、受影响流程和审查上下文"],
+      "avoid_when": ["只需文本搜索、简单打开文件或不在代码仓库内"],
+      "scope": ["local_repository", "read_only"],
+      "activation": "implicit_for_code_review",
+      "risk": "low"
+    },
+    "codegraph": {
+      "use_when": ["需要搜索符号、调用者、被调用者或代码图谱上下文"],
+      "avoid_when": ["只需普通文本搜索，或已由 code-review-graph 提供同一上下文"],
+      "scope": ["local_repository", "read_only"],
+      "activation": "implicit_for_code_navigation",
+      "risk": "low"
+    },
+    "context-mode": {
+      "use_when": ["需要筛选上下文、压缩工具输出或按意图加载本地知识"],
+      "avoid_when": ["简单任务，或已启用其他上下文优化层"],
+      "scope": ["local_session"],
+      "activation": "implicit_for_large_context",
+      "risk": "low"
+    },
+    "fetch": {
+      "use_when": ["用户明确指定接口、URL 或授权的 API 调试目标"],
+      "avoid_when": ["不明确的公网探测、浏览器交互或无需网络的代码任务"],
+      "scope": ["external_network", "read_only_by_default"],
+      "activation": "explicit",
+      "risk": "medium",
+      "requires_confirmation": true
+    },
+    "filesystem": {
+      "use_when": ["需要受控的本地文件读取或编辑工具"],
+      "avoid_when": ["宽泛目录操作、删除操作或 shell 已能安全完成的简单读取"],
+      "scope": ["workspace_files"],
+      "activation": "explicit_for_write",
+      "risk": "medium",
+      "requires_confirmation": true
+    },
+    "gitnexus": {
+      "use_when": ["项目已有 GitNexus 索引，需要本地代码导航或重构影响分析"],
+      "avoid_when": ["没有索引、只需 rg，或已经选择其他代码图谱工具"],
+      "scope": ["local_repository", "read_only"],
+      "activation": "implicit_for_indexed_repo",
+      "risk": "low"
+    },
+    "headroom": {
+      "use_when": ["需要减少上下文占用或压缩长输出"],
+      "avoid_when": ["已启用 context-mode/token-savior，或任务很小"],
+      "scope": ["local_session"],
+      "activation": "explicit_or_large_context",
+      "risk": "low"
+    },
+    "node_repl": {
+      "use_when": ["需要运行短小的 JavaScript/TypeScript 计算或调试片段"],
+      "avoid_when": ["需要修改项目文件、访问未授权网络或执行长期进程"],
+      "scope": ["local_runtime"],
+      "activation": "explicit",
+      "risk": "medium",
+      "requires_confirmation": true
+    },
+    "playwright": {
+      "use_when": ["需要确定性的浏览器自动化、端到端测试或指定页面验证"],
+      "avoid_when": ["普通代码任务、泛网页浏览或已有 chrome-devtools/browser-use 入口"],
+      "scope": ["browser", "authorized_target"],
+      "activation": "explicit",
+      "risk": "medium",
+      "requires_confirmation": true
+    },
+    "rtk-mcp": {
+      "use_when": ["需要减少 shell 命令输出、保留摘要或降低上下文成本"],
+      "avoid_when": ["必须查看完整原始输出，或输出被截断会影响诊断"],
+      "scope": ["local_shell_output"],
+      "activation": "implicit_for_long_output",
+      "risk": "low"
+    },
+    "sequential-thinking": {
+      "use_when": ["任务存在多步依赖、复杂权衡或需要显式推理结构"],
+      "avoid_when": ["简单查找、单文件小改动或不需要额外推理步骤"],
+      "scope": ["local_session"],
+      "activation": "explicit_for_complex_task",
+      "risk": "low"
+    },
+    "token-savior": {
+      "use_when": ["需要结构化代码导航、记忆或 Token 成本控制"],
+      "avoid_when": ["已使用 context-mode/headroom，或小型代码库无需优化"],
+      "scope": ["local_session", "local_repository"],
+      "activation": "explicit_or_large_repo",
+      "risk": "low"
+    },
+    "appium": {
+      "use_when": ["明确进行 Android/iOS 真机或模拟器自动化测试"],
+      "avoid_when": ["桌面代码、Web 测试或普通设备信息查询"],
+      "scope": ["mobile_device", "test_account"],
+      "activation": "explicit",
+      "risk": "high",
+      "requires_confirmation": true
+    },
+    "browser-use": {
+      "use_when": ["需要 Agent 驱动指定网站完成浏览和多步交互"],
+      "avoid_when": ["普通代码任务、只读 API 请求或未明确目标网站"],
+      "scope": ["external_browser", "authorized_target"],
+      "activation": "explicit",
+      "risk": "high",
+      "requires_confirmation": true
+    },
+    "chrome-devtools": {
+      "use_when": ["需要调试用户明确指定的 Chrome 页面、网络请求或控制台"],
+      "avoid_when": ["无浏览器调试需求、泛网页浏览或代码静态分析"],
+      "scope": ["browser_session", "authorized_target"],
+      "activation": "explicit",
+      "risk": "high",
+      "requires_confirmation": true
+    },
+    "computer-use": {
+      "use_when": ["明确授权桌面 UI 自动化且没有更窄的专用工具"],
+      "avoid_when": ["代码任务、浏览器任务或可用命令行完成的操作"],
+      "scope": ["desktop_ui", "authorized_target"],
+      "activation": "explicit",
+      "risk": "high",
+      "requires_confirmation": true
+    },
+    "next-ai-drawio": {
+      "use_when": ["需要创建或编辑 draw.io 图表源文件"],
+      "avoid_when": ["只需修改代码、Markdown 或普通图片"],
+      "scope": ["diagram_files"],
+      "activation": "explicit",
+      "risk": "medium",
+      "requires_confirmation": true
+    },
+    "pentest-mcp": {
+      "use_when": ["用户明确授权的测试环境安全扫描和验证"],
+      "avoid_when": ["未授权公网目标、普通代码审查或资产范围不明确"],
+      "scope": ["authorized_security_target", "network"],
+      "activation": "explicit",
+      "risk": "high",
+      "requires_confirmation": true
+    },
+    "tscanplus": {
+      "use_when": ["用户明确授权的 URL/资产低影响侦察和指纹识别"],
+      "avoid_when": ["未授权目标、批量扫描、普通代码任务或目标范围不明确"],
+      "scope": ["authorized_security_target", "network"],
+      "activation": "explicit",
+      "risk": "high",
+      "requires_confirmation": true
+    },
+    "umi-ocr": {
+      "use_when": ["需要从用户指定的本地图片或 PDF 截图提取文字"],
+      "avoid_when": ["代码文本、未授权文件或不需要 OCR 的任务"],
+      "scope": ["local_files"],
+      "activation": "explicit",
+      "risk": "medium",
+      "requires_confirmation": true
+    }
+  },
+  "skill_always": [
+    "git",
+    "code-review-graph",
+    "codegraph",
+    "gitnexus",
+    "open-code-review",
+    "open-code-review-delegate",
+    "tdd-expert",
+    "qa-automation-expert",
+    "qa-test-case-generator",
+    "postgres",
+    "fetch",
+    "planning-with-files",
+    "karpathy-guidelines",
+    "matt-pocock-skills"
+  ],
+  "skill_explicit_only": [
+    "audit-skills",
+    "security-audit",
+    "security-audit-pro",
+    "security-auditor",
+    "security-sentinel",
+    "trailofbits-skills",
+    "trivy-security",
+    "tscanplus",
+    "playwright",
+    "frontend-design",
+    "app-qa-automation",
+    "performance-tester",
+    "ssh",
+    "umi-ocr"
+  ],
+  "mutual_exclusion_groups": [
+    {
+      "id": "code-intelligence",
+      "description": "同一任务优先选择一个主代码图谱工具，避免重复检索。",
+      "members": ["code-review-graph", "codegraph", "gitnexus", "graphify"]
+    },
+    {
+      "id": "context-optimization",
+      "description": "上下文优化工具按项目选择，不要让多个压缩/路由层同时接管。",
+      "members": ["context-mode", "headroom", "token-savior", "context-curator"]
+    },
+    {
+      "id": "browser-automation",
+      "description": "浏览器任务只选择一个自动化入口。",
+      "members": ["playwright", "chrome-devtools", "browser-use"]
+    },
+    {
+      "id": "security-review",
+      "description": "安全审查按目标选择一个主 Skill；渗透/侦察工具必须显式授权。",
+      "members": ["security-audit", "security-audit-pro", "security-sentinel", "trailofbits-skills", "security-auditor", "pentest-mcp", "tscanplus"]
+    },
+    {
+      "id": "engineering-method",
+      "description": "工程方法类 Skill 选择与当前任务最匹配的一套。",
+      "members": ["ecc", "superpowers", "matt-pocock-skills", "tdd-expert", "karpathy-guidelines", "ponytail"]
+    }
+  ],
+  "policy": [
+    "普通代码任务优先使用本地只读代码工具和 git，不调用浏览器、OCR、移动端或安全扫描工具。",
+    "高风险工具必须显式调用，并先确认目标、范围、网络访问和副作用。",
+    "文件上传、表单提交、外部写入、渗透扫描和数据修改必须暂停并请求确认。",
+    "Skill 的 description 必须包含适用范围和不适用范围；routing 元数据用于生成器和审计。"
+  ]
+}
