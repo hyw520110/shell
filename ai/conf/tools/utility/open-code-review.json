@@ -32,7 +32,11 @@
     "review": "ocr review",
     "version": "ocr version",
     "test-llm": "ocr llm test",
-    "help": "ocr --help"
+    "help": "ocr --help",
+    "integration-status": "bash \"${SCRIPT_DIR}/scripts/open-code-review.sh\" status all",
+    "install-opencode-plugin": "bash \"${SCRIPT_DIR}/scripts/open-code-review.sh\" install opencode",
+    "install-antigravity-plugin": "bash \"${SCRIPT_DIR}/scripts/open-code-review.sh\" install antigravity",
+    "install-codex-marketplace": "bash \"${SCRIPT_DIR}/scripts/open-code-review.sh\" install codex"
   },
   "status_check": [
     {
@@ -49,7 +53,16 @@
     "compare-branches": "\u5ba1\u67e5 main \u5206\u652f\u4e0e\u5f53\u524d\u5206\u652f\u4e4b\u95f4\u7684\u5dee\u5f02\uff1aocr review --from main",
     "setup-guide": "\u5f15\u5bfc\u6211\u5982\u4f55\u914d\u7f6e Open Code Review \u7684 LLM API Key"
   },
-  "notes": "\u5b89\u88c5\u540e\u8bf7\u5148\u8fd0\u884c 'ocr config' \u8bbe\u7f6e\u60a8\u7684 LLM \u670d\u52a1\u3002OCR \u9ed8\u8ba4\u4f7f\u7528 Smart Memory \u538b\u7f29\u6280\u672f\uff0c\u80fd\u6709\u6548\u8282\u7701 Token\u3002",
+  "integration": {
+    "script": "ai/scripts/open-code-review.sh",
+    "official": {
+      "opencode": "\u5b89\u88c5\u5b98\u65b9\u63d2\u4ef6\u5e76\u767b\u8bb0 @opencode-ai/plugin \u4e0e @opencode/plugin@beta",
+      "antigravity": "\u901a\u8fc7 agy plugin install \u5b89\u88c5\u5b98\u65b9\u63d2\u4ef6",
+      "codex": "\u901a\u8fc7 codex plugin marketplace add \u6dfb\u52a0\u5b98\u65b9 marketplace",
+      "hermes": "\u65e0\u5b98\u65b9\u63d2\u4ef6\uff0c\u4f7f\u7528 ai-hub \u751f\u6210\u7684 Skills"
+    }
+  },
+  "notes": "\u5b89\u88c5\u540e\u8bf7\u5148\u8fd0\u884c 'ocr config' \u8bbe\u7f6e\u60a8\u7684 LLM \u670d\u52a1\u3002\u6ca1\u6709 OCR API Key \u65f6\u4f7f\u7528 open-code-review-delegate Skill\u3002OCR \u9ed8\u8ba4\u4f7f\u7528 Smart Memory \u538b\u7f29\u6280\u672f\uff0c\u80fd\u6709\u6548\u8282\u7701 Token\uff1b\u4e0d\u8981\u628a OCR \u5f53\u4f5c\u5171\u4eab MCP server\u3002",
   "homepage": "https://github.com/alibaba/open-code-review",
   "repository": "https://github.com/alibaba/open-code-review",
   "scenarios": [

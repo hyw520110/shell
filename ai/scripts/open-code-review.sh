@@ -94,7 +94,7 @@ status_antigravity() {
 status_codex() {
     if command -v codex >/dev/null 2>&1; then
         info "Codex: $(codex --version 2>/dev/null || true)"
-        if codex plugin marketplace list 2>/dev/null | grep -Fq 'alibaba/open-code-review'; then
+        if codex plugin marketplace list 2>/dev/null | grep -Fq 'open-code-review'; then
             info 'Codex OCR marketplace: 已添加'
         else
             info 'Codex OCR marketplace: 未确认添加'
