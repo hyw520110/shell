@@ -21,8 +21,8 @@
       {
         "name": "官方 dmg 自动安装 (macOS)",
         "type": "bash",
-        "command": "bash ../ide/install-qoderwork.sh",
-        "check": "[ -d \"/Applications/QoderWork.app\" ] || [ -d \"/Applications/Qoder.app\" ] || command -v qoderwake >/dev/null 2>&1 || [ -x \"$HOME/.qoderwake/bin/qoderwake\" ]",
+        "command": "bash ide/install-qoderwork.sh",
+        "check": "[ -d \"/Applications/QoderWork.app\" ] || [ -d \"/Applications/Qoder.app\" ] || [ -d \"$HOME/Applications/QoderWork.app\" ] || [ -d \"$HOME/Applications/Qoder.app\" ]",
         "uninstall": [
           "echo '正在卸载 QoderWork...'",
           "rm -rf /Applications/QoderWork*.app /Applications/Qoder*.app 2>/dev/null || sudo rm -rf /Applications/QoderWork*.app /Applications/Qoder*.app",
@@ -35,8 +35,8 @@
   },
 
   "update": {
-    "command": "bash ../ide/install-qoderwork.sh",
-    "check": "[ -d \"/Applications/QoderWork.app\" ] || [ -d \"/Applications/Qoder.app\" ] || command -v qoderwake >/dev/null 2>&1 || [ -x \"$HOME/.qoderwake/bin/qoderwake\" ]"
+    "command": "bash ide/install-qoderwork.sh update",
+    "check": "[ -d \"/Applications/QoderWork.app\" ] || [ -d \"/Applications/Qoder.app\" ] || [ -d \"$HOME/Applications/QoderWork.app\" ] || [ -d \"$HOME/Applications/Qoder.app\" ]"
   },
 
   "config": {
@@ -79,5 +79,5 @@
     "shared_skills": []
   },
 
-  "notes": "QoderWork 旧版桌面 dmg 入口已失效；当前脚本安装官方 Qoder CLI/唤醒器并打开 https://qoder.com/download。MCP 配置写入 ~/.qoderwork/.mcp.json（标准 JSON 格式）。"
+  "notes": "安装脚本按 macOS CPU 架构下载官方 QoderWork DMG，优先写入 /Applications，无权限时写入 ~/Applications；MCP 配置写入 ~/.qoderwork/.mcp.json（标准 JSON 格式）。Qoder 官方已公告 QoderWork 将于 2027-09-05 停止运营，建议后续迁移到 Qoder Desktop。"
 }
