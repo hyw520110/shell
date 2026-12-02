@@ -83,8 +83,8 @@ MIXED_PORT="${PROXY_NODES_MIXED_PORT:-${CLASH_META_MIXED_PORT:-7890}}"
 SOURCES=()
 INTEGRATE_LOCAL="${INTEGRATE_LOCAL:-0}"
 # 名额按层级从上往下填（测通 → 本轮不判 → 暂时不通 → 源没拉到 → 没用过）。放宽到 3 天删除后
-# 「暂时不通」一层会多占位置，60 个会把新面孔挤光，所以默认给到 120：保住几成新的候选
-MAX_NODES="${MAX_NODES:-120}"
+# 「暂时不通」一层会多占位置，60 个会把新面孔挤光；默认 300，保住更多候选。0 为不限（配置更大、客户端测速探针更多）。
+MAX_NODES="${MAX_NODES:-300}"
 MIN_NODES="${MIN_NODES:-5}"
 TEST_TIMEOUT="${TEST_TIMEOUT:-5000}"
 CONCURRENCY="${CONCURRENCY:-16}"
@@ -94,6 +94,12 @@ KEEP_NEW="${KEEP_NEW:-3}"                          # 从没通过过的新节点
 # 只按轮数不安全：轮数取决于定时频率（每 6 小时一轮时 3 轮才 18 小时，改成每小时一轮就只有 3 小时），
 # 按时长才真的保证「至少观察 3 天」
 KEEP_HOURS="${KEEP_HOURS:-72}"
+# 分层测活：稳定节点可隔几轮再测，长期不可用节点指数退避复测；配置里剔除但履历保留。
+PROBE_DUE_ONLY="${PROBE_DUE_ONLY:-1}"              # 1=只测到期/新/观察节点，0=每轮全量测
+PROBE_STABLE_EVERY_HOURS="${PROBE_STABLE_EVERY_HOURS:-24}"  # 连续通过稳定节点多久复测一次
+PROBE_DEAD_BACKOFF_HOURS="${PROBE_DEAD_BACKOFF_HOURS:-24}"  # 死节点首次退避，之后指数增长
+PROBE_DEAD_MAX_BACKOFF_HOURS="${PROBE_DEAD_MAX_BACKOFF_HOURS:-720}" # 死节点最大退避（默认30天）
+STATE_KEEP_GONE_DAYS="${STATE_KEEP_GONE_DAYS:-30}" # 上游下架且长期不可用的节点在履历保留多久后清理
 TEST_URL=""
 # 测活地址必须选「只有出了境才连得上」的：用 cp.cloudflare.com 时，免费池里那些中国出口节点
 # （广东省广州市+华为云 这类）也能拿到 204 被判「测通」，选中后 Google/OpenAI 一个都打不开。
@@ -120,7 +126,7 @@ NO_PROXY_FILE="${PROXY_NODES_NO_PROXY_FILE:-$HOME/.net_proxy/no_proxy}"   # 与 
 EXTRA_PROXY=()                                      # 额外指定走节点的域名后缀
 PROXY_FILE="${PROXY_NODES_PROXY_FILE:-$HOME/.net_proxy/proxy_domains}"   # 白名单模式下走代理的精确域名后缀清单
 PROXY_ONLY="${PROXY_NODES_PROXY_ONLY:-1}"           # 1 = 精确白名单（默认，大部分直连），0 = 黑名单（默认走节点）
-PER_COUNTRY="${PROXY_NODES_PER_COUNTRY:-5}"         # 同一国家最多排几个，0 为不限
+PER_COUNTRY="${PROXY_NODES_PER_COUNTRY:-20}"        # 同一国家最多排几个，0 为不限
 PREFER="${PROXY_NODES_PREFER:-}"                    # 点名要排在最前的国家（ISO 码）
 DO_TEST=1
 DRY_RUN=0
@@ -196,6 +202,12 @@ mihomo(Clash) 系客户端的免费节点订阅刷新脚本（ClashX Meta / Clas
   --test-url URL        测活地址，需返回 2xx/3xx。默认: 配置里的 test-url，再回退 $HEALTH_URL
   --timeout MS          单节点超时（毫秒）。默认: $TEST_TIMEOUT
   --concurrency N       并发数。默认: $CONCURRENCY
+  --probe-due-only      只测到期/新/观察节点，稳定节点和退避中的死节点跳过（默认: $PROBE_DUE_ONLY）
+  --probe-all           每轮全量测活（关闭分层调度）
+  --probe-stable-hours N 稳定节点连续通过后多久复测一次。默认: $PROBE_STABLE_EVERY_HOURS
+  --probe-dead-backoff-hours N 死节点退避复测初始间隔，之后指数增长。默认: $PROBE_DEAD_BACKOFF_HOURS
+  --probe-dead-max-hours N 死节点退避复测最大间隔。默认: $PROBE_DEAD_MAX_BACKOFF_HOURS
+  --state-keep-gone-days N 上游下架且长期不可用节点在履历保留天数。默认: $STATE_KEEP_GONE_DAYS
   --health-url URL      写入健康检查/测速的地址。默认: $HEALTH_URL
   --core PATH           指定 mihomo 内核（测活与校验用）
   --extra-direct DOMAIN  额外直连的域名后缀，可重复；standalone 里展开成 DOMAIN-SUFFIX,<d>,DIRECT
@@ -443,6 +455,12 @@ while [[ $# -gt 0 ]]; do
         --keep-fails)     KEEP_FAILS="$2"; shift 2 ;;
         --keep-hours)     KEEP_HOURS="$2"; shift 2 ;;
         --keep-new)       KEEP_NEW="$2"; shift 2 ;;
+        --probe-due-only) PROBE_DUE_ONLY=1; shift ;;
+        --probe-all)      PROBE_DUE_ONLY=0; shift ;;
+        --probe-stable-hours) PROBE_STABLE_EVERY_HOURS="$2"; shift 2 ;;
+        --probe-dead-backoff-hours) PROBE_DEAD_BACKOFF_HOURS="$2"; shift 2 ;;
+        --probe-dead-max-hours) PROBE_DEAD_MAX_BACKOFF_HOURS="$2"; shift 2 ;;
+        --state-keep-gone-days) STATE_KEEP_GONE_DAYS="$2"; shift 2 ;;
         --force)          FORCE=1; shift ;;
         --dry-run)        DRY_RUN=1; shift ;;
         -h|--help)        show_help; exit 0 ;;
@@ -545,13 +563,14 @@ if [[ -z "$CONFIG_FILE" ]]; then
 fi
 
 [[ ${#SOURCES[@]} -gt 0 ]] || SOURCES=("${DEFAULT_SOURCES[@]}")
-for v in TEST_TIMEOUT CONCURRENCY KEEP_BACKUPS PROVIDER_INTERVAL KEEP_FAILS KEEP_NEW; do
+for v in TEST_TIMEOUT CONCURRENCY KEEP_BACKUPS PROVIDER_INTERVAL KEEP_FAILS KEEP_NEW PROBE_STABLE_EVERY_HOURS PROBE_DEAD_BACKOFF_HOURS PROBE_DEAD_MAX_BACKOFF_HOURS STATE_KEEP_GONE_DAYS; do
     [[ "${!v}" =~ ^[1-9][0-9]*$ ]] || die "$v 必须是正整数，当前: ${!v}"
 done
 [[ "$MAX_NODES" =~ ^[0-9]+$ ]] || die "MAX_NODES 必须是非负整数（0 为不限），当前: ${MAX_NODES}"
 # 时长门槛允许 0（=只看轮数），所以不进上面那个正整数循环
 [[ "$KEEP_HOURS" =~ ^[0-9]+$ ]] || die "KEEP_HOURS 必须是非负整数（0 为只看轮数），当前: ${KEEP_HOURS}"
 [[ "$MIN_NODES" =~ ^[0-9]+$ ]] || die "MIN_NODES 必须是非负整数，当前: ${MIN_NODES}"
+[[ "$PROBE_DUE_ONLY" =~ ^[01]$ ]] || die "PROBE_DUE_ONLY 必须是 0 或 1，当前: ${PROBE_DUE_ONLY}"
 [[ "$MAX_NODES" == 0 || "$MIN_NODES" -le "$MAX_NODES" ]] || die "--min-nodes 不能大于 --max-nodes"
 # 域名例外只维护一份：~/.net_proxy/no_proxy 既被 net_proxy.sh 并进 NO_PROXY（管命令行工具），
 # 也被这里并进分流规则的 DOMAIN-SUFFIX,...,DIRECT（管走系统代理的 GUI）。少了后半段，
@@ -1225,7 +1244,10 @@ probe_nodes() {
     WORK="$WORK" MP="$mp" EC="$ec" "$PY" - <<'PY'
 import json, os
 work = os.environ['WORK']
-nodes = [json.loads(l) for l in open(os.path.join(work, 'nodes.jsonl'), encoding='utf-8') if l.strip()]
+src = os.path.join(work, 'nodes.probe.jsonl')
+if not os.path.exists(src):
+    src = os.path.join(work, 'nodes.jsonl')
+nodes = [json.loads(l) for l in open(src, encoding='utf-8') if l.strip()]
 alias_map = {}
 lines = ['mixed-port: ' + os.environ['MP'],
          'external-controller: 127.0.0.1:' + os.environ['EC'],
@@ -1357,6 +1379,9 @@ select_nodes() {
     WORK="$WORK" MAX_NODES="$MAX_NODES" DO_TEST="$DO_TEST" KEEP_FAILS="$KEEP_FAILS" \
     KEEP_NEW="$KEEP_NEW" KEEP_HOURS="$KEEP_HOURS" \
     PURGE="$purge" STATE_FILE="$STATE_FILE" PER_COUNTRY="$PER_COUNTRY" PREFER_TXT="$PREFER" \
+    PROBE_DUE_ONLY="$PROBE_DUE_ONLY" PROBE_STABLE_EVERY_HOURS="$PROBE_STABLE_EVERY_HOURS" \
+    PROBE_DEAD_BACKOFF_HOURS="$PROBE_DEAD_BACKOFF_HOURS" PROBE_DEAD_MAX_BACKOFF_HOURS="$PROBE_DEAD_MAX_BACKOFF_HOURS" \
+    STATE_KEEP_GONE_DAYS="$STATE_KEEP_GONE_DAYS" \
     "$PY" - <<'PY' > "$WORK/final.jsonl"
 import json, os, time
 
@@ -1416,20 +1441,57 @@ keep_hours = int(os.environ['KEEP_HOURS'])
 keep_new = int(os.environ['KEEP_NEW'])
 purge = os.environ['PURGE'] == '1'
 testing = os.environ['DO_TEST'] == '1'
+probe_due_only = os.environ.get('PROBE_DUE_ONLY', '1') == '1'
+stable_every = int(os.environ.get('PROBE_STABLE_EVERY_HOURS', '24')) * 3600
+dead_backoff = int(os.environ.get('PROBE_DEAD_BACKOFF_HOURS', '24')) * 3600
+dead_backoff_max = int(os.environ.get('PROBE_DEAD_MAX_BACKOFF_HOURS', '720')) * 3600
+state_keep_gone = int(os.environ.get('STATE_KEEP_GONE_DAYS', '30')) * 86400
 now = int(time.time())
 nodes = [json.loads(l) for l in open(os.path.join(work, 'nodes.jsonl'), encoding='utf-8') if l.strip()]
 report = {'alive': 0, 'watch': 0, 'held': 0, 'carry': 0, 'new': 0, 'drop_streak': 0,
-          'drop_never': 0, 'drop_gone': 0, 'suspect': 0, 'rate': 0.0, 'prev_rate': 0.0}
+          'drop_never': 0, 'drop_gone': 0, 'suspect': 0, 'rate': 0.0, 'prev_rate': 0.0,
+          'probed': 0, 'skipped': 0, 'retired': 0}
 
 old, baseline = {}, None
-if testing and os.path.exists(os.environ['STATE_FILE']):
+old_meta = {}
+if os.path.exists(os.environ['STATE_FILE']):
     try:
         data = json.load(open(os.environ['STATE_FILE'], encoding='utf-8'))
         old = {r['fp']: r for r in data.get('nodes', []) if r.get('fp')}
+        old_meta = data
         if data.get('pass_rate') is not None:
             baseline = float(data['pass_rate'])
     except Exception:
-        old, baseline = {}, None
+        old, baseline, old_meta = {}, None, {}
+
+def is_dead(rec):
+    ok_count = int(rec.get('ok_count', 0) or 0)
+    fail_streak = int(rec.get('fail_streak', 0) or 0)
+    dead_hours = int((now - (rec.get('last_alive') or rec.get('first_seen') or now)) / 3600)
+    old_enough = keep_hours <= 0 or dead_hours >= keep_hours
+    if ok_count > 0:
+        return fail_streak >= keep_fails and old_enough
+    return fail_streak >= keep_new and old_enough
+
+def next_probe(rec, probed):
+    if probed:
+        return now
+    ok_count = int(rec.get('ok_count', 0) or 0)
+    fail_streak = int(rec.get('fail_streak', 0) or 0)
+    last_alive = int(rec.get('last_alive') or rec.get('first_seen') or now)
+    dead_hours = int((now - last_alive) / 3600)
+    old_enough = keep_hours <= 0 or dead_hours >= keep_hours
+    if ok_count == 0:
+        if fail_streak < keep_new or not old_enough:
+            return now
+        backoff = min(dead_backoff_max, dead_backoff * (2 ** max(0, fail_streak - keep_new)))
+        return now + backoff
+    if fail_streak > 0:
+        if fail_streak < keep_fails or not old_enough:
+            return now
+        backoff = min(dead_backoff_max, dead_backoff * (2 ** max(0, fail_streak - keep_fails)))
+        return now + backoff
+    return now + stable_every
 
 if not testing:
     # 不测活就没有可用性依据，也无从更新履历：按订阅源轮流取，避免大源把其它源挤光
@@ -1444,27 +1506,40 @@ if not testing:
     order = sorted(order, key=region_key)
     picked = [{'name': n['name'], 'block': n['block']}
               for n in capped_pick(order, per_country, max_nodes)]
+    # --no-test 不读写履历，避免把"没测过"写成事实
+    json.dump({'updated': old_meta.get('updated', now), 'keep_fails': keep_fails, 'keep_hours': keep_hours,
+               'pass_rate': old_meta.get('pass_rate'), 'nodes': old_meta.get('nodes', [])},
+              open(os.path.join(work, 'state.new.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
 else:
-    alias = json.load(open(os.path.join(work, 'nodes.alias.json'), encoding='utf-8'))
+    alias_path = os.path.join(work, 'nodes.alias.json')
+    alias = json.load(open(alias_path, encoding='utf-8')) if os.path.exists(alias_path) else {}
     by_name = {n['name']: n for n in nodes}
-    delay = {}
-    for ln in open(os.path.join(work, 'alive.tsv'), encoding='utf-8'):
-        a, _, d = ln.rstrip('\n').partition('\t')
+    probed_fps = set()
+    for a in alias:
         n = by_name.get(alias.get(a, ''))
         if n:
-            delay[n['fp']] = int(d)
+            probed_fps.add(n['fp'])
+    delay = {}
+    alive_path = os.path.join(work, 'alive.tsv')
+    if os.path.exists(alive_path):
+        for ln in open(alive_path, encoding='utf-8'):
+            a, _, d = ln.rstrip('\n').partition('\t')
+            n = by_name.get(alias.get(a, ''))
+            if n:
+                delay[n['fp']] = int(d)
 
-    rate = len(delay) / max(1, len(nodes))
-    # 通过率相对上一轮骤降：几乎一定是本机出网抽风，而不是几百个节点同时死掉。
-    # 这种轮次不记连败也不淘汰，否则两三轮的抖动就能把履历清空。
+    probed_count = len(probed_fps)
+    rate = len(delay) / max(1, probed_count) if probed_count else 0.0
     if baseline is None:
-        suspect, new_rate = len(nodes) >= 20, rate        # 没有基线（比如老履历），本轮只记录不淘汰
+        suspect, new_rate = probed_count >= 20, rate
     else:
-        suspect = len(nodes) >= 20 and baseline >= 0.3 and rate < baseline * 0.4
+        suspect = probed_count >= 20 and baseline >= 0.3 and rate < baseline * 0.4
         new_rate = baseline if suspect else rate
-    report.update(suspect=int(suspect), rate=round(rate, 3), prev_rate=round(baseline or 0, 3))
+    report.update(suspect=int(suspect), rate=round(rate, 3), prev_rate=round(baseline or 0, 3),
+                  probed=probed_count, skipped=max(0, len(nodes) - probed_count))
 
     alive_l, watch_l, held_l, carried_l, new_l, seen = [], [], [], [], [], set()
+    state_nodes = {}
     for n in nodes:
         seen.add(n['fp'])
         rec = dict(old.get(n['fp']) or {})
@@ -1472,54 +1547,85 @@ else:
         rec.setdefault('first_seen', now)
         rec.setdefault('ok_count', 0)
         rec.setdefault('fail_streak', 0)
-        rec['last_delay'] = delay.get(n['fp'], rec.get('last_delay', 0))
-        # 已经无效多久：按最后一次测通算，从没测通过的按第一次见到算。这个是每轮现算的派生值，
-        # 不写进履历，否则下一轮读到的是上一轮的时刻
+        rec['seen_at'] = now
+        rec['source'] = n.get('source', rec.get('source', ''))
+        was_probed = n['fp'] in probed_fps
+        if was_probed:
+            rec['last_test'] = now
+            rec['last_delay'] = delay.get(n['fp'], rec.get('last_delay', 0))
         dead_hours = int((now - (rec.get('last_alive') or rec.get('first_seen') or now)) / 3600)
-        # 时长门槛为 0 表示只看轮数，此时一律算「已经够久」，不让它变成永远不删
         old_enough = keep_hours <= 0 or dead_hours >= keep_hours
-        if n['fp'] in delay:
+
+        if was_probed and n['fp'] in delay:
             rec.pop('untested', None)
-            rec.update(fail_streak=0, ok_count=rec['ok_count'] + 1, last_alive=now)
+            rec.update(fail_streak=0, ok_count=rec['ok_count'] + 1, last_alive=now, status='alive', retired=False)
             alive_l.append(rec)
-        elif suspect and rec['ok_count']:
-            # 判定为本机出网问题，本轮失败不算节点头上：连败数不动，也不加"暂时不通"标记
+        elif was_probed and suspect and rec['ok_count']:
+            rec['status'] = 'held'
             held_l.append(rec)
-        elif rec['ok_count'] and (rec['fail_streak'] + 1 < keep_fails or not old_enough):
-            # 以前能用、这轮不通：当作暂时挂了，留在菜单里并标注出来
+        elif was_probed and rec['ok_count'] and (rec['fail_streak'] + 1 < keep_fails or not old_enough):
             rec['fail_streak'] += 1
             rec['stale'] = True
+            rec['status'] = 'watch'
             watch_l.append(rec)
-        elif rec['ok_count']:
-            report['drop_streak'] += 1          # 连败满 keep_fails 轮、无效也满 keep_hours 小时，才判彻底不可用
-        elif suspect or rec['fail_streak'] + 1 < keep_new or not old_enough:
-            # 从没通过过：先当新面孔留着，否则几百个候选全测不通时菜单会空得只剩几个；
-            # 判定为本机出网问题的轮次连观察轮数也不记
+        elif was_probed and rec['ok_count']:
+            rec['fail_streak'] += 1
+            rec['status'] = 'dead'
+            rec['retired'] = True
+            report['drop_streak'] += 1
+        elif was_probed and (suspect or rec['fail_streak'] + 1 < keep_new or not old_enough):
             if not suspect:
                 rec['fail_streak'] += 1
             rec['untested'] = True
+            rec['status'] = 'new'
             new_l.append(rec)
+        elif was_probed:
+            rec['fail_streak'] += 1
+            rec['status'] = 'dead'
+            rec['retired'] = True
+            report['drop_never'] += 1
         else:
-            report['drop_never'] += 1          # 没用过满 keep_new 轮、也满 keep_hours 小时，淘汰
+            # 本轮未测：沿用旧状态，不改 fail_streak；稳定节点可继续参与选单
+            rec['status'] = rec.get('status') or ('alive' if rec.get('ok_count') else 'new')
+            if rec.get('status') == 'alive' and rec.get('fail_streak', 0) == 0 and rec.get('ok_count', 0) > 0:
+                carried_l.append(rec)
+            elif rec.get('status') == 'watch' or (rec.get('ok_count', 0) > 0 and rec.get('fail_streak', 0) > 0):
+                rec['stale'] = True
+                watch_l.append(rec)
+            elif rec.get('status') == 'new' or rec.get('ok_count', 0) == 0:
+                if not is_dead(rec):
+                    rec['untested'] = True
+                    new_l.append(rec)
+            # dead/retired 未测节点不进候选，但保留在 state
+        rec['next_probe_at'] = next_probe(rec, was_probed)
+        state_nodes[rec['fp']] = rec
+
     for fp, rec in old.items():
         if fp in seen:
             continue
-        # 上游这次没列出该节点：订阅全拉到了才算下架，否则只是某个源没拉到，原样留着。
-        # 刚测通不久就消失的多半是源在抽风，同样给满 keep_hours 再删
-        gone_hours = int((now - (rec.get('last_alive') or rec.get('first_seen') or now)) / 3600)
-        if purge and (keep_hours <= 0 or gone_hours >= keep_hours):
+        r = dict(rec)
+        r.setdefault('first_seen', now)
+        gone_hours = int((now - (r.get('last_alive') or r.get('first_seen') or now)) / 3600)
+        old_enough = keep_hours <= 0 or gone_hours >= keep_hours
+        if purge and old_enough:
+            r['status'] = 'dead'
+            r['retired'] = True
             report['drop_gone'] += 1
         else:
-            carried_l.append(rec)
-    # 排序：本轮测通 > 本轮不判 > 观察期 > 源没拉到暂留 > 没用过的新面孔，
-    # 同层里按地区→国家聚拢→延迟
+            r['status'] = 'missing'
+            carried_l.append(r)
+        r['next_probe_at'] = next_probe(r, False)
+        # 清理很久没见且已死的记录，避免 state 无限增长；最近见过/测过的保留
+        last_touch = max(int(r.get('seen_at') or 0), int(r.get('last_test') or 0), int(r.get('last_alive') or 0), int(r.get('first_seen') or 0))
+        if purge and r.get('retired') and now - last_touch > state_keep_gone:
+            continue
+        state_nodes[fp] = r
+
     pool = ([(0, r) for r in alive_l] + [(1, r) for r in held_l] +
             [(2, r) for r in watch_l] + [(3, r) for r in carried_l] +
             [(4, r) for r in new_l])
     pool.sort(key=lambda t: (t[0],) + region_key(t[1]) +
                             (t[1].get('last_delay') or 10 ** 9, t[1]['name']))
-    # 每国名额按「层」分别限制：测通节点超出名额的，补在测通层末尾，
-    # 不会掉到「暂时不通」的节点后面，分层顺序因此仍然成立
     picked = []
     for _tier in range(5):
         items = [r for t, r in pool if t == _tier]
@@ -1530,24 +1636,35 @@ else:
         if max_nodes and len(picked) >= max_nodes:
             break
     written = {r['fp'] for r in picked}
-    json.dump({'updated': now, 'keep_fails': keep_fails, 'keep_hours': keep_hours,
-               'pass_rate': round(new_rate, 3),
-               'nodes': [{k: v for k, v in r.items() if k not in ('stale', 'untested')}
-                         for r in picked]},
-              open(os.path.join(work, 'state.new.json'), 'w', encoding='utf-8'),
-              ensure_ascii=False, indent=1)
+    for fp, r in state_nodes.items():
+        r.pop('stale', None)
+        r.pop('untested', None)
+        if fp not in written and r.get('status') in ('alive', 'watch', 'held', 'new', 'missing'):
+            # 不在配置里但仍有价值的节点保留状态；dead/retired 也保留
+            pass
     report['alive'] = sum(1 for r in alive_l if r['fp'] in written)
     report['watch'] = sum(1 for r in watch_l if r['fp'] in written)
     report['held'] = sum(1 for r in held_l if r['fp'] in written)
     report['carry'] = sum(1 for r in carried_l if r['fp'] in written)
     report['new'] = sum(1 for r in new_l if r['fp'] in written)
+    report['retired'] = sum(1 for r in state_nodes.values() if r.get('retired'))
+
+    json.dump({'updated': now, 'keep_fails': keep_fails, 'keep_hours': keep_hours,
+               'pass_rate': round(new_rate, 3),
+               'probe': {'due_only': probe_due_only, 'stable_every_hours': stable_every // 3600,
+                         'dead_backoff_hours': dead_backoff // 3600, 'dead_backoff_max_hours': dead_backoff_max // 3600},
+               'nodes': list(state_nodes.values())},
+              open(os.path.join(work, 'state.new.json'), 'w', encoding='utf-8'),
+              ensure_ascii=False, indent=1)
 
 used_names = set()
 for r in picked:
     # 本轮没测通的节点在名字上做标记，菜单里一眼能看出哪个是暂时挂了、哪个是从没用过
-    if r.get('untested'):
+    status = r.get('status')
+    fail_streak = int(r.get('fail_streak', 0) or 0)
+    if status == 'new' or (status != 'alive' and int(r.get('ok_count', 0) or 0) == 0):
         disp = r['name'] + '（没用过）'
-    elif r.get('stale'):
+    elif status in ('watch', 'held', 'missing') or fail_streak > 0:
         disp = r['name'] + '（暂时不通）'
     else:
         disp = r['name']
@@ -1560,7 +1677,7 @@ for r in picked:
         disp = '%s #%d' % (disp, i)
     used_names.add(disp)
     print(json.dumps({'name': disp, 'block': r['block'],
-                      'untested': 1 if r.get('untested') else 0}, ensure_ascii=False))
+                      'untested': 1 if status == 'new' or int(r.get('ok_count', 0) or 0) == 0 else 0}, ensure_ascii=False))
 
 json.dump({'picked': len(picked), 'report': report},
           open(os.path.join(work, 'picked.json'), 'w'), ensure_ascii=False)
@@ -1579,9 +1696,10 @@ PY
 import json
 r = json.load(open('$WORK/picked.json'))['report']
 print('写入：测通 %d、观察期 %d、本轮不判 %d、源未拉到暂留 %d、新面孔 %d；'
-      '淘汰（${drop_desc}）：用过 %d、没用过 %d、上游下架 %d' %
+      '淘汰（${drop_desc}）：用过 %d、没用过 %d、上游下架 %d；履历保留 %d' %
       (r['alive'], r['watch'], r['held'], r['carry'], r['new'],
-       r['drop_streak'], r['drop_never'], r['drop_gone']))
+       r['drop_streak'], r['drop_never'], r['drop_gone'], r.get('retired', 0)))
+print('测活：本轮探测 %d，跳过 %d（稳定/退避节点沿用履历）' % (r.get('probed', 0), r.get('skipped', 0)))
 if r['suspect']:
     if r['prev_rate']:
         print('通过率只有 %.0f%%（上一轮 %.0f%%），判定为本机出网不稳而不是节点集体失效：'
@@ -1590,7 +1708,7 @@ if r['suspect']:
         print('履历里还没有通过率基线，本轮只记录不判定：失败节点不记连败、不淘汰')")
         while IFS= read -r line; do
             case "$line" in
-                通过率* | 履历里*) warn "$line" ;;
+                通过率* | 履历里* | 测活：*) warn "$line" ;;
                 *) info "$line" ;;
             esac
         done <<< "$rep"
@@ -2033,12 +2151,107 @@ reload_client() {
     fi
 }
 
+plan_probes() {
+    WORK="$WORK" STATE_FILE="$STATE_FILE" DO_TEST="$DO_TEST" PROBE_DUE_ONLY="$PROBE_DUE_ONLY" \
+    KEEP_FAILS="$KEEP_FAILS" KEEP_HOURS="$KEEP_HOURS" KEEP_NEW="$KEEP_NEW" \
+    PROBE_STABLE_EVERY_HOURS="$PROBE_STABLE_EVERY_HOURS" \
+    PROBE_DEAD_BACKOFF_HOURS="$PROBE_DEAD_BACKOFF_HOURS" \
+    PROBE_DEAD_MAX_BACKOFF_HOURS="$PROBE_DEAD_MAX_BACKOFF_HOURS" \
+    "$PY" - <<'PY'
+import json, os, time
+work = os.environ['WORK']
+state_file = os.environ['STATE_FILE']
+do_test = os.environ['DO_TEST'] == '1'
+due_only = os.environ.get('PROBE_DUE_ONLY', '1') == '1'
+keep_fails = int(os.environ.get('KEEP_FAILS', '3'))
+keep_hours = int(os.environ.get('KEEP_HOURS', '72'))
+keep_new = int(os.environ.get('KEEP_NEW', '3'))
+stable_every = int(os.environ.get('PROBE_STABLE_EVERY_HOURS', '24')) * 3600
+dead_backoff = int(os.environ.get('PROBE_DEAD_BACKOFF_HOURS', '24')) * 3600
+dead_backoff_max = int(os.environ.get('PROBE_DEAD_MAX_BACKOFF_HOURS', '720')) * 3600
+now = int(time.time())
+nodes = [json.loads(l) for l in open(os.path.join(work, 'nodes.jsonl'), encoding='utf-8') if l.strip()]
+old = {}
+if os.path.exists(state_file):
+    try:
+        data = json.load(open(state_file, encoding='utf-8'))
+        old = {r['fp']: r for r in data.get('nodes', []) if r.get('fp')}
+    except Exception:
+        old = {}
+
+probe = []
+skipped = []
+for n in nodes:
+    rec = old.get(n['fp'])
+    if not do_test:
+        skipped.append(n)
+        continue
+    if not due_only or rec is None:
+        probe.append(n)
+        continue
+    # 复用 select_nodes 的状态判断：新面孔/观察期/曾经可用但不稳定都优先测
+    ok_count = int(rec.get('ok_count', 0) or 0)
+    fail_streak = int(rec.get('fail_streak', 0) or 0)
+    last_alive = int(rec.get('last_alive') or rec.get('first_seen') or 0)
+    last_test = int(rec.get('last_test') or 0)
+    dead_hours = int((now - (last_alive or rec.get('first_seen') or now)) / 3600)
+    old_enough = keep_hours <= 0 or dead_hours >= keep_hours
+    if ok_count == 0:
+        # 新面孔/未通过：观察窗口内每轮测，过了淘汰窗口的退避复测
+        if fail_streak < keep_new or not old_enough:
+            probe.append(n)
+        else:
+            backoff = min(dead_backoff_max, dead_backoff * (2 ** max(0, fail_streak - keep_new)))
+            if now - last_test >= backoff:
+                probe.append(n)
+            else:
+                skipped.append(n)
+        continue
+    if fail_streak > 0:
+        # 曾可用但当前失败：观察窗口内每轮测，淘汰后的死节点指数退避
+        if fail_streak < keep_fails or not old_enough:
+            probe.append(n)
+        else:
+            backoff = min(dead_backoff_max, dead_backoff * (2 ** max(0, fail_streak - keep_fails)))
+            if now - last_test >= backoff:
+                probe.append(n)
+            else:
+                skipped.append(n)
+        continue
+    # 稳定可用节点：按间隔复测，避免每轮全量测拖慢
+    if now - last_test >= stable_every:
+        probe.append(n)
+    else:
+        skipped.append(n)
+
+with open(os.path.join(work, 'nodes.probe.jsonl'), 'w', encoding='utf-8') as f:
+    for n in probe:
+        f.write(json.dumps(n, ensure_ascii=False) + '\n')
+json.dump({'total': len(nodes), 'probe': len(probe), 'skipped': len(skipped), 'due_only': due_only},
+          open(os.path.join(work, 'probe.plan.json'), 'w', encoding='utf-8'))
+print(f"{len(probe)}\t{len(skipped)}\t{len(nodes)}")
+PY
+}
+
 main() {
     fetch_sources
     integrate_local_sources
     extract_nodes
+    plan_probes
     if [[ "$DO_TEST" == 1 ]]; then
-        probe_nodes
+        local probe_n
+        probe_n=$("$PY" -c "import json;print(json.load(open('$WORK/probe.plan.json'))['probe'])")
+        if [[ "$probe_n" -gt 0 ]]; then
+            info "测活计划: 本轮探测 ${probe_n} 个，到期跳过 $("$PY" -c "import json;print(json.load(open('$WORK/probe.plan.json'))['skipped'])") 个（全量 $("$PY" -c "import json;print(json.load(open('$WORK/probe.plan.json'))['total'])") 个）"
+            probe_nodes
+        else
+            info "测活计划: 本轮无到期节点，跳过真实测活，沿用履历状态"
+            : > "$WORK/raw_delays.tsv"
+            : > "$WORK/raw_openai.tsv"
+            printf '0\t0\t0\t0\n' > "$WORK/probe.summary"
+            echo '{}' > "$WORK/nodes.alias.json"
+            : > "$WORK/alive.tsv"
+        fi
     fi
     select_nodes
     local note
