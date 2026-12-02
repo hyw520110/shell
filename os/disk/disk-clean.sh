@@ -6666,7 +6666,7 @@ while true; do
     
     # 步骤3: 直接过滤掉空/不可清理项（原 scan_result 菜单会做这件事，
     # 现在去掉二次勾选菜单，但保留过滤，避免对空目录执行无效清理）
-    local filtered_items=()
+    filtered_items=()
     for item_num in "${SELECTED_ITEMS[@]}"; do
         idx=$(get_scan_index "$item_num")
         if is_selectable_scan_size "${SCAN_RESULT_SIZES[$idx]:-}"; then

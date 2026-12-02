@@ -1,28 +1,49 @@
 {
   "id": "open-code-review",
   "name": "深度代码审查 (Alibaba OCR)",
-  "description": "基于阿里巴巴开源工程实践的 AI 代码审查技能。通过结合确定性逻辑与 LLM 智能，提供高精准度的缺陷检测和架构建议。支持 slash 命令集成。",
+  "description": "阿里巴巴开源的 AI 代码审查 CLI（ocr）原生 Skill：使用 OCR 已配置的 LLM 对工作区、分支区间、提交或整棵目录进行确定性规则 + LLM 审查。没有 OCR API Key 时请安装 open-code-review-delegate。",
   "category": "coding",
   "prompts": {
-    "review": "使用 /open-code-review:review 审查我当前的变更，重点关注逻辑缺陷和 NPE 风险。",
-    "branch-compare": "审查当前分支与 main 分支的差异，列出潜在的破坏性变更。",
-    "expert-advice": "针对我最近的代码修改，请按照阿里巴巴的工程标准给出架构优化建议。"
+    "review-workspace": "先确认 `git status --short`，再运行 `ocr review --audience agent` 审查当前工作区的已暂存、未暂存和未跟踪变更；必要时加 `--background <上下文>`、`--exclude <模式>`、`--preview`，不要把报告写入仓库。",
+    "review-branch": "运行 `ocr review --audience agent --from <基线> --to <当前分支> --analysis --format json --output /private/tmp/ocr-review-<时间戳>.json`，读取 JSON 后按严重级别、文件和行号汇总。",
+    "review-commit": "运行 `ocr review --audience agent --commit <提交> --analysis --format json --output /private/tmp/ocr-review-<时间戳>.json` 审查单个提交，并核对原始 diff。",
+    "scan": "运行 `ocr scan --path <目录>` 对整份文件做全量扫描（不依赖 git 历史）；若需要自动化消费，使用 `--format json --output /private/tmp/ocr-scan-<时间戳>.json`。",
+    "resume": "运行 `ocr session list` 找到会话后，用 `ocr review --resume <会话ID>` 或 `ocr scan --resume <会话ID>` 继续中断的审查。",
+    "health": "原生模式首次使用前检查 `ocr config provider`、`ocr config model`，然后运行 `ocr llm test`；不要输出或提交 API Key。"
   },
+  "capabilities": [
+    "差异审查：ocr review 支持工作区、分支区间、单个提交三种范围",
+    "全量扫描：ocr scan 无需 git 历史即可审查整份文件",
+    "原生模式：ocr review 由 OCR 配置的 LLM 生成逐行审查结果",
+    "结构化输出：--format json --output 便于 CI 与自动化消费",
+    "规则调试：ocr rules 查看与调试审查规则",
+    "会话恢复：ocr session list 与 --resume 支持中断后继续",
+    "代理友好：可在当前网络代理环境中复用已有 npm/HTTP 代理配置"
+  ],
   "dependencies": {
     "mcp_servers": [],
     "system_commands": [
-      "ocr"
+      "ocr",
+      "git (>= 2.41)"
     ]
   },
+  "recommended_extension_commands": [
+    {
+      "name": "OpenCodeReview CLI (ocr)",
+      "description": "提供 ocr review / ocr scan / ocr delegate 命令",
+      "check": {
+        "command": "ocr"
+      },
+      "install": {
+        "darwin": "npm install -g @alibaba-group/open-code-review --registry https://registry.npmmirror.com",
+        "linux": "npm install -g @alibaba-group/open-code-review --registry https://registry.npmmirror.com",
+        "default": "npm install -g @alibaba-group/open-code-review"
+      }
+    }
+  ],
   "install_check": "ocr version",
-  "instructions": {
-    "usage": "安装后，你可以直接使用 'ocr review' 进行本地审查。在集成技能的 Agent 中，可以使用 /review 指令触发深度分析。",
-    "best_practices": [
-      "在提交代码前运行 OCR，能减少 30% 以上的初级 Bug",
-      "配合 Karpathy 编码准则使用，能获得极致的代码质量控制",
-      "利用 ocr config 设置您的专用 LLM，以获得最佳的响应速度"
-    ]
-  },
+  "tips": "该 Skill 专用于 OCR 原生模式。没有为 OCR 配置 LLM 时，改用 `open-code-review-delegate`：先 preview，再 rule，最后由当前 Agent 按规则审查。结构化报告优先写入 /private/tmp 或用户指定的报告目录，避免污染仓库。",
+  "notes": "OCR 是 CLI，不是可直接挂载的 MCP server；不存在 `ocr mcp` 子命令，请不要把 open-code-review 配置成共享 MCP server。审查依赖 git >= 2.41；原生模式需先运行 `ocr config provider`、`ocr config model` 和 `ocr llm test`。OpenCode 的官方插件是单独的工具集成，不替代本 Skill。",
   "view_group": "研发/代码",
   "tags": [
     "代码质量",
@@ -38,6 +59,6 @@
   "optional": false,
   "experimental": false,
   "homepage": "https://github.com/alibaba/open-code-review",
-  "recommended_scenarios": "根据该工具特性适用的最佳场景（待补充）",
-  "unsuitable_scenarios": "不推荐使用该工具的场景或局限性（待补充）"
+  "recommended_scenarios": "提交前自检、分支合并前审查、无 LLM 配额时用委派模式做结构化 CR。",
+  "unsuitable_scenarios": "缺少 git 仓库或 git 版本低于 2.41 的环境；未配置 LLM 时无法使用原生 ocr review。"
 }

@@ -1,0 +1,61 @@
+{
+  "id": "open-code-review-delegate",
+  "name": "委派式代码审查 (Alibaba OCR)",
+  "description": "阿里巴巴 open-code-review 的委派 Skill：OCR 只提供变更范围和审查规则，由当前宿主 Agent 使用自身模型完成审查，不需要额外的 OCR LLM API Key。",
+  "category": "coding",
+  "prompts": {
+    "review-workspace": "按四步执行委派审查：1) `ocr delegate preview --format json` 确认范围；2) 对 preview 返回的文件运行 `ocr delegate rule --format json <文件...>`；3) 用 `git --no-pager diff`、`git --no-pager diff --cached` 和必要的全文上下文阅读代码；4) 按规则输出带严重级别、文件、行号、证据、影响和修复建议的结构化报告。",
+    "review-branch": "对分支区间执行 `ocr delegate preview --format json --from <基线> --to <当前分支>`，再用相同范围调用 `ocr delegate rule --format json`，最后由宿主 Agent 根据规则审查并输出报告。",
+    "review-commit": "对提交执行 `ocr delegate preview --format json --commit <提交>`，再调用 `ocr delegate rule --format json --commit <提交>`，读取提交 diff 与相关完整文件后完成宿主模型审查。",
+    "preview": "仅运行 `ocr delegate preview --format json` 查看 OCR 识别出的文件范围和统计，不把预览结果写入仓库。",
+    "rule": "对 preview 返回的目标文件运行 `ocr delegate rule --format json <文件...>`，把规则 JSON 当作审查清单，不跳过安全、正确性、兼容性和测试覆盖项。"
+  },
+  "capabilities": [
+    "不依赖 OCR 单独的 LLM API Key",
+    "OCR 提供确定性的变更范围与审查规则",
+    "宿主 Agent 使用自身模型完成上下文理解和逐行审查",
+    "支持工作区、分支区间和单个提交",
+    "JSON 预览和规则输出便于自动化与复核"
+  ],
+  "dependencies": {
+    "mcp_servers": [],
+    "system_commands": [
+      "ocr",
+      "git (>= 2.41)"
+    ]
+  },
+  "recommended_extension_commands": [
+    {
+      "name": "OpenCodeReview CLI (ocr)",
+      "description": "提供 ocr delegate preview / rule 命令；不会安装 MCP server",
+      "check": {
+        "command": "ocr"
+      },
+      "install": {
+        "darwin": "npm install -g @alibaba-group/open-code-review --registry https://registry.npmmirror.com",
+        "linux": "npm install -g @alibaba-group/open-code-review --registry https://registry.npmmirror.com",
+        "default": "npm install -g @alibaba-group/open-code-review"
+      }
+    }
+  ],
+  "install_check": "ocr version",
+  "tips": "委派审查的最终结论必须由宿主 Agent 基于实际 diff 和完整文件上下文给出；OCR 的 preview/rule 输出不是漏洞结论。报告中不要包含密钥、Cookie、Token 或完整个人信息。",
+  "notes": "委派模式不调用 OCR 的 LLM。不要把 `ocr delegate` 当作 MCP；不存在 `ocr mcp` 子命令。依赖 git >= 2.41。结构化中间结果和报告优先写入 /private/tmp 或用户指定目录。",
+  "view_group": "研发/代码",
+  "tags": [
+    "代码审查",
+    "委派模式",
+    "阿里巴巴",
+    "Agent"
+  ],
+  "scenarios": [
+    "coding",
+    "productivity"
+  ],
+  "default_enabled": true,
+  "optional": false,
+  "experimental": false,
+  "homepage": "https://github.com/alibaba/open-code-review",
+  "recommended_scenarios": "当前 Agent 已有可用模型、但不想额外配置 OCR API Key 时的提交前审查。",
+  "unsuitable_scenarios": "缺少 git 仓库、git 版本低于 2.41，或无法读取待审查文件的环境。"
+}

@@ -3798,15 +3798,17 @@ skill_target_kind() {
         opencode|opencode-ai) echo "opencode" ;;
         qwen|qwen-code|qwen-cli) echo "qwen" ;;
         qoder|qodercli) echo "qoder" ;;
+        trae|trae-cn|traecode) echo "trae" ;;
         *)
             case "$tool_name" in
-                *Gemini*|*Antigravity*) echo "antigravity" ;;
+                *Antigravity*|*Gemini\ CLI*) echo "antigravity" ;;
                 *Claude*) echo "claude" ;;
                 *Hermes*) echo "hermes" ;;
                 *Codex*) echo "codex" ;;
                 *OpenCode*) echo "opencode" ;;
                 *Qwen*) echo "qwen" ;;
                 *Qoder\ CLI*) echo "qoder" ;;
+                *Trae*) echo "trae" ;;
                 *) echo "fallback" ;;
             esac
             ;;
@@ -3823,6 +3825,7 @@ skill_target_dir() {
         opencode) echo "$HOME/.config/opencode/skills" ;;
         qwen) echo "$HOME/.qwen/skills" ;;
         qoder) echo "$HOME/.qoder/skills" ;;
+        trae) echo "$HOME/.trae-cn/skills" ;;
         *) echo "$HOME/.ai-hub/generated-skills" ;;
     esac
 }
