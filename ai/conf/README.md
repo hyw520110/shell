@@ -181,7 +181,7 @@ cp shared/skills/_template.json shared/skills/<id>.json
 - `conf/tools/**.json` 只负责描述工具元数据。
 - 工具专属脚本、模板、部署资源应放到分类实现目录：
   - `ai/agent/<tool>/`
-  - `ai/ide/<tool>/`
+  - `ai/app/<tool>/`
   - `ai/runtime/<tool>/`
   - `ai/gateway/<tool>/`
 - `ai/scripts/` 只保留公共脚本，不再放单个工具的长期实现。

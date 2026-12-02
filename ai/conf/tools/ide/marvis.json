@@ -22,7 +22,7 @@
       {
         "name": "官方源自动下载安装 (macOS DMG)",
         "type": "bash",
-        "command": "bash ide/marvis/install-marvis.sh",
+        "command": "bash app/marvis/install-marvis.sh",
         "check": "[ -d \"/Applications/Marvis.app\" ]",
         "uninstall": [
           "echo '正在卸载 Marvis...'",
@@ -44,7 +44,7 @@
   },
 
   "update": {
-    "command": "bash ide/marvis/install-marvis.sh --yes",
+    "command": "bash app/marvis/install-marvis.sh --yes",
     "check": "[ -d \"/Applications/Marvis.app\" ]",
     "pre_update": []
   },

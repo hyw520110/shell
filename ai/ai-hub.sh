@@ -47,7 +47,9 @@ init_config() {
         CONFIG_FILE_PATH="$v2_dir/global.json"
         _init_config_v2 "$v2_dir"
     else
-        _init_config_legacy "./ai-cli.json"
+        # legacy 配置 (ai-cli.json) 已废弃；v2 无 global.json 时仅打印告警
+        error_log "未找到 conf/global.json，请检查 ai-hub.sh 安装完整性"
+        return 1
     fi
 }
 
@@ -165,10 +167,6 @@ _init_config_v2() {
             done < <(cache_dir_jq "$sd" "skills" '[.id//"", .name//"", .description//"", tojson]|join("\t")' "${skill_files[@]}")
         fi
     fi
-}
-
-_init_config_legacy() {
-    [[ -f "$1" ]] && npm_registry=$(jq -r '.npm_registry//"https://registry.npmmirror.com"' "$1")
 }
 
 # ==================== 3. 工具管理核心 ====================

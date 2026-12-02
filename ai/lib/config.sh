@@ -142,47 +142,9 @@ get_server_config() {
         echo "${!var_name}"
         return 0
     fi
-    
-    # 最后后备：直接从 JSON 配置文件读取
-    local config_file=""
-    local script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    info_log "get_server_config: 脚本目录=$script_dir"
-    
-    local possible_paths=(
-        "$script_dir/ai-cli.json"
-        "./ai-cli.json"
-        "$HOME/.config/ai-tools/ai-cli.json"
-        "/etc/ai-cli.json"
-    )
-    
-    for path in "${possible_paths[@]}"; do
-        if [[ -f "$path" ]]; then
-            config_file="$path"
-            info_log "get_server_config: 找到配置文件 $config_file"
-            break
-        fi
-    done
-    
-    if [[ -z "$config_file" ]]; then
-        error_log "get_server_config: 未找到配置文件"
-        echo ""
-        return 1
-    fi
-    
-    if command -v jq >/dev/null 2>&1; then
-        info_log "get_server_config: 从 $config_file 读取 $server_name"
-        local config_json=$(jq -r ".mcp_servers[\"$server_name\"].config | tostring" "$config_file" 2>/dev/null)
-        info_log "get_server_config: 配置结果长度=${#config_json}"
-        if [[ -n "$config_json" && "$config_json" != "null" ]]; then
-            echo "$config_json"
-            return 0
-        else
-            error_log "get_server_config: 配置为空或null"
-        fi
-    else
-        error_log "get_server_config: jq 不可用"
-    fi
-    
+
+    # 无配置来源（ai-cli.json 遗留探测已移除，MCP 配置统一由 v2 关联数组提供）
+    error_log "get_server_config: 未找到配置来源 (server=$server_name)"
     echo ""
     return 1
 }

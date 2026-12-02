@@ -57,9 +57,9 @@ macOS TraeCode 使用各自的官方最新版本清单下载安装；中国版�
 
 ```bash
 # 从仓库根目录预览选择（不下载、不安装）
-bash ai/ide/trae/install-trae.sh --versions "2 4" --dry-run
+bash ai/../ide/install-trae.sh --versions "2 4" --dry-run
 # 执行选定版本的安装/更新
-bash ai/ide/trae/install-trae.sh --versions "2 4"
+bash ai/../ide/install-trae.sh --versions "2 4"
 ```
 
 官方入口：[国内下载中心](https://www.trae.cn/ide/download)、[国际下载中心](https://www.trae.ai/download)。
@@ -94,7 +94,7 @@ ai/
 ├── gateway/                # 网关类工具实现
 │   ├── gemini-web2api/
 │   └── sub2api/
-├── ide/                    # IDE / 桌面工具实现
+├── app/                    # IDE / 桌面工具实现
 │   ├── aider-desk/
 │   ├── aionui/
 │   └── warp/
@@ -112,7 +112,7 @@ ai/
 
 说明：
 - `conf/` 保留为控制面，只存工具配置与共享配置。
-- `agent/`、`gateway/`、`ide/` 和 `runtime/` 是实现面，放各工具自己的脚本、模板和运行资源。
+- `agent/`、`gateway/`、`app/` 和 `runtime/` 是实现面，放各工具自己的脚本、模板和运行资源。
 - 新增工具时，优先把工具专属实现放到对应分类目录，不再堆到 `scripts/` 或 `resources/`。
 - 改完 `ai-hub.sh`、`lib/` 或 `conf/` 后，在 `ai/` 目录执行 `make check`（`bash -n` + `jq`，无外部依赖）；装了 shellcheck 再补一个 `make lint`。
 

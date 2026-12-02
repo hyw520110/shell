@@ -12,7 +12,7 @@
       {
         "name": "官方源自动下载安装 (macOS DMG)",
         "type": "bash",
-        "command": "bash ide/doubao/install-doubao.sh",
+        "command": "bash app/doubao/install-doubao.sh",
         "check": "[ -d \"/Applications/Doubao.app\" ]",
         "uninstall": [
           "echo '请先退出豆包（或运行 osascript -e \"quit app \\\"Doubao\\\"\"），然后在 Finder 中删除 /Applications/Doubao.app；用户数据位于 ~/Library/Application Support/Doubao，可一并删除'"
@@ -23,7 +23,7 @@
   },
 
   "update": {
-    "command": "bash ide/doubao/install-doubao.sh --yes",
+    "command": "bash app/doubao/install-doubao.sh --yes",
     "check": "[ -d \"/Applications/Doubao.app\" ]",
     "pre_update": []
   },
@@ -51,7 +51,7 @@
   "commands": {
     "start": "open -a Doubao",
     "version": "defaults read /Applications/Doubao.app/Contents/Info.plist CFBundleShortVersionString 2>/dev/null || echo '未安装'",
-    "latest": "bash ide/doubao/install-doubao.sh --print-url",
+    "latest": "bash app/doubao/install-doubao.sh --print-url",
     "open_data_dir": "open \"$HOME/Library/Application Support/Doubao\" 2>/dev/null || echo '数据目录不存在'"
   },
 
