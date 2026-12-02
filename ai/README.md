@@ -57,9 +57,9 @@ macOS TraeCode 使用各自的官方最新版本清单下载安装；中国版�
 
 ```bash
 # 从仓库根目录预览选择（不下载、不安装）
-bash ai/../ide/install-trae.sh --versions "2 4" --dry-run
+bash ai/app/trae/trae.sh --versions "2 4" --dry-run
 # 执行选定版本的安装/更新
-bash ai/../ide/install-trae.sh --versions "2 4"
+bash ai/app/trae/trae.sh --versions "2 4"
 ```
 
 官方入口：[国内下载中心](https://www.trae.cn/ide/download)、[国际下载中心](https://www.trae.ai/download)。
@@ -97,7 +97,12 @@ ai/
 ├── app/                    # IDE / 桌面工具实现
 │   ├── aider-desk/
 │   ├── aionui/
-│   └── warp/
+│   ├── devin/
+│   ├── doubao/
+│   ├── marvis/
+│   ├── trae/
+│   ├── warp/
+│   └── qoderwork.sh
 ├── runtime/                # 推理引擎 / 本地运行时实现
 │   ├── common/             # 模型目录 (models.catalog.tsv)
 │   ├── ds4/

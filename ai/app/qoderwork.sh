@@ -139,7 +139,7 @@ case "${1:-install}" in
     status) status ;;
     uninstall) uninstall ;;
     -h|--help)
-        printf '%s\n' '用法: install-qoderwork.sh [install|update|status|uninstall]'
+        printf '%s\n' '用法: qoderwork.sh [install|update|status|uninstall]'
         printf '%s\n' '环境变量: QODERWORK_APP_DIR=/path QODERWORK_FORCE_UPDATE=1'
         ;;
     *) die "未知操作: $1" ;;

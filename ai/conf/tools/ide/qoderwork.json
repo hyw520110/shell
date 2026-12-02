@@ -21,7 +21,7 @@
       {
         "name": "官方 dmg 自动安装 (macOS)",
         "type": "bash",
-        "command": "bash app/install-qoderwork.sh",
+        "command": "bash app/qoderwork.sh",
         "check": "[ -d \"/Applications/QoderWork.app\" ] || [ -d \"/Applications/Qoder.app\" ] || [ -d \"$HOME/Applications/QoderWork.app\" ] || [ -d \"$HOME/Applications/Qoder.app\" ]",
         "uninstall": [
           "echo '正在卸载 QoderWork...'",
@@ -35,7 +35,7 @@
   },
 
   "update": {
-    "command": "bash app/install-qoderwork.sh update",
+    "command": "bash app/qoderwork.sh update",
     "check": "[ -d \"/Applications/QoderWork.app\" ] || [ -d \"/Applications/Qoder.app\" ] || [ -d \"$HOME/Applications/QoderWork.app\" ] || [ -d \"$HOME/Applications/Qoder.app\" ]"
   },
 
@@ -79,5 +79,5 @@
     "shared_skills": []
   },
 
-  "notes": "安装脚本按 macOS CPU 架构下载官方 QoderWork DMG，优先写入 /Applications，无权限时写入 ~/Applications；MCP 配置写入 ~/.qoderwork/.mcp.json（标准 JSON 格式）。Qoder 官方已公告 QoderWork 将于 2027-09-05 停止运营，建议后续迁移到 Qoder Desktop。"
+  "notes": "安装脚本（app/qoderwork.sh）按 macOS CPU 架构下载官方 QoderWork DMG，优先写入 /Applications，无权限时写入 ~/Applications；MCP 配置写入 ~/.qoderwork/.mcp.json（标准 JSON 格式）。Qoder 官方已公告 QoderWork 将于 2027-09-05 停止运营，建议后续迁移到 Qoder Desktop。"
 }
