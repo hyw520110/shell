@@ -10,7 +10,7 @@
       {
         "name": "官方 dmg 安装 (via 脚本)",
         "type": "bash",
-        "command": "bash ../ide/install-devin.sh",
+        "command": "bash app/devin/devin.sh",
         "check": "[ -d '/Applications/Devin.app' ]",
         "uninstall": [
           "echo '请手动在 /Applications 中删除 Devin 应用'"
@@ -21,7 +21,7 @@
   },
 
   "update": {
-    "command": "bash ../ide/install-devin.sh",
+    "command": "bash app/devin/devin.sh",
     "check": "[ -d '/Applications/Devin.app' ]"
   },
 

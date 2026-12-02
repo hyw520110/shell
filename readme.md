@@ -159,8 +159,8 @@ bash java/jdk/switch-java.sh --version 11
 | **网关实现** | | | |
 | `ai/gateway/sub2api/` | Sub2API 网关 | 订阅转 API 网关实现 | ✅ |
 | **IDE/桌面工具** | | | |
-| `ai/ide/aider-desk/` | Aider Desktop | Aider 桌面版安装与配置 | ✅ |
-| `ai/ide/warp/` | Warp Terminal | AI 增强终端 | ✅ |
+| `ai/app/aider-desk/` | Aider Desktop | Aider 桌面版安装与配置 | ✅ |
+| `ai/app/warp/` | Warp Terminal | AI 增强终端 | ✅ |
 | **核心框架** | | | |
 | `ai/lib/` | 核心库 | 14 个核心框架文件（common.sh, logger.sh, config.sh, installer.sh, detector.sh, updater.sh, health.sh, backup.sh, network.sh, security.sh, notify.sh, utils.sh, validator.sh, compat.sh） | ✅ |
 | **运行时引擎** | | | |

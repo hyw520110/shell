@@ -228,7 +228,7 @@ install_doubao() {
 }
 
 usage() {
-    echo '用法: install-doubao.sh [--yes] [--force] [--print-url] [-v|--version] [--help]'
+    echo '用法: doubao.sh [--yes] [--force] [--print-url] [-v|--version] [--help]'
     echo '  --yes        非交互：已安装且非最新时直接更新，不询问'
     echo '  --force      忽略版本比较，强制重装最新版'
     echo '  --print-url  仅打印当前架构的最新下载地址'

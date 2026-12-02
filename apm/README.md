@@ -7,6 +7,7 @@
 | 目录 | 说明 | 功能 |
 |------|------|------|
 | `skywalking/` | SkyWalking | 分布式追踪和监控 |
+| `pours/` | SigNoz 遥测部署 | OpenTelemetry 采集 + ClickHouse 遥测存储栈 (docker-compose) |
 
 ## 🚀 快速开始
 

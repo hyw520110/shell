@@ -99,8 +99,16 @@ install() {
     MOUNT_DIR="$TMP_DIR/mnt"
     mkdir -p "$MOUNT_DIR"
     log "下载官方 QoderWork DMG（$(uname -m)）"
-    curl -fL --retry 2 --connect-timeout 15 --max-time 600 \
-        -o "$TMP_DIR/QoderWork.dmg" "$DMG_URL"
+    local dmg_path="$TMP_DIR/QoderWork.dmg"
+    if command -v adl >/dev/null 2>&1 && adl --help >/dev/null 2>&1; then
+        # adl (Aria2) 多线程并行下载 + 断点续传 + 失败自动重试
+        log "使用 adl 多线程并行下载 (断点续传)"
+        adl "$DMG_URL" "$TMP_DIR" "QoderWork.dmg"
+    else
+        log_warn "未找到 adl，回退 curl 下载 (无超时)"
+        curl -fL --retry 3 --connect-timeout 15 --max-time 0 \
+            -o "$dmg_path" "$DMG_URL"
+    fi
 
     log "挂载 DMG 并安装到 $target_dir"
     hdiutil attach "$TMP_DIR/QoderWork.dmg" -nobrowse -readonly -mountpoint "$MOUNT_DIR" >/dev/null
