@@ -1,0 +1,73 @@
+{
+  "id": "warp",
+  "name": "Warp",
+  "description": "Warp Terminal - AI 增强型终端，支持 AI 辅助命令搜索和生成、命令块与历史记录、团队协作和共享、现代化界面",
+  "category": "ai-ide",
+  "sort_order": 30,
+  "sort_key": "Warp",
+  "tags": [
+    "terminal",
+    "ai",
+    "developer-tool",
+    "cross-platform"
+  ],
+  "scenarios": ["coding", "productivity", "devops"],
+  "experimental": false,
+  "optional": false,
+
+  "install": {
+    "methods": [
+      {
+        "name": "Homebrew 安装 (macOS) / 官方包 (Linux) / winget (Windows)",
+        "type": "bash",
+        "command": "bash app/warp/warp.sh",
+        "check": "[ -d \"/Applications/Warp.app\" ] || [ -d \"$HOME/Applications/Warp.app\" ] || command -v warp-terminal >/dev/null 2>&1 || command -v warp >/dev/null 2>&1",
+        "uninstall": [
+          "bash app/warp/warp.sh uninstall"
+        ]
+      }
+    ],
+    "default_method": 0
+  },
+
+  "update": {
+    "command": "bash app/warp/warp.sh update",
+    "check": "[ -d \"/Applications/Warp.app\" ] || [ -d \"$HOME/Applications/Warp.app\" ] || command -v warp-terminal >/dev/null 2>&1 || command -v warp >/dev/null 2>&1",
+    "pre_update": []
+  },
+
+  "config": {
+    "path": "~/.warp/",
+    "operations": {
+      "view": "ls -la \"$HOME/.warp/\" 2>/dev/null | head -20 || echo '配置目录不存在'",
+      "edit": "open -a Warp 2>/dev/null || echo 'Warp 未安装'"
+    }
+  },
+
+  "commands": {
+    "start": "open -a Warp 2>/dev/null || echo 'Warp 未安装'",
+    "version": "defaults read /Applications/Warp.app/Contents/Info.plist CFBundleShortVersionString 2>/dev/null || echo '未安装'",
+    "homepage": "open https://warp.dev"
+  },
+
+  "process_check": "Warp",
+
+  "status_check": [
+    {"name": "检查应用", "command": "[ -d \"/Applications/Warp.app\" ] && echo '已安装' || echo '未安装'"},
+    {"name": "检查版本", "command": "defaults read /Applications/Warp.app/Contents/Info.plist CFBundleShortVersionString 2>/dev/null || echo '未安装'"},
+    {"name": "检查运行状态", "command": "pgrep -f 'Warp' >/dev/null 2>&1 && echo '运行中' || echo '未运行'"}
+  ],
+
+  "mcp_servers": {},
+
+  "skills": {},
+
+  "references": {
+    "homepage": "https://warp.dev",
+    "docs": "https://docs.warp.dev",
+    "shared_mcp_servers": [],
+    "shared_skills": []
+  },
+
+  "notes": "Warp 是 AI 增强型终端 (macOS/Linux/Windows)。macOS 通过 Homebrew (brew install --cask warp) 安装；Linux 通过 apt/yum 官方 deb/rpm 包；Windows 通过 winget。安装脚本 app/warp/warp.sh 已函数化，支持 install/update/status/uninstall。"
+}

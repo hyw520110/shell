@@ -64,6 +64,39 @@ bash ai/app/trae/trae.sh --versions "2 4"
 
 官方入口：[国内下载中心](https://www.trae.cn/ide/download)、[国际下载中心](https://www.trae.ai/download)。
 
+## QoderWork 安装与更新
+
+QoderWork 分为国内版和国际版，两个 App 相互独立，可以同时安装：
+
+| 版本 | App | Bundle ID | 下载源 |
+| --- | --- | --- | --- |
+| 国内版 | `QoderWork CN.app` | `com.qoder.work.cn` | `https://static.qoder.com.cn/qoder-work-cn/releases/latest/` |
+| 国际版 | `QoderWork.app` | `com.qoder.work` | `https://download.qoder.com/qoder-work/releases/latest/` |
+
+使用 `--region cn|global` 或环境变量 `QODERWORK_REGION` 选择版本，脚本默认国际版：
+
+```bash
+# 从仓库根目录安装国内版 / 国际版
+bash ai/app/qoderwork.sh install --region cn
+bash ai/app/qoderwork.sh install --region global
+
+# 更新已安装的版本（不指定区域时更新两版）
+bash ai/app/qoderwork.sh update
+bash ai/app/qoderwork.sh update --region cn
+
+# 查看状态、卸载单版或全部版本
+bash ai/app/qoderwork.sh status
+bash ai/app/qoderwork.sh uninstall --region cn
+bash ai/app/qoderwork.sh uninstall --all
+
+# 使用本地已下载的 DMG 安装
+QODERWORK_DMG=/path/to/QoderWorkCN-arm64.dmg bash ai/app/qoderwork.sh install --region cn
+```
+
+卸载只删除 App，用户配置与数据默认保留在 `~/Library/Application Support/QoderWork` 等目录。
+Qoder 官方已公告 QoderWork 将于 **2027-09-05** 停止运营，建议后续迁移到 Qoder 桌面版：
+[国内站](https://qoder.cn)、[国际站](https://qoder.com)。
+
 ## 📁 仓库结构
 
 ```
