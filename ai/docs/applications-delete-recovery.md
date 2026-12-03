@@ -10,7 +10,7 @@
 | Google Chrome.app | ps 575/4801 仍引用 /Applications/Google Chrome.app; ~/Library/Application Support/Google/Chrome 完整残留 | brew install --cask google-chrome 或 官网 chrome-downloads 下 dmg |
 | ChatGPT.app | lsof 仍引用 /Applications/ChatGPT.app | 官网 https://chatgpt.com/download 或 brew install --cask chatgpt |
 | Beyond Compare.app | /usr/local/bin/bcomp 断裂链接 -> /Applications/Beyond Compare.app/Contents/MacOS/bcomp; App Support/Beyond Compare 完整(BCSessions.xml 10/24) | brew install --cask beyond-compare |
-| Trae CN.app | ShipIt 日志 11:37:37 "Trae CN.app couldn't be removed: The file doesn't exist"; /usr/local/bin/trae-cn 断裂链接 | bash ai/app/trae/trae.sh (ai-hub 已集成) |
+| Trae CN.app | ShipIt 日志 11:37:37 "Trae CN.app couldn't be removed: The file doesn't exist"; /usr/local/bin/trae-cn 断裂链接 | bash ai/scripts/trae.sh (ai-hub 已集成) |
 | ClashX Meta.app | 原进程 1710 仍引用, 文件已删 | ✅ 已恢复 |
 | QuickTime.app | /Applications 与 /System/Applications 两处均无 | 软件更新 或 brew install --cask quicktime-player |
 

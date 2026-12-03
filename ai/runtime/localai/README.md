@@ -4,7 +4,7 @@
 
 ## Layout
 
-- `ai/conf/tools/runtime/localai.json`: AI Hub tool metadata
+- `ai/conf/tools/05-runtime-推理引擎/localai.json`: AI Hub tool metadata
 - `ai/runtime/localai/`: runtime-specific implementation area
 
 ## Current status

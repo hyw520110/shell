@@ -1,8 +1,10 @@
 #!/bin/bash
 
 # 解析工具元数据 (统一入口)
-# 字段顺序 (16 字段，TOOL_FIELD_SEP 分隔):
-#   id, name, pkg, type, plugin, conf_path, pypi, cmd, v_check, desc, category, tool_file, check_cmd, sort_order, sort_key, group
+# 字段顺序 (18 字段，TOOL_FIELD_SEP 分隔):
+#   id, name, pkg, type, reserved, conf_path, pypi, cmd, v_check, desc,
+#   category, tool_file, check_cmd, sort_order, sort_key, group, cat_title, form
+# category / cat_title / form 由 conf/tools 目录结构推导，JSON 不再维护 category。
 parse_tool_data() {
     local tool_str="$1"
     local prefix="${2:-T}" # 变量前缀，默认 T
@@ -11,15 +13,15 @@ parse_tool_data() {
     
     local IFS_OLD=$IFS
     if [[ "$tool_str" == *"$sep"* ]]; then
-        IFS="$sep" read -r ${prefix}_id ${prefix}_name ${prefix}_pkg ${prefix}_type ${prefix}_plugin \
+        IFS="$sep" read -r ${prefix}_id ${prefix}_name ${prefix}_pkg ${prefix}_type ${prefix}_reserved \
                  ${prefix}_conf ${prefix}_pypi ${prefix}_cmd ${prefix}_vcheck ${prefix}_desc \
                  ${prefix}_cat ${prefix}_file ${prefix}_check ${prefix}_order ${prefix}_sort_key \
-                 ${prefix}_group <<< "$tool_str"
+                 ${prefix}_group ${prefix}_cat_title ${prefix}_form <<< "$tool_str"
     else
-        IFS='|' read -r ${prefix}_id ${prefix}_name ${prefix}_pkg ${prefix}_type ${prefix}_plugin \
+        IFS='|' read -r ${prefix}_id ${prefix}_name ${prefix}_pkg ${prefix}_type ${prefix}_reserved \
                  ${prefix}_conf ${prefix}_pypi ${prefix}_cmd ${prefix}_vcheck ${prefix}_desc \
                  ${prefix}_cat ${prefix}_file ${prefix}_check ${prefix}_order ${prefix}_sort_key \
-                 ${prefix}_group <<< "$tool_str"
+                 ${prefix}_group ${prefix}_cat_title ${prefix}_form <<< "$tool_str"
     fi
     IFS=$IFS_OLD
     

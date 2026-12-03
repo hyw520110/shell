@@ -1,10 +1,12 @@
 # AI 工具中枢 (AI Hub)
 
-全生命周期 AI 工具管理系统，一站式整合 AI 客户端、AI 原生 IDE、AI 网关、AI 引擎/服务、MCP 与 Skills。
+全生命周期 AI 工具管理系统，一站式整合 AI 客户端（CLI、桌面应用和自主智能体）、AI 网关、AI 引擎/服务、MCP 与 Skills。
 
 ## 目录 (Table of Contents)
+
 * [核心特性](#-核心特性)
 * [仓库结构](#-仓库结构)
+* [目录与加载规则](#目录与加载规则)
 * [MCP Servers 与 Skills 体系](#-mcp-servers-与-skills-体系)
 * [AI Harness 工程化（驾驭工程）理论底座](#-ai-harness-工程化驾驭工程理论底座)
 * [架构落地：Harness 组件与隔离机制](#️-架构落地harness-组件与隔离机制)
@@ -16,7 +18,8 @@
 * [AI短视频工具链与生产路线](docs/AI短视频工具链与生产路线.md)
 
 ## 🚀 核心特性
-- **四类入口交互**：[ AI客户端 | AI IDE | AI网关 | AI引擎/服务 ] 标签页切换；AI 客户端内用 `[CLI]` / `[Agent]` 标识细分类型，AI 引擎/服务条目使用 `[Engine]` 标识。
+
+- **分类入口交互**：通过标签页选择工具，支持多选与分类状态检测。CLI、桌面应用（`app`）和自主智能体统一归入 `01-agent-AI客户端`（分类键 `agent`），不再将桌面应用称为独立的 IDE 分类。
 - **按需加载**：批量解析并缓存工具元数据；首屏只检测当前分类，其他分类在切换时检测。状态检查限制并发，菜单不再实时执行版本命令。
 - **穿透式配置同步**：一键同步 MCP 与 Skills 到已安装的各端工具（含 Cursor/Trae/Windsurf）。
 - **插件化 Hook**：支持声明式插件安装，逻辑与配置彻底解耦。
@@ -37,18 +40,18 @@
 菜单按各版本的已安装状态分别执行安装或更新，取消选择不会安装整组工具。
 新增同类版本时，在工具 JSON 中填写相同的 `group` 即可复用此交互。
 
-Trae、Codex IDE、WorkBuddy、AiderDesk、AionUi 的自动安装流程成功后删除本次下载的安装包；
+Trae、Codex 桌面版、WorkBuddy、AiderDesk、AionUi 的自动安装流程成功后删除本次下载的安装包；
 Trae 同时删除下载地址记录 `.url`。DMG 必须完成复制并卸载挂载卷后才清理。
 安装失败时保留可用安装包便于重试；仅打开下载页、手动安装指引以及仍作为程序使用的 AppImage 不会触发清理。
 
 ## Trae 安装与更新
 
-IDE 分类只有一个 **Trae** 入口。选中并执行安装/更新后，再多选产品：
+桌面应用（`app`）的 **Trae** 使用一个入口。选中并执行安装/更新后，再多选产品：
 
 1. TraeWork 国内版（工作助手）
-2. TraeCode 国内版（代码 IDE）
+2. TraeCode 国内版（代码编辑应用）
 3. TraeWork 国际版（工作助手）
-4. TraeCode 国际版（代码 IDE）
+4. TraeCode 国际版（代码编辑应用）
 
 支持空格或逗号分隔编号，`a` 全选，`0` 返回。例如 `2 4` 选择两个地区的 TraeCode。
 macOS TraeCode 使用各自的官方最新版本清单下载安装；中国版使用 `/trae/cn/latest`，
@@ -57,16 +60,16 @@ macOS TraeCode 使用各自的官方最新版本清单下载安装；中国版�
 
 ```bash
 # 从仓库根目录预览选择（不下载、不安装）
-bash ai/app/trae/trae.sh --versions "2 4" --dry-run
+bash ai/scripts/trae.sh --versions "2 4" --dry-run
 # 执行选定版本的安装/更新
-bash ai/app/trae/trae.sh --versions "2 4"
+bash ai/scripts/trae.sh --versions "2 4"
 ```
 
 官方入口：[国内下载中心](https://www.trae.cn/ide/download)、[国际下载中心](https://www.trae.ai/download)。
 
 ## Qoder 全家桶（QoderWork / Qoder 桌面 / Qoder CLI）
 
-`ai/app/qoder.sh` 统一管理 Qoder 的三个组件，每个组件都支持国内版与国际版，可同时安装：
+`ai/scripts/qoder.sh` 统一管理 Qoder 的三个组件，每个组件都支持国内版与国际版，可同时安装：
 
 | 组件 | 国内版 | 国际版 | 安装方式 |
 | --- | --- | --- | --- |
@@ -78,38 +81,38 @@ bash ai/app/trae/trae.sh --versions "2 4"
 
 ```bash
 # QoderWork（保持旧 qoderwork.sh 行为：install 默认安装国际版）
-bash ai/app/qoder.sh install                         # 国际版
-bash ai/app/qoder.sh install work --region cn        # 国内版
+bash ai/scripts/qoder.sh install                         # 国际版
+bash ai/scripts/qoder.sh install work --region cn        # 国内版
 
 # Qoder 桌面版
-bash ai/app/qoder.sh install app --region cn
-bash ai/app/qoder.sh install app --region global
+bash ai/scripts/qoder.sh install app --region cn
+bash ai/scripts/qoder.sh install app --region global
 
 # Qoder CLI
-bash ai/app/qoder.sh install cli --region global
-bash ai/app/qoder.sh install cli --region cn
+bash ai/scripts/qoder.sh install cli --region global
+bash ai/scripts/qoder.sh install cli --region cn
 
 # 一次安装某个区域的全家桶
-bash ai/app/qoder.sh install all --region cn
+bash ai/scripts/qoder.sh install all --region cn
 ```
 
 更新、查看、卸载与启动：
 
 ```bash
-bash ai/app/qoder.sh update                    # 更新所有已安装组件
-bash ai/app/qoder.sh status                    # 查看全部组件与两个区域
-bash ai/app/qoder.sh status app --all          # 只看 Qoder 桌面两个区域
-bash ai/app/qoder.sh uninstall work --region cn
-bash ai/app/qoder.sh uninstall all --all       # 卸载全部组件（两个区域）
-bash ai/app/qoder.sh start app --region cn
+bash ai/scripts/qoder.sh update                    # 更新所有已安装组件
+bash ai/scripts/qoder.sh status                    # 查看全部组件与两个区域
+bash ai/scripts/qoder.sh status app --all          # 只看 Qoder 桌面两个区域
+bash ai/scripts/qoder.sh uninstall work --region cn
+bash ai/scripts/qoder.sh uninstall all --all       # 卸载全部组件（两个区域）
+bash ai/scripts/qoder.sh start app --region cn
 ```
 
 使用本地安装包、自定义目录或跳过校验：
 
 ```bash
-QODER_DMG=/path/to/QoderWorkCN-arm64.dmg bash ai/app/qoder.sh install work --region cn
-QODER_ZIP=/path/to/Qoder-CN-mac-arm64.zip bash ai/app/qoder.sh install app --region cn
-QODER_APP_DIR=~/Applications bash ai/app/qoder.sh install app --region cn
+QODER_DMG=/path/to/QoderWorkCN-arm64.dmg bash ai/scripts/qoder.sh install work --region cn
+QODER_ZIP=/path/to/Qoder-CN-mac-arm64.zip bash ai/scripts/qoder.sh install app --region cn
+QODER_APP_DIR=~/Applications bash ai/scripts/qoder.sh install app --region cn
 ```
 
 旧环境变量 `QODERWORK_REGION`、`QODERWORK_FORCE_UPDATE`、`QODERWORK_APP_DIR`、`QODERWORK_DMG` 仍然兼容。
@@ -119,60 +122,207 @@ Qoder 官方已公告 QoderWork 将于 **2027-09-05** 停止运营，建议后�
 
 ## 📁 仓库结构
 
+以下为当前实现结构；分类、加载与脚本入口已按下一节约定完成迁移。
+
 ```
 ai/
 ├── ai-hub.sh               # 主入口
 ├── Makefile                # 静态检查入口：make check / make lint
 ├── setup-ai-provider.sh    # AI 提供商多端配置 (Codex/Claude/Aider/Qwen)
-├── conf/                   # 工具元数据与共享配置
+├── conf/                   # 工具元数据与公共配置
 │   ├── global.json         # 全局配置 (场景注册表/代理/推荐工具)
-│   ├── tools/              # 工具元数据 (按分类)
-│   │   ├── cli/            # 46 个 CLI 工具
-│   │   ├── agent/          # 18 个 Agent 框架
-│   │   ├── app/            # 11 个 IDE/编辑器
-│   │   ├── gateway/        # 4 个网关
-│   │   ├── runtime/        # 4 个运行时
-│   │   └── optimizer/      # 5 个优化器
-│   ├── shared/
-│   │   ├── mcp-servers/    # 31 个公共 MCP 服务器配置
-│   │   └── skills/         # 89 个公共 Skills 配置
+│   ├── tools/              # 工具元数据 (按分类，共 124 个)
+│   │   ├── 01-agent-AI客户端/       # 75 个：cli/ 35、app/ 14、autonomous/ 26
+│   │   ├── 02-workbench-分析工作台/ # 7 个
+│   │   ├── 03-builder-应用开发平台/ # 6 个
+│   │   ├── 04-gateway-API网关/      # 7 个
+│   │   ├── 05-runtime-推理引擎/     # 6 个
+│   │   ├── 06-optimizer-上下文优化/ # 5 个
+│   │   ├── 07-quality-质量与安全/   # 6 个
+│   │   └── 08-utility-工具组件/     # 12 个
+│   ├── mcp/                # 41 个公共 MCP 服务器配置（不含模板）
+│   ├── skills/             # 106 个公共 Skills 配置（不含模板）
+│   ├── routing/            # 场景与路由策略
 │   └── gemini-skills/      # Gemini CLI 适配配置
-├── lib/                    # AI Hub 核心框架代码 (12 个库)
-├── agent/                  # Agent 类工具实现
-│   ├── clawx/
-│   ├── hermes-agent/
-│   ├── openhuman/
-│   ├── taste-skill/
-│   └── revfactory-harness/
-├── gateway/                # 网关类工具实现
-│   ├── gemini-web2api/
-│   └── sub2api/
-├── app/                    # IDE / 桌面工具实现
-│   ├── aider-desk/
-│   ├── aionui/
-│   ├── devin/
-│   ├── doubao/
-│   ├── marvis/
-│   ├── trae/
-│   ├── warp/
-│   └── qoder.sh
+├── lib/                    # AI Hub 核心框架代码与共享解析规则
+├── scripts/                # JSON 调用的 Bash 入口，扁平存放
+│   ├── <项目名>.sh         # 同一项目的 CLI / MCP 共用一个入口
+│   ├── cc-connect.sh       # 消息桥接工具入口
+│   ├── cc-switch.sh        # CC-Switch 管理入口
+│   ├── python-mcp.sh       # Python MCP 通用安装入口
+│   └── ollama.sh           # 安装、服务、模型与卸载统一入口
+├── agent/                  # 仍保留完整程序结构的资源 (revfactory-harness README、taste-skill 安装器)
+├── gateway/                # 仍保留完整程序结构的资源 (sub2api 的 docker-compose 与源码模板)
 ├── runtime/                # 推理引擎 / 本地运行时实现
 │   ├── common/             # 模型目录 (models.catalog.tsv)
 │   ├── ds4/
 │   ├── localai/
-│   ├── ollama/
+│   ├── ollama/             # README 与 Compose 参考资源
 │   ├── open-webui/
 │   ├── vllm/               # vLLM + vllm-metal (Apple Silicon)
 │   └── whichllm/
-├── freellmapi/             # 免费 LLM API 聚合服务
-└── scripts/                # 公共框架脚本与插件机制
+└── freellmapi/             # 免费 LLM API 聚合服务
 ```
 
-说明：
-- `conf/` 保留为控制面，只存工具配置与共享配置。
-- `agent/`、`gateway/`、`app/` 和 `runtime/` 是实现面，放各工具自己的脚本、模板和运行资源。
-- 新增工具时，优先把工具专属实现放到对应分类目录，不再堆到 `scripts/` 或 `resources/`。
+当前实现说明：
+
+- `conf/` 只存放配置、策略与模板；JSON 调用的 Bash 入口统一位于 `scripts/`。
+- 需要完整目录结构的资源（`sub2api` 的 compose 文件、`runtime/*` 的文档与资源）保留原位置，由 `scripts/` 下的入口使用。
+- `shell/ide/` 保持原样，不移动、不改名；`scripts/codex.sh install app`、`scripts/workbuddy.sh` 调用其中的桌面安装器。
 - 改完 `ai-hub.sh`、`lib/` 或 `conf/` 后，在 `ai/` 目录执行 `make check`（`bash -n` + `jq`，无外部依赖）；装了 shellcheck 再补一个 `make lint`。
+
+## 目录与加载规则
+
+分类、加载与脚本入口已按下述规则落地。范围限定为 `ai/`；仓库根目录的 `ide/`（`shell/ide`）保持原样，不移动、不改名，也不调整其中的脚本。
+
+### 目标目录与分类
+
+`conf/` 下按配置对象区分 `mcp/`、`skills/` 和 `tools/`，不再有 `shared/` 中间层。
+`tools/` 的一级子目录统一采用 **两位数字编号-英文标识-中文分类名**，例如 `01-agent-AI客户端`。
+编号控制显示顺序，英文标识作为稳定的分类键，中文部分直接作为菜单标题，不再另写分类映射表。
+
+```text
+ai/
+├── ai-hub.sh
+├── conf/
+│   ├── global.json
+│   ├── mcp/
+│   │   ├── playwright.json
+│   │   └── rtk-mcp.json
+│   ├── skills/
+│   │   └── frontend-design.json
+│   ├── tools/
+│   │   ├── 01-agent-AI客户端/
+│   │   │   ├── cli/                 # 命令行客户端
+│   │   │   │   └── codex.json
+│   │   │   ├── app/                 # 桌面应用，统一使用 app 命名
+│   │   │   │   └── trae.json
+│   │   │   └── autonomous/          # 自主智能体与 Agent 框架
+│   │   │       └── openmanus.json
+│   │   ├── 02-workbench-分析工作台/
+│   │   ├── 03-builder-应用开发平台/
+│   │   ├── 04-gateway-API网关/
+│   │   ├── 05-runtime-推理引擎/
+│   │   ├── 06-optimizer-上下文优化/
+│   │   ├── 07-quality-质量与安全/
+│   │   └── 08-utility-工具组件/
+│   ├── routing/                     # 场景与路由策略
+│   └── gemini-skills/               # 客户端适配模板
+├── scripts/                         # JSON 调用的 Bash 入口，扁平存放
+│   ├── lightpanda.sh
+│   ├── rtk.sh                    # CLI / MCP 通过参数选择
+│   ├── umi-ocr.sh                # 安装指南与服务准备共用入口
+│   ├── cc-connect.sh        # 多工具共用入口
+│   └── ollama.sh                    # 完整管理入口
+└── lib/                             # 加载、解析、菜单及公共函数
+```
+
+CLI、桌面应用和自主智能体统一归入 `agent`，主菜单只显示一个 **AI客户端** 分类。
+`cli/`、`app/`、`autonomous/` 仅区分客户端形态，不再生成独立的一级标签页；需要区分时，从二级目录推导 `[CLI]`、`[App]`、`[Agent]` 标识，不新增 `client_type` 配置项。
+这里的 `agent` 是 AI 客户端大类名称，`autonomous` 才是其中的自主智能体形态。
+桌面应用的目录、分类和说明统一使用 `app` / 桌面应用，不再用 `ide` 作为该类名称。
+
+上下文与 Token 优化工具归入 `optimizer`，测试、审查和安全工具归入 `quality`，避免继续把两者混放在“质量与安全”标签页。
+
+### 通过目录和文件名推导元数据
+
+| 信息 | 唯一来源与规则 |
+| --- | --- |
+| 分类顺序 | 一级目录的两位十进制编号，按数值排序 |
+| 分类键 | 一级目录的英文标识，例如 `agent`；编号和中文标题变化不改变分类键 |
+| 分类标题 | 一级目录的中文部分，例如 `AI客户端`，直接用于菜单显示 |
+| 客户端形态 | `agent` 下的 `cli`、`app`、`autonomous` 二级目录 |
+| 工具、MCP、Skill ID | JSON 文件名去掉 `.json`；同类配置内全局唯一，跨类型通过类型区分 |
+| 条目显示名 | JSON 的 `name`；缺省时使用 ID |
+| 条目顺序 | 默认按显示名稳定排序；有明确置顶需求时才填写 `sort_order` |
+| 配套 Bash 入口 | 默认查找 `scripts/<id>.sh`；同一项目的不同 ID 可在既有操作命令中显式引用同一个脚本 |
+
+一级目录必须包含编号、英文标识、中文名称；英文标识使用小写英文字母和数字，并以字母开头。
+编号和英文标识分别唯一，不能出现两个相同的分类键；中文标题用于显示，不参与依赖关联或工具 ID 生成。
+解析时只按前两个连字符拆分，路径和文件名始终安全引用，不通过 `eval` 解释目录名。
+
+加载器仅扫描约定位置：普通分类直接放置 JSON，`agent` 分类读取其三个形态子目录，MCP 和 Skills 读取各自目录。
+跳过 `_` 开头的模板文件；不递归扫描程序资源目录，避免误加载第三方 JSON。
+菜单、配置校验、状态检测和缓存编译共用同一套发现与解析函数，不各自维护目录映射。
+缓存指纹包含相对路径和文件内容，分类重命名、工具移动或 JSON 修改都必须使缓存失效。
+
+### 配置精简边界
+
+- 删除工具 JSON 中重复表达目录分类的 `category`，分类由路径推导；不要把 MCP / Skills 中具有独立业务含义的字段机械删除。
+- JSON 的 `id` 逐步改为可省略；保留时必须与文件名一致。迁移先保留现有 ID，避免破坏 MCP、Skills、场景、工具分组及安装状态关联。
+- 不新增分类注册 JSON、目录到菜单名称的映射文件或客户端形态配置。新增分类和条目通过合法目录与 JSON 文件自动发现。
+- 保留 `name`、`description`、安装来源、检测命令、必要参数和依赖等实际信息；标签表达可跨分类的能力，不重复承担一级分类职责。
+- `global.json` 保留代理、超时、并发、推荐工具等需要调整的全局行为；`routing/` 保留场景和路由策略。减少重复配置，不把环境差异硬编码进脚本。
+
+### Bash 脚本统一放置与调用
+
+JSON 调用的 Bash 入口统一放到 `ai/scripts/`，不与 JSON 同目录，也不再按浏览器、MCP 或工具分类建立脚本子目录。
+入口直接按项目命名，不添加 `tool-`、`mcp-` 等类型前缀；同一项目同时提供 CLI 与 MCP 时合并为一个脚本，通过动作和组件参数区分，避免两份安装实现各自维护。`conf/` 只存配置、策略与模板。
+同一工具的多个操作优先收敛为一个脚本，通过 `install`、`update`、`uninstall`、`status` 等参数区分；服务类按需支持 `start`、`stop`、`restart` 和 `logs`。
+
+有配套脚本时，加载器可按约定推导默认操作入口，减少 JSON 中重复的脚本路径。
+简单的 npm / pip 安装仍可直接声明在 JSON 中，不要求每个工具都创建脚本；显式操作命令优先于约定入口，异常情况按需声明。
+例如 `codex` 与其他客户端共用的 `cc-connect.sh` 可以继续显式引用，不复制多份实现。
+脚本路径统一从 AI Hub 根目录构造，不依赖启动时的工作目录；脚本以 `BASH_SOURCE` 定位自己的配套文件。
+公共函数放 `lib/`。带有 Python 模块、模板或其他相对路径资源的完整程序保留必要结构，迁移其 Bash 入口前核对资源引用，不为了扁平化拆散程序。
+
+例如，RTK 的 CLI 与 MCP 统一到 `scripts/rtk.sh`，默认仅管理 CLI；组件为 `all` 时才同时操作两者。
+MCP 的配置 ID 仍是 `rtk-mcp`，安装命令显式调用共享脚本，不另外维护别名映射文件。
+Umi-OCR 的安装指南和服务准备统一到 `scripts/umi-ocr.sh`；前者只打印指引，后者保留既有的服务准备行为与返回码。
+
+```bash
+bash ai/scripts/rtk.sh install          # 只安装 CLI
+bash ai/scripts/rtk.sh install mcp      # 只安装 MCP
+bash ai/scripts/rtk.sh status all       # 查看 CLI 和 MCP
+bash ai/scripts/rtk.sh uninstall mcp    # 只卸载 MCP，保留 CLI
+bash ai/scripts/umi-ocr.sh install      # 显示安装指南
+bash ai/scripts/umi-ocr.sh prepare      # 准备 HTTP 服务
+```
+
+Codex 的安装、路由和 profile 管理统一到 `scripts/codex.sh`，原来的三份入口已合并。
+CLI 使用 npm；App 调用保留在 `shell/ide/` 的安装器，继续执行原平台与兼容性检查，已安装时跳过，不提供原地升级。
+`-h`、`routing -h`、`profile -h` 均可直接显示帮助，不要求用户已有 Codex 配置。
+
+```bash
+bash ai/scripts/codex.sh install cli
+bash ai/scripts/codex.sh install app
+bash ai/scripts/codex.sh install all
+bash ai/scripts/codex.sh status all
+bash ai/scripts/codex.sh routing plan
+bash ai/scripts/codex.sh profile src-recon plan
+bash ai/scripts/codex.sh mcp-status
+```
+
+`routing` 默认使用 `coding-default`，也可传 `--profile <id>`；`profile <id> <操作>` 是同一实现的快捷入口。
+`apply` 与 `rollback` 沿用原配置备份和回滚规则，`plan` 仅预览。Skills 同步与 MCP 注册通过显式的 `skills`、`register-mcp` 子命令执行，不会因查看帮助或安装组件自动启用，也不会执行扫描。
+
+### 辅助入口收敛
+
+- ClawX 使用 `scripts/clawx.sh install|update|uninstall|status`；CodeWhale 使用 JSON 中的 npm 命令。插件执行器、插件脚本及工具 JSON 的 `plugin` 字段已移除。
+- `scripts/python-mcp.sh` 保留为多个 MCP 共用的 Python 安装入口，负责选择 uv / pipx / pip。
+- `bash ai/ai-hub.sh --rebuild-cache` 复用正常加载的解析器重建缓存。配置变化会使缓存自动失效，通常无需手动重建。
+- `bash ai/ai-hub.sh --sync-skills gemini [ID ...]` 同步 Skills 到 `~/.gemini/skills/`。省略 ID 同步全部，跳过模板，可加 `--dry-run`。统一生成含 YAML 元数据的 SKILL.md，重复执行更新对应文件。
+- Ollama 所有 Bash 操作统一到 `scripts/ollama.sh`；`runtime/ollama/` 只保留文档和 Compose 资源，旧 `ai/ollama/` 入口已清理。安装、启动、下载模型分别执行，不再自动安装下载器或猜测镜像仓库；外部 GGUF 使用 `model import`。
+
+```bash
+bash ai/scripts/ollama.sh install
+bash ai/scripts/ollama.sh start
+bash ai/scripts/ollama.sh model pull qwen3:8b
+bash ai/scripts/ollama.sh model run qwen3:8b
+bash ai/scripts/ollama.sh stop
+bash ai/scripts/ollama.sh uninstall --dry-run
+```
+
+Ollama 默认仅监听本机。卸载默认保留模型和配置，显式指定 `--models`、`--config` 或 `--all` 才额外清理数据。本脚本只停止自己记录的进程；App、brew services、systemd、Docker 服务使用各自管理器操作，不清理 tmux 或 Open WebUI。
+
+### 迁移与验收结果
+
+1. 已核对迁移前后清单：工具 124 个、MCP 41 个、Skills 106 个（均不含模板），文件 ID 集合保持一致。
+2. 加载器已改为按目录发现分类，菜单、缓存和校验复用同一解析结果；每条配置只从一个位置加载。
+3. `conf/shared/mcp-servers/` 已迁入 `conf/mcp/`，`conf/shared/skills/` 已迁入 `conf/skills/`；原 `tools/cli/`、`tools/app/`、`tools/agent/` 已合并到 `01-agent-AI客户端/` 的对应形态目录，其余分类已按新名称迁移。
+4. Bash 入口已统一到 `ai/scripts/`，JSON、脚本内部路径、命令行入口和文档已同步；`shell/ide/` 未改动。
+5. 工具 JSON 的 `category` 已删除，分类映射函数已移除；现有 `id` 保留，新条目可省略并由文件名推导，显式填写时必须与文件名一致。MCP / Skills 的业务分类与既有元数据格式继续保留。
+6. 验证命令：`cd ai && make check` 检查 Bash 语法及全部 JSON；`bash ai-hub.sh --validate` 检查全部分类（含客户端二级目录）、脚本引用及依赖。未安装的可选命令和缺少凭证会给出环境警告，结构错误则失败。重构用的四个 Python 回归脚本、联网 npm 测试脚本及 `make test` 入口已清理。
 
 ---
 
@@ -337,7 +487,7 @@ ai/
 
 ### 📝 标签配置方式
 
-在 `conf/shared/skills/` 或 `conf/shared/mcp-servers/` 的 JSON 文件中添加 `tags` 字段：
+在 `conf/skills/` 或 `conf/mcp/` 的 JSON 文件中添加 `tags` 字段：
 
 ```json
 {
@@ -890,13 +1040,13 @@ AI 短视频生产的工具选型和两条部署路线见：[AI 短视频工具�
 *   **推荐工具**: `Cursor` / `Trae` + `Aider`
 *   **MCP**: **<span style="color:#10b981">`filesystem`</span>**, `github`, **<span style="color:#10b981">`codegraph`</span>**, **<span style="color:#10b981">`fetch`</span>**
 *   **Skills**: **<span style="color:#10b981">`ponytail`</span>**, **<span style="color:#10b981">`karpathy-guidelines`</span>**, **<span style="color:#10b981">`planning-with-files`</span>**, **<span style="color:#10b981">`codegraph`</span>**
-*   **工作流**: IDE 核心开发 → Ponytail 精简代码 → CodeGraph 理解代码库 → Fetch 测试 API → Aider 批量重构/测试
+*   **工作流**: 桌面应用核心开发 → Ponytail 精简代码 → CodeGraph 理解代码库 → Fetch 测试 API → Aider 批量重构/测试
 
 ### 5. 本地 LLM 部署 (Local LLM Phase) 🆕
 *   **推荐工具**: `vLLM` (vllm-metal) + `Ollama` + `Open WebUI`
 *   **MCP**: **<span style="color:#10b981">`fetch`</span>**
 *   **Skills**: **<span style="color:#10b981">`ponytail`</span>** (减少本地模型 Token 消耗)
-*   **脚本**: `ai/runtime/vllm/install_vllm.sh`、`ai/setup-ai-provider.sh`
+*   **脚本**: `ai/runtime/vllm/vllm.sh`、`ai/setup-ai-provider.sh`
 *   **工作流**: 硬件评估 → 模型选择 → 推理引擎部署 → 客户端配置适配 → 性能调优
 *   **硬件参考**:
   | 设备 | 推荐引擎 | 推荐模型 | 最大上下文 |
@@ -996,8 +1146,8 @@ echo 'export FIGMA_ACCESS_TOKEN="你的Token"' >> ~/.zshrc
 source ~/.zshrc
 ```
 
-#### 方式三：IDE 独立环境（Cursor / Trae / Windsurf）
-如果你主要通过 IDE 侧调用 MCP，可以直接在工具包生成的 `mcp.json`（或 `.cursor/mcp.json`）文件中，将 Token 写入对应 MCP 的 `env` 节点下（AI Hub 具备穿透更新功能，会自动将环境占位符映射到你的真实配置中）。
+#### 方式三：桌面应用独立环境（Cursor / Trae / Windsurf）
+如果你主要通过桌面应用侧调用 MCP，可以直接在工具包生成的 `mcp.json`（或 `.cursor/mcp.json`）文件中，将 Token 写入对应 MCP 的 `env` 节点下（AI Hub 具备穿透更新功能，会自动将环境占位符映射到你的真实配置中）。
 
 ---
 

@@ -200,7 +200,7 @@ cd ai
 cp -r ai /your-project/
 
 # 或只复制 skills 配置
-cp ai/conf/shared/skills/*.json ~/.claude/skills/
+cp ai/conf/skills/*.json ~/.claude/skills/
 ```
 
 ### 8.2 推荐的默认配置组合

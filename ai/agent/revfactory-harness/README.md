@@ -44,7 +44,7 @@ cd ~/workspace/shell/ai
 ### 方式二：直接运行安装脚本
 
 ```bash
-bash ~/workspace/shell/ai/agent/revfactory-harness/install-revfactory-harness.sh install
+bash ~/workspace/shell/ai/scripts/revfactory-harness.sh install
 ```
 
 ### 方式三：Claude Code Marketplace
@@ -65,16 +65,16 @@ cp -r harness/skills/harness ~/.claude/skills/harness
 
 ```bash
 # 安装
-bash ~/workspace/shell/ai/agent/revfactory-harness/install-revfactory-harness.sh install
+bash ~/workspace/shell/ai/scripts/revfactory-harness.sh install
 
 # 更新
-bash ~/workspace/shell/ai/agent/revfactory-harness/install-revfactory-harness.sh update
+bash ~/workspace/shell/ai/scripts/revfactory-harness.sh update
 
 # 查看状态
-bash ~/workspace/shell/ai/agent/revfactory-harness/install-revfactory-harness.sh status
+bash ~/workspace/shell/ai/scripts/revfactory-harness.sh status
 
 # 卸载
-bash ~/workspace/shell/ai/agent/revfactory-harness/install-revfactory-harness.sh uninstall
+bash ~/workspace/shell/ai/scripts/revfactory-harness.sh uninstall
 ```
 
 ## 使用方式

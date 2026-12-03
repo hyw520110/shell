@@ -93,15 +93,22 @@ load_extended_commands() {
 }
 
 # 优化：批量解析目录下所有工具配置 (带 AOT 编译缓存)
-# 支持递归扫描子目录，自动根据子目录名推导 category
+# 仅扫描目录约定允许的配置，自动根据目录推导 category
 # 优先使用预编译缓存，缓存不存在时动态解析
 #
-# 输出字段格式 (16 字段，TOOL_FIELD_SEP 分隔):
-# id, name, pkg, type, plugin, conf_path, pypi, cmd, v_check, desc, category, file_path, check_cmd, sort_order, sort_key, group
+# 输出字段格式 (18 字段，TOOL_FIELD_SEP 分隔):
+# id, name, pkg, type, reserved, conf_path, pypi, cmd, v_check, desc,
+# category, file_path, check_cmd, sort_order, sort_key, group, cat_title, form
 parse_all_tool_configs() {
     local dir="$1"
     [[ -d "$dir" ]] || return 1
-    local parser_version="tools-parser-v3-bulk"
+    local parser_version="tools-parser-v4-catalog"
+    local catalog_files
+    catalog_files=$(tool_catalog_files "$dir") || return 1
+    local files=() file
+    while IFS= read -r file; do
+        [[ -n "$file" ]] && files+=("$file")
+    done <<< "$catalog_files"
     
     local cache_base="${AI_HUB_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/ai-hub}"
     local cache_dir="$cache_base"
@@ -115,14 +122,15 @@ parse_all_tool_configs() {
         {
             printf '%s\n' "$parser_version" "$dir" "$HOME"
             cat "${LIB_DIR:-${SCRIPT_DIR:-.}/lib}/parse-tools.jq"
-            find "$dir" -name "*.json" -type f | sort
-            find "$dir" -name "*.json" -type f -exec cat {} + 2>/dev/null
+            cat "${LIB_DIR:-${SCRIPT_DIR:-.}/lib}/catalog.sh"
+            printf '%s\n' "$catalog_files"
+            [[ ${#files[@]} -eq 0 ]] || cat "${files[@]}"
         } | if command -v md5sum >/dev/null 2>&1; then md5sum | awk '{print $1}'; elif command -v md5 >/dev/null 2>&1; then md5 -q; else cksum | awk '{print $1}'; fi
     )
     current_fingerprint="${parser_version}:${current_fingerprint}"
     
     # 2. 检查缓存是否有效
-    if [[ -f "$cache_file" ]]; then
+    if [[ "${2:-}" != --force && -f "$cache_file" ]]; then
         local cached_fingerprint=$(head -1 "$cache_file" | sed 's/#FINGERPRINT://')
         if [[ "$current_fingerprint" == "$cached_fingerprint" ]]; then
             debug_log "AOT 缓存命中，秒开工具列表"
@@ -132,18 +140,18 @@ parse_all_tool_configs() {
     fi
 
     debug_log "缓存失效，正在重新编译 AOT 元数据..."
-    local files=() file
-    while IFS= read -r file; do
-        [[ "${file##*/}" == "_template.json" ]] || files+=("$file")
-    done < <(find "$dir" -name '*.json' -type f | sort)
     [[ ${#files[@]} -gt 0 ]] || return 0
 
     # 一次 jq 解析所有文件；避免每个工具启动 jq / basename / awk / sed。
     local rows tmp_file
     rows=$(mktemp "$cache_dir/.tools_rows.XXXXXX") || return 1
     tmp_file=$(mktemp "$cache_dir/.tools_compiled.XXXXXX") || { rm -f "$rows"; return 1; }
-    if ! jq -r --arg sep "$TOOL_FIELD_SEP" --arg user_home "$HOME" \
+    if ! jq -n -r --arg sep "$TOOL_FIELD_SEP" --arg user_home "$HOME" \
         -f "${LIB_DIR:-${SCRIPT_DIR:-.}/lib}/parse-tools.jq" "${files[@]}" > "$rows"; then
+        rm -f "$rows" "$tmp_file"
+        return 1
+    fi
+    if ! awk -F '\t' '{ split($4, fields, "\037"); if (seen[fields[1]]++) { print "工具 ID 重复: " fields[1] > "/dev/stderr"; failed=1 } } END { exit failed }' "$rows"; then
         rm -f "$rows" "$tmp_file"
         return 1
     fi
@@ -159,62 +167,14 @@ parse_all_tool_configs() {
 
 # 解析工具 JSON 配置文件并返回格式化字符串
 # 用法: parse_tool_config <文件路径>
-# 返回: id, name, pkg, type, plugin, config_path, use_official_pypi, cmd, version_check, desc, category, file_path, check_cmd, sort_order, sort_key
+# 与 parse_all_tool_configs 共用 parse-tools.jq，避免两套字段解析。
 parse_tool_config() {
     local file="$1"
     [[ -f "$file" ]] || return 1
-
-    # 一次性调用 jq 提取所有字段，使用 __E__ 作为空值占位符
-    jq -r '
-        def p(v): (v // "") | tostring | gsub("[\r\n\t]+"; " ") | if . == "" then "__E__" else . end;
-        def check_cmd:
-            (.install.methods[0].check // "")
-            | if type == "string" then . else "" end;
-        [
-            p(.id),
-            p(.name),
-            p(.install.methods[0].command // ""), # 临时占位，稍后提取 pkg
-            p(.install.methods[0].type // "unknown"),
-            p(.install.methods[0].plugin // ""),
-            p(.config.path),
-            "", # use_official_pypi 占位
-            p(.commands.start // .id),
-            (p(.commands.version) | tostring),
-            p(.description),
-            p(.category),
-            p(check_cmd),
-            p(.sort_order // .order // 5000),
-            p(.sort_key // .name)
-        ] | join("\t")
-    ' "$file" | while IFS=$'\t' read -r id name inst_cmd type plugin conf_path pypi cmd v_check desc cat check_cmd sort_order sort_key; do
-        # 还原占位符
-        [[ "$id" == "__E__" ]] && id=""
-        [[ "$name" == "__E__" ]] && name=""
-        [[ "$inst_cmd" == "__E__" ]] && inst_cmd=""
-        [[ "$type" == "__E__" ]] && type="unknown"
-        [[ "$plugin" == "__E__" ]] && plugin=""
-        [[ "$conf_path" == "__E__" ]] && conf_path=""
-        [[ "$cmd" == "__E__" ]] && cmd=""
-        [[ "$v_check" == "__E__" ]] && v_check=""
-        [[ "$desc" == "__E__" ]] && desc=""
-        [[ "$cat" == "__E__" ]] && cat=""
-        [[ "$check_cmd" == "__E__" ]] && check_cmd=""
-        [[ "$sort_order" == "__E__" || ! "$sort_order" =~ ^[0-9]+$ ]] && sort_order=5000
-        [[ "$sort_key" == "__E__" || -z "$sort_key" ]] && sort_key="$name"
-
-        # 提取包名
-        local pkg=""
-        case "$type" in
-            "npm") pkg=$(echo "$inst_cmd" | sed -n 's/.*npm install -g \([^ ]*\).*/\1/p' | head -1) ;;
-            "pip"|"pip_official") pkg=$(echo "$inst_cmd" | sed -n 's/.*pip3 install \([^ ]*\).*/\1/p' | head -1) ;;
-            "brew") pkg=$(echo "$inst_cmd" | sed -n 's/.*brew install \([^ ]*\).*/\1/p' | head -1) ;;
-        esac
-
-        # 展开 config_path 中的 $HOME
-        conf_path="${conf_path//\$HOME/$HOME}"
-
-        echo "${id}${TOOL_FIELD_SEP}${name}${TOOL_FIELD_SEP}${pkg}${TOOL_FIELD_SEP}${type}${TOOL_FIELD_SEP}${plugin}${TOOL_FIELD_SEP}${conf_path}${TOOL_FIELD_SEP}${pypi}${TOOL_FIELD_SEP}${cmd}${TOOL_FIELD_SEP}${v_check}${TOOL_FIELD_SEP}${desc}${TOOL_FIELD_SEP}${cat}${TOOL_FIELD_SEP}${file}${TOOL_FIELD_SEP}${check_cmd}${TOOL_FIELD_SEP}${sort_order}${TOOL_FIELD_SEP}${sort_key}"
-    done
+    local parser="${LIB_DIR:-${SCRIPT_DIR:-.}/lib}/parse-tools.jq"
+    local rows
+    rows=$(jq -n -r --arg sep "$TOOL_FIELD_SEP" --arg user_home "$HOME" -f "$parser" "$file") || return 1
+    printf '%s\n' "$rows" | cut -f4-
 }
 
 cache_dir_jq() {
@@ -232,7 +192,7 @@ cache_dir_jq() {
 
     local current_fingerprint
     current_fingerprint=$(
-        cat "${files[@]}" 2>/dev/null | if command -v md5sum >/dev/null 2>&1; then md5sum | awk '{print $1}'; elif command -v md5 >/dev/null 2>&1; then md5 -q; else cksum | awk '{print $1}'; fi
+        { printf '%s\n' "$dir" "$jq_cmd" "${files[@]}"; cat "${files[@]}"; } | if command -v md5sum >/dev/null 2>&1; then md5sum | awk '{print $1}'; elif command -v md5 >/dev/null 2>&1; then md5 -q; else cksum | awk '{print $1}'; fi
     )
 
     if [[ -f "$cache_file" ]]; then

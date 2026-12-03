@@ -598,7 +598,7 @@ IDE_APPS=(
     "Eclipse:../ide/install-eclipse.sh:Java集成开发环境:可选"
     "VS Code:../ide/install-vscode.sh:通用代码编辑器:可选"
     "Cursor:../ide/install-cursor.sh:AI增强型编辑器:可选"
-    "Trae:../ai/app/trae/trae.sh:字节跳动AI IDE:可选"
+    "Trae:../ai/scripts/trae.sh:字节跳动AI IDE:可选"
     "Windsurf:../ide/install-windsurf.sh:Codeium AI IDE:可选"
 )
 

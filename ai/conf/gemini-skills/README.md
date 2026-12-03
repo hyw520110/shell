@@ -51,11 +51,15 @@
 
 ### 2. 安装 Skills
 
-**方式一：批量转换**
+**方式一：通过 AI Hub 公共渲染器同步（在 ai/ 目录执行）**
 ```bash
-./ai/scripts/convert-to-gemini-skills.sh
+bash ai-hub.sh --sync-skills gemini --dry-run
+bash ai-hub.sh --sync-skills gemini
+bash ai-hub.sh --sync-skills gemini fireworks-tech-graph
 /skills reload
 ```
+
+输出到 `~/.gemini/skills/<id>/SKILL.md`，包含 YAML 元数据并附源配置，跳过模板。重复执行会更新对应技能文件，不安装客户端、MCP 或下载仓库。
 
 **方式二：从 Git 安装**
 ```bash
@@ -72,7 +76,7 @@ gemini skills install https://github.com/yizhiyanhua-ai/fireworks-tech-graph.git
 
 | 特性 | ai-hub MCP | Gemini CLI MCP |
 |------|------------|---------------|
-| **配置位置** | `ai/conf/shared/mcp-servers/` | `~/.gemini/settings.json` |
+| **配置位置** | `ai/conf/mcp/` | `~/.gemini/settings.json` |
 | **配置格式** | JSON (标准化) | JSON (命令行格式) |
 | **工具调用** | MCP 协议 | MCP 协议 |
 

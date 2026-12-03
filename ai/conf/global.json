@@ -44,8 +44,8 @@
   },
   "paths": {
     "tools_dir": "./ai/conf/tools",
-    "shared_mcp_dir": "./ai/conf/shared/mcp-servers",
-    "shared_skills_dir": "./ai/conf/shared/skills",
+    "shared_mcp_dir": "./ai/conf/mcp",
+    "shared_skills_dir": "./ai/conf/skills",
     "cache_file": "{{env.HOME}}/.ai-tools-cache",
     "error_log": "{{env.HOME}}/.ai-tools-error.log"
   },

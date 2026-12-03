@@ -1,0 +1,79 @@
+{
+  "id": "ollama",
+  "name": "Ollama",
+  "description": "本地大语言模型运行时，支持本地模型拉取、推理与 OpenAI 兼容 API 服务",
+  "tags": [
+    "ai",
+    "local",
+    "runtime",
+    "ollama",
+    "openai-compatible"
+  ],
+  "install": {
+    "methods": [
+      {
+        "name": "统一脚本安装（macOS / Linux）",
+        "type": "bash",
+        "command": "bash scripts/ollama.sh install",
+        "check": "command -v ollama >/dev/null 2>&1",
+        "uninstall": [
+          "bash scripts/ollama.sh uninstall --force"
+        ]
+      }
+    ],
+    "default_method": 0
+  },
+  "update": {
+    "command": "bash scripts/ollama.sh update",
+    "check": "command -v ollama >/dev/null 2>&1"
+  },
+  "config": {
+    "path": "$HOME/.ollama",
+    "operations": {
+      "view": "ls -la $HOME/.ollama 2>/dev/null || echo \"配置目录不存在\"",
+      "edit": "${EDITOR:-vim} $HOME/.ollama/config.json",
+      "reset": [
+        "cp $HOME/.ollama/config.json $HOME/.ollama/config.json.backup.$(date +%Y%m%d_%H%M%S) 2>/dev/null || true",
+        "rm -f $HOME/.ollama/config.json"
+      ]
+    }
+  },
+  "commands": {
+    "start": "bash scripts/ollama.sh start",
+    "stop": "bash scripts/ollama.sh stop",
+    "cli": "bash scripts/ollama.sh cli --help",
+    "version": "ollama --version",
+    "status": "bash scripts/ollama.sh status",
+    "logs": "bash scripts/ollama.sh logs",
+    "restart": "bash scripts/ollama.sh restart"
+  },
+  "status_check": [
+    {
+      "name": "检查版本",
+      "command": "ollama --version 2>/dev/null || echo \"未安装\""
+    },
+    {
+      "name": "检查服务端口",
+      "command": "lsof -nP -iTCP:11434 -sTCP:LISTEN 2>/dev/null || echo \"11434 未监听\""
+    },
+    {
+      "name": "检查模型目录",
+      "command": "ls -la $HOME/.ollama 2>/dev/null || echo \"配置目录不存在\""
+    }
+  ],
+  "mcp_servers": {},
+  "skills": {},
+  "references": {
+    "shared_mcp_servers": [],
+    "shared_skills": []
+  },
+  "notes": "统一入口 scripts/ollama.sh。安装、启动、拉取模型分别执行；默认卸载仅删除程序，保留模型和配置。runtime/ollama 仅保留文档和 Compose 资源。",
+  "post_install": [
+    {
+      "description": "显示启动提示",
+      "command": "echo '' && echo 'Ollama 安装完成。可执行以下命令启动：' && echo '  bash scripts/ollama.sh start' && echo ''"
+    }
+  ],
+  "post_uninstall": [],
+  "process_check": ""
+}

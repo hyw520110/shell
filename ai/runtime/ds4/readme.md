@@ -5,7 +5,7 @@
 本目录的管理入口是：
 
 ```bash
-bash /Users/sky/work/shell/ai/runtime/ds4/install-ds4.sh <command>
+bash /Users/sky/work/shell/ai/scripts/ds4.sh <command>
 ```
 
 默认安装目录是 `~/ds4`，默认 API 地址是 `http://localhost:8000/v1`。实际端口会从 `DS4_PORT` 或 `ds4-server.log` 自动探测。

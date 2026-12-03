@@ -1,99 +1,46 @@
-# Ollama 大语言模型
+# Ollama 资源与使用说明
 
-> 本地大语言模型运行和管理工具
+所有 Bash 操作已合并至 [scripts/ollama.sh](../../scripts/ollama.sh)。本目录仅保留文档和 Compose 参考资源。
 
-## 📋 目录说明
-
-| 脚本文件 | 说明 | 版本检测 | 帮助函数 |
-|---------|------|---------|---------|
-| `ollama_cli.sh` | Ollama CLI 工具 | ✅ | ❌ |
-| `ollama.sh` | 安装并启动 Ollama 服务 | ✅ | ✅ |
-| `stop.sh` | 停止 Ollama 服务 | ❌ | ❌ |
-| `uninstall.sh` | 完整卸载脚本（含模型/配置） | ✅ | ✅ |
-| `docker-compose.yml` | Docker 部署配置 | - | - |
-
-服务日志默认保存到用户目录 `~/.ollama/ollama.log`，也可通过 `OLLAMA_LOG_FILE` 自定义路径；日志不放在本仓库中。
-
-## 🚀 快速开始
-
-### 卸载 Ollama（含模型和配置）
+在仓库根目录执行：
 
 ```bash
-# 交互式卸载（有确认提示）
-bash uninstall.sh
-
-# 强制卸载（无提示）
-bash uninstall.sh --force
-
-# 仅删除模型
-bash uninstall.sh --models --force
-
-# 预览将删除的内容
-bash uninstall.sh --dry-run
+bash ai/scripts/ollama.sh --help
+bash ai/scripts/ollama.sh install                # 只安装程序
+bash ai/scripts/ollama.sh start                  # 只启动服务
+bash ai/scripts/ollama.sh model pull qwen3:8b     # 显式拉取模型
+bash ai/scripts/ollama.sh model run qwen3:8b      # 运行已有模型
+bash ai/scripts/ollama.sh model list
+bash ai/scripts/ollama.sh model import my-model /path/to/model.gguf
+bash ai/scripts/ollama.sh cli --help
+bash ai/scripts/ollama.sh status
+bash ai/scripts/ollama.sh logs
+bash ai/scripts/ollama.sh doctor
+bash ai/scripts/ollama.sh stop
+bash ai/scripts/ollama.sh uninstall --dry-run
+bash ai/scripts/ollama.sh uninstall --force      # 保留模型与配置
 ```
 
-### 使用 Docker 启动
+默认监听 `127.0.0.1:11434`，可用 `OLLAMA_HOST` 修改。并行数默认为 4，同时加载模型数为 2，可通过对应 Ollama 环境变量覆盖。模型目录使用 `OLLAMA_MODELS` 或 `~/.ollama/models`。服务日志默认保存至 `${XDG_STATE_HOME:-~/.local/state}/ai-hub/ollama/serve.log`，可通过 `OLLAMA_LOG_FILE` 自定义；运行数据不写入仓库。
 
-```bash
-cd ollama
-docker-compose up -d
-```
+安装不会启动服务或拉取模型；start 不会自动安装；model run 会检查本地模型，缺失时提示先 pull。下载失败直接报告错误，不自动安装 Python 下载器或猜测第三方仓库。其他来源模型先取得本地 GGUF，再执行 model import。cli 透传参数，保持原生行为。
 
-## 🎬 AI短视频工具链
+stop 仅停止本脚本记录且属于当前用户的 Ollama serve 进程，不清理 tmux。App、brew services、systemd 或 Docker 服务通过对应管理器停止；安装、更新和卸载遇到运行中的外部服务会要求先停止。
 
-Ollama 主要负责选题、脚本、分镜、提示词和标题生成。完整的工具选型、视频类型工作流、云端生产路线、本地 GPU 路线以及 OpenCut 定位，请参阅 [AI 短视频工具链与生产路线](../../docs/AI短视频工具链与生产路线.md)。
+卸载默认只删除程序；显式指定 `--models`、`--config` 或 `--all` 才额外删除默认模型目录或配置、日志。自定义 OLLAMA_MODELS 目录需手动清理。不删除 Open WebUI、Docker 镜像、卷或其他工具数据。Linux 自动卸载范围为本入口安装的 /usr/local/bin/ollama 与 /usr/local/lib/ollama；发行版包、系统服务和 /usr/share/ollama 由原管理器处理。
 
-### 使用 CLI 工具
+## 平台与安装
 
-```bash
-cd ollama
-./ollama_cli.sh --help
-```
+- macOS 12/13 默认沿用兼容版本 v0.9.5；14 及以上下载最新版。可设置 OLLAMA_VERSION=v0.9.5。安装前读取 App 的 LSMinimumSystemVersion 校验，复制失败恢复旧 App。
+- Linux 使用[官方手动安装归档](https://docs.ollama.com/linux)（amd64 / arm64 的 tar.zst），需要 tar、zstd 和 sudo 权限；安装至 /usr/local，替换库或二进制失败恢复原版本。
+- 下载使用 HTTPS 校验、超时和有限重试；安装包在临时目录，结束时清理。不自动安装 GPU 驱动。
 
-## 🔧 详细说明
+## Docker / Open WebUI
 
-### macOS 版本兼容
+docker-compose.yml 为独立参考资源，当前主要定义 Open WebUI。执行前按实际环境调整 OLLAMA_BASE_URL。统一脚本不自动运行该 Compose 文件。
 
-`ollama.sh` 会在下载前检测 macOS 版本：
+## 相关资料
 
-- macOS 12/13：自动使用 Ollama `v0.9.5`
-- macOS 14 及以上：自动获取最新版本
-- macOS 低于 12：提示升级系统或改用 Docker/Linux
-- 可通过 `OLLAMA_VERSION=v0.9.5` 手动指定版本
-
-安装包解压前还会校验其 `LSMinimumSystemVersion`，避免下载成功后才发现系统不兼容；安装完成后会清理本脚本生成的旧 Ollama ZIP，但不会删除模型和配置。
-
-### 功能特性
-
-**支持的模型**:
-- Llama 系列
-- Mistral
-- Gemma
-- 其他开源模型
-
-**使用方式**:
-```bash
-# 启动 Ollama 服务
-./ollama.sh
-
-# 停止服务
-./stop.sh
-
-# 运行模型
-./ollama_cli.sh run llama2
-
-# 查看可用模型
-./ollama_cli.sh list
-```
-
-## 🔗 相关链接
-
-- [Ollama 官方网站](https://ollama.com/)
+- [Ollama 官网](https://ollama.com/)
 - [Ollama GitHub](https://github.com/ollama/ollama)
-
-## 📝 使用场景
-
-- **本地开发**: 本地运行大语言模型
-- **隐私保护**: 数据不离开本地环境
-- **离线使用**: 无需网络连接
-- **性能优化**: 利用 GPU 加速
+- [AI 短视频工具链与生产路线](../../docs/AI短视频工具链与生产路线.md)

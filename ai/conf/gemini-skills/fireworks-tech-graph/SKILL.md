@@ -151,4 +151,4 @@ gemini skills install https://github.com/yizhiyanhua-ai/fireworks-tech-graph.git
 ## 原始配置
 
 此 Skill 由 ai-hub 管理，原始配置位于:
-`ai/conf/shared/skills/fireworks-tech-graph.json`
+`ai/conf/skills/fireworks-tech-graph.json`

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # AI 工具中枢 (AI Hub) - 全生命周期 AI 工具管理系统
-# 整合 AI 客户端、AI 原生 IDE、网关、MCP 与 Skills
+# 整合 AI 客户端（CLI / app / 自主智能体）、网关、MCP 与 Skills
 # 兼容 Bash 3.2+ (macOS/Linux)
 
 # ==================== 1. 基础加载 ====================
@@ -51,6 +51,25 @@ init_config() {
         error_log "未找到 conf/global.json，请检查 ai-hub.sh 安装完整性"
         return 1
     fi
+}
+
+# 扫描 conf/tools/ 一级目录（NN-key-title）得到菜单分类：
+#   conf/tools/01-agent-AI客户端 -> key=agent, title=AI客户端, 菜单顺序 01
+# 菜单、状态检测、校验共用同一套目录发现结果，不再维护分类映射表。
+discover_tool_categories() {
+    local base="${1:-${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}}"
+    local number key title path categories
+    TOOL_CAT_KEYS=()
+    TOOL_CAT_TITLES=()
+    TABS=()
+    categories=$(tool_catalog_categories "$base/tools") || return 1
+    while IFS=$'\t' read -r number key title path; do
+        [[ -n "$key" ]] || continue
+        TOOL_CAT_KEYS+=("$key")
+        TOOL_CAT_TITLES+=("$title")
+        TABS+=("$title")
+    done <<< "$categories"
+    [[ ${#TOOL_CAT_KEYS[@]} -gt 0 ]]
 }
 
 _init_config_v2() {
@@ -131,13 +150,16 @@ _init_config_v2() {
         fi
     fi
 
-    # 2. 批量加载工具列表
+    # 2. 批量加载工具列表（分类由目录结构推导）
+    discover_tool_categories "$dir" || return 1
     TOOLS=()
-    [[ -d "$dir/tools" ]] && while IFS= read -r t; do [[ -n "$t" ]] && TOOLS+=("$t"); done < <(parse_all_tool_configs "$dir/tools")
+    local tool_rows
+    tool_rows=$(parse_all_tool_configs "$dir/tools") || return 1
+    while IFS= read -r t; do [[ -n "$t" ]] && TOOLS+=("$t"); done <<< "$tool_rows"
 
     # 3. 加载公共 MCP 服务器
     mcp_servers=(); MCP_SERVERS_NAMES=()
-    local md="$dir/shared/mcp-servers"
+    local md="$dir/mcp"
     if [[ -d "$md" ]]; then
         local mcp_files=()
         for f in "$md"/*.json; do
@@ -153,7 +175,7 @@ _init_config_v2() {
     fi
 
     # 4. 加载公共 Skills
-    local sd="$dir/shared/skills"
+    local sd="$dir/skills"
     if [[ -d "$sd" ]]; then
         local skill_files=()
         for f in "$sd"/*.json; do
@@ -209,6 +231,10 @@ operate_tool() {
         esac
     fi
 
+    if [[ -z "$run_cmd" ]]; then
+        run_cmd=$(tool_script_command "$OP_id" "$op") || run_cmd=""
+    fi
+
     # 1.5 npm 版本检测：安装/更新前打印当前与 registry 最新版本；
     #      update 时若配置钉住了旧版本，自动提升到检测到的最新版本。
     local nvd_spec="" nvd_name="" nvd_latest=""
@@ -249,16 +275,7 @@ operate_tool() {
     fi
 
     # 3. 执行核心逻辑
-    if [[ -n "$OP_plugin" ]]; then
-        info_log "-> 正在执行插件 $OP_plugin ($op) $OP_name..."
-        local p_script="$SCRIPT_DIR/scripts/plugins/run_plugin.sh"
-        if [[ -f "$p_script" ]]; then
-            # 允许实时输出，解决卡死错觉
-            bash "$p_script" run "$op" "$OP_plugin" "$OP_id" "$OP_name"
-        else
-            error_log "插件执行器不存在: $p_script"; return 1
-        fi
-    elif [[ -z "$run_cmd" ]]; then
+    if [[ -z "$run_cmd" ]]; then
         if [[ "$OP_type" == "npm" || "$OP_type" == "pip" || "$OP_type" == "pip_official" || "$OP_type" == "brew" || "$OP_type" == "uv" || "$OP_type" == "bash" ]]; then
             info_log "-> 正在通过 $OP_type $op $OP_name..."
             exec_pkg_op "$OP_type" "$op" "$OP_name" "$OP_pkg" "$npm_registry" "$OP_id" "$OP_type" "$OP_cmd"
@@ -998,7 +1015,7 @@ npm_installed_version() {
 
 is_mcp_server_installed() {
     local server_id="$1"
-    local file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/shared/mcp-servers/${server_id}.json"
+    local file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/mcp/${server_id}.json"
     [[ -f "$file" ]] || return 1
     # 优先用预取映射（view 一次 jq 加载全部），否则单次 jq 读包名
     local pkg
@@ -1021,7 +1038,7 @@ is_mcp_server_installed() {
 _load_mcp_pkg_map() {
     [[ -n "${_MCP_PKG_MAP_LOADED:-}" ]] && return 0
     declare -gA _MCP_PKG_MAP=()
-    local dir="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/shared/mcp-servers"
+    local dir="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/mcp"
     local -a files=("$dir"/*.json) pkgs=() f base
     [[ -e "${files[0]}" ]] || { _MCP_PKG_MAP_LOADED=1; return 0; }
     mapfile -t pkgs < <(jq -r '
@@ -1044,29 +1061,24 @@ is_skill_installed() {
 }
 
 CURRENT_TAB=0
-# 标签页配置
-TABS=("CLI 助手" " IDE 集成" " 自主智能体" " 分析工作台" " 应用开发平台" " API 网关" " 推理引擎" " 质量与安全" " 工具组件")
+# 标签页由 conf/tools/ 一级目录推导（discover_tool_categories），这里不再硬编码。
 
 
 tool_categories_for_tab() {
+    # 一个一级目录 = 一个分类；AI 客户端的 cli/app/autonomous 共用 category=agent。
     local tab="$1"
-    case "$tab" in
-        0) echo "ai-coding" ;;
-        1) echo "ai-ide" ;;
-        2) echo "ai-agent" ;;
-        3) echo "ai-workbench" ;;
-        4) echo "ai-builder" ;;
-        5) echo "ai-gateway" ;;
-        6) echo "ai-runtime" ;;
-        7) echo "ai-optimizer quality security" ;;
-        8) echo "ai-utility" ;;
-        *) echo "" ;;
-    esac
+    echo "${TOOL_CAT_KEYS[$tab]:-}"
 }
 
 tool_category_badge() {
-    # 取消所有前缀徽章，因为分类现在已经被完全独立到了各自的 Tab 中
-    echo ""
+    # 仅在 AI 客户端分类里用徽章区分二级目录对应的形态。
+    local cat="$1" form="$2"
+    [[ "$cat" == "agent" ]] || return 0
+    case "$form" in
+        cli) echo "[CLI] " ;;
+        app) echo "[App] " ;;
+        autonomous) echo "[Agent] " ;;
+    esac
 }
 
 select_tool_interactive() {
@@ -1109,10 +1121,10 @@ select_tool_interactive() {
                 # 安装状态只在行尾显示一次，避免行首、行尾重复。
                 local status_suffix=" ${YELLOW}[未安装]${NC}"
                 local badge
-                badge=$(tool_category_badge "$C_cat")
+                badge=$(tool_category_badge "$C_cat" "$C_form")
                 if [[ "${TOOL_STATUS[$i]}" == "true" ]]; then
                     status_suffix=" [${GREEN}$(get_tool_display_status "$i")${NC}]"
-                    if [[ "$C_cat" == "ai-gateway" ]]; then
+                    if [[ "$C_cat" == "gateway" ]]; then
                         if [[ "$C_id" == "sub2api" || "$C_id" == "one-api" || "$C_id" == "new-api" ]]; then
                             if command -v docker >/dev/null 2>&1 && docker ps --filter "name=$C_id" --format "{{.Status}}" | grep -q "Up"; then
                                 status_suffix=" [${GREEN}Running${NC}]"
@@ -1121,8 +1133,8 @@ select_tool_interactive() {
                             fi
                         fi
                     fi
-                elif [[ "$C_cat" == "ai-ide" ]]; then
-                    _fix_ide_cli_path "$C_id" "$C_name"
+                elif [[ "$C_form" == "app" ]]; then
+                    _fix_app_cli_path "$C_id" "$C_name"
                 fi
                 opts+=("${badge}${C_name}${status_suffix}"); idxs+=($i)
             done
@@ -1388,7 +1400,7 @@ _show_group_variant_uninstall() {
 
 # ==================== 5. 辅助与修复逻辑 ====================
 
-_fix_ide_cli_path() {
+_fix_app_cli_path() {
     local id=$1; local name=$2
     [[ "$(uname -s)" != "Darwin" ]] && return
     local target_bin="/usr/local/bin/$id"; command -v "$id" >/dev/null 2>&1 && return
@@ -1624,7 +1636,8 @@ is_opencode_v2_config_path() {
 is_batch_config_target() {
     local tool_cat="$1"
     local config_file="$2"
-    [[ "$tool_cat" == "ai-coding" || "$tool_cat" == "ai-agent" || "$tool_cat" == "ai-ide" ]] || return 1
+    # CLI / 桌面应用 / 自主智能体统一为 agent 分类，都是 MCP、Skills 的落点。
+    [[ "$tool_cat" == "agent" ]] || return 1
     is_supported_mcp_config_path "$config_file"
 }
 
@@ -2072,10 +2085,21 @@ canonical_tag() {
     esac
 }
 
+# 配置类型 -> 目录：MCP 与 Skills 各使用一个目录
+shared_dir_for_type() {
+    local type="$1"
+    local base="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}"
+    case "$type" in
+        mcp|mcp-servers) echo "$base/mcp" ;;
+        skills) echo "$base/skills" ;;
+        *) echo "$base/$type" ;;
+    esac
+}
+
 # 收集所有可用标签
 collect_all_tags() {
     local type="$1"  # "skills" 或 "mcp-servers"
-    local dir="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/shared/$type"
+    local dir; dir="$(shared_dir_for_type "$type")"
     local f
     
     for f in "$dir"/*.json; do
@@ -2090,7 +2114,7 @@ collect_all_tags() {
 count_items_by_tag() {
     local type="$1"
     local tag="$2"
-    local dir="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/shared/$type"
+    local dir; dir="$(shared_dir_for_type "$type")"
     local count=0 f
     local wanted
     wanted="$(canonical_tag "$tag")"
@@ -2139,7 +2163,7 @@ find_items_by_tags() {
     shift
     local tags=("$@")
     
-    local dir="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/shared/$type"
+    local dir; dir="$(shared_dir_for_type "$type")"
     [[ -d "$dir" ]] || return 0
 
     local selected_tags=() raw selected
@@ -2173,7 +2197,7 @@ find_items_by_scenarios() {
         shift 2
     fi
     local scenarios=("$@")
-    local dir="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/shared/$type"
+    local dir; dir="$(shared_dir_for_type "$type")"
 
     [[ ${#scenarios[@]} -gt 0 ]] || return 0
     [[ -d "$dir" ]] || return 0
@@ -2210,13 +2234,13 @@ merge_skill_dependency_mcps() {
 
     local sid file dep
     for sid in "$@"; do
-        file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/shared/skills/${sid}.json"
+        file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/skills/${sid}.json"
         [[ -f "$file" ]] || continue
         while IFS= read -r dep; do
             [[ -n "$dep" ]] || continue
             # 校验依赖 ID 也是合法标识符，防止注入
             [[ "$dep" =~ ^[a-zA-Z0-9_-]+$ ]] || continue
-            [[ -f "${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/shared/mcp-servers/${dep}.json" ]] || continue
+            [[ -f "${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/mcp/${dep}.json" ]] || continue
             is_id_in_words "$dep" "${merged[@]}" || merged+=("$dep")
         done < <(jq -r '.dependencies.mcp_servers[]?' "$file" 2>/dev/null)
     done
@@ -2240,7 +2264,7 @@ filter_mcps_by_env() {
     for m in "${input[@]}"; do
         # 校验每个 MCP ID 是合法标识符
         [[ "$m" =~ ^[a-zA-Z0-9_-]+$ ]] || continue
-        file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/shared/mcp-servers/${m}.json"
+        file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/mcp/${m}.json"
         [[ -f "$file" ]] || continue
         compatibility_check=$(jq -r '.compatibility.check // empty' "$file" 2>/dev/null)
         compatibility_reason=$(jq -r '.compatibility.reason // "当前系统不兼容"' "$file" 2>/dev/null)
@@ -2276,7 +2300,7 @@ filter_mcps_by_env() {
 
 mcp_required_envs() {
     local server_id="$1"
-    local file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/shared/mcp-servers/${server_id}.json"
+    local file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/mcp/${server_id}.json"
     [[ -f "$file" ]] || return 0
     jq -r '.requires_env[]? | if type=="object" then (select(.required != false) | .name) else . end' "$file" 2>/dev/null \
     | while IFS= read -r env_name; do
@@ -2543,7 +2567,7 @@ filter_mcps_by_compatibility() {
     local kept=() m file compatibility_check compatibility_reason
     for m in "${input[@]}"; do
         [[ "$m" =~ ^[a-zA-Z0-9_-]+$ ]] || continue
-        file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/shared/mcp-servers/${m}.json"
+        file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/mcp/${m}.json"
         [[ -f "$file" ]] || continue
         compatibility_check=$(jq -r '.compatibility.check // empty' "$file" 2>/dev/null)
         compatibility_reason=$(jq -r '.compatibility.reason // "当前系统不兼容"' "$file" 2>/dev/null)
@@ -2562,7 +2586,7 @@ filter_mcps_by_compatibility() {
 
 mcp_prepare_needed() {
     local server_id="$1"
-    local file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/shared/mcp-servers/${server_id}.json"
+    local file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/mcp/${server_id}.json"
     [[ -f "$file" ]] || return 1
 
     case "$server_id" in
@@ -2591,7 +2615,7 @@ mcp_prepare_needed() {
 
 prepare_mcp_server_if_needed() {
     local server_id="$1"
-    local file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/shared/mcp-servers/${server_id}.json"
+    local file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/mcp/${server_id}.json"
     [[ -f "$file" ]] || return 1
     mcp_prepare_needed "$server_id" || return 0
 
@@ -2645,8 +2669,27 @@ validate_shared_configs() {
         echo "  - ${msg}"
     }
 
-    for type in "mcp-servers" "skills"; do
-        for f in "$base/shared/$type"/*.json; do
+    _validate_script_refs() {
+        local config="$1" script_ref resolved
+        while IFS= read -r script_ref; do
+            [[ -n "$script_ref" ]] || continue
+            resolved="$script_ref"
+            resolved="${resolved//\$\{SCRIPT_DIR\}/$SCRIPT_DIR}"
+            resolved="${resolved//\$SCRIPT_DIR/$SCRIPT_DIR}"
+            resolved="${resolved//\$\{AI_HUB_SCRIPT_DIR\}/$SCRIPT_DIR}"
+            resolved="${resolved//\$AI_HUB_SCRIPT_DIR/$SCRIPT_DIR}"
+            resolved="${resolved//\$\{AI_HUB_DIR\}/$SCRIPT_DIR}"
+            resolved="${resolved//\$AI_HUB_DIR/$SCRIPT_DIR}"
+            # 用户安装后生成的脚本不在仓库中，不要求其已安装。
+            [[ "$resolved" != *'$'* && "$resolved" != *'{{'* ]] || continue
+            [[ "$resolved" == /* ]] || resolved="$SCRIPT_DIR/$resolved"
+            [[ -f "$resolved" ]] || _config_issue ERROR "$config" "引用的脚本不存在: $script_ref"
+        done < <(jq -r -f "$SCRIPT_DIR/lib/script-references.jq" "$config")
+    }
+
+    for type in "mcp" "skills"; do
+        local type_dir; type_dir="$(shared_dir_for_type "$type")"
+        for f in "$type_dir"/*.json; do
             [[ -f "$f" ]] || continue
             [[ "$(basename "$f")" == _* ]] && continue
             if ! jq -e . "$f" >/dev/null 2>&1; then
@@ -2689,7 +2732,7 @@ validate_shared_configs() {
                 fi
             done < <(jq -r '.scenarios[]?' "$f" 2>/dev/null)
 
-            if [[ "$type" == "mcp-servers" ]]; then
+            if [[ "$type" == "mcp" ]]; then
                 jq -e '.config.command and (.config.command | tostring | length > 0)' "$f" >/dev/null 2>&1 || \
                     _config_issue "ERROR" "$f" "MCP 缺少 config.command"
                 # MCP 可能依赖本机 CLI；提前报告缺失依赖，避免启动后才出现 tools=0。
@@ -2712,35 +2755,37 @@ validate_shared_configs() {
             else
                 while IFS= read -r dep; do
                     [[ -n "$dep" ]] || continue
-                    [[ -f "$base/shared/mcp-servers/${dep}.json" ]] || \
+                    [[ -f "$base/mcp/${dep}.json" ]] || \
                         _config_issue "ERROR" "$f" "dependencies.mcp_servers 引用了不存在的 MCP: $dep"
                 done < <(jq -r '.dependencies.mcp_servers[]?' "$f" 2>/dev/null)
             fi
+            _validate_script_refs "$f"
         done
     done
 
-    # tools 目录是产品分类的边界：cli 仅允许 AI 客户端，其他命令行工具必须归入 utility。
-    local tool_dir expected_category actual_category
-    for tool_dir in cli app agent gateway runtime optimizer workbench builder utility; do
-        case "$tool_dir" in
-            cli) expected_category="ai-coding" ;;
-            app) expected_category="ai-ide" ;;
-            agent) expected_category="ai-agent" ;;
-            gateway) expected_category="ai-gateway" ;;
-            runtime) expected_category="ai-runtime" ;;
-            optimizer) expected_category="ai-optimizer" ;;
-            workbench) expected_category="ai-workbench" ;;
-            builder) expected_category="ai-builder" ;;
-            utility) expected_category="ai-utility" ;;
-        esac
-        for f in "$base/tools/$tool_dir"/*.json; do
-            [[ -f "$f" ]] || continue
-            [[ "$(basename "$f")" == _* ]] && continue
-            actual_category=$(jq -r '.category // empty' "$f" 2>/dev/null)
-            [[ "$actual_category" == "$expected_category" ]] || \
-                _config_issue "ERROR" "$f" "目录 ${tool_dir} 要求 category=${expected_category}，实际为 ${actual_category:-未设置}"
-        done
-    done
+    # tools 目录：一个一级目录就是一个分类（NN-英文标识-中文名），
+    # 分类/标题/形态都由目录推导，JSON 不再维护 category。
+    local tfile tid tool_files seen_ids="|"
+    tool_files=$(tool_catalog_files "$base/tools") || return 1
+    while IFS= read -r tfile; do
+            [[ -f "$tfile" ]] || continue
+            [[ "$(basename "$tfile")" == _* ]] && continue
+            if ! jq -e . "$tfile" >/dev/null 2>&1; then
+                _config_issue "ERROR" "$tfile" "不是合法 JSON 或文件为空"
+                continue
+            fi
+            filename="${tfile##*/}"; filename="${filename%.json}"
+            tid=$(jq -r --arg filename "$filename" '.id // $filename' "$tfile")
+            [[ "$tid" == "$filename" ]] || \
+                _config_issue "ERROR" "$tfile" "id（${tid}）必须与文件名一致"
+            [[ "$seen_ids" != *"|$tid|"* ]] || _config_issue ERROR "$tfile" "工具 ID 重复: $tid"
+            seen_ids+="$tid|"
+            jq -e 'has("category") | not' "$tfile" >/dev/null 2>&1 || \
+                _config_issue "ERROR" "$tfile" "category 已改由目录推导，JSON 中不应再声明"
+            jq -e '(.description == null or (.description | type == "string"))' "$tfile" >/dev/null 2>&1 || \
+                _config_issue "ERROR" "$tfile" "description 必须为字符串"
+            _validate_script_refs "$tfile"
+    done <<< "$tool_files"
 
     if [[ "$mode" != "quiet" && $((errors + warnings)) -gt 0 ]]; then
         echo -e "${YELLOW}配置验证完成: ${errors} 个错误, ${warnings} 个警告。${NC}"
@@ -2762,7 +2807,7 @@ check_shared_configs_menu() {
 # 基于标签的批量配置
 batch_apply_by_tags() {
     echo -e "${CYAN} 按标签精细选择 MCP 和 Skills${NC}"
-    echo -e "${YELLOW} 标签菜单来自 conf/shared/skills 与 conf/shared/mcp-servers 的 tags 字段。${NC}"
+    echo -e "${YELLOW} 标签菜单来自 conf/skills 与 conf/mcp 的 tags 字段。${NC}"
 
     validate_shared_configs "structure" || {
         error_log "MCP/Skills 配置存在结构错误，请先修复后再批量配置。"
@@ -2818,8 +2863,8 @@ batch_apply_by_tags() {
     local scoped_tags=() tag_opts=()
     # 性能优化：一次性批量获取所有 tag  (mcp_count, skill_count) 映射，
     # 避免对每个 tag 各调用一次 count_items_by_tag（O(tags × files)  O(files)）
-    local _mcp_dir="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/shared/mcp-servers"
-    local _skill_dir="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/shared/skills"
+    local _mcp_dir="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/mcp"
+    local _skill_dir="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/skills"
     # 用临时文件实现关联数组降级兼容
     local _tag_count_tmp
     _tag_count_tmp=$(mktemp "${TMPDIR:-/tmp}/aihub-tagcnt.XXXXXX") || true
@@ -2900,7 +2945,7 @@ batch_apply_custom_configs() {
     mcp_ids+=("")
     mcp_opts+=("跳过 MCP 选择")
     for id in "${MCP_SERVERS_NAMES[@]}"; do
-        file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/shared/mcp-servers/${id}.json"
+        file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/mcp/${id}.json"
         [[ -f "$file" ]] || continue
         name=$(jq -r '.name // .id' "$file" 2>/dev/null)
         mcp_ids+=("$id")
@@ -3556,7 +3601,7 @@ add_all_mcp_configs_to_file() {
 
 install_mcp_server_package() {
     local server_id="$1"
-    local file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/shared/mcp-servers/${server_id}.json"
+    local file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/mcp/${server_id}.json"
     [[ -f "$file" ]] || return 1
     dry_run_skip "安装 MCP 包: $server_id" && return 0
 
@@ -3707,7 +3752,7 @@ skill_extension_command_installed() {
 
 skill_missing_recommended_extension_count() {
     local skill_id="$1"
-    local file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/shared/skills/${skill_id}.json"
+    local file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/skills/${skill_id}.json"
     [[ -f "$file" ]] || { echo 0; return 0; }
     local count=0 item
     while IFS= read -r item; do
@@ -3735,7 +3780,7 @@ install_skill_extension_command() {
 
 prompt_skill_extension_commands() {
     local skill_id="$1"
-    local file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/shared/skills/${skill_id}.json"
+    local file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/skills/${skill_id}.json"
     [[ -f "$file" ]] || return 0
     jq -e '.recommended_extension_commands and (.recommended_extension_commands | length > 0)' "$file" >/dev/null 2>&1 || return 0
 
@@ -3770,7 +3815,7 @@ prompt_extension_commands_for_skills() {
 install_skill() {
     local skill_id="$1"
     local prompt_extensions="${2:-false}"
-    local file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/shared/skills/${skill_id}.json"
+    local file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/skills/${skill_id}.json"
     [[ -f "$file" ]] || return 1
     dry_run_skip "安装 Skill: $skill_id" && return 0
     local dest="${AI_HUB_SKILLS_DIR:-$HOME/.ai-hub/skills}"
@@ -3955,11 +4000,38 @@ render_skill_markdown() {
     echo "- If the task modifies files, update the relevant documents directly."
 }
 
+sync_skills_cli() {
+    local target="$1" kind sid file
+    shift
+    kind=$(skill_target_kind "$target" "$target")
+    [[ "$kind" != "fallback" ]] || { error_log "不支持的 Skills 客户端: $target"; return 2; }
+    local ids=()
+    if [[ $# -gt 0 ]]; then
+        ids=("$@")
+    else
+        for file in "$SCRIPT_DIR"/conf/skills/*.json; do
+            [[ -f "$file" ]] || continue
+            sid="${file##*/}"; sid="${sid%.json}"
+            [[ "$sid" == _* ]] || ids+=("$sid")
+        done
+    fi
+    # 先校验整批 ID，避免遇到错误时只同步了一半。
+    for sid in "${ids[@]}"; do
+        [[ "$sid" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ && -f "$SCRIPT_DIR/conf/skills/$sid.json" ]] || { error_log "无效的 Skill ID: $sid"; return 2; }
+    done
+    for sid in "${ids[@]}"; do
+        if ! dry_run_skip "同步 $sid 到 $(skill_target_dir "$kind")"; then
+            install_skill_for_target "$sid" "$kind" || return 1
+            echo "已同步: $sid"
+        fi
+    done
+}
+
 install_skill_for_target() {
     local skill_id="$1"
     local kind="$2"
     local custom_dest_root="${3:-}"
-    local file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/shared/skills/${skill_id}.json"
+    local file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/skills/${skill_id}.json"
     [[ -f "$file" ]] || return 1
 
     local dest_root dest_dir dest_file
@@ -4137,7 +4209,7 @@ extract_mcp_pkg_from_install_cmd() {
 # 卸载指定 MCP 服务器的软件包（安装命令对应的包）
 uninstall_mcp_server_package() {
     local server_id="$1"
-    local file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/shared/mcp-servers/${server_id}.json"
+    local file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/mcp/${server_id}.json"
     [[ -f "$file" ]] || return 0
 
     local install_type cmd pkg
@@ -4349,7 +4421,7 @@ view_mcp_servers() {
     local -A gmap=()
     while IFS='|' read -r _k _v; do
         [[ -n "$_k" ]] && gmap["$_k"]="${_v:-其他}"
-    done < <(view_group_map "${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/shared/mcp-servers")
+    done < <(view_group_map "${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/mcp")
     declare -gA VIEW_GROUP_ITEMS=()
     for m in "${mcp_servers[@]}"; do
         id="${m%%:*}"; rest="${m#*:}"; name="${rest%%:*}"
@@ -4370,7 +4442,7 @@ view_skills() {
     local -A gmap=()
     while IFS='|' read -r _k _v; do
         [[ -n "$_k" ]] && gmap["$_k"]="${_v:-其他}"
-    done < <(view_group_map "${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/shared/skills")
+    done < <(view_group_map "${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/skills")
     declare -gA VIEW_GROUP_ITEMS=()
     for s in "${SKILLS[@]}"; do
         IFS='|' read -r sid sname sd sc <<< "$s"
@@ -4583,6 +4655,9 @@ show_help() {
     echo "    $0              # 启动交互式标签页菜单"
     echo ""
     echo "  快捷入口 (非交互式):"
+    echo "    $0 --rebuild-cache                 # 强制重建工具元数据缓存"
+    echo "    $0 --sync-skills gemini [ID ...]   # 使用公共渲染器同步 Skills"
+    echo "                                      # 省略 ID 时同步全部，支持 --dry-run"
     echo "    $0 -m, --mcp      # 只读查看 MCP 服务器（按分组显示，默认）"
     echo "    $0 -s, --skills   # 只读查看 Skills 技能（按分组显示，默认）"
     echo "    $0 -m -i [名称]   # 安装 MCP：带名称=非交互安装指定；无名称=交互勾选"
@@ -4610,7 +4685,7 @@ show_help() {
     echo ""
     echo "  非交互式安装工具:"
     echo "    $0 -i <targets>"
-    echo "    -i, --install     安装一个或多个 CLI、IDE、Agent 或 MCP 插件。多个目标用空格分隔。"
+    echo "    -i, --install     安装一个或多个 AI 客户端（CLI / app / Agent）或 MCP 插件。多个目标用空格分隔。"
     echo "    例如: $0 -i codex antigravity"
     echo ""
     echo "  额外 profile:"
@@ -4837,6 +4912,7 @@ main() {
     local dm_select=false; local dm_view=false; local install_name=""
     local do_batch=false; local do_install=false; local batch_tags=""; local targets_raw=""
     local remove_mcp_ids=""; local rollback_target=""
+    local rebuild_cache=false sync_skills_target=""
     local positional_args=()
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -4857,6 +4933,10 @@ main() {
             --install=*) do_install=true; positional_args+=("${1#*=}") ;;
             -h|--help) want_help=true ;;
             --validate) do_validate=true ;;
+            --rebuild-cache) rebuild_cache=true ;;
+            --sync-skills)
+                [[ -n "${2:-}" && "${2:0:1}" != "-" ]] || { error_log "--sync-skills 需要目标客户端"; return 2; }
+                sync_skills_target="$2"; shift ;;
             --batch-apply) do_batch=true ;;
             --dry-run) export AI_HUB_DRY_RUN=1 ;;
             --rollback)
@@ -4893,7 +4973,19 @@ main() {
 
     set_log_level "$log"
     [[ "$want_help" == true ]] && { show_help; return 0; }
-    init_config
+    if [[ "$rebuild_cache" == true || -n "$sync_skills_target" ]]; then
+        [[ "$do_batch" == false && "$do_install" == false && "$do_validate" == false && "$dm_select" == false && "$dm_view" == false && -z "$op$dm$rollback_target$remove_mcp_ids$batch_tags" ]] || { error_log "缓存重建或 Skills 同步不能与其他动作同时使用"; return 2; }
+        if [[ "$rebuild_cache" == true ]]; then
+            [[ -z "$sync_skills_target$targets_raw" ]] || { error_log "--rebuild-cache 不接受目标或其他动作"; return 2; }
+            dry_run_skip "重建工具元数据缓存" && return 0
+            parse_all_tool_configs "$SCRIPT_DIR/conf/tools" --force >/dev/null || return 1
+            echo "工具元数据缓存已重建"
+            return 0
+        fi
+        sync_skills_cli "$sync_skills_target" "${positional_args[@]}"
+        return $?
+    fi
+    init_config || return 1
 
     if [[ -n "$targets_raw" && "$do_batch" == false && "$do_install" == false && -z "$rollback_target" && -z "$op" && -z "$dm" ]]; then
         error_log "提供了目标参数但在非交互模式下必须搭配动作参数 (如 -i, -u, --batch-apply, --rollback 等)"

@@ -3,25 +3,53 @@
 ## 目录结构
 
 ```
-ai-cli-config-v2/
+conf/
 ├── global.json              # 全局配置（代理、镜像、场景注册表、路径等）
-├── tools/                   # 工具元数据（按分类分目录）
+├── tools/                   # 工具元数据（一级目录 = 一个分类）
 │   ├── _template.json       # 新工具模板
-│   ├── cli/
-│   ├── app/
-│   ├── agent/
-│   ├── gateway/
-│   └── runtime/
-└── shared/                  # 公共配置（被多个工具共享）
-    ├── mcp-servers/         # 公共 MCP 服务器
-    │   ├── filesystem.json
-    │   ├── github.json
-    │   └── ...
-    └── skills/              # 公共 Skills
-        ├── git.json
-        ├── pdf.json
-        └── ...
+│   ├── README.md
+│   ├── 01-agent-AI客户端/           # cli/ + app/ + autonomous/
+│   ├── 02-workbench-分析工作台/
+│   ├── 03-builder-应用开发平台/
+│   ├── 04-gateway-API网关/
+│   ├── 05-runtime-推理引擎/
+│   ├── 06-optimizer-上下文优化/
+│   ├── 07-quality-质量与安全/
+│   └── 08-utility-工具组件/
+├── mcp/                     # 公共 MCP 服务器配置
+│   ├── _template.json
+│   ├── filesystem.json
+│   └── ...
+├── skills/                  # 公共 Skills 配置
+│   ├── _template.json
+│   ├── git.json
+│   └── ...
+├── routing/                 # 场景与路由策略
+└── gemini-skills/           # Gemini CLI 适配配置
 ```
+
+## 分类规则
+
+`tools/` 的一级子目录统一命名为 **两位编号-英文标识-中文分类名**，例如 `01-agent-AI客户端`：
+
+| 组成 | 作用 | 示例 |
+|------|------|------|
+| 两位编号 | 菜单显示顺序 | `01`、`08` |
+| 英文标识 | 稳定的分类键，JSON 与代码中用于匹配 | `agent`、`utility` |
+| 中文名称 | 菜单标题，直接显示 | `AI客户端`、`工具组件` |
+
+分类、分类标题和客户端形态都由目录结构推导，**不再维护 `category` 字段或分类映射表**：
+
+```text
+conf/tools/01-agent-AI客户端/cli/codex.json
+  -> category=agent, cat_title=AI客户端, form=cli
+conf/tools/08-utility-工具组件/httpx.json
+  -> category=utility, cat_title=工具组件, form=""
+```
+
+- CLI、桌面应用和自主智能体统一归入 `01-agent-AI客户端`，二级目录 `cli/`、`app/`、`autonomous/` 只用于推导 `[CLI]`、`[App]`、`[Agent]` 徽章，不再生成三个一级标签页。
+- `07-quality` 收纳测试、审查与安全工具；`06-optimizer` 收纳上下文 / Token 优化工具。
+- 加载器只扫描一级目录（`agent` 额外读取三个形态子目录），跳过 `_` 开头的模板，不递归扫描程序资源目录。
 
 ## 工具配置结构
 
@@ -29,10 +57,9 @@ ai-cli-config-v2/
 
 | 字段 | 说明 |
 |------|------|
-| `id` | 工具唯一标识 |
-| `name` | 工具显示名称 |
+| `id` | 默认由文件名推导；现有值保留，显式填写时必须与文件名一致 |
+| `name` | 工具显示名称，省略时使用 ID |
 | `description` | 工具描述 |
-| `category` | 分类（ai-coding, ai-agent, ai-ide, ai-gateway, ai-runtime 等） |
 | `tags` | 标签数组 |
 | `install` | 安装配置（支持多安装方式） |
 | `update` | 更新配置 |
@@ -47,7 +74,7 @@ ai-cli-config-v2/
 
 ### OpenCode v2 配置约定
 
-`tools/cli/opencode.json` 的 `config.path` 指向 `~/.config/opencode/opencode.json`（V2 路径）。脚本识别该路径后会把 MCP 写成 V2 的 `mcp.servers` 格式（`type: local` + 数组 `command` + `environment`），而不是旧版 `mcpServers`；Skills 写入 `~/.config/opencode/skills`，由 OpenCode 自动发现。ai-hub 不改动用户自己的 `opencode.jsonc`（可能含注释），OpenCode 会合并加载两个文件。
+`tools/01-agent-AI客户端/cli/opencode.json` 的 `config.path` 指向 `~/.config/opencode/opencode.json`（V2 路径）。脚本识别该路径后会把 MCP 写成 V2 的 `mcp.servers` 格式（`type: local` + 数组 `command` + `environment`），而不是旧版 `mcpServers`；Skills 写入 `~/.config/opencode/skills`，由 OpenCode 自动发现。ai-hub 不改动用户自己的 `opencode.jsonc`（可能含注释），OpenCode 会合并加载两个文件。
 
 批量安装示例：
 
@@ -62,8 +89,8 @@ ai-cli-config-v2/
 
 新增 MCP/Skill 时只需要维护对应配置文件：
 
-- `shared/mcp-servers/<id>.json`
-- `shared/skills/<id>.json`
+- `mcp/<id>.json`
+- `skills/<id>.json`
 
 批量配置时，`ai-hub.sh` 会：
 
@@ -75,22 +102,22 @@ ai-cli-config-v2/
 
 如果某个 MCP 声明了 `requires_env` 但当前环境未设置，批量配置会跳过该 MCP，避免写入后在 AI Agent 中显示 `Disconnected`。可以通过“检查 MCP / Skills 配置”菜单主动查看全量环境变量警告。
 
-## 共享 MCP 配置模板
+## 公共 MCP 配置模板
 
 复制模板：
 
 ```bash
-cp shared/mcp-servers/_template.json shared/mcp-servers/<id>.json
+cp mcp/_template.json mcp/<id>.json
 ```
 
 必填字段：
 
 | 字段 | 说明 |
 |------|------|
-| `id` | MCP 唯一标识，建议与文件名一致 |
+| `id` | MCP 唯一标识，必须与文件名一致 |
 | `name` | 显示名称 |
 | `description` | 能力说明 |
-| `category` | 分类 |
+| `category` | 业务分类（MCP/Skills 保留此字段，用于展示分组） |
 | `scenarios` | 所属场景，必须来自 `global.json.scenarios` |
 | `tags` | 标签数组，用于按标签配置 |
 | `homepage` 或 `repository` | 官方主页或 GitHub 仓库链接 |
@@ -114,22 +141,22 @@ cp shared/mcp-servers/_template.json shared/mcp-servers/<id>.json
 }
 ```
 
-## 共享 Skill 配置模板
+## 公共 Skill 配置模板
 
 复制模板：
 
 ```bash
-cp shared/skills/_template.json shared/skills/<id>.json
+cp skills/_template.json skills/<id>.json
 ```
 
 必填字段：
 
 | 字段 | 说明 |
 |------|------|
-| `id` | Skill 唯一标识，建议与文件名一致 |
+| `id` | Skill 唯一标识，必须与文件名一致 |
 | `name` | 显示名称 |
 | `description` | 使用场景和目标输出 |
-| `category` | 分类 |
+| `category` | 业务分类 |
 | `scenarios` | 所属场景，必须来自 `global.json.scenarios` |
 | `tags` | 标签数组 |
 | `homepage` 或 `repository` | 官方主页或 GitHub 仓库链接 |
@@ -149,10 +176,12 @@ cp shared/skills/_template.json shared/skills/<id>.json
 
 ## 添加新工具
 
-1. 复制模板：`cp tools/_template.json tools/<category>/new-tool.json`
-2. 选择正确分类目录：`cli` / `app` / `agent` / `gateway` / `runtime`
-3. 编辑配置文件
-4. 验证格式：`jq '.' tools/<category>/new-tool.json`
+1. 复制模板：`cp tools/_template.json tools/<NN-key-中文名>/new-tool.json`
+2. 选择正确分类目录：`01-agent-AI客户端` / `02-workbench-分析工作台` / ... / `08-utility-工具组件`
+3. 编辑配置文件，**不要写 `category`**；需要 CLI 形态徽章时放入 `01-agent-AI客户端/cli|app|autonomous/`
+4. 脚本入口放到 `ai/scripts/<id>.sh`，不添加 `tool-` / `mcp-` 前缀；省略安装/更新/卸载命令时按约定调用该脚本及相应动作。同项目 CLI/MCP 共用脚本时，通过显式命令指定组件，例如 `bash scripts/rtk.sh install mcp`
+5. 验证格式：`jq '.' tools/<分类目录>/new-tool.json`
+6. 运行 `./ai-hub.sh --validate` 校验 `id`、脚本引用与目录命名
 
 ## 变量替换
 
@@ -171,17 +200,17 @@ cp shared/skills/_template.json shared/skills/<id>.json
 加载 global.json
   ├─ 解析全局配置
   ├─ 加载 scenarios 场景注册表
+  ├─ 扫描 conf/tools/*/ 推导分类与菜单
   ├─ 加载 tools/ 下所有工具配置
-  ├─ 加载 shared/mcp-servers/ 下所有公共 MCP
-  └─ 加载 shared/skills/ 下所有公共 Skills
+  ├─ 加载 mcp/ 下所有公共 MCP
+  └─ 加载 skills/ 下所有公共 Skills
 ```
 
 ## 元数据与实现分离
 
-- `conf/tools/**.json` 只负责描述工具元数据。
-- 工具专属脚本、模板、部署资源应放到分类实现目录：
-  - `ai/agent/<tool>/`
-  - `ai/app/<tool>/`
-  - `ai/runtime/<tool>/`
-  - `ai/gateway/<tool>/`
-- `ai/scripts/` 只保留公共脚本，不再放单个工具的长期实现。
+- `conf/` 只负责配置、策略与模板，不放 Bash 入口。
+- JSON 调用的 Bash 入口统一放在 `ai/scripts/`：
+  - 默认入口：`scripts/<id>.sh`，同一项目的工具与 MCP 合并为一个脚本，不按类型重复建文件。
+  - 组件选择通过参数表达，例如 RTK 使用 `scripts/rtk.sh <动作> cli|mcp|all`，默认只操作 CLI。
+  - 多工具共用：`scripts/install-*.sh`
+- 带 Python 模块、模板等相对路径资源的完整程序保留目录结构（如 `ai/gateway/sub2api/`），由 `scripts/` 下的脚本转发。Ollama 的 Bash 管理代码统一在 `ai/scripts/ollama.sh`，`ai/runtime/ollama/` 仅保留文档和 Compose 资源。

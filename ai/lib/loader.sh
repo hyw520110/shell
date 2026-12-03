@@ -22,6 +22,7 @@ fi
 modules=(
     "utils.sh"
     "assoc.sh"
+    "catalog.sh"
     "json.sh"
     "proxy.sh"
     "cache.sh"

@@ -4,13 +4,13 @@
 
 ## Layout
 
-- `ai/conf/tools/runtime/open-webui.json`: AI Hub tool metadata
-- `ai/runtime/open-webui/install-open-webui.sh`: install and management script
+- `ai/conf/tools/05-runtime-推理引擎/open-webui.json`: AI Hub tool metadata
+- `ai/scripts/open-webui.sh`: install and management script
 
 ## Usage
 
 ```bash
-bash runtime/open-webui/install-open-webui.sh install
-bash runtime/open-webui/install-open-webui.sh status
-bash runtime/open-webui/install-open-webui.sh stop
+bash scripts/open-webui.sh install
+bash scripts/open-webui.sh status
+bash scripts/open-webui.sh stop
 ```

@@ -98,7 +98,7 @@ bash java/jdk/switch-java.sh --version 11
 | 开发环境一键搭建 | `bash os/init/dev-setup.sh` | 安装常用开发工具链 |
 | Docker 环境部署 | `bash docker/install-docker.sh` | 安装 Docker + Docker Compose |
 | 中间件快速部署 | `bash middleware/redis/install-redis.sh` | 以 Redis 为例，其他类似 |
-| AI 工具链管理 | `bash ai/ai-hub.sh` | 统一管理 60+ AI 工具 |
+| AI 工具链管理 | `bash ai/ai-hub.sh` | 统一管理 124 个 AI 工具 |
 
 ---
 
@@ -106,71 +106,27 @@ bash java/jdk/switch-java.sh --version 11
 
 ### 🤖 AI 工具链
 
-统一 AI 工具管理入口，涵盖 CLI 客户端、IDE、Agent、网关、运行时、MCP 服务器和技能配置，支持 60+ AI 工具的一键安装与管理。
+统一 AI 工具管理入口，包含 124 个工具、41 个 MCP 和 106 个 Skill 配置（不含模板）。分类由目录的编号、英文标识和中文名称推导，CLI、桌面应用（app）和自主智能体统一归入 AI 客户端。详细规则见 [AI Hub 文档](ai/README.md)。
 
 | 目录/文件 | 名称 | 说明 | 状态 |
 |----------|------|------|------|
-| `ai/ai-hub.sh` | AI Hub 主入口（唯一入口） | 统一管理 60+ AI 工具的安装、更新、卸载 | ✅ |
-| **CLI 客户端** | | | |
-| `ai/conf/tools/cli/claude/` | Claude CLI | Anthropic Claude 命令行客户端 | ✅ |
-| `ai/conf/tools/cli/gemini/` | Gemini CLI | Google Gemini 命令行客户端 | ✅ |
-| `ai/conf/tools/cli/deepseek/` | DeepSeek CLI | DeepSeek 命令行客户端 | ✅ |
-| `ai/conf/tools/cli/cursor/` | Cursor CLI | Cursor 编辑器命令行工具 | ✅ |
-| `ai/conf/tools/cli/copilot/` | Copilot CLI | GitHub Copilot 命令行客户端 | ✅ |
-| `ai/conf/tools/cli/kimi/` | Kimi CLI | Moonshot Kimi 命令行客户端 | ✅ |
-| `ai/conf/tools/cli/qwen/` | Qwen CLI | 通义千问命令行客户端 | ✅ |
-| `ai/conf/tools/cli/grok/` | Grok CLI | xAI Grok 命令行客户端 | ✅ |
-| `ai/conf/tools/cli/` | *(共 37 个)* | chatgpt, llama, mistral, phi, codestral, aya, command-r, dbrx, mixtral, starcoder, codegeex, chatglm, ernie, spark, yi, baichuan, minicpm, internlm, etc. | ✅ |
-| **AI IDE** | | | |
-| `ai/conf/tools/app/windsurf/` | Windsurf | Codeium Windsurf AI IDE | ✅ |
-| `ai/conf/tools/app/trae/` | Trae | 字节跳动 Trae AI IDE | ✅ |
-| `ai/conf/tools/app/zed/` | Zed | Zed AI 编辑器 | ✅ |
-| `ai/conf/tools/app/pear-ai/` | PearAI | PearAI 开源 AI IDE | ✅ |
-| `ai/conf/tools/app/aider-desk/` | Aider Desktop | Aider 桌面版 AI 编程助手 | ✅ |
-| `ai/conf/tools/app/codex-ide/` | Codex IDE | OpenAI Codex IDE | ✅ |
-| **AI Agent** | | | |
-| `ai/conf/tools/agent/aider/` | Aider | AI 结对编程 Agent | ✅ |
-| `ai/conf/tools/agent/crewai/` | CrewAI | 多 Agent 协作框架 | ✅ |
-| `ai/conf/tools/agent/metagpt/` | MetaGPT | 多 Agent 软件开发框架 | ✅ |
-| `ai/conf/tools/agent/openhands/` | OpenHands | 开源 AI 软件工程师 | ✅ |
-| `ai/conf/tools/agent/openmanus/` | OpenManus | AI Agent 自动化框架 | ✅ |
-| `ai/conf/tools/agent/chatdev/` | ChatDev | AI 虚拟软件公司 | ✅ |
-| `ai/conf/tools/agent/clawx/` | ClawX | AI Agent 框架 | ✅ |
-| `ai/conf/tools/agent/` | *(共 13 个)* | autogen, camel, langchain-agent, taskweaver, meta-gpt, smol-developer, etc. | ✅ |
-| **AI 工作台** | | | |
-| `ai/conf/tools/workbench/opencut.json` | OpenCut | 开源 CapCut 替代视频编辑工作台（当前为实验性源码集成） | ✅ |
-| **AI 网关** | | | |
-| `ai/conf/tools/gateway/one-api/` | One API | AI API 统一管理与分发平台 | ✅ |
-| `ai/conf/tools/gateway/new-api/` | New API | One API 增强版 | ✅ |
-| `ai/conf/tools/gateway/sub2api/` | Sub2API | 订阅转 API 网关 | ✅ |
-| **AI 运行时** | | | |
-| `ai/conf/tools/runtime/ollama/` | Ollama | 本地大模型运行时 | ✅ |
-| `ai/conf/tools/runtime/localai/` | LocalAI | 本地 AI 推理引擎 | ✅ |
-| `ai/conf/tools/runtime/open-webui/` | Open WebUI | AI 聊天 Web 界面 | ✅ |
-| `ai/conf/tools/runtime/ds4/` | DS4 | 本地推理引擎 | ✅ |
-| **MCP 服务器** | | | |
-| `ai/conf/shared/mcp-servers/` | MCP Server 配置 | 13 个 MCP 服务器配置（filesystem, github, gitlab, docker, kubernetes, database, browser, search, memory, slack, discord, jira, notion） | ✅ |
-| **技能配置** | | | |
-| `ai/conf/shared/skills/` | Skills 配置 | 37 个技能配置（code-review, refactoring, testing, debugging, documentation, deployment, security-scan, performance, i18n, accessibility, etc.） | ✅ |
-| **Agent 实现** | | | |
-| `ai/agent/clawx/` | ClawX Agent | ClawX Agent 实现 | ✅ |
-| `ai/agent/hermes-agent/` | Hermes Agent | Hermes 多模态 Agent | ✅ |
-| `ai/agent/openhuman/` | OpenHuman | 开源数字人 Agent | ✅ |
-| **网关实现** | | | |
-| `ai/gateway/sub2api/` | Sub2API 网关 | 订阅转 API 网关实现 | ✅ |
-| **IDE/桌面工具** | | | |
-| `ai/app/aider-desk/` | Aider Desktop | Aider 桌面版安装与配置 | ✅ |
-| `ai/app/warp/` | Warp Terminal | AI 增强终端 | ✅ |
-| **核心框架** | | | |
-| `ai/lib/` | 核心库 | 14 个核心框架文件（common.sh, logger.sh, config.sh, installer.sh, detector.sh, updater.sh, health.sh, backup.sh, network.sh, security.sh, notify.sh, utils.sh, validator.sh, compat.sh） | ✅ |
-| **运行时引擎** | | | |
-| `ai/runtime/ollama/` | Ollama 运行时 | Ollama 本地大模型部署 | ✅ |
-| `ai/runtime/vllm/` | vLLM 运行时 | 高性能 LLM 推理引擎 | ✅ |
-| `ai/runtime/open-webui/` | Open WebUI | AI 聊天界面部署 | ✅ |
-| `ai/runtime/localai/` | LocalAI 运行时 | LocalAI 推理引擎部署 | ✅ |
-| `ai/runtime/ds4/` | DS4 运行时 | DS4 本地推理引擎 | ✅ |
-| **工具脚本** | | | |
-| `ai/scripts/` | 工具脚本 | AI 相关工具脚本与插件 | ✅ |
+| `ai/ai-hub.sh` | AI Hub 主入口 | 工具安装、更新、卸载、配置与状态管理 | ✅ |
+| `ai/conf/tools/01-agent-AI客户端/` | AI 客户端 | cli 35 个、app 14 个、autonomous 26 个，共用一个一级分类 | ✅ |
+| `ai/conf/tools/02-workbench-分析工作台/` | 分析工作台 | 7 个工具，含 OpenCut、BettaFish、MiroFish | ✅ |
+| `ai/conf/tools/03-builder-应用开发平台/` | 应用开发平台 | 6 个工具，含 Dify、RAGFlow、Flowise | ✅ |
+| `ai/conf/tools/04-gateway-API网关/` | API 网关 | 7 个工具，含 One API、New API、Sub2API | ✅ |
+| `ai/conf/tools/05-runtime-推理引擎/` | 推理引擎 | 6 个工具，含 Ollama、LocalAI、DS4 | ✅ |
+| `ai/conf/tools/06-optimizer-上下文优化/` | 上下文优化 | 5 个工具，含 RTK、Context Mode | ✅ |
+| `ai/conf/tools/07-quality-质量与安全/` | 质量与安全 | 6 个测试、审查与安全工具 | ✅ |
+| `ai/conf/tools/08-utility-工具组件/` | 工具组件 | 12 个工具，含浏览器、搜索与代码图谱组件 | ✅ |
+| `ai/conf/mcp/` | MCP 配置 | 41 个 MCP；配置与脚本分离 | ✅ |
+| `ai/conf/skills/` | Skills 配置 | 106 个 Skill；保留场景、标签和依赖 | ✅ |
+| `ai/scripts/` | 工具入口 | Bash 按项目命名并扁平存放，CLI/MCP 共用入口，无独立插件执行层 | ✅ |
+| `ai/lib/` | 公共框架 | 目录发现、JSON 解析、缓存、配置及菜单 | ✅ |
+| `ai/gateway/sub2api/` | Sub2API 资源 | 保留 compose 与程序资源，通过 scripts/sub2api.sh 调用 | ✅ |
+| `ai/runtime/` | 运行时资源 | 保留具有相对路径依赖的程序与模型目录 | ✅ |
+
+`shell/ide/` 保持原样；AI Hub 通过 `ai/scripts/` 下的入口调用既有安装器。离线静态检查使用 `cd ai && make check`。
 
 ### 💻 开发环境
 
