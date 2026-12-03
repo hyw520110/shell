@@ -1,6 +1,6 @@
 {
   "id": "devin",
-  "name": "Devin IDE",
+  "name": "Devin",
   "description": "Devin AI 原生 IDE（原 Windsurf），具备深度上下文理解和 Agent 协作能力",
   "tags": ["ai", "ide", "devin"],
 

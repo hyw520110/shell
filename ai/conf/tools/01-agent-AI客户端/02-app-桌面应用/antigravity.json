@@ -1,6 +1,6 @@
 {
   "id": "antigravity-ide",
-  "name": "Google Antigravity IDE",
+  "name": "Google Antigravity",
   "description": "Google 官方推出的 AI 原生 IDE，内置强大的 Antigravity Agent 和被动式补全体验",
   "tags": ["ai", "ide", "google", "antigravity"],
 

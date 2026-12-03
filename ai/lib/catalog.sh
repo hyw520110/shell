@@ -23,16 +23,18 @@ tool_catalog_categories() {
 }
 
 tool_catalog_files() {
-    local dir="$1" categories number key title path form file
+    local dir="$1" categories number key title path forms form_number form_key form_title form_path file
     categories=$(tool_catalog_categories "$dir") || return 1
     while IFS=$'\t' read -r number key title path; do
         [[ -n "$path" ]] || continue
         if [[ "$key" == agent ]]; then
-            for form in cli app autonomous; do
-                for file in "$path/$form"/*.json; do
+            forms=$(tool_catalog_categories "$path") || return 1
+            while IFS=$'\t' read -r form_number form_key form_title form_path; do
+                [[ -n "$form_path" ]] || continue
+                for file in "$form_path"/*.json; do
                     [[ -f "$file" && "${file##*/}" != _* ]] && printf '%s\n' "$file"
                 done
-            done
+            done <<< "$forms"
         else
             for file in "$path"/*.json; do
                 [[ -f "$file" && "${file##*/}" != _* ]] && printf '%s\n' "$file"

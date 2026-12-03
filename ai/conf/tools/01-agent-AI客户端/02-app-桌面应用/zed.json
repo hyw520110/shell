@@ -1,6 +1,6 @@
 {
   "id": "zed",
-  "name": "Zed IDE",
+  "name": "Zed",
   "description": "高性能 Rust 编写的编辑器，内置极速 AI 协作能力，支持多人实时协作",
   "tags": ["ide", "rust", "high-performance"],
 

@@ -58,16 +58,26 @@ init_config() {
 # 菜单、状态检测、校验共用同一套目录发现结果，不再维护分类映射表。
 discover_tool_categories() {
     local base="${1:-${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}}"
-    local number key title path categories
+    local number key title path categories forms form_number form_key form_title form_path
     TOOL_CAT_KEYS=()
     TOOL_CAT_TITLES=()
+    TOOL_AGENT_FORM_KEYS=()
+    TOOL_AGENT_FORM_TITLES=()
     TABS=()
     categories=$(tool_catalog_categories "$base/tools") || return 1
     while IFS=$'\t' read -r number key title path; do
         [[ -n "$key" ]] || continue
         TOOL_CAT_KEYS+=("$key")
         TOOL_CAT_TITLES+=("$title")
-        TABS+=("$title")
+        TABS+=("$key $title")
+        if [[ "$key" == agent ]]; then
+            forms=$(tool_catalog_categories "$path") || return 1
+            while IFS=$'\t' read -r form_number form_key form_title form_path; do
+                [[ -n "$form_key" ]] || continue
+                TOOL_AGENT_FORM_KEYS+=("$form_key")
+                TOOL_AGENT_FORM_TITLES+=("$form_key $form_title")
+            done <<< "$forms"
+        fi
     done <<< "$categories"
     [[ ${#TOOL_CAT_KEYS[@]} -gt 0 ]]
 }
@@ -1061,6 +1071,10 @@ is_skill_installed() {
 }
 
 CURRENT_TAB=0
+AGENT_FORM_TAB=0
+if [[ "$_USE_ASSOC_ARRAY" == true ]]; then
+    declare -A _TAB_SELECTED _TAB_CURSOR
+fi
 # 标签页由 conf/tools/ 一级目录推导（discover_tool_categories），这里不再硬编码。
 
 
@@ -1070,22 +1084,20 @@ tool_categories_for_tab() {
     echo "${TOOL_CAT_KEYS[$tab]:-}"
 }
 
-tool_category_badge() {
-    # 仅在 AI 客户端分类里用徽章区分二级目录对应的形态。
-    local cat="$1" form="$2"
-    [[ "$cat" == "agent" ]] || return 0
-    case "$form" in
-        cli) echo "[CLI] " ;;
-        app) echo "[App] " ;;
-        autonomous) echo "[Agent] " ;;
-    esac
-}
-
 select_tool_interactive() {
     # 每个 tab 独立的选中状态记忆（兼容 Bash 3.2，使用 assoc 兼容层）
-    # key=tab_index, value="idx1 idx2 ..."
+    # 每个一级分类 / 类型视图分别保存光标和勾选，避免过滤后索引错位。
+    local agent_forms=("${TOOL_AGENT_FORM_KEYS[@]}")
+    local _MENU_SUBTABS=("${TOOL_AGENT_FORM_TITLES[@]}")
+    local menu_focus="subtabs"
 
     while true; do
+        local has_subtabs=false active_form="" view_key="$CURRENT_TAB"
+        if [[ "$(tool_categories_for_tab "$CURRENT_TAB")" == agent ]]; then
+            has_subtabs=true
+            active_form="${agent_forms[$AGENT_FORM_TAB]}"
+            view_key="$CURRENT_TAB:$AGENT_FORM_TAB"
+        fi
         detect_tool_status "fast" "$(tool_categories_for_tab "$CURRENT_TAB")"
         local opts=(); local idxs=()
         local display_cat last_header=""
@@ -1096,6 +1108,7 @@ select_tool_interactive() {
             for i in "${!TOOLS[@]}"; do
                 parse_tool_data "${TOOLS[$i]}" "C"
                 [[ "$C_cat" == "$display_cat" ]] || continue
+                [[ -z "$active_form" || "$C_form" == "$active_form" ]] || continue
                 if [[ -n "$C_group" ]]; then
                     [[ " $_seen_groups " != *" $C_group "* ]] || continue
                     _seen_groups+=" $C_group"
@@ -1120,8 +1133,6 @@ select_tool_interactive() {
                 fi
                 # 安装状态只在行尾显示一次，避免行首、行尾重复。
                 local status_suffix=" ${YELLOW}[未安装]${NC}"
-                local badge
-                badge=$(tool_category_badge "$C_cat" "$C_form")
                 if [[ "${TOOL_STATUS[$i]}" == "true" ]]; then
                     status_suffix=" [${GREEN}$(get_tool_display_status "$i")${NC}]"
                     if [[ "$C_cat" == "gateway" ]]; then
@@ -1136,7 +1147,7 @@ select_tool_interactive() {
                 elif [[ "$C_form" == "app" ]]; then
                     _fix_app_cli_path "$C_id" "$C_name"
                 fi
-                opts+=("${badge}${C_name}${status_suffix}"); idxs+=($i)
+                opts+=("${C_name}${status_suffix}"); idxs+=($i)
             done
         done
         # 3. 添加固定操作项 (使用 @ 标识)
@@ -1147,30 +1158,33 @@ select_tool_interactive() {
         # 初次进入不勾选；切换 Tab 只恢复用户手动选择。
         local res
         # 恢复此 tab 的选中状态记忆（仅用户手动选择）
-        _MENU_RESTORE_INDICES="$(assoc_get_wrapper "_TAB_SELECTED" "$CURRENT_TAB" "")"
-        _MENU_RESTORE_CURSOR="$(assoc_get_wrapper "_TAB_CURSOR" "$CURRENT_TAB" "0")"
+        _MENU_RESTORE_INDICES="$(assoc_get_wrapper "_TAB_SELECTED" "$view_key" "")"
+        _MENU_RESTORE_CURSOR="$(assoc_get_wrapper "_TAB_CURSOR" "$view_key" "0")"
         _MENU_ALT_SCREEN=true
         _MENU_SHOW_ALL=true
-        res=$(menu_select "AI Hub 工具中枢 (${TABS[$CURRENT_TAB]})" "true" "true" "" "TABS" "CURRENT_TAB" "${opts[@]}")
+        res=$(_MENU_ENABLE_SUBTABS="$has_subtabs" _MENU_CURRENT_SUBTAB="$AGENT_FORM_TAB" _MENU_INITIAL_FOCUS="$menu_focus" menu_select "AI Hub 工具中枢 (${TABS[$CURRENT_TAB]})" "true" "true" "" "TABS" "CURRENT_TAB" "${opts[@]}")
         _MENU_ALT_SCREEN=false
         _MENU_SHOW_ALL=false
         
-        if [[ "$res" == TAB:* ]]; then
+        if [[ "$res" == TAB:* || "$res" == SUBTAB:* ]]; then
             # 解析 TAB:tab_num:indices:cursor 格式（注意只有 1 个 throwaway _）
-            local _tab_idx _tab_sel _tab_cur
-            IFS=':' read -r _ _tab_idx _tab_sel _tab_cur <<< "$res"
+            local _tab_idx _tab_sel _tab_cur _tab_focus
+            IFS=':' read -r _ _tab_idx _tab_sel _tab_cur _tab_focus <<< "$res"
             # 保存当前 tab 的选中状态
-            assoc_set_wrapper "_TAB_SELECTED" "$CURRENT_TAB" "$_tab_sel"
-            assoc_set_wrapper "_TAB_CURSOR" "$CURRENT_TAB" "$_tab_cur"
-            CURRENT_TAB=$_tab_idx
+            assoc_set_wrapper "_TAB_SELECTED" "$view_key" "$_tab_sel"
+            assoc_set_wrapper "_TAB_CURSOR" "$view_key" "$_tab_cur"
+            if [[ "$res" == SUBTAB:* ]]; then AGENT_FORM_TAB=$_tab_idx
+            else CURRENT_TAB=$_tab_idx; fi
+            menu_focus="${_tab_focus:-subtabs}"
             continue
         fi
         [[ "$res" == "EXIT" || -z "$res" ]] && return 0
+        menu_focus="list"
 
         local sel=($res); local trig=${sel[${#sel[@]}-1]}; unset sel[${#sel[@]}-1]
         # 保存当前选中状态（操作完成后回到菜单时恢复）
-        assoc_set_wrapper "_TAB_SELECTED" "$CURRENT_TAB" "${sel[*]:-}"
-        assoc_set_wrapper "_TAB_CURSOR" "$CURRENT_TAB" "$trig"
+        assoc_set_wrapper "_TAB_SELECTED" "$view_key" "${sel[*]:-}"
+        assoc_set_wrapper "_TAB_CURSOR" "$view_key" "$trig"
         if [[ $trig -ge $t_cnt ]]; then
             case "${opts[$trig]}" in
                 *"安装"*)
@@ -2776,8 +2790,8 @@ validate_shared_configs() {
             fi
             filename="${tfile##*/}"; filename="${filename%.json}"
             tid=$(jq -r --arg filename "$filename" '.id // $filename' "$tfile")
-            [[ "$tid" == "$filename" ]] || \
-                _config_issue "ERROR" "$tfile" "id（${tid}）必须与文件名一致"
+            jq -e --arg filename "$filename" '(.id // $filename) | type == "string" and test("^[a-zA-Z0-9][a-zA-Z0-9_-]*$")' "$tfile" >/dev/null 2>&1 || \
+                _config_issue "ERROR" "$tfile" "工具 ID 必须为非空字母数字、下划线或连字符标识"
             [[ "$seen_ids" != *"|$tid|"* ]] || _config_issue ERROR "$tfile" "工具 ID 重复: $tid"
             seen_ids+="$tid|"
             jq -e 'has("category") | not' "$tfile" >/dev/null 2>&1 || \

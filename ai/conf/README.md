@@ -8,7 +8,10 @@ conf/
 ├── tools/                   # 工具元数据（一级目录 = 一个分类）
 │   ├── _template.json       # 新工具模板
 │   ├── README.md
-│   ├── 01-agent-AI客户端/           # cli/ + app/ + autonomous/
+│   ├── 01-agent-AI客户端/           # 二级同样采用 NN-key-中文名称
+│   │   ├── 01-cli-终端/
+│   │   ├── 02-app-桌面应用/
+│   │   └── 03-autonomous-自主智能体/
 │   ├── 02-workbench-分析工作台/
 │   ├── 03-builder-应用开发平台/
 │   ├── 04-gateway-API网关/
@@ -28,24 +31,24 @@ conf/
 
 ## 分类规则
 
-`tools/` 的一级子目录统一命名为 **两位编号-英文标识-中文分类名**，例如 `01-agent-AI客户端`：
+`tools/` 的一级分类与客户端二级分类统一命名为 **两位编号-英文标识-中文分类名**，例如 `01-agent-AI客户端/01-cli-终端/`。两级菜单均按编号排序，显示“英文 中文”，不显示编号：
 
 | 组成 | 作用 | 示例 |
 |------|------|------|
 | 两位编号 | 菜单显示顺序 | `01`、`08` |
 | 英文标识 | 稳定的分类键，JSON 与代码中用于匹配 | `agent`、`utility` |
-| 中文名称 | 菜单标题，直接显示 | `AI客户端`、`工具组件` |
+| 中文名称 | 与英文标识组合显示 | `agent AI客户端`、`cli 终端` |
 
 分类、分类标题和客户端形态都由目录结构推导，**不再维护 `category` 字段或分类映射表**：
 
 ```text
-conf/tools/01-agent-AI客户端/cli/codex.json
+conf/tools/01-agent-AI客户端/01-cli-终端/codex.json
   -> category=agent, cat_title=AI客户端, form=cli
 conf/tools/08-utility-工具组件/httpx.json
   -> category=utility, cat_title=工具组件, form=""
 ```
 
-- CLI、桌面应用和自主智能体统一归入 `01-agent-AI客户端`，二级目录 `cli/`、`app/`、`autonomous/` 只用于推导 `[CLI]`、`[App]`、`[Agent]` 徽章，不再生成三个一级标签页。
+- CLI、桌面应用和自主智能体统一归入 `01-agent-AI客户端`。二级目录 `01-cli-终端/`、`02-app-桌面应用/`、`03-autonomous-自主智能体/` 生成可聚焦的二级分类，默认选中第一个“cli 终端”。不显示“类型”或“all 全部”，列表不加类型徽章；分类上用左右键选择、向下或回车进入列表，Tab 可轮换二级分类，无需增加配置字段。
 - `07-quality` 收纳测试、审查与安全工具；`06-optimizer` 收纳上下文 / Token 优化工具。
 - 插件型资源不新增 `plugins/` 目录：上游为 Claude Code / Codex 插件时，按职责归入 `tools/`（安装管理）或 `skills/`（能力/提示词），用 `tags` 中的 `plugin` 标注即可。
 - 加载器只扫描一级目录（`agent` 额外读取三个形态子目录），跳过 `_` 开头的模板，不递归扫描程序资源目录。
@@ -56,7 +59,7 @@ conf/tools/08-utility-工具组件/httpx.json
 
 | 字段 | 说明 |
 |------|------|
-| `id` | 默认由文件名推导；现有值保留，显式填写时必须与文件名一致 |
+| `id` | 默认由文件名推导；显式填写时作为全局唯一 ID，可与文件名不同（同名客户端配置通过 ID 区分） |
 | `name` | 工具显示名称，省略时使用 ID |
 | `description` | 工具描述 |
 | `tags` | 标签数组 |
@@ -73,7 +76,7 @@ conf/tools/08-utility-工具组件/httpx.json
 
 ### OpenCode v2 配置约定
 
-`tools/01-agent-AI客户端/cli/opencode.json` 的 `config.path` 指向 `~/.config/opencode/opencode.json`（V2 路径）。脚本识别该路径后会把 MCP 写成 V2 的 `mcp.servers` 格式（`type: local` + 数组 `command` + `environment`），而不是旧版 `mcpServers`；Skills 写入 `~/.config/opencode/skills`，由 OpenCode 自动发现。ai-hub 不改动用户自己的 `opencode.jsonc`（可能含注释），OpenCode 会合并加载两个文件。
+`tools/01-agent-AI客户端/01-cli-终端/opencode.json` 的 `config.path` 指向 `~/.config/opencode/opencode.json`（V2 路径）。脚本识别该路径后会把 MCP 写成 V2 的 `mcp.servers` 格式（`type: local` + 数组 `command` + `environment`），而不是旧版 `mcpServers`；Skills 写入 `~/.config/opencode/skills`，由 OpenCode 自动发现。ai-hub 不改动用户自己的 `opencode.jsonc`（可能含注释），OpenCode 会合并加载两个文件。
 
 批量安装示例：
 
@@ -177,7 +180,7 @@ cp skills/_template.json skills/<id>.json
 
 1. 复制模板：`cp tools/_template.json tools/<NN-key-中文名>/new-tool.json`
 2. 选择正确分类目录：`01-agent-AI客户端` / `02-workbench-分析工作台` / ... / `08-utility-工具组件`
-3. 编辑配置文件，**不要写 `category`**；需要 CLI 形态徽章时放入 `01-agent-AI客户端/cli|app|autonomous/`
+3. 编辑配置文件，**不要写 `category`**；客户端放入 `01-agent-AI客户端/NN-key-中文名称/`，如 `01-cli-终端/`
 4. 脚本实现放到 `ai/<id>/<id>.sh`，不添加 `tool-` / `mcp-` 前缀；省略安装/更新/卸载命令时加载器按该路径推导默认入口。同项目 CLI/MCP 共用脚本时，通过显式命令指定组件，例如 `bash ai/rtk/rtk.sh install mcp`
 5. 验证格式：`jq '.' tools/<分类目录>/new-tool.json`
 6. 运行 `./ai-hub.sh --validate` 校验 `id`、脚本引用与目录命名

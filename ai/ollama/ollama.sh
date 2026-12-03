@@ -95,7 +95,7 @@ install_program() (
         download "$url" "$tmp/ollama.zip"
         unzip -q "$tmp/ollama.zip" 'Ollama.app/*' -d "$tmp"
         required=$(plutil -extract LSMinimumSystemVersion raw -o - "$tmp/Ollama.app/Contents/Info.plist")
-        [[ -n "$required" ]] && version_ge "$current" "$required" || { fail "安装包需要 macOS $required，当前 $current"; exit 1; }
+        [[ -n "$required" ]] && version_ge "$current" "$required" || { fail "安装包需要 macOS ${required}，当前 $current"; exit 1; }
         [[ -x "$tmp/Ollama.app/Contents/Resources/ollama" ]] || { fail "安装包缺少 CLI"; exit 1; }
         previous="/Applications/.Ollama.ai-hub-previous.app"
         [[ ! -e "$previous" ]] || { fail "请先处理上次暂存 App: $previous"; exit 1; }
@@ -168,10 +168,15 @@ stop_service() {
     fail "服务未在 15 秒内退出，保留 PID 供检查"
 }
 uninstall_program() {
+    if [[ "$DRY_RUN" == true ]]; then
+        echo "[dry-run] 卸载 Ollama 程序（Homebrew 或本入口安装的 App / /usr/local 文件）"
+        echo "[dry-run] 删除默认模型=${REMOVE_MODELS}；删除配置和日志=${REMOVE_CONFIG}"
+        return 0
+    fi
     if [[ "$DRY_RUN" == false && "$FORCE" == false ]]; then
         [[ -t 0 ]] || { fail "非交互卸载请指定 --force，或先使用 --dry-run"; return 1; }
         local answer
-        read -r -p "卸载 Ollama（models=$REMOVE_MODELS, config=$REMOVE_CONFIG）？[y/N] " answer
+        read -r -p "卸载 Ollama（models=$REMOVE_MODELS, config=${REMOVE_CONFIG}）？[y/N] " answer
         [[ "$answer" == y || "$answer" == Y ]] || return 0
     fi
     if [[ "$REMOVE_MODELS" == true && "${OLLAMA_MODELS:-$HOME/.ollama/models}" != "$HOME/.ollama/models" ]]; then
@@ -191,7 +196,7 @@ uninstall_program() {
     fi
     [[ "$REMOVE_MODELS" == false ]] || run rm -rf "$HOME/.ollama/models"
     if [[ "$REMOVE_CONFIG" == true ]]; then run rm -f "$HOME/.ollama/config.json"; run rm -f "$PID_FILE" "$LOG_FILE"; fi
-    echo "Ollama 卸载完成（models=$REMOVE_MODELS, config=$REMOVE_CONFIG）"
+    echo "Ollama 卸载完成（models=$REMOVE_MODELS, config=${REMOVE_CONFIG}）"
 }
 model_action() (
     local action="${1:-}" bin tmp
@@ -245,7 +250,7 @@ main() {
         cli) local bin; bin=$(cli_path) || return 1; "$bin" "${args[@]}" ;;
         model) model_action "${args[@]}" ;;
         uninstall) uninstall_program ;;
-        *) fail "未知命令: $action（使用 --help 查看帮助）"; return 2 ;;
+        *) fail "未知命令: ${action}（使用 --help 查看帮助）"; return 2 ;;
     esac
 }
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi

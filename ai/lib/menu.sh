@@ -1,7 +1,67 @@
 #!/bin/bash
 
+# 优先读取终端设备尺寸；COLUMNS/LINES 和 terminfo 仅用于无 TTY 的兜底。
+# 菜单运行在命令替换中，stdout 是管道，不能靠 tput 的默认 80 列排版。
+menu_terminal_size() {
+    local size="" rows="" cols=""
+    size=$(stty size 2>/dev/null) || size=""
+    if [[ -z "$size" && -t 2 ]]; then
+        size=$(stty size <&2 2>/dev/null) || size=""
+    fi
+    if [[ "$size" =~ ^[[:space:]]*([1-9][0-9]*)[[:space:]]+([1-9][0-9]*)[[:space:]]*$ ]]; then
+        MENU_TERM_HEIGHT="${BASH_REMATCH[1]}"
+        MENU_TERM_WIDTH="${BASH_REMATCH[2]}"
+        return 0
+    fi
+    cols="${COLUMNS:-}"; rows="${LINES:-}"
+    [[ "$cols" =~ ^[1-9][0-9]*$ ]] || cols=$(tput cols 2>/dev/null) || cols=""
+    [[ "$rows" =~ ^[1-9][0-9]*$ ]] || rows=$(tput lines 2>/dev/null) || rows=""
+    [[ "$cols" =~ ^[1-9][0-9]*$ ]] || cols=80
+    [[ "$rows" =~ ^[1-9][0-9]*$ ]] || rows=24
+    MENU_TERM_WIDTH="$cols"; MENU_TERM_HEIGHT="$rows"
+}
 
-
+# 按终端列宽主动换行，ANSI 颜色不计宽度，UTF-8 中文按双列计算。
+# 预留最后一列，避免终端自动换行和显式换行叠加。
+menu_wrap_text() {
+    local LC_ALL=C text char code i width=0 cell=0 ansi=false limit="$2"
+    local last_space=-1 space_width=0 line_start=0
+    printf -v text '%b' "$1"
+    MENU_WRAPPED_TEXT="" MENU_WRAPPED_LINES=1
+    ((limit > 1)) && limit=$((limit - 1))
+    for ((i=0; i<${#text}; i++)); do
+        char="${text:i:1}"
+        if [[ "$char" == $'\033' ]]; then ansi=true; fi
+        if [[ "$ansi" == true ]]; then
+            MENU_WRAPPED_TEXT+="$char"
+            [[ "$char" != m ]] || ansi=false
+            continue
+        fi
+        if [[ "$char" == $'\n' ]]; then
+            MENU_WRAPPED_TEXT+="$char"; width=0
+            last_space=-1; line_start=${#MENU_WRAPPED_TEXT}
+            MENU_WRAPPED_LINES=$((MENU_WRAPPED_LINES + 1))
+            continue
+        fi
+        printf -v code '%d' "'$char"
+        # Bash 3.2 在部分 macOS locale 下把高位字节当作有符号字符。
+        code=$((code & 255))
+        cell=0
+        if ((code < 128)); then cell=1
+        elif ((code >= 192)); then cell=2; fi
+        if ((width + cell > limit)); then
+            # 优先在空格处折行，保持英文标识和中文名称完整。
+            if ((last_space >= line_start && space_width > 0)); then
+                MENU_WRAPPED_TEXT="${MENU_WRAPPED_TEXT:0:last_space}"$'\n'"${MENU_WRAPPED_TEXT:last_space+1}"
+                width=$((width - space_width - 1))
+            else MENU_WRAPPED_TEXT+=$'\n'; width=0; fi
+            last_space=-1; line_start=${#MENU_WRAPPED_TEXT}
+            MENU_WRAPPED_LINES=$((MENU_WRAPPED_LINES + 1))
+        fi
+        if [[ "$char" == " " ]]; then last_space=${#MENU_WRAPPED_TEXT}; space_width=$width; fi
+        MENU_WRAPPED_TEXT+="$char"; width=$((width + cell))
+    done
+}
 
 # 方向键选择菜单函数 (增强版 - 支持 Tabs、预选、数字快速跳转和首字母定位)
 # 参数: prompt, multi_select, allow_exit, preselected, tabs_var, current_tab_var, options_array
@@ -46,6 +106,16 @@ _menu_select_impl() {
         eval "cur_tab=\${$current_tab_var}"
     fi
     local tab_count=${#tabs[@]}
+    # 仅调用方显式启用时显示二级筛选；其他菜单保持原来的交互。
+    local subtabs=() cur_subtab=0
+    if [[ "${_MENU_ENABLE_SUBTABS:-false}" == true ]]; then
+        subtabs=("${_MENU_SUBTABS[@]}")
+        cur_subtab="${_MENU_CURRENT_SUBTAB:-0}"
+    fi
+    local subtab_count=${#subtabs[@]}
+    local focus="${_MENU_INITIAL_FOCUS:-list}"
+    [[ "$focus" != subtabs || $subtab_count -gt 0 ]] || focus=list
+    if [[ $subtab_count -gt 0 && -z "${_MENU_INITIAL_FOCUS:-}" ]]; then focus=subtabs; fi
 
     # 初始化选中状态：先用 preselected（推荐预选），再用恢复状态（tab 切换记忆）
     for ((i=0; i<count; i++)); do
@@ -81,21 +151,7 @@ _menu_select_impl() {
     # 首帧输出，导致 Tab 栏（一级分类）首次不可见。改用普通屏幕 + 每次重绘前
     # 显式 \033[J 清屏，既避免吞行，也不会留下滚动回滚的干扰。
     local _alt_screen_active=false
-    local term_width="${_term_width:-$(tput cols 2>/dev/null || echo 80)}"
-    _term_width="$term_width"
-
-    local term_height
-    if [[ -n "${LINES:-}" && "$LINES" =~ ^[0-9]+$ ]]; then
-        term_height="$LINES"
-    elif command -v stty >/dev/null 2>&1 && stty size >/dev/null 2>&1; then
-        term_height=$(stty size | awk '{print $1}')
-    else
-        term_height=$(tput lines 2>/dev/null || echo 40)
-    fi
-    
-    # 如果检测到的高度依然非常小（例如一些伪终端默认返回 24 或 10），我们设定一个更有用的安全底线
-    # 假设用户的全屏窗口通常至少有 60 行以上（对于现代显示器）
-    [[ -z "$term_height" || "$term_height" -lt 15 ]] && term_height=60
+    local term_width=80 term_height=24
     local scroll_offset=0
 
     menu_first_list_index() {
@@ -136,21 +192,65 @@ _menu_select_impl() {
     render_menu() {
         local start_line=$1
         local is_first=$2
+        menu_terminal_size
+        term_width="$MENU_TERM_WIDTH"; term_height="$MENU_TERM_HEIGHT"
 
-        # ---- 计算布局 ----
-        # 头部行数 (prompt/tabs 行 + hint 行)
-        local head_h=2
-        # 底部行数
-        local foot_h=0
-        local _foot_item_count=0
-        for ((_fi=0; _fi<count; _fi++)); do
-            [[ "${options[$_fi]}" == @* ]] && ((_foot_item_count++))
-        done
-        [[ "$allow_exit" == "true" ]] && ((_foot_item_count++))
-        if [[ $_foot_item_count -gt 0 ]]; then
-            foot_h=1
+        # 先排版头尾，再计算列表视口，不能把自动折行的标题当成一行。
+        local header_str=" ${CYAN}${prompt%% (*}: ${NC}" t st
+        if [[ $tab_count -gt 0 ]]; then
+            for ((t=0; t<tab_count; t++)); do
+                if [[ $t -eq $cur_tab ]]; then
+                    [[ "$focus" != primary ]] || header_str+="> "
+                    header_str+="${CYAN}[ ${tabs[$t]} ]${NC}  "
+                else header_str+="${tabs[$t]}  "; fi
+            done
         else
-            foot_h=0
+            header_str=" ${CYAN}${prompt}${NC}"
+        fi
+        menu_wrap_text "$header_str" "$term_width"
+        local heading="$MENU_WRAPPED_TEXT" head_h=$MENU_WRAPPED_LINES
+        if [[ $subtab_count -gt 0 ]]; then
+            local subheader=""
+            for ((st=0; st<subtab_count; st++)); do
+                if [[ $st -eq $cur_subtab ]]; then
+                    [[ "$focus" != subtabs ]] || subheader+="> "
+                    subheader+="${CYAN}[ ${subtabs[$st]} ]${NC}  "
+                else subheader+="${subtabs[$st]}  "; fi
+            done
+            menu_wrap_text "$subheader" "$term_width"
+            heading+=$'\n'"$MENU_WRAPPED_TEXT"
+            head_h=$((head_h + MENU_WRAPPED_LINES))
+        fi
+        local hint="(↑↓移动，←→切换一级分类，数字跳转，字母定位，空格勾选，回车确认"
+        if [[ $subtab_count -gt 0 ]]; then
+            hint="(↑↓切换分类/列表，分类上←→选择，↓/回车进入列表，Tab 切换二级，空格勾选"
+        fi
+        [[ "$allow_exit" != true ]] || hint+="，q 退出"
+        hint+=")"
+        menu_wrap_text "${YELLOW}${hint}${NC}" "$term_width"
+        heading+=$'\n'"$MENU_WRAPPED_TEXT"
+        head_h=$((head_h + MENU_WRAPPED_LINES))
+
+        local foot_items=() _fidx f_row="" item_str
+        for ((_fi=0; _fi<count; _fi++)); do
+            [[ "${options[$_fi]}" != @* ]] || foot_items+=("$_fi")
+        done
+        [[ "$allow_exit" != true ]] || foot_items+=("$count")
+        for _fidx in "${foot_items[@]}"; do
+            if [[ $_fidx -eq $count ]]; then item_str="q. 退出"
+            else
+                local _fline="${options[$_fidx]}"
+                item_str="${_fline:1:1}. ${_fline:3}"
+                item_str="${item_str//$'\n'/ }"
+            fi
+            if [[ "$focus" == list && $_fidx -eq $cur ]]; then
+                f_row+="${BLUE}> ${CYAN}${item_str}${NC}   "
+            else f_row+="  ${item_str}   "; fi
+        done
+        local foot_h=0 footer=""
+        if [[ -n "$f_row" ]]; then
+            menu_wrap_text "$f_row" "$term_width"
+            footer="$MENU_WRAPPED_TEXT"; foot_h=$MENU_WRAPPED_LINES
         fi
         # ---- 构建列表项索引（非@项）----
         local -a _lidx=()
@@ -161,7 +261,8 @@ _menu_select_impl() {
 
         # 列表可用行数
         local list_h
-        local available_h=$((term_height - head_h - foot_h))
+        # 留一行给末尾换行，避免最后一行输出把标题滚出屏幕。
+        local available_h=$((term_height - head_h - foot_h - 1))
         [[ $available_h -lt 3 ]] && available_h=3
         local _show_all_fits=false
         if [[ "${_MENU_SHOW_ALL:-false}" == "true" ]]; then
@@ -267,42 +368,12 @@ _menu_select_impl() {
         # 关键：必须用 \033[2J 整屏清除（不依赖当前光标位置）并 \033[H 归位。
         # 原来只用 \033[J（从光标清到屏末），若光标停在屏幕下方，上面的行清不掉，
         # 切换 Tab 时旧帧就会残留，表现为 Tab 栏出现两行 / 一级分类错位。
-        if [[ "$is_first" == "true" ]]; then
-            # 2J 清整屏 + 3J 清滚动缓冲，保证旧帧（含回滚区）彻底清除
-            printf "\033[H\033[2J\033[3J" >&2
-        else
-            printf "\r\033[%dA" "$start_line" >&2
-            printf "\033[J" >&2
-        fi
+        # 每帧从屏幕原点重绘，不再按逻辑行数回退光标，避免折行后标题残留。
+        printf "\033[H\033[2J" >&2
         local _lines_printed=0
 
-        # ==== 1. 头部：Inline Tabs & Prompt ====
-        if [[ $tab_count -gt 0 ]]; then
-            local base_prompt="${prompt%% (*}"
-            local header_str="${CYAN}${base_prompt}: ${NC}"
-            for ((t=0; t<tab_count; t++)); do
-                if [[ $t -eq $cur_tab ]]; then
-                    header_str+="${CYAN}[ ${tabs[$t]} ]${NC} "
-                else
-                    header_str+="${NC} ${tabs[$t]}  ${NC}"
-                fi
-            done
-            # 强制追加一个换行并多打一个空格，防止行首被奇怪的终端吞噬
-            printf " %b\n" "${header_str}" >&2
-        else
-            printf " %b\n" "${CYAN}${prompt:-[DEBUG: TABS EMPTY]}${NC}" >&2
-        fi
-        ((_lines_printed++))
-        local hint
-        if [[ "$multi" == "true" ]]; then
-            hint="(↑↓移动，←→切换，数字跳转，字母定位，空格勾选，回车确认"
-        else
-            hint="(↑↓移动，←→切换，数字跳转，字母定位，空格/回车确认"
-        fi
-        [[ "$allow_exit" == "true" ]] && hint="${hint}，q 退出"
-        hint="${hint})"
-        printf "\r%b\n" "${YELLOW}${hint}${NC}" >&2
-        _lines_printed=$((_lines_printed + 1))
+        printf "%s\n" "$heading" >&2
+        _lines_printed=$head_h
 
         # ---- 计算显示编号 ----
         local -a _dnum=()
@@ -401,12 +472,12 @@ _menu_select_impl() {
             [[ $max_len -gt 10 && ${#display_line} -gt $max_len ]] && display_line="${display_line:0:$max_len}..."
 
             local prefix="  "
-            [[ $i -eq $cur ]] && prefix="${BLUE}> "
+            [[ "$focus" == list && $i -eq $cur ]] && prefix="${BLUE}> "
 
             if [[ "$is_header" == "true" ]]; then
                 local checkbox="[ ]"
                 [[ "${selected[$i]}" == "true" ]] && checkbox="[x]"
-                if [[ $i -eq $cur ]]; then
+                if [[ "$focus" == list && $i -eq $cur ]]; then
                     printf "\r%b\n" "${prefix}${checkbox} ${BOLD}${CYAN}${display_line}${NC}" >&2
                 else
                     printf "\r%b\n" "${prefix}${checkbox} ${BOLD}${display_line}${NC}" >&2
@@ -420,13 +491,13 @@ _menu_select_impl() {
                 if [[ "$multi" == "true" ]]; then
                     local checkbox="[ ]"
                     [[ "${selected[$i]}" == "true" ]] && checkbox="[x]"
-                    if [[ $i -eq $cur ]]; then
+                    if [[ "$focus" == list && $i -eq $cur ]]; then
                         printf "\r%b\n" "${prefix}${indent}${checkbox} ${num}. ${CYAN}${display_line}${NC}" >&2
                     else
                         printf "\r%b\n" "${prefix}${indent}${checkbox} ${num}. ${display_line}" >&2
                     fi
                 else
-                    if [[ $i -eq $cur ]]; then
+                    if [[ "$focus" == list && $i -eq $cur ]]; then
                         printf "\r%b\n" "${prefix}${indent}${num}. ${CYAN}${display_line}${NC}" >&2
                     else
                         printf "\r%b\n" "${prefix}${indent}${num}. ${display_line}" >&2
@@ -455,50 +526,38 @@ _menu_select_impl() {
             done
         fi
 
-        # ==== 6. 底部：操作栏 (@项) 和 退出选项 (横向) ====
-        local -a foot_items=()
-        for ((_fi=0; _fi<count; _fi++)); do
-            [[ "${options[$_fi]}" == @* ]] && foot_items+=("$_fi")
-        done
-        [[ "$allow_exit" == "true" ]] && foot_items+=("$count")
-        
-        local f_row=""
-        for _fidx in "${foot_items[@]}"; do
-            local item_str=""
-            if [[ $_fidx -eq $count ]]; then
-                item_str="q. 退出"
-            else
-                local _fline="${options[$_fidx]}"
-                item_str="${_fline:1:1}. ${_fline:3}"
-                item_str="${item_str//$'\n'/ }"
-            fi
-            
-            if [[ $_fidx -eq $cur ]]; then
-                item_str="${BLUE}> ${CYAN}${item_str}${NC}"
-            else
-                item_str="  ${item_str}"
-            fi
-            
-            f_row+="${item_str}   "
-        done
-        if [[ -n "$f_row" ]]; then
-            printf "\r%b\n" "$f_row" >&2
-            ((_lines_printed++))
+        if [[ -n "$footer" ]]; then
+            printf "%s\n" "$footer" >&2
+            _lines_printed=$((_lines_printed + foot_h))
         fi
 
         return $_lines_printed
     }
 
     local rendered_lines=0
+    local resize_pending=false previous_winch
+    previous_winch=$(trap -p WINCH)
+    trap 'resize_pending=true' WINCH
     render_menu 0 true
     rendered_lines=$?
 
     while true; do
+        if [[ "$resize_pending" == true ]]; then
+            resize_pending=false
+            render_menu 0 true
+            rendered_lines=$?
+        fi
         if [[ "$is_interactive" == "true" ]]; then
             local key=""
             local char=""
 
-            if ! IFS= read -rsn1 char; then break; fi
+            # Bash 3.2 的 read 可能在 WINCH 后继续阻塞；短超时让尺寸变化
+            # 无需等待下一次按键即可重绘，同时保留非 TTY 的 EOF 退出。
+            if ! IFS= read -rsn1 -t 1 char; then
+                [[ "$resize_pending" == true ]] && continue
+                [[ -t 0 ]] && continue
+                break
+            fi
             key="$char"
 
             # 兼容 Bash 3.2 的 escape 序列读取逻辑
@@ -516,16 +575,27 @@ _menu_select_impl() {
             local old_cur=$cur
             local old_tab=$cur_tab
             local old_selected_state="${selected[*]}"
+            local old_focus="$focus"
 
             case "$key" in
                 $'\x1b[A'|$'\x1bOA'|k|p|P)
-                    cur=$(menu_prev_list_index "$cur")
+                    if [[ "$focus" == subtabs ]]; then focus=primary
+                    elif [[ "$focus" == list ]]; then
+                        if [[ $subtab_count -gt 0 && $cur -eq $(menu_first_list_index) ]]; then focus=subtabs
+                        else cur=$(menu_prev_list_index "$cur"); fi
+                    fi
                     ;;
                 $'\x1b[B'|$'\x1bOB'|j|n|N)
-                    cur=$(menu_next_list_index "$cur")
+                    if [[ "$focus" == primary ]]; then
+                        if [[ $subtab_count -gt 0 ]]; then focus=subtabs; else focus=list; fi
+                    elif [[ "$focus" == subtabs ]]; then focus=list; cur=$(menu_first_list_index)
+                    else cur=$(menu_next_list_index "$cur"); fi
                     ;;
                 $'\x1b[D'|$'\x1bOD') # Left Arrow
-                    if [[ $tab_count -gt 1 ]]; then
+                    if [[ "$focus" == subtabs && $subtab_count -gt 1 ]]; then
+                        cur_subtab=$(((cur_subtab + subtab_count - 1) % subtab_count))
+                        key="SUBTAB_CHANGE"; break
+                    elif [[ $tab_count -gt 1 ]]; then
                         ((cur_tab--))
                         [[ $cur_tab -lt 0 ]] && cur_tab=$((tab_count - 1))
                         eval "$current_tab_var=\$cur_tab"
@@ -534,7 +604,10 @@ _menu_select_impl() {
                     fi
                     ;;
                 $'\x1b[C'|$'\x1bOC') # Right Arrow
-                    if [[ $tab_count -gt 1 ]]; then
+                    if [[ "$focus" == subtabs && $subtab_count -gt 1 ]]; then
+                        cur_subtab=$(((cur_subtab + 1) % subtab_count))
+                        key="SUBTAB_CHANGE"; break
+                    elif [[ $tab_count -gt 1 ]]; then
                         ((cur_tab++))
                         [[ $cur_tab -ge $tab_count ]] && cur_tab=0
                         eval "$current_tab_var=\$cur_tab"
@@ -542,8 +615,18 @@ _menu_select_impl() {
                         break
                     fi
                     ;;
+                $'\t')
+                    if [[ $subtab_count -gt 1 ]]; then
+                        cur_subtab=$(((cur_subtab + 1) % subtab_count))
+                        focus=subtabs
+                        key="SUBTAB_CHANGE"
+                        break
+                    fi
+                    ;;
                 " ")
-                    if [[ "$multi" == "true" && $cur -lt $count && "${options[$cur]}" != @* ]]; then
+                    if [[ "$focus" != list ]]; then
+                        focus=list; cur=$(menu_first_list_index)
+                    elif [[ "$multi" == "true" && $cur -lt $count && "${options[$cur]}" != @* ]]; then
                         local new_state=$([[ "${selected[$cur]}" == "true" ]] && echo "false" || echo "true")
                         selected[$cur]=$new_state
                         
@@ -560,7 +643,10 @@ _menu_select_impl() {
                     fi
                     ;;
                 "")
-                    break
+                    if [[ "$focus" == subtabs ]]; then focus=list; cur=$(menu_first_list_index)
+                    elif [[ "$focus" == primary ]]; then
+                        if [[ $subtab_count -gt 0 ]]; then focus=subtabs; else focus=list; fi
+                    else break; fi
                     ;;
                 "q"|"Q")
                     if [[ "$allow_exit" == "true" ]]; then
@@ -568,6 +654,7 @@ _menu_select_impl() {
                     fi
                     ;;
                 [0-9])
+                    focus=list
                     # (此处保留原有的数字跳转逻辑，略...)
                     local num_str="$key"
                     local next=""
@@ -610,6 +697,7 @@ _menu_select_impl() {
                     done
                     ;;
                 [a-zA-Z])
+                    focus=list
                     # (此处保留原有的字母定位逻辑，略...)
                     local letter_low=$(echo "$key" | tr '[:upper:]' '[:lower:]')
                     local target_idx=""
@@ -650,7 +738,7 @@ _menu_select_impl() {
             if [[ $cur -lt 0 || $cur -ge $max_idx ]]; then cur=$(menu_first_list_index); fi
 
             # 渲染更新
-            if [[ $cur -ne $old_cur || "$old_selected_state" != "${selected[*]}" ]]; then
+            if [[ $cur -ne $old_cur || "$old_selected_state" != "${selected[*]}" || "$focus" != "$old_focus" ]]; then
                 render_menu $rendered_lines false
                 rendered_lines=$?
             fi
@@ -659,10 +747,12 @@ _menu_select_impl() {
         fi
     done
 
+    trap - WINCH
+    [[ -z "$previous_winch" ]] || eval "$previous_winch"
     if [[ -n "$original_tty_settings" ]]; then stty "$original_tty_settings" 2>/dev/null || true; fi
     printf "\033[?25h" >&2
 
-    if [[ "$key" == "TAB_CHANGE" ]]; then
+    if [[ "$key" == "TAB_CHANGE" || "$key" == "SUBTAB_CHANGE" ]]; then
         # Tab 切换：整屏清除旧帧，避免下次绘制时残留
         printf "\033[H\033[2J\033[3J" >&2
         # 将选中状态编码到输出中，供调用方解析（子 shell 无法传递全局变量）
@@ -670,7 +760,11 @@ _menu_select_impl() {
         for ((_si=0; _si<count; _si++)); do
             [[ "${selected[$_si]}" == "true" ]] && _save_idxs="${_save_idxs} ${_si}"
         done
-        echo "TAB:${cur_tab}:${_save_idxs# }:${cur}"
+        if [[ "$key" == "SUBTAB_CHANGE" ]]; then
+            echo "SUBTAB:${cur_subtab}:${_save_idxs# }:${cur}:${focus}"
+        else
+            echo "TAB:${cur_tab}:${_save_idxs# }:${cur}:${focus}"
+        fi
     elif [[ "$cur" -eq "$count" && "$allow_exit" == "true" ]]; then
         echo "EXIT"
     else

@@ -1,7 +1,7 @@
 # 18 字段元数据格式，与 parse_tool_data 保持一致：
 #   id,name,pkg,type,reserved,conf,pypi,cmd,vcheck,desc,category,file,check,order,sort_key,group,cat_title,form
 # 分类、分类标题与客户端形态全部由目录结构推导：
-#   conf/tools/01-agent-AI客户端/cli/codex.json
+#   conf/tools/01-agent-AI客户端/01-cli-终端/codex.json
 #     -> category=agent, cat_title=AI客户端, form=cli
 #   conf/tools/08-utility-工具组件/httpx.json
 #     -> category=utility, cat_title=工具组件, form=""
@@ -14,9 +14,15 @@ input_filename as $file |
  else error("非法工具分类路径: " + $file)
  end) as $cat |
 (($file | capture("/tools/[^/]+/(?<seg>[^/]+)") | .seg) // "") as $seg |
-(if ($seg | endswith(".json")) then "" else $seg end) as $form |
-($file | split("/")[-1] | sub("[.]json$"; "")) as $id |
-if (.id != null and .id != $id) then error("id 必须与文件名一致: " + $file) else . end |
+(if $cat.key == "agent" then
+    if ($seg | test("^[0-9][0-9]-[a-z][a-z0-9]*-[^/]+$"))
+    then ($seg | capture("^[0-9][0-9]-(?<key>[a-z][a-z0-9]*)-[^/]+$") | .key)
+    else error("非法客户端类型目录: " + $file) end
+ else "" end) as $form |
+($file | split("/")[-1] | sub("[.]json$"; "")) as $file_id |
+(.id // $file_id) as $id |
+if ($id | type == "string" and test("^[a-zA-Z0-9][a-zA-Z0-9_-]*$")) then .
+else error("非法工具 ID: " + $file) end |
 (.name | clean | fallback($id)) as $name |
 (.install.methods[0].type | clean | fallback("unknown")) as $type |
 (.install.methods[0].command | clean) as $install |
