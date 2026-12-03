@@ -158,6 +158,8 @@ ai/
 当前实现说明：
 
 - `conf/` 只存放配置、策略与模板；脚本实现按工具放在 `ai/<工具名>/<工具名>.sh`，无 `scripts/` 兼容层。
+- `ai/` 的范围限定为 AI 客户端/智能体、AI 网关、MCP/Skills 及其配套运行时；非 AI 工具仅在作为 MCP/Skill 依赖时保留，例如 `httpx/` 供 `conf/mcp/pentest-mcp.json` 使用。
+- 上游为 Claude Code / Codex 插件的资源不单列 `plugins/` 目录：需要由 AI Hub 安装管理的放入 `tools/`，主要作为客户端能力/提示词同步的放入 `skills/`，用 `tags` 中的 `plugin` 标注即可。
 - 需要完整目录结构的资源（`gateway/sub2api/` 的 compose 文件，以及原 `runtime/*` 上移后的 `ai/ds4/`、`ai/localai/`、`ai/ollama/`、`ai/open-webui/`、`ai/vllm/`、`ai/whichllm/`）保留在各自目录，由同名入口使用。
 - `shell/ide/` 保持原样，不移动、不改名；`codex/codex.sh install app`、`workbuddy/workbuddy.sh` 调用其中的桌面安装器。
 - 改完 `ai-hub.sh`、`lib/` 或 `conf/` 后，在 `ai/` 目录执行 `make check`（`bash -n` + `jq`，无外部依赖）；装了 shellcheck 再补一个 `make lint`。

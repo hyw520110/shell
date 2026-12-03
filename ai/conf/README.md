@@ -47,6 +47,7 @@ conf/tools/08-utility-工具组件/httpx.json
 
 - CLI、桌面应用和自主智能体统一归入 `01-agent-AI客户端`，二级目录 `cli/`、`app/`、`autonomous/` 只用于推导 `[CLI]`、`[App]`、`[Agent]` 徽章，不再生成三个一级标签页。
 - `07-quality` 收纳测试、审查与安全工具；`06-optimizer` 收纳上下文 / Token 优化工具。
+- 插件型资源不新增 `plugins/` 目录：上游为 Claude Code / Codex 插件时，按职责归入 `tools/`（安装管理）或 `skills/`（能力/提示词），用 `tags` 中的 `plugin` 标注即可。
 - 加载器只扫描一级目录（`agent` 额外读取三个形态子目录），跳过 `_` 开头的模板，不递归扫描程序资源目录。
 
 ## 工具配置结构
