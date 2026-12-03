@@ -27,7 +27,7 @@ mkdir -p "$(dirname "$CACHE_FILE")"
 dir_to_cat() {
     case "$1" in
         cli) echo "ai-coding" ;;
-        ide) echo "ai-ide" ;;
+        app) echo "ai-ide" ;;
         gateway) echo "ai-gateway" ;;
         agent) echo "ai-agent" ;;
         runtime) echo "ai-runtime" ;;

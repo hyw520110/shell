@@ -122,12 +122,12 @@ bash java/jdk/switch-java.sh --version 11
 | `ai/conf/tools/cli/grok/` | Grok CLI | xAI Grok 命令行客户端 | ✅ |
 | `ai/conf/tools/cli/` | *(共 37 个)* | chatgpt, llama, mistral, phi, codestral, aya, command-r, dbrx, mixtral, starcoder, codegeex, chatglm, ernie, spark, yi, baichuan, minicpm, internlm, etc. | ✅ |
 | **AI IDE** | | | |
-| `ai/conf/tools/ide/windsurf/` | Windsurf | Codeium Windsurf AI IDE | ✅ |
-| `ai/conf/tools/ide/trae/` | Trae | 字节跳动 Trae AI IDE | ✅ |
-| `ai/conf/tools/ide/zed/` | Zed | Zed AI 编辑器 | ✅ |
-| `ai/conf/tools/ide/pear-ai/` | PearAI | PearAI 开源 AI IDE | ✅ |
-| `ai/conf/tools/ide/aider-desk/` | Aider Desktop | Aider 桌面版 AI 编程助手 | ✅ |
-| `ai/conf/tools/ide/codex-ide/` | Codex IDE | OpenAI Codex IDE | ✅ |
+| `ai/conf/tools/app/windsurf/` | Windsurf | Codeium Windsurf AI IDE | ✅ |
+| `ai/conf/tools/app/trae/` | Trae | 字节跳动 Trae AI IDE | ✅ |
+| `ai/conf/tools/app/zed/` | Zed | Zed AI 编辑器 | ✅ |
+| `ai/conf/tools/app/pear-ai/` | PearAI | PearAI 开源 AI IDE | ✅ |
+| `ai/conf/tools/app/aider-desk/` | Aider Desktop | Aider 桌面版 AI 编程助手 | ✅ |
+| `ai/conf/tools/app/codex-ide/` | Codex IDE | OpenAI Codex IDE | ✅ |
 | **AI Agent** | | | |
 | `ai/conf/tools/agent/aider/` | Aider | AI 结对编程 Agent | ✅ |
 | `ai/conf/tools/agent/crewai/` | CrewAI | 多 Agent 协作框架 | ✅ |

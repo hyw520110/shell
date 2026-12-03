@@ -8,7 +8,7 @@ ai-cli-config-v2/
 ├── tools/                   # 工具元数据（按分类分目录）
 │   ├── _template.json       # 新工具模板
 │   ├── cli/
-│   ├── ide/
+│   ├── app/
 │   ├── agent/
 │   ├── gateway/
 │   └── runtime/
@@ -150,7 +150,7 @@ cp shared/skills/_template.json shared/skills/<id>.json
 ## 添加新工具
 
 1. 复制模板：`cp tools/_template.json tools/<category>/new-tool.json`
-2. 选择正确分类目录：`cli` / `ide` / `agent` / `gateway` / `runtime`
+2. 选择正确分类目录：`cli` / `app` / `agent` / `gateway` / `runtime`
 3. 编辑配置文件
 4. 验证格式：`jq '.' tools/<category>/new-tool.json`
 

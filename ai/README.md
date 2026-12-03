@@ -64,36 +64,56 @@ bash ai/app/trae/trae.sh --versions "2 4"
 
 官方入口：[国内下载中心](https://www.trae.cn/ide/download)、[国际下载中心](https://www.trae.ai/download)。
 
-## QoderWork 安装与更新
+## Qoder 全家桶（QoderWork / Qoder 桌面 / Qoder CLI）
 
-QoderWork 分为国内版和国际版，两个 App 相互独立，可以同时安装：
+`ai/app/qoder.sh` 统一管理 Qoder 的三个组件，每个组件都支持国内版与国际版，可同时安装：
 
-| 版本 | App | Bundle ID | 下载源 |
+| 组件 | 国内版 | 国际版 | 安装方式 |
 | --- | --- | --- | --- |
-| 国内版 | `QoderWork CN.app` | `com.qoder.work.cn` | `https://static.qoder.com.cn/qoder-work-cn/releases/latest/` |
-| 国际版 | `QoderWork.app` | `com.qoder.work` | `https://download.qoder.com/qoder-work/releases/latest/` |
+| `work` QoderWork | `QoderWork CN.app`（`com.qoder.work.cn`） | `QoderWork.app`（`com.qoder.work`） | DMG |
+| `app` Qoder 桌面 | `Qoder CN.app`（`com.qodercn.app`） | `Qoder.app`（`com.qoder.app.stable`） | ZIP（manifest + SHA256） |
+| `cli` Qoder CLI | `@qodercn-ai/qoderclicn`（`qoderclicn` / `qodercn`） | `@qoder-ai/qodercli`（`qodercli` / `qoder`） | npm |
 
-使用 `--region cn|global` 或环境变量 `QODERWORK_REGION` 选择版本，脚本默认国际版：
+使用 `--region cn|global` 或环境变量 `QODER_REGION` 选择区域，默认国际版：
 
 ```bash
-# 从仓库根目录安装国内版 / 国际版
-bash ai/app/qoderwork.sh install --region cn
-bash ai/app/qoderwork.sh install --region global
+# QoderWork（保持旧 qoderwork.sh 行为：install 默认安装国际版）
+bash ai/app/qoder.sh install                         # 国际版
+bash ai/app/qoder.sh install work --region cn        # 国内版
 
-# 更新已安装的版本（不指定区域时更新两版）
-bash ai/app/qoderwork.sh update
-bash ai/app/qoderwork.sh update --region cn
+# Qoder 桌面版
+bash ai/app/qoder.sh install app --region cn
+bash ai/app/qoder.sh install app --region global
 
-# 查看状态、卸载单版或全部版本
-bash ai/app/qoderwork.sh status
-bash ai/app/qoderwork.sh uninstall --region cn
-bash ai/app/qoderwork.sh uninstall --all
+# Qoder CLI
+bash ai/app/qoder.sh install cli --region global
+bash ai/app/qoder.sh install cli --region cn
 
-# 使用本地已下载的 DMG 安装
-QODERWORK_DMG=/path/to/QoderWorkCN-arm64.dmg bash ai/app/qoderwork.sh install --region cn
+# 一次安装某个区域的全家桶
+bash ai/app/qoder.sh install all --region cn
 ```
 
-卸载只删除 App，用户配置与数据默认保留在 `~/Library/Application Support/QoderWork` 等目录。
+更新、查看、卸载与启动：
+
+```bash
+bash ai/app/qoder.sh update                    # 更新所有已安装组件
+bash ai/app/qoder.sh status                    # 查看全部组件与两个区域
+bash ai/app/qoder.sh status app --all          # 只看 Qoder 桌面两个区域
+bash ai/app/qoder.sh uninstall work --region cn
+bash ai/app/qoder.sh uninstall all --all       # 卸载全部组件（两个区域）
+bash ai/app/qoder.sh start app --region cn
+```
+
+使用本地安装包、自定义目录或跳过校验：
+
+```bash
+QODER_DMG=/path/to/QoderWorkCN-arm64.dmg bash ai/app/qoder.sh install work --region cn
+QODER_ZIP=/path/to/Qoder-CN-mac-arm64.zip bash ai/app/qoder.sh install app --region cn
+QODER_APP_DIR=~/Applications bash ai/app/qoder.sh install app --region cn
+```
+
+旧环境变量 `QODERWORK_REGION`、`QODERWORK_FORCE_UPDATE`、`QODERWORK_APP_DIR`、`QODERWORK_DMG` 仍然兼容。
+卸载只删除 App / npm 包，用户配置与数据默认保留（如 `~/Library/Application Support/QoderWork`、`~/.qoder`）。
 Qoder 官方已公告 QoderWork 将于 **2027-09-05** 停止运营，建议后续迁移到 Qoder 桌面版：
 [国内站](https://qoder.cn)、[国际站](https://qoder.com)。
 
@@ -109,7 +129,7 @@ ai/
 │   ├── tools/              # 工具元数据 (按分类)
 │   │   ├── cli/            # 46 个 CLI 工具
 │   │   ├── agent/          # 18 个 Agent 框架
-│   │   ├── ide/            # 11 个 IDE/编辑器
+│   │   ├── app/            # 11 个 IDE/编辑器
 │   │   ├── gateway/        # 4 个网关
 │   │   ├── runtime/        # 4 个运行时
 │   │   └── optimizer/      # 5 个优化器
@@ -135,7 +155,7 @@ ai/
 │   ├── marvis/
 │   ├── trae/
 │   ├── warp/
-│   └── qoderwork.sh
+│   └── qoder.sh
 ├── runtime/                # 推理引擎 / 本地运行时实现
 │   ├── common/             # 模型目录 (models.catalog.tsv)
 │   ├── ds4/

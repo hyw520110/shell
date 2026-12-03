@@ -2721,10 +2721,10 @@ validate_shared_configs() {
 
     # tools 目录是产品分类的边界：cli 仅允许 AI 客户端，其他命令行工具必须归入 utility。
     local tool_dir expected_category actual_category
-    for tool_dir in cli ide agent gateway runtime optimizer workbench builder utility; do
+    for tool_dir in cli app agent gateway runtime optimizer workbench builder utility; do
         case "$tool_dir" in
             cli) expected_category="ai-coding" ;;
-            ide) expected_category="ai-ide" ;;
+            app) expected_category="ai-ide" ;;
             agent) expected_category="ai-agent" ;;
             gateway) expected_category="ai-gateway" ;;
             runtime) expected_category="ai-runtime" ;;

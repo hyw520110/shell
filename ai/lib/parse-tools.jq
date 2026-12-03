@@ -8,7 +8,7 @@ input_filename as $file |
 (.install.methods[0].command | clean) as $install |
 (.commands.start // .id | clean | fallback($id) | [scan("\\S+")][0] // $id) as $cmd |
 ($file | split("/")[-2]) as $subdir |
-({cli:"ai-coding", ide:"ai-ide", gateway:"ai-gateway", agent:"ai-agent",
+({cli:"ai-coding", app:"ai-ide", gateway:"ai-gateway", agent:"ai-agent",
   runtime:"ai-runtime", optimizer:"ai-optimizer", workbench:"ai-workbench",
   utility:"ai-utility"}[$subdir] // "") as $category |
 ((.sort_order // .order // 5000) | tostring |
