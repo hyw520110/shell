@@ -6,7 +6,7 @@
   "install": {
     "type": "npm",
     "command": "npm install -g @playwright/mcp@latest",
-    "prepare": "bash ${SCRIPT_DIR}/scripts/playwright.sh || npx playwright install chromium",
+    "prepare": "bash ${SCRIPT_DIR}/playwright/playwright.sh || npx playwright install chromium",
     "pre_install": [
       "npm uninstall -g @playwright/mcp 2>/dev/null || true",
       "find $(npm root -g) -maxdepth 1 -name '.playwright-mcp-*' -type d -exec rm -rf {} + 2>/dev/null || true"

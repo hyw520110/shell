@@ -15,7 +15,7 @@
       {
         "name": "GitHub Release 二进制下载",
         "type": "bash",
-        "command": "bash scripts/lightpanda.sh",
+        "command": "bash lightpanda/lightpanda.sh",
         "check": "command -v lightpanda >/dev/null 2>&1 && lightpanda --version 2>&1 | head -1 || echo '未安装'",
         "uninstall": [
           "rm -f ~/.local/bin/lightpanda",
@@ -27,7 +27,7 @@
     "prepare": ""
   },
   "update": {
-    "command": "bash scripts/lightpanda.sh update",
+    "command": "bash lightpanda/lightpanda.sh update",
     "check": "lightpanda --version 2>&1 | head -1"
   },
   "commands": {

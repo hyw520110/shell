@@ -5,7 +5,7 @@
   "category": "ai",
   "install": {
     "type": "bash",
-    "command": "bash \"${SCRIPT_DIR}/scripts/python-mcp.sh\" code-review-graph",
+    "command": "bash \"${SCRIPT_DIR}/python-mcp/python-mcp.sh\" code-review-graph",
     "prerequisites": [
       {
         "name": "Python >= 3.10",

@@ -38,9 +38,9 @@
   "commands": {
     "start": "codex",
     "version": "codex --version",
-    "cc-connect-install": "bash \"$AI_HUB_SCRIPT_DIR/scripts/cc-connect.sh\" install",
-    "cc-connect-status": "bash \"$AI_HUB_SCRIPT_DIR/scripts/cc-connect.sh\" status",
-    "cc-connect-guide": "bash \"$AI_HUB_SCRIPT_DIR/scripts/cc-connect.sh\" guide"
+    "cc-connect-install": "bash \"$AI_HUB_SCRIPT_DIR/cc-connect/cc-connect.sh\" install",
+    "cc-connect-status": "bash \"$AI_HUB_SCRIPT_DIR/cc-connect/cc-connect.sh\" status",
+    "cc-connect-guide": "bash \"$AI_HUB_SCRIPT_DIR/cc-connect/cc-connect.sh\" guide"
   },
   "status_check": [
     {
@@ -53,7 +53,7 @@
     },
     {
       "name": "检查消息桥接",
-      "command": "bash \"$AI_HUB_SCRIPT_DIR/scripts/cc-connect.sh\" status"
+      "command": "bash \"$AI_HUB_SCRIPT_DIR/cc-connect/cc-connect.sh\" status"
     }
   ],
   "mcp_servers": {},
@@ -66,7 +66,7 @@
   "post_install": [
     {
       "description": "安装 cc-connect 并显示消息平台配置指南",
-      "command": "bash \"$AI_HUB_SCRIPT_DIR/scripts/cc-connect.sh\" install"
+      "command": "bash \"$AI_HUB_SCRIPT_DIR/cc-connect/cc-connect.sh\" install"
     }
   ],
   "post_uninstall": []

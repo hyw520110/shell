@@ -19,10 +19,10 @@
       {
         "name": "Homebrew 安装 (macOS) / 官方包 (Linux) / winget (Windows)",
         "type": "bash",
-        "command": "bash scripts/warp.sh",
+        "command": "bash warp/warp.sh",
         "check": "[ -d \"/Applications/Warp.app\" ] || [ -d \"$HOME/Applications/Warp.app\" ] || command -v warp-terminal >/dev/null 2>&1 || command -v warp >/dev/null 2>&1",
         "uninstall": [
-          "bash scripts/warp.sh uninstall"
+          "bash warp/warp.sh uninstall"
         ]
       }
     ],
@@ -30,7 +30,7 @@
   },
 
   "update": {
-    "command": "bash scripts/warp.sh update",
+    "command": "bash warp/warp.sh update",
     "check": "[ -d \"/Applications/Warp.app\" ] || [ -d \"$HOME/Applications/Warp.app\" ] || command -v warp-terminal >/dev/null 2>&1 || command -v warp >/dev/null 2>&1",
     "pre_update": []
   },
@@ -68,5 +68,5 @@
     "shared_skills": []
   },
 
-  "notes": "Warp 是 AI 增强型终端 (macOS/Linux/Windows)。macOS 通过 Homebrew (brew install --cask warp) 安装；Linux 通过 apt/yum 官方 deb/rpm 包；Windows 通过 winget。安装脚本 scripts/warp.sh 已函数化，支持 install/update/status/uninstall。"
+  "notes": "Warp 是 AI 增强型终端 (macOS/Linux/Windows)。macOS 通过 Homebrew (brew install --cask warp) 安装；Linux 通过 apt/yum 官方 deb/rpm 包；Windows 通过 winget。安装脚本 warp/warp.sh 已函数化，支持 install/update/status/uninstall。"
 }

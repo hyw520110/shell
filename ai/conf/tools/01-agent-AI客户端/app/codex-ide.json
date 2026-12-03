@@ -14,29 +14,29 @@
       {
         "name": "安装桌面应用（含兼容性检查）",
         "type": "bash",
-        "command": "bash \"$AI_HUB_SCRIPT_DIR/scripts/codex.sh\" install app",
+        "command": "bash \"$AI_HUB_SCRIPT_DIR/codex/codex.sh\" install app",
         "check": "[ -d '/Applications/Codex.app' ] || [ -d '/Applications/ChatGPT.app' ] || [ -d '/Applications/OpenAI Codex.app' ]",
         "uninstall": [
-          "echo '卸载: bash \"$AI_HUB_SCRIPT_DIR/scripts/codex.sh\" uninstall app'"
+          "echo '卸载: bash \"$AI_HUB_SCRIPT_DIR/codex/codex.sh\" uninstall app'"
         ]
       },
       {
         "name": "仅安装 CLI (npm @openai/codex)",
         "type": "bash",
-        "command": "bash \"$AI_HUB_SCRIPT_DIR/scripts/codex.sh\" install cli",
+        "command": "bash \"$AI_HUB_SCRIPT_DIR/codex/codex.sh\" install cli",
         "check": "command -v codex >/dev/null 2>&1"
       },
       {
         "name": "安装 CLI 与桌面应用",
         "type": "bash",
-        "command": "bash \"$AI_HUB_SCRIPT_DIR/scripts/codex.sh\" install all",
+        "command": "bash \"$AI_HUB_SCRIPT_DIR/codex/codex.sh\" install all",
         "check": "[ -d '/Applications/Codex.app' ] || [ -d '/Applications/ChatGPT.app' ] || [ -d '/Applications/OpenAI Codex.app' ]"
       }
     ],
     "default_method": 0
   },
   "update": {
-    "command": "bash \"$AI_HUB_SCRIPT_DIR/scripts/codex.sh\" install app"
+    "command": "bash \"$AI_HUB_SCRIPT_DIR/codex/codex.sh\" install app"
   },
   "status_check": [
     {
@@ -54,7 +54,7 @@
   "references": {
     "homepage": "https://openai.com/codex",
     "cli_npm": "@openai/codex",
-    "install_script": "ai/scripts/codex.sh"
+    "install_script": "ai/codex/codex.sh"
   },
-  "notes": "使用 ai/scripts/codex.sh install cli|app|all 选择组件，routing/profile 管理路由，skills/register-mcp 管理配置。桌面应用调用 ide/install-codex.sh，保留原兼容性检查及已安装时跳过的行为；该安装器不提供桌面版原地升级。CLI 在 AI Hub 中继续保留 npm 元数据与既有 cc-connect 安装钩子。"
+  "notes": "使用 ai/codex/codex.sh install cli|app|all 选择组件，routing/profile 管理路由，skills/register-mcp 管理配置。桌面应用调用 ide/install-codex.sh，保留原兼容性检查及已安装时跳过的行为；该安装器不提供桌面版原地升级。CLI 在 AI Hub 中继续保留 npm 元数据与既有 cc-connect 安装钩子。"
 }

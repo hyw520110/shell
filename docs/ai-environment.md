@@ -64,8 +64,7 @@ pip install llama-index           # 如需添加
 # 模型管理
 pip install mlflow                # 如需添加
 
-# 推理加速 (需 NVIDIA GPU)
-./ai/runtime/install-tensorrt.sh  # 如需添加
+# 推理加速 (需 NVIDIA GPU)，按项目需要自行安装 TensorRT 相关工具
 ```
 
 ## 已下载可用软件

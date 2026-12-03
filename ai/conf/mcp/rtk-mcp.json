@@ -20,7 +20,7 @@
   "repository": "https://github.com/ousamabenyounes/rtk-mcp",
   "install": {
     "type": "bash",
-    "command": "bash \"${SCRIPT_DIR}/scripts/rtk.sh\" install mcp",
+    "command": "bash \"${SCRIPT_DIR}/rtk/rtk.sh\" install mcp",
     "prerequisites": [
       {
         "name": "cargo (Rust)",

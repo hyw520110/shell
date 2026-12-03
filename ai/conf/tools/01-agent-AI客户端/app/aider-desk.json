@@ -9,7 +9,7 @@
       {
         "name": "自动下载 GitHub Releases 安装",
         "type": "bash",
-        "command": "bash scripts/aider-desk.sh",
+        "command": "bash aider-desk/aider-desk.sh",
         "check": "[ -d '/Applications/AiderDesk.app' ] || [ -d '/Applications/Aider Desk.app' ] || (command -v aider-desk >/dev/null 2>&1 && aider-desk --version >/dev/null 2>&1)",
         "uninstall": [
           "echo '请手动删除 AiderDesk 应用：macOS 通常位于 /Applications/AiderDesk.app'"
@@ -20,7 +20,7 @@
   },
 
   "update": {
-    "command": "bash scripts/aider-desk.sh",
+    "command": "bash aider-desk/aider-desk.sh",
     "check": "[ -d '/Applications/AiderDesk.app' ] || [ -d '/Applications/Aider Desk.app' ] || (command -v aider-desk >/dev/null 2>&1 && aider-desk --version >/dev/null 2>&1)"
   },
 

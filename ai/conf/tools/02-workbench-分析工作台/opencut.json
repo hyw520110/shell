@@ -11,10 +11,10 @@
       {
         "name": "源码安装（proto + Bun）",
         "type": "bash",
-        "command": "bash scripts/opencut.sh install",
+        "command": "bash opencut/opencut.sh install",
         "check": "test -d $HOME/.local/share/ai-hub/opencut/.git && test -d $HOME/.local/share/ai-hub/opencut/apps/web/node_modules && test -d $HOME/.local/share/ai-hub/opencut/apps/api/node_modules",
         "uninstall": [
-          "bash scripts/opencut.sh uninstall"
+          "bash opencut/opencut.sh uninstall"
         ]
       }
     ],
@@ -22,7 +22,7 @@
   },
 
   "update": {
-    "command": "bash scripts/opencut.sh update",
+    "command": "bash opencut/opencut.sh update",
     "check": "test -d $HOME/.local/share/ai-hub/opencut/.git && test -d $HOME/.local/share/ai-hub/opencut/apps/web/node_modules && test -d $HOME/.local/share/ai-hub/opencut/apps/api/node_modules"
   },
 
@@ -35,18 +35,18 @@
   },
 
   "commands": {
-    "start": "bash scripts/opencut.sh start",
-    "stop": "bash scripts/opencut.sh stop",
-    "status": "bash scripts/opencut.sh status",
-    "logs": "bash scripts/opencut.sh logs",
-    "doctor": "bash scripts/opencut.sh doctor",
-    "dev-desktop": "bash scripts/opencut.sh desktop"
+    "start": "bash opencut/opencut.sh start",
+    "stop": "bash opencut/opencut.sh stop",
+    "status": "bash opencut/opencut.sh status",
+    "logs": "bash opencut/opencut.sh logs",
+    "doctor": "bash opencut/opencut.sh doctor",
+    "dev-desktop": "bash opencut/opencut.sh desktop"
   },
 
   "status_check": [
     {
       "name": "检查源码与依赖",
-      "command": "bash scripts/opencut.sh status"
+      "command": "bash opencut/opencut.sh status"
     },
     {
       "name": "检查 Web 服务",

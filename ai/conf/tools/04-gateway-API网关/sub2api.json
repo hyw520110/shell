@@ -9,7 +9,7 @@
       {
         "name": "Docker 部署",
         "type": "bash",
-        "command": "bash scripts/sub2api.sh",
+        "command": "bash sub2api/sub2api.sh",
         "check": "docker ps --format '{{.Names}}' | grep -q 'sub2api'",
         "uninstall": [
           "cd gateway/sub2api && docker compose down || docker-compose down"
@@ -20,7 +20,7 @@
   },
 
   "update": {
-    "command": "bash scripts/sub2api.sh",
+    "command": "bash sub2api/sub2api.sh",
     "check": "docker ps | grep sub2api"
   },
 
@@ -45,7 +45,7 @@
 
   "commands": {
     "start": "open http://localhost:8080",
-    "status": "bash scripts/sub2api.sh status",
+    "status": "bash sub2api/sub2api.sh status",
     "logs": "cd gateway/sub2api && docker compose logs -f"
   },
 

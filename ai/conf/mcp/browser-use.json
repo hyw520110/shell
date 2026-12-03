@@ -5,7 +5,7 @@
   "category": "automation",
   "install": {
     "type": "bash",
-    "command": "bash \"${SCRIPT_DIR}/scripts/python-mcp.sh\" mcp-server-browser-use"
+    "command": "bash \"${SCRIPT_DIR}/python-mcp/python-mcp.sh\" mcp-server-browser-use"
   },
   "compatibility": {
     "check": "command -v uv >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 && python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)'",

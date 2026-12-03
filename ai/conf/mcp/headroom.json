@@ -23,7 +23,7 @@
   "repository": "https://github.com/chopratejas/headroom",
   "install": {
     "type": "bash",
-    "command": "bash \"${SCRIPT_DIR}/scripts/python-mcp.sh\" \"headroom-ai[all]\" \"--with\" \"opencv-python<=4.10.0.84\"",
+    "command": "bash \"${SCRIPT_DIR}/python-mcp/python-mcp.sh\" \"headroom-ai[all]\" \"--with\" \"opencv-python<=4.10.0.84\"",
     "prerequisites": [
       {
         "name": "Python >= 3.10",

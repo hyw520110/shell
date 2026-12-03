@@ -19,17 +19,17 @@
       {
         "name": "本地脚本安装 (针对 macOS 优化)",
         "type": "bash",
-        "command": "bash scripts/ds4.sh install",
+        "command": "bash ds4/ds4.sh install",
         "check": "[ -x \"$HOME/ds4/ds4\" ]",
         "uninstall": [
-          "bash scripts/ds4.sh uninstall"
+          "bash ds4/ds4.sh uninstall"
         ]
       }
     ],
     "default_method": 0
   },
   "update": {
-    "command": "bash scripts/ds4.sh install",
+    "command": "bash ds4/ds4.sh install",
     "check": "[ -x \"$HOME/ds4/ds4\" ]"
   },
   "config": {
@@ -37,20 +37,20 @@
     "operations": {
       "view": "ls -la $HOME/ds4 2>/dev/null || echo 'DS4 目录不存在'",
       "edit": "${EDITOR:-vim} $HOME/ds4/ds4.h",
-      "model-list": "bash scripts/ds4.sh version"
+      "model-list": "bash ds4/ds4.sh version"
     }
   },
   "commands": {
     "start": "cd ~/ds4 && ./ds4",
     "server": "cd ~/ds4 && ./ds4-server",
-    "version": "bash scripts/ds4.sh version",
-    "download-q2": "bash scripts/ds4.sh download q2-imatrix",
-    "download-q4": "bash scripts/ds4.sh download q4-imatrix"
+    "version": "bash ds4/ds4.sh version",
+    "download-q2": "bash ds4/ds4.sh download q2-imatrix",
+    "download-q4": "bash ds4/ds4.sh download q4-imatrix"
   },
   "status_check": [
     {
       "name": "检查应用",
-      "command": "bash scripts/ds4.sh version"
+      "command": "bash ds4/ds4.sh version"
     }
   ],
   "notes": "DS4 是目前在 Mac Studio 上运行 DeepSeek V4 Flash 的最佳方案。128GB 内存请优先下载 Q2-Imatrix 版本。",

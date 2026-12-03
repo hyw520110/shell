@@ -9,10 +9,10 @@
       {
         "name": "自动部署",
         "type": "bash",
-        "command": "bash scripts/gemini-web2api.sh install",
+        "command": "bash gemini-web2api/gemini-web2api.sh install",
         "check": "curl -fsS --connect-timeout 2 --max-time 5 http://localhost:8081/v1/models >/dev/null 2>&1",
         "uninstall": [
-          "bash scripts/gemini-web2api.sh uninstall"
+          "bash gemini-web2api/gemini-web2api.sh uninstall"
         ]
       }
     ],
@@ -20,15 +20,15 @@
   },
 
   "update": {
-    "command": "bash scripts/gemini-web2api.sh restart",
+    "command": "bash gemini-web2api/gemini-web2api.sh restart",
     "check": "curl -fsS --connect-timeout 2 --max-time 5 http://localhost:8081/v1/models >/dev/null 2>&1"
   },
 
   "commands": {
-    "start": "bash scripts/gemini-web2api.sh start",
-    "stop": "bash scripts/gemini-web2api.sh stop",
-    "status": "bash scripts/gemini-web2api.sh status",
-    "guide": "bash scripts/gemini-web2api.sh guide",
+    "start": "bash gemini-web2api/gemini-web2api.sh start",
+    "stop": "bash gemini-web2api/gemini-web2api.sh stop",
+    "status": "bash gemini-web2api/gemini-web2api.sh status",
+    "guide": "bash gemini-web2api/gemini-web2api.sh guide",
     "models": "curl -s --connect-timeout 2 --max-time 5 http://localhost:8081/v1/models"
   },
 
@@ -43,7 +43,7 @@
   "status_check": [
     {
       "name": "服务状态",
-      "command": "bash scripts/gemini-web2api.sh status"
+      "command": "bash gemini-web2api/gemini-web2api.sh status"
     },
     {
       "name": "模型接口",

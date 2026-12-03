@@ -121,12 +121,12 @@ bash java/jdk/switch-java.sh --version 11
 | `ai/conf/tools/08-utility-工具组件/` | 工具组件 | 12 个工具，含浏览器、搜索与代码图谱组件 | ✅ |
 | `ai/conf/mcp/` | MCP 配置 | 41 个 MCP；配置与脚本分离 | ✅ |
 | `ai/conf/skills/` | Skills 配置 | 106 个 Skill；保留场景、标签和依赖 | ✅ |
-| `ai/scripts/` | 工具入口 | Bash 按项目命名并扁平存放，CLI/MCP 共用入口，无独立插件执行层 | ✅ |
+| `ai/<工具名>/` | 工具入口 | Bash 按工具分目录存放，CLI/MCP 共用入口，无独立插件执行层 | ✅ |
 | `ai/lib/` | 公共框架 | 目录发现、JSON 解析、缓存、配置及菜单 | ✅ |
-| `ai/gateway/sub2api/` | Sub2API 资源 | 保留 compose 与程序资源，通过 scripts/sub2api.sh 调用 | ✅ |
-| `ai/runtime/` | 运行时资源 | 保留具有相对路径依赖的程序与模型目录 | ✅ |
+| `ai/gateway/sub2api/` | Sub2API 资源 | 保留 compose 与程序资源，通过 `ai/sub2api/sub2api.sh` 调用 | ✅ |
+| `ai/ds4/`、`ai/localai/`、`ai/ollama/`、`ai/open-webui/`、`ai/vllm/`、`ai/whichllm/` | 运行时资源 | 原 `runtime/*` 已上移，保留各自文档、Compose 与模型目录 | ✅ |
 
-`shell/ide/` 保持原样；AI Hub 通过 `ai/scripts/` 下的入口调用既有安装器。离线静态检查使用 `cd ai && make check`。
+`shell/ide/` 保持原样；AI Hub 通过 `ai/<工具名>/<工具名>.sh` 调用既有安装器。离线静态检查使用 `cd ai && make check`。
 
 ### 💻 开发环境
 

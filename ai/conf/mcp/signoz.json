@@ -7,7 +7,7 @@
     "type": "npm",
     "command": "npm install -g signoz-mcp-server"
   },
-  "prepare": "bash ${SCRIPT_DIR}/scripts/signoz.sh",
+  "prepare": "bash ${SCRIPT_DIR}/signoz/signoz.sh",
   "config": {
     "command": "sh",
     "args": [

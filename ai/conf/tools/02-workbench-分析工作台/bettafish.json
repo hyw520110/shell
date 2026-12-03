@@ -11,10 +11,10 @@
       {
         "name": "自动部署 (Docker Compose 优先，源码兜底)",
         "type": "bash",
-        "command": "bash scripts/bettafish.sh install",
+        "command": "bash bettafish/bettafish.sh install",
         "check": "curl -fsS --connect-timeout 2 --max-time 5 http://localhost:5000 >/dev/null 2>&1 || [ -d \"$HOME/BettaFish/.git\" ] || (command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' | grep -q '^bettafish$')",
         "uninstall": [
-          "bash scripts/bettafish.sh uninstall"
+          "bash bettafish/bettafish.sh uninstall"
         ]
       }
     ],
@@ -22,8 +22,8 @@
   },
 
   "update": {
-    "command": "bash scripts/bettafish.sh update",
-    "check": "bash scripts/bettafish.sh status"
+    "command": "bash bettafish/bettafish.sh update",
+    "check": "bash bettafish/bettafish.sh status"
   },
 
   "config": {
@@ -37,7 +37,7 @@
   "status_check": [
     {
       "name": "运行状态",
-      "command": "bash scripts/bettafish.sh status"
+      "command": "bash bettafish/bettafish.sh status"
     },
     {
       "name": "主应用",
@@ -45,18 +45,18 @@
     },
     {
       "name": "报告目录",
-      "command": "bash scripts/bettafish.sh reports"
+      "command": "bash bettafish/bettafish.sh reports"
     }
   ],
 
   "commands": {
-    "start": "bash scripts/bettafish.sh start",
-    "stop": "bash scripts/bettafish.sh stop",
-    "status": "bash scripts/bettafish.sh status",
-    "logs": "bash scripts/bettafish.sh logs",
-    "reports": "bash scripts/bettafish.sh reports",
-    "mirofish_guide": "bash scripts/bettafish.sh mirofish-guide",
-    "doctor": "bash scripts/bettafish.sh doctor"
+    "start": "bash bettafish/bettafish.sh start",
+    "stop": "bash bettafish/bettafish.sh stop",
+    "status": "bash bettafish/bettafish.sh status",
+    "logs": "bash bettafish/bettafish.sh logs",
+    "reports": "bash bettafish/bettafish.sh reports",
+    "mirofish_guide": "bash bettafish/bettafish.sh mirofish-guide",
+    "doctor": "bash bettafish/bettafish.sh doctor"
   },
 
   "prompts": {

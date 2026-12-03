@@ -14,17 +14,17 @@
       {
         "name": "统一脚本安装（macOS / Linux）",
         "type": "bash",
-        "command": "bash scripts/ollama.sh install",
+        "command": "bash ollama/ollama.sh install",
         "check": "command -v ollama >/dev/null 2>&1",
         "uninstall": [
-          "bash scripts/ollama.sh uninstall --force"
+          "bash ollama/ollama.sh uninstall --force"
         ]
       }
     ],
     "default_method": 0
   },
   "update": {
-    "command": "bash scripts/ollama.sh update",
+    "command": "bash ollama/ollama.sh update",
     "check": "command -v ollama >/dev/null 2>&1"
   },
   "config": {
@@ -39,13 +39,13 @@
     }
   },
   "commands": {
-    "start": "bash scripts/ollama.sh start",
-    "stop": "bash scripts/ollama.sh stop",
-    "cli": "bash scripts/ollama.sh cli --help",
+    "start": "bash ollama/ollama.sh start",
+    "stop": "bash ollama/ollama.sh stop",
+    "cli": "bash ollama/ollama.sh cli --help",
     "version": "ollama --version",
-    "status": "bash scripts/ollama.sh status",
-    "logs": "bash scripts/ollama.sh logs",
-    "restart": "bash scripts/ollama.sh restart"
+    "status": "bash ollama/ollama.sh status",
+    "logs": "bash ollama/ollama.sh logs",
+    "restart": "bash ollama/ollama.sh restart"
   },
   "status_check": [
     {
@@ -67,11 +67,11 @@
     "shared_mcp_servers": [],
     "shared_skills": []
   },
-  "notes": "统一入口 scripts/ollama.sh。安装、启动、拉取模型分别执行；默认卸载仅删除程序，保留模型和配置。runtime/ollama 仅保留文档和 Compose 资源。",
+  "notes": "统一入口 ai/ollama/ollama.sh。安装、启动、拉取模型分别执行；默认卸载仅删除程序，保留模型和配置。ai/ollama/ 同时保留文档和 Compose 资源。",
   "post_install": [
     {
       "description": "显示启动提示",
-      "command": "echo '' && echo 'Ollama 安装完成。可执行以下命令启动：' && echo '  bash scripts/ollama.sh start' && echo ''"
+      "command": "echo '' && echo 'Ollama 安装完成。可执行以下命令启动：' && echo '  bash ollama/ollama.sh start' && echo ''"
     }
   ],
   "post_uninstall": [],

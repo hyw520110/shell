@@ -18,7 +18,7 @@
       {
         "name": "官方 npx 初始化",
         "type": "bash",
-        "command": "bash scripts/career-ops.sh",
+        "command": "bash career-ops/career-ops.sh",
         "check": "[ -d \"$HOME/.local/share/ai-hub/career-ops\" ]",
         "uninstall": [
           "rm -rf \"$HOME/.local/share/ai-hub/career-ops\""
@@ -28,7 +28,7 @@
     "default_method": 0
   },
   "update": {
-    "command": "bash scripts/career-ops.sh",
+    "command": "bash career-ops/career-ops.sh",
     "check": "[ -d \"$HOME/.local/share/ai-hub/career-ops\" ]"
   },
   "post_install": [

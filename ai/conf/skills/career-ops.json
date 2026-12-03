@@ -42,7 +42,7 @@
       "name": "install-career-ops",
       "description": "初始化 Career-Ops 到 ~/.local/share/ai-hub/career-ops",
       "install": {
-        "default": "bash scripts/career-ops.sh"
+        "default": "bash career-ops/career-ops.sh"
       },
       "check": {
         "paths": [

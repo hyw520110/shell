@@ -6,7 +6,7 @@
   "install": {
     "type": "npm",
     "command": "npm install -g bb-browser-api",
-    "prepare": "bash ${SCRIPT_DIR}/scripts/bb-browser.sh",
+    "prepare": "bash ${SCRIPT_DIR}/bb-browser/bb-browser.sh",
     "pre_install": [
       "npm uninstall -g bb-browser-api 2>/dev/null || true"
     ],

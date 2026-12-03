@@ -46,7 +46,7 @@ tool_catalog_files() {
 tool_script_command() {
     local id="$1" action="$2" script
     [[ "$id" =~ ^[a-zA-Z0-9_-]+$ && "$action" =~ ^(install|update|uninstall|status|start|stop|restart|logs)$ ]] || return 1
-    script="${AI_HUB_SCRIPT_DIR:-$SCRIPT_DIR}/scripts/${id}.sh"
+    script="${AI_HUB_SCRIPT_DIR:-$SCRIPT_DIR}/${id}/${id}.sh"
     [[ -f "$script" ]] || return 1
     printf 'bash %q %q\n' "$script" "$action"
 }

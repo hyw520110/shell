@@ -15,17 +15,17 @@
       {
         "name": "Cargo Git 安装",
         "type": "cargo",
-        "command": "bash scripts/rtk.sh install",
+        "command": "bash rtk/rtk.sh install",
         "check": "command -v rtk",
         "uninstall": [
-          "bash scripts/rtk.sh uninstall"
+          "bash rtk/rtk.sh uninstall"
         ]
       }
     ],
     "default_method": 0
   },
   "update": {
-    "command": "bash scripts/rtk.sh update",
+    "command": "bash rtk/rtk.sh update",
     "check": "command -v rtk"
   },
   "commands": {
@@ -37,7 +37,7 @@
   "status_check": [
     {
       "name": "检查 Rust/Cargo",
-      "command": "bash scripts/rtk.sh status | head -1"
+      "command": "bash rtk/rtk.sh status | head -1"
     },
     {
       "name": "检查 RTK",

@@ -23,7 +23,7 @@
   "repository": "https://github.com/Mibayy/token-savior",
   "install": {
     "type": "bash",
-    "command": "bash \"${SCRIPT_DIR}/scripts/python-mcp.sh\" \"token-savior-recall[mcp]\"",
+    "command": "bash \"${SCRIPT_DIR}/python-mcp/python-mcp.sh\" \"token-savior-recall[mcp]\"",
     "prerequisites": [
       {
         "name": "python3 >= 3.11 或 uv",

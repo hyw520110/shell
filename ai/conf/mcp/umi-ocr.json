@@ -11,8 +11,8 @@
   "description": "离线 OCR 文字识别 MCP 服务器，基于 Umi-OCR HTTP API，支持截图识别、批量 OCR、PDF 识别、二维码、公式识别",
   "install": {
     "type": "bash",
-    "command": "bash \"${SCRIPT_DIR}/scripts/umi-ocr.sh\"",
-    "prepare": "bash \"${SCRIPT_DIR}/scripts/umi-ocr.sh\" prepare",
+    "command": "bash \"${SCRIPT_DIR}/umi-ocr/umi-ocr.sh\"",
+    "prepare": "bash \"${SCRIPT_DIR}/umi-ocr/umi-ocr.sh\" prepare",
     "urls": {
       "github": "https://github.com/hiroi-sora/Umi-OCR/releases/latest",
       "lanzou": "https://hiroi-sora.lanzoul.com/s/umi-ocr",

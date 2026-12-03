@@ -15,12 +15,12 @@
       {
         "name": "官方安装脚本（安全下载后执行）",
         "type": "bash",
-        "command": "bash \"${SCRIPT_DIR}/scripts/antigravity.sh\" install cli",
+        "command": "bash \"${SCRIPT_DIR}/antigravity/antigravity.sh\" install cli",
         "check": "command -v agy >/dev/null 2>&1 || [ -x \"$HOME/.local/bin/agy\" ]",
         "uninstall": [
           {
             "description": "删除 Antigravity CLI 二进制文件",
-            "command": "bash \"${SCRIPT_DIR}/scripts/antigravity.sh\" uninstall cli"
+            "command": "bash \"${SCRIPT_DIR}/antigravity/antigravity.sh\" uninstall cli"
           }
         ]
       }
@@ -28,7 +28,7 @@
     "default_method": 0
   },
   "update": {
-    "command": "bash \"${SCRIPT_DIR}/scripts/antigravity.sh\" update cli",
+    "command": "bash \"${SCRIPT_DIR}/antigravity/antigravity.sh\" update cli",
     "check": true
   },
   "config": {

@@ -9,10 +9,10 @@
       {
         "name": "本地脚本安装 (加速版)",
         "type": "bash",
-        "command": "bash scripts/openhuman.sh install",
+        "command": "bash openhuman/openhuman.sh install",
         "check": "[ -d '/Applications/OpenHuman.app' ] || command -v openhuman",
         "uninstall": [
-          "bash scripts/openhuman.sh uninstall"
+          "bash openhuman/openhuman.sh uninstall"
         ]
       }
     ],
@@ -20,7 +20,7 @@
   },
 
   "update": {
-    "command": "bash scripts/openhuman.sh update",
+    "command": "bash openhuman/openhuman.sh update",
     "check": "[ -d '/Applications/OpenHuman.app' ] || command -v openhuman"
   },
 
@@ -41,13 +41,13 @@
 
   "commands": {
     "start": "open /Applications/OpenHuman.app",
-    "version": "bash scripts/openhuman.sh version"
+    "version": "bash openhuman/openhuman.sh version"
   },
 
   "status_check": [
     {
       "name": "检查应用",
-      "command": "bash scripts/openhuman.sh version"
+      "command": "bash openhuman/openhuman.sh version"
     }
   ],
 

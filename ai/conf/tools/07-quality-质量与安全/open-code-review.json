@@ -32,10 +32,10 @@
     "version": "ocr version",
     "test-llm": "ocr llm test",
     "help": "ocr --help",
-    "integration-status": "bash \"${SCRIPT_DIR}/scripts/open-code-review.sh\" status all",
-    "install-opencode-plugin": "bash \"${SCRIPT_DIR}/scripts/open-code-review.sh\" install opencode",
-    "install-antigravity-plugin": "bash \"${SCRIPT_DIR}/scripts/open-code-review.sh\" install antigravity",
-    "install-codex-marketplace": "bash \"${SCRIPT_DIR}/scripts/open-code-review.sh\" install codex"
+    "integration-status": "bash \"${SCRIPT_DIR}/open-code-review/open-code-review.sh\" status all",
+    "install-opencode-plugin": "bash \"${SCRIPT_DIR}/open-code-review/open-code-review.sh\" install opencode",
+    "install-antigravity-plugin": "bash \"${SCRIPT_DIR}/open-code-review/open-code-review.sh\" install antigravity",
+    "install-codex-marketplace": "bash \"${SCRIPT_DIR}/open-code-review/open-code-review.sh\" install codex"
   },
   "status_check": [
     {
@@ -53,7 +53,7 @@
     "setup-guide": "\u5f15\u5bfc\u6211\u5982\u4f55\u914d\u7f6e Open Code Review \u7684 LLM API Key"
   },
   "integration": {
-    "script": "scripts/open-code-review.sh",
+    "script": "open-code-review/open-code-review.sh",
     "official": {
       "opencode": "\u5b89\u88c5\u5b98\u65b9\u63d2\u4ef6\u5e76\u767b\u8bb0 @opencode-ai/plugin \u4e0e @opencode/plugin@beta",
       "antigravity": "\u901a\u8fc7 agy plugin install \u5b89\u88c5\u5b98\u65b9\u63d2\u4ef6",

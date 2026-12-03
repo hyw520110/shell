@@ -27,7 +27,7 @@
       {
         "name": "官方 dmg 自动安装 (macOS)",
         "type": "bash",
-        "command": "bash \"$AI_HUB_SCRIPT_DIR/scripts/workbuddy.sh\"",
+        "command": "bash \"$AI_HUB_SCRIPT_DIR/workbuddy/workbuddy.sh\"",
         "check": "[ -d '/Applications/WorkBuddy.app' ]",
         "uninstall": [
           "echo '正在卸载 WorkBuddy...'",
@@ -40,7 +40,7 @@
     "default_method": 0
   },
   "update": {
-    "command": "bash \"$AI_HUB_SCRIPT_DIR/scripts/workbuddy.sh\"",
+    "command": "bash \"$AI_HUB_SCRIPT_DIR/workbuddy/workbuddy.sh\"",
     "check": "[ -d '/Applications/WorkBuddy.app' ]"
   },
   "config": {

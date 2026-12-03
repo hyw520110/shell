@@ -15,18 +15,18 @@
       {
         "name": "Git 安装",
         "type": "bash",
-        "command": "bash \"${SCRIPT_DIR}/scripts/revfactory-harness.sh\" install",
+        "command": "bash \"${SCRIPT_DIR}/revfactory-harness/revfactory-harness.sh\" install",
         "check": true
       }
     ],
     "default_method": 0
   },
   "update": {
-    "command": "bash \"${SCRIPT_DIR}/scripts/revfactory-harness.sh\" update",
+    "command": "bash \"${SCRIPT_DIR}/revfactory-harness/revfactory-harness.sh\" update",
     "check": true
   },
   "commands": {
-    "status": "bash \"${SCRIPT_DIR}/scripts/revfactory-harness.sh\" status"
+    "status": "bash \"${SCRIPT_DIR}/revfactory-harness/revfactory-harness.sh\" status"
   },
   "status_check": [
     {
@@ -66,7 +66,7 @@
   "uninstall_extended": [
     {
       "description": "彻底清理所有 Harness 文件",
-      "command": "bash \"${SCRIPT_DIR}/scripts/revfactory-harness.sh\" uninstall"
+      "command": "bash \"${SCRIPT_DIR}/revfactory-harness/revfactory-harness.sh\" uninstall"
     }
   ]
 }

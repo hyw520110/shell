@@ -1,7 +1,7 @@
 {
   "id": "qoder",
   "name": "Qoder 全家桶",
-  "description": "Qoder 一站式 AI 开发套件，集成 QoderWork 工作台、Qoder 桌面版（AI IDE）与 Qoder CLI，均支持国内版 / 国际版；安装、更新、卸载统一由 scripts/qoder.sh 管理。",
+  "description": "Qoder 一站式 AI 开发套件，集成 QoderWork 工作台、Qoder 桌面版（AI IDE）与 Qoder CLI，均支持国内版 / 国际版；安装、更新、卸载统一由 qoder/qoder.sh 管理。",
   "sort_order": 60,
   "sort_key": "Qoder",
   "tags": [
@@ -24,66 +24,66 @@
       {
         "name": "QoderWork 国内版 (macOS)",
         "type": "bash",
-        "command": "bash scripts/qoder.sh install work --region cn",
-        "check": "bash scripts/qoder.sh status work --region cn",
+        "command": "bash qoder/qoder.sh install work --region cn",
+        "check": "bash qoder/qoder.sh status work --region cn",
         "uninstall": [
           "echo '正在卸载 QoderWork 国内版...'",
-          "bash scripts/qoder.sh uninstall work --region cn",
+          "bash qoder/qoder.sh uninstall work --region cn",
           "echo '✅ QoderWork 国内版已卸载（用户数据保留）'"
         ]
       },
       {
         "name": "QoderWork 国际版 (macOS)",
         "type": "bash",
-        "command": "bash scripts/qoder.sh install work --region global",
-        "check": "bash scripts/qoder.sh status work --region global",
+        "command": "bash qoder/qoder.sh install work --region global",
+        "check": "bash qoder/qoder.sh status work --region global",
         "uninstall": [
           "echo '正在卸载 QoderWork 国际版...'",
-          "bash scripts/qoder.sh uninstall work --region global",
+          "bash qoder/qoder.sh uninstall work --region global",
           "echo '✅ QoderWork 国际版已卸载（用户数据保留）'"
         ]
       },
       {
         "name": "Qoder 桌面国内版 (macOS)",
         "type": "bash",
-        "command": "bash scripts/qoder.sh install app --region cn",
-        "check": "bash scripts/qoder.sh status app --region cn",
+        "command": "bash qoder/qoder.sh install app --region cn",
+        "check": "bash qoder/qoder.sh status app --region cn",
         "uninstall": [
           "echo '正在卸载 Qoder 桌面国内版...'",
-          "bash scripts/qoder.sh uninstall app --region cn",
+          "bash qoder/qoder.sh uninstall app --region cn",
           "echo '✅ Qoder 桌面国内版已卸载（用户数据保留）'"
         ]
       },
       {
         "name": "Qoder 桌面国际版 (macOS)",
         "type": "bash",
-        "command": "bash scripts/qoder.sh install app --region global",
-        "check": "bash scripts/qoder.sh status app --region global",
+        "command": "bash qoder/qoder.sh install app --region global",
+        "check": "bash qoder/qoder.sh status app --region global",
         "uninstall": [
           "echo '正在卸载 Qoder 桌面国际版...'",
-          "bash scripts/qoder.sh uninstall app --region global",
+          "bash qoder/qoder.sh uninstall app --region global",
           "echo '✅ Qoder 桌面国际版已卸载（用户数据保留）'"
         ]
       },
       {
         "name": "Qoder CLI 国内版",
         "type": "bash",
-        "command": "bash scripts/qoder.sh install cli --region cn --registry {{npm_registry}}",
-        "check": "bash scripts/qoder.sh status cli --region cn",
+        "command": "bash qoder/qoder.sh install cli --region cn --registry {{npm_registry}}",
+        "check": "bash qoder/qoder.sh status cli --region cn",
         "uninstall": [
           "echo '正在卸载 Qoder CLI 国内版...'",
-          "bash scripts/qoder.sh uninstall cli --region cn",
+          "bash qoder/qoder.sh uninstall cli --region cn",
           "echo '✅ Qoder CLI 国内版已卸载'"
         ]
       },
       {
         "name": "Qoder CLI 国际版",
         "type": "bash",
-        "command": "bash scripts/qoder.sh install cli --region global --registry {{npm_registry}}",
-        "check": "bash scripts/qoder.sh status cli --region global",
+        "command": "bash qoder/qoder.sh install cli --region global --registry {{npm_registry}}",
+        "check": "bash qoder/qoder.sh status cli --region global",
         "uninstall": [
           "echo '正在卸载 Qoder CLI 国际版...'",
-          "bash scripts/qoder.sh uninstall cli --region global",
+          "bash qoder/qoder.sh uninstall cli --region global",
           "echo '✅ Qoder CLI 国际版已卸载'"
         ]
       }
@@ -92,8 +92,8 @@
   },
 
   "update": {
-    "command": "bash scripts/qoder.sh update",
-    "check": "bash scripts/qoder.sh status"
+    "command": "bash qoder/qoder.sh update",
+    "check": "bash qoder/qoder.sh status"
   },
 
   "config": {
@@ -109,23 +109,23 @@
   },
 
   "commands": {
-    "start": "bash scripts/qoder.sh start",
-    "version": "bash scripts/qoder.sh status",
-    "settings": "bash scripts/qoder.sh start && echo '请在 Qoder / QoderWork 设置中完成登录与配置'"
+    "start": "bash qoder/qoder.sh start",
+    "version": "bash qoder/qoder.sh status",
+    "settings": "bash qoder/qoder.sh start && echo '请在 Qoder / QoderWork 设置中完成登录与配置'"
   },
 
   "status_check": [
     {
       "name": "QoderWork（国内 / 国际）",
-      "command": "bash scripts/qoder.sh status work --all 2>/dev/null || true"
+      "command": "bash qoder/qoder.sh status work --all 2>/dev/null || true"
     },
     {
       "name": "Qoder 桌面（国内 / 国际）",
-      "command": "bash scripts/qoder.sh status app --all 2>/dev/null || true"
+      "command": "bash qoder/qoder.sh status app --all 2>/dev/null || true"
     },
     {
       "name": "Qoder CLI（国内 / 国际）",
-      "command": "bash scripts/qoder.sh status cli --all 2>/dev/null || true"
+      "command": "bash qoder/qoder.sh status cli --all 2>/dev/null || true"
     },
     {
       "name": "MCP 配置",
@@ -147,5 +147,5 @@
     "shared_skills": []
   },
 
-  "notes": "统一脚本 scripts/qoder.sh 管理三个组件：work=QoderWork（DMG；国际版 QoderWork.app / bundle com.qoder.work，国内版 QoderWork CN.app / bundle com.qoder.work.cn）；app=Qoder 桌面版（zip；国际版 Qoder.app / com.qoder.app.stable，国内版 Qoder CN.app / com.qodercn.app）；cli=Qoder CLI（npm；国际版 @qoder-ai/qodercli，国内版 @qodercn-ai/qoderclicn）。使用 --region cn|global 选择区域，国内版与国际版可共存；安装优先写入 /Applications，无权限时写入 ~/Applications。Qoder 桌面版通过官方 manifest.json 解析版本、下载地址与 SHA256，国内清单为 static.qoder.com.cn/qoder-app/releases/latest/manifest.json，国际清单为 download.qoder.com/qoder-app/releases/latest/manifest.json。默认 install 保持旧 qoderwork.sh 行为：安装 QoderWork 国际版；默认 update 会更新所有已安装组件。卸载只删除 App / npm 包，用户配置与数据保留（如 ~/Library/Application Support/QoderWork、~/.qoder）。Qoder 官方已公告 QoderWork（含国内版）将于 2027-09-05 停止运营，建议后续迁移到 Qoder 桌面版：国内站 https://qoder.cn，国际站 https://qoder.com。"
+  "notes": "统一脚本 qoder/qoder.sh 管理三个组件：work=QoderWork（DMG；国际版 QoderWork.app / bundle com.qoder.work，国内版 QoderWork CN.app / bundle com.qoder.work.cn）；app=Qoder 桌面版（zip；国际版 Qoder.app / com.qoder.app.stable，国内版 Qoder CN.app / com.qodercn.app）；cli=Qoder CLI（npm；国际版 @qoder-ai/qodercli，国内版 @qodercn-ai/qoderclicn）。使用 --region cn|global 选择区域，国内版与国际版可共存；安装优先写入 /Applications，无权限时写入 ~/Applications。Qoder 桌面版通过官方 manifest.json 解析版本、下载地址与 SHA256，国内清单为 static.qoder.com.cn/qoder-app/releases/latest/manifest.json，国际清单为 download.qoder.com/qoder-app/releases/latest/manifest.json。默认 install 保持旧 qoderwork.sh 行为：安装 QoderWork 国际版；默认 update 会更新所有已安装组件。卸载只删除 App / npm 包，用户配置与数据保留（如 ~/Library/Application Support/QoderWork、~/.qoder）。Qoder 官方已公告 QoderWork（含国内版）将于 2027-09-05 停止运营，建议后续迁移到 Qoder 桌面版：国内站 https://qoder.cn，国际站 https://qoder.com。"
 }

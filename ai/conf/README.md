@@ -20,12 +20,10 @@ conf/
 │   ├── _template.json
 │   ├── filesystem.json
 │   └── ...
-├── skills/                  # 公共 Skills 配置
-│   ├── _template.json
-│   ├── git.json
-│   └── ...
-├── routing/                 # 场景与路由策略
-└── gemini-skills/           # Gemini CLI 适配配置
+└── skills/                  # 公共 Skills 配置
+    ├── _template.json
+    ├── git.json
+    └── ...
 ```
 
 ## 分类规则
@@ -179,7 +177,7 @@ cp skills/_template.json skills/<id>.json
 1. 复制模板：`cp tools/_template.json tools/<NN-key-中文名>/new-tool.json`
 2. 选择正确分类目录：`01-agent-AI客户端` / `02-workbench-分析工作台` / ... / `08-utility-工具组件`
 3. 编辑配置文件，**不要写 `category`**；需要 CLI 形态徽章时放入 `01-agent-AI客户端/cli|app|autonomous/`
-4. 脚本入口放到 `ai/scripts/<id>.sh`，不添加 `tool-` / `mcp-` 前缀；省略安装/更新/卸载命令时按约定调用该脚本及相应动作。同项目 CLI/MCP 共用脚本时，通过显式命令指定组件，例如 `bash scripts/rtk.sh install mcp`
+4. 脚本实现放到 `ai/<id>/<id>.sh`，不添加 `tool-` / `mcp-` 前缀；省略安装/更新/卸载命令时加载器按该路径推导默认入口。同项目 CLI/MCP 共用脚本时，通过显式命令指定组件，例如 `bash ai/rtk/rtk.sh install mcp`
 5. 验证格式：`jq '.' tools/<分类目录>/new-tool.json`
 6. 运行 `./ai-hub.sh --validate` 校验 `id`、脚本引用与目录命名
 
@@ -209,8 +207,8 @@ cp skills/_template.json skills/<id>.json
 ## 元数据与实现分离
 
 - `conf/` 只负责配置、策略与模板，不放 Bash 入口。
-- JSON 调用的 Bash 入口统一放在 `ai/scripts/`：
-  - 默认入口：`scripts/<id>.sh`，同一项目的工具与 MCP 合并为一个脚本，不按类型重复建文件。
-  - 组件选择通过参数表达，例如 RTK 使用 `scripts/rtk.sh <动作> cli|mcp|all`，默认只操作 CLI。
-  - 多工具共用：`scripts/install-*.sh`
-- 带 Python 模块、模板等相对路径资源的完整程序保留目录结构（如 `ai/gateway/sub2api/`），由 `scripts/` 下的脚本转发。Ollama 的 Bash 管理代码统一在 `ai/scripts/ollama.sh`，`ai/runtime/ollama/` 仅保留文档和 Compose 资源。
+- JSON 调用的 Bash 实现统一放在 `ai/<工具名>/<工具名>.sh`，加载器按 `ai/<id>/<id>.sh` 推导默认入口，不保留 `scripts/` 兼容层：
+  - 同一项目的工具与 MCP 合并为一个实现，通过组件参数区分。
+  - 组件选择通过参数表达，例如 RTK 使用 `ai/rtk/rtk.sh <动作> cli|mcp|all`，默认只操作 CLI。
+  - 多工具共用：`ai/python-mcp/python-mcp.sh`
+- 带 Python 模块、模板等相对路径资源的完整程序保留目录结构（如 `ai/gateway/sub2api/`），Bash 入口直接放在同名工具目录。Ollama 的 Bash 管理代码统一在 `ai/ollama/ollama.sh`，`ai/ollama/` 同时保留文档和 Compose 资源。

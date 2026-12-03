@@ -13,10 +13,10 @@
       {
         "name": "统一脚本安装",
         "type": "bash",
-        "command": "bash scripts/clawx.sh install",
+        "command": "bash clawx/clawx.sh install",
         "check": "[ -d '/Applications/ClawX.app' ] || command -v ClawX",
         "uninstall": [
-          "bash scripts/clawx.sh uninstall"
+          "bash clawx/clawx.sh uninstall"
         ]
       }
     ],
@@ -25,7 +25,7 @@
   "status_check": [
     {
       "name": "应用状态",
-      "command": "bash scripts/clawx.sh status"
+      "command": "bash clawx/clawx.sh status"
     }
   ],
   "commands": {
@@ -33,6 +33,6 @@
   },
   "notes": "ClawX 是 OpenClaw 的 GUI 版本，提供了极其美观的界面来管理您的 AI 智能体和网关。",
   "update": {
-    "command": "bash scripts/clawx.sh update"
+    "command": "bash clawx/clawx.sh update"
   }
 }

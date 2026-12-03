@@ -31,7 +31,7 @@
       }
     ],
     "default_method": 0,
-    "prepare": "bash scripts/bb-browser.sh"
+    "prepare": "bash bb-browser/bb-browser.sh"
   },
   "update": {
     "command": "npm install -g bb-browser@latest",

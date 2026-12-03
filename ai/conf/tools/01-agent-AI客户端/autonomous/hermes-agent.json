@@ -14,14 +14,14 @@
       {
         "name": "官方安装脚本（含 MCP 支持）",
         "type": "bash",
-        "command": "bash \"${SCRIPT_DIR}/scripts/hermes-agent.sh\" install",
+        "command": "bash \"${SCRIPT_DIR}/hermes-agent/hermes-agent.sh\" install",
         "check": true
       }
     ],
     "default_method": 0
   },
   "update": {
-    "command": "bash \"${SCRIPT_DIR}/scripts/hermes-agent.sh\" update",
+    "command": "bash \"${SCRIPT_DIR}/hermes-agent/hermes-agent.sh\" update",
     "check": true
   },
   "config": {
@@ -45,7 +45,7 @@
     "tools": "hermes tools",
     "gateway": "hermes gateway",
     "doctor": "hermes doctor",
-    "mcp-install": "bash \"${SCRIPT_DIR}/scripts/hermes-agent.sh\" install-mcp",
+    "mcp-install": "bash \"${SCRIPT_DIR}/hermes-agent/hermes-agent.sh\" install-mcp",
     "mcp-config": "cat $HOME/.hermes/config.yaml 2>/dev/null || echo '配置文件不存在，请先运行 hermes setup'",
     "mcp-edit": "${EDITOR:-vim} $HOME/.hermes/config.yaml",
     "webui-install-docker": "docker pull ghcr.io/open-webui/open-webui:main",
@@ -232,7 +232,7 @@
   "uninstall_extended": [
     {
       "description": "彻底清理 Hermes Agent 所有文件",
-      "command": "bash \"${SCRIPT_DIR}/scripts/hermes-agent.sh\" uninstall"
+      "command": "bash \"${SCRIPT_DIR}/hermes-agent/hermes-agent.sh\" uninstall"
     }
   ]
 }

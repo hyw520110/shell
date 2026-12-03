@@ -9,7 +9,7 @@
       {
         "name": "自动下载 GitHub Releases 安装",
         "type": "bash",
-        "command": "bash scripts/aionui.sh",
+        "command": "bash aionui/aionui.sh",
         "check": "[ -d '/Applications/AionUi.app' ] || [ -d '/Applications/AionUi.app' ] || (command -v aionui >/dev/null 2>&1 && aionui --version >/dev/null 2>&1)",
         "uninstall": [
           "echo '请手动删除 AionUi 应用：macOS 通常位于 /Applications/AionUi.app'"
@@ -20,7 +20,7 @@
   },
 
   "update": {
-    "command": "bash scripts/aionui.sh",
+    "command": "bash aionui/aionui.sh",
     "check": "[ -d '/Applications/AionUi.app' ] || [ -d '/Applications/AionUi.app' ] || (command -v aionui >/dev/null 2>&1 && aionui --version >/dev/null 2>&1)"
   },
 

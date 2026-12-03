@@ -5,8 +5,8 @@
 # 想扩大范围：make check FILES="$(find . -name '*.sh')"
 
 SHELL := /bin/bash
-FILES    ?= ai-hub.sh $(wildcard lib/*.sh) $(wildcard scripts/*.sh)
-JSONDIR  ?= conf
+FILES    ?= $(sort ai-hub.sh setup-ai-provider.sh $(wildcard lib/*.sh) $(wildcard */*.sh))
+JSONDIR  ?= conf codex
 SEVERITY ?= warning
 REQUIRE  ?= 0
 

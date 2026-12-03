@@ -4,8 +4,8 @@
 
 ## 决策
 
-- `tscanplus.sh` 归入 AI 工具链仓库的 `ai/scripts/tscanplus.sh`，作为 ai-hub MCP 的安装入口。
-- `ai/conf/mcp/tscanplus.json` 的安装命令为 `bash scripts/tscanplus.sh install mcp`（相对 `ai/` 目录），并说明安装后启动器自包含于 `~/.local/share/tscanplus/`。
+- `tscanplus.sh` 归入 AI 工具链仓库的 `ai/tscanplus/tscanplus.sh`，作为 ai-hub MCP 的安装入口。
+- `ai/conf/mcp/tscanplus.json` 的安装命令为 `bash tscanplus/tscanplus.sh install mcp`（相对 `ai/` 目录），并说明安装后启动器自包含于 `~/.local/share/tscanplus/`。
 - 安全工具仓库不再保留 `tscanplus.sh` 副本，避免双份漂移。
 - **不安装、不启用** TscanPlus MCP：仍 `experimental=true`、`default_enabled=false`。其 POC/弱口令/目录枚举能力与公益 SRC 低影响红线冲突，需明确授权实验室 + 人工审查后才可启用。
 

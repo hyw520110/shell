@@ -97,8 +97,8 @@ cd ai
 ### 4.2 演示：vllm-metal 一键部署
 
 ```bash
-cd ai/runtime/vllm
-./install_vllm.sh -e vllm-metal -m qwen2.5-72b
+cd ai/vllm
+./vllm.sh -e vllm-metal -m qwen2.5-72b
 # 自动编译 vLLM → 下载 MLX 量化模型 → 生成启动脚本 → 启动服务
 ```
 
@@ -109,7 +109,7 @@ cd ai/runtime/vllm
 ### 4.3 演示：Open WebUI 对接本地模型
 
 ```bash
-cd ai/runtime/open-webui
+cd ai/open-webui
 ./install-open-webui.sh
 # 浏览器打开 http://localhost:3000，选择本地 vLLM 模型
 ```
@@ -224,7 +224,7 @@ cp ai/conf/skills/*.json ~/.claude/skills/
 │ MCP:     ./ai-hub.sh --mcp                               │
 │ Skills:  ./ai-hub.sh --skills                            │
 │ 客户端:  ./setup-ai-provider.sh --auto-discover           │
-│ vLLM:    ./runtime/vllm/install_vllm.sh -e vllm-metal     │
+│ vLLM:    ./vllm/vllm.sh -e vllm-metal                     │
 │                          -m qwen2.5-72b                   │
 │ Ponytail: /plugin install ponytail@ponytail               │
 │ 调研:    /last30days <话题>                                │
