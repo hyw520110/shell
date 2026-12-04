@@ -178,7 +178,7 @@ usage() {
   QODERWORK_*                    旧变量（REGION / FORCE_UPDATE / APP_DIR / DMG）仍兼容
 
 示例:
-  qoder.sh install                                  # QoderWork 国际版（默认，兼容旧 qoderwork.sh）
+  qoder.sh install                                  # QoderWork 国际版（默认，兼容旧 QoderWork 安装器）
   qoder.sh install work --region cn                 # QoderWork 国内版
   qoder.sh install app --region cn                  # Qoder 桌面国内版
   qoder.sh install cli --region global              # Qoder CLI 国际版
@@ -1083,7 +1083,7 @@ case "$ACTION" in
         elif (( COMPONENT_EXPLICIT || REGION_EXPLICIT )); then
             uninstall_units "$COMPONENT" "$REGION"
         else
-            # 保持旧 qoderwork.sh 的默认行为：只卸载国际版 QoderWork。
+            # 保持旧 QoderWork 安装器 的默认行为：只卸载国际版 QoderWork。
             uninstall_units work global
         fi
         ;;

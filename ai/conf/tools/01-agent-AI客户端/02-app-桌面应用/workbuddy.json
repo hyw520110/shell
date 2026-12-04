@@ -25,7 +25,7 @@
   "install": {
     "methods": [
       {
-        "name": "官方 dmg 自动安装 (macOS)",
+        "name": "官方安装包自动安装 (macOS)",
         "type": "bash",
         "command": "bash \"$AI_HUB_SCRIPT_DIR/workbuddy/workbuddy.sh\"",
         "check": "[ -d '/Applications/WorkBuddy.app' ]",
@@ -96,5 +96,5 @@
       "context-curator"
     ]
   },
-  "notes": "WorkBuddy 是腾讯云代码助手团队出品的桌面 AI 工作台。安装脚本自动下载 dmg (https://www.codebuddy.cn/work/WorkBuddy-darwin-{arch}.dmg)，挂载后安装到 /Applications。MCP 配置写入 ~/.workbuddy/.mcp.json（标准 JSON 格式）。Skills 通过内置插件市场安装，ai-hub 暂不支持自动写入 Skill 配置。"
+  "notes": "WorkBuddy 是腾讯云代码助手团队出品的桌面 AI 工作台。安装脚本 ai/workbuddy/workbuddy.sh 通过官方更新接口 https://www.codebuddy.cn/v2/update 解析当前架构的下载地址与 SHA256，下载 zip（兼容 dmg 挂载方式）后安装到 /Applications。MCP 配置写入 ~/.workbuddy/.mcp.json（标准 JSON 格式）。Skills 通过内置插件市场安装，ai-hub 暂不支持自动写入 Skill 配置。"
 }

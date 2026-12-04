@@ -1,18 +1,18 @@
 {
   "id": "devin",
-  "name": "Devin",
-  "description": "Devin AI 原生 IDE（原 Windsurf），具备深度上下文理解和 Agent 协作能力",
-  "tags": ["ai", "ide", "devin"],
+  "name": "Devin Desktop",
+  "description": "Cognition 出品的 AI 原生 IDE（原 Windsurf，官方已更名 Devin Desktop），支持 macOS / Linux / Windows，具备 Cascade 深度上下文理解与 Agent Command Center 多智能体协作",
+  "tags": ["ai", "ide", "devin", "windsurf", "cross-platform"],
 
   "install": {
     "methods": [
       {
-        "name": "官方 dmg 安装 (via 脚本)",
+        "name": "官方安装脚本（macOS DMG / Linux apt·dnf·tar.gz / Windows exe）",
         "type": "bash",
-        "command": "bash devin/devin.sh",
-        "check": "[ -d '/Applications/Devin.app' ]",
+        "command": "bash devin/devin.sh install",
+        "check": "bash devin/devin.sh status",
         "uninstall": [
-          "echo '请手动在 /Applications 中删除 Devin 应用'"
+          "bash devin/devin.sh uninstall"
         ]
       }
     ],
@@ -20,30 +20,33 @@
   },
 
   "update": {
-    "command": "bash devin/devin.sh",
-    "check": "[ -d '/Applications/Devin.app' ]"
+    "command": "bash devin/devin.sh update",
+    "check": "bash devin/devin.sh status"
   },
 
   "config": {
     "path": "$HOME/Library/Application Support/Devin/User/settings.json",
     "operations": {
-      "view": "cat \"$HOME/Library/Application Support/Devin/User/settings.json\" 2>/dev/null || echo '配置文件不存在'",
-      "edit": "open -a Devin 2>/dev/null || echo '请在 IDE 中手动打开设置'"
+      "view": "found=0; for p in \"$HOME/Library/Application Support/Devin/User/settings.json\" \"$HOME/Library/Application Support/Windsurf/User/settings.json\" \"$HOME/.config/Devin/User/settings.json\" \"$HOME/.config/Windsurf/User/settings.json\"; do if [ -f \"$p\" ]; then cat \"$p\"; found=1; break; fi; done; [ \"$found\" = 1 ] || echo '配置文件不存在'",
+      "edit": "bash devin/devin.sh start"
     }
   },
 
   "commands": {
-    "start": "open -a Devin"
+    "start": "bash devin/devin.sh start",
+    "status": "bash devin/devin.sh status",
+    "version": "bash devin/devin.sh --version",
+    "print-url": "bash devin/devin.sh --print-url"
   },
 
   "status_check": [
     {
       "name": "检查应用",
-      "command": "[ -d '/Applications/Devin.app' ] && echo '已安装' || echo '未安装'"
+      "command": "bash devin/devin.sh status && echo '已安装' || echo '未安装'"
     }
   ],
 
   "mcp_servers": {},
   "skills": {},
-  "notes": "Devin 是目前最先进的 AI IDE 之一（原 Windsurf），支持 Flow 模式进行自主编程。"
+  "notes": "1. 官方 2026 年将 Windsurf 更名为 Devin Desktop，仅品牌变化，配置/扩展/计划全部沿用；旧应用名 Windsurf.app / Devin.app / Devin Desktop.app 均被兼容。2. 安装脚本 ai/devin/devin.sh 跨平台：macOS 走官方 redirect API 下 DMG；Linux 优先官方 apt/dnf 仓库（仓库 URL 仍沿用 windsurf 命名，包名已改为 devin-desktop），无 sudo 时自动回退 tar.gz 用户态安装；Windows 走官方 .exe 安装器。3. 官方 redirect API 的 linux-x64-deb 返回 400，故 Linux 不使用 .deb 直链；Linux 仅提供 x64 构建，要求 glibc >= 2.28。4. Devin CLI（curl -fsSL https://cli.devin.ai/install.sh | bash）是独立的终端产品，不是本桌面 IDE。5. 官方来源：下载页 https://windsurf.com/download ；安装文档 https://docs.devin.ai/desktop/install ；版本列表 https://docs.devin.ai/desktop/releases 。6. 配置文件目录在更名后可能仍沿用 Windsurf 命名，view 操作已对两种目录做兼容探测。"
 }

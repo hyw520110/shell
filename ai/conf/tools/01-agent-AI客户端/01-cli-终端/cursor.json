@@ -104,7 +104,7 @@
     "shared_mcp_servers": [],
     "shared_skills": []
   },
-  "notes": "Cursor CLI 使用 'agent' 命令而非 'cursor'。支持交互式和非交互式模式，可与 Cloud Agent 集成。首次使用需要登录 Cursor 账户。",
+  "notes": "Cursor CLI 使用 'agent' 命令而非 'cursor'。支持交互式和非交互式模式，可与 Cloud Agent 集成。首次使用需要登录 Cursor 账户。Cursor 桌面版编辑器是独立组件，安装器位于 ai/cursor/cursor.sh（解析官网下载地址后安装 DMG），不走本配置的官方 CLI 安装脚本。",
   "post_install": [
     {
       "description": "显示使用提示",

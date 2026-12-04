@@ -21,7 +21,7 @@
 
 - **分类入口交互**：通过标签页选择工具，支持多选与分类状态检测。CLI、桌面应用（`app`）和自主智能体统一归入 `01-agent-AI客户端`（分类键 `agent`），不再将桌面应用称为独立的 IDE 分类。
 - **按需加载**：批量解析并缓存工具元数据；首屏只检测当前分类，其他分类在切换时检测。状态检查限制并发，菜单不再实时执行版本命令。
-- **穿透式配置同步**：一键同步 MCP 与 Skills 到已安装的各端工具（含 Cursor/Trae/Windsurf）。
+- **穿透式配置同步**：一键同步 MCP 与 Skills 到已安装的各端工具（含 Cursor/Trae/Windsurf，亦兼容更名后的 Devin Desktop）。
 - **插件化 Hook**：支持声明式插件安装，逻辑与配置彻底解耦。
 - **环境自检**：内置 Node.js 和 Python 运行时水位线检查。
 
@@ -80,7 +80,7 @@ bash ai/trae/trae.sh --versions "2 4"
 使用 `--region cn|global` 或环境变量 `QODER_REGION` 选择区域，默认国际版：
 
 ```bash
-# QoderWork（保持旧 qoderwork.sh 行为：install 默认安装国际版）
+# QoderWork（保持旧 QoderWork 安装器行为：install 默认安装国际版）
 bash ai/qoder/qoder.sh install                         # 国际版
 bash ai/qoder/qoder.sh install work --region cn        # 国内版
 
@@ -161,12 +161,12 @@ ai/
 - `ai/` 的范围限定为 AI 客户端/智能体、AI 网关、MCP/Skills 及其配套运行时；非 AI 工具仅在作为 MCP/Skill 依赖时保留，例如 `httpx/` 供 `conf/mcp/pentest-mcp.json` 使用。
 - 上游为 Claude Code / Codex 插件的资源不单列 `plugins/` 目录：需要由 AI Hub 安装管理的放入 `tools/`，主要作为客户端能力/提示词同步的放入 `skills/`，用 `tags` 中的 `plugin` 标注即可。
 - 需要完整目录结构的资源（`gateway/sub2api/` 的 compose 文件，以及原 `runtime/*` 上移后的 `ai/ds4/`、`ai/localai/`、`ai/ollama/`、`ai/open-webui/`、`ai/vllm/`、`ai/whichllm/`）保留在各自目录，由同名入口使用。
-- `shell/ide/` 保持原样，不移动、不改名；`codex/codex.sh install app`、`workbuddy/workbuddy.sh` 调用其中的桌面安装器。
+- AI 客户端的桌面安装器已收敛到 `ai/<工具名>/`（`codex/codex.sh`、`workbuddy/workbuddy.sh`、`cursor/cursor.sh`、`qoder/qoder.sh` 均自带实现）；`shell/ide/` 只保留通用 IDE 与桌面工具安装脚本。
 - 改完 `ai-hub.sh`、`lib/` 或 `conf/` 后，在 `ai/` 目录执行 `make check`（`bash -n` + `jq`，无外部依赖）；装了 shellcheck 再补一个 `make lint`。
 
 ## 目录与加载规则
 
-分类、加载与脚本入口已按下述规则落地。范围限定为 `ai/`；仓库根目录的 `ide/`（`shell/ide`）保持原样，不移动、不改名，也不调整其中的脚本。
+分类、加载与脚本入口已按下述规则落地。范围限定为 `ai/`；仓库根目录的 `ide/`（`shell/ide`）保留通用 IDE 与桌面工具安装脚本，其中的 AI 客户端安装器已迁移到 `ai/` 对应目录。
 
 ### 目标目录与分类
 
@@ -213,7 +213,7 @@ CLI、桌面应用和自主智能体统一归入 `agent`，主菜单只显示一
 `01-cli-终端/`、`02-app-桌面应用/`、`03-autonomous-自主智能体/` 推导客户端类型，不生成独立的一级标签页，也不新增 `client_type` 配置项。
 一级菜单显示 `agent AI客户端`、`workbench 分析工作台` 等；二级分类直接显示 `cli 终端 app 桌面应用 autonomous 自主智能体`，不加“类型”或“all 全部”。顺序和名称取自二级目录。
 启动时光标默认选中第一个二级分类 `cli 终端`，列表只显示该类工具，省略行内类型前缀。分类上用 `←→` 选择，`↓` 或回车进入工具列表；列表首项按 `↑` 返回二级分类，再按 `↑` 到一级分类；一级分类上用 `←→` 切换，`↓` 返回下层。`Tab` 仍可直接轮换二级分类。分类上的回车只进入列表，不执行安装。
-每个分类和类型视图分别记住勾选与光标；其他一级分类及嵌套菜单不显示这条筛选行。桌面应用显示名省略 IDE 后缀，既有工具 ID 与仓库根目录 `ide/` 保持不变。
+每个分类和类型视图分别记住勾选与光标；其他一级分类及嵌套菜单不显示这条筛选行。桌面应用显示名省略 IDE 后缀，既有工具 ID 保持不变。
 菜单每帧从屏幕原点重绘，标题、分类、提示与操作栏按终端列宽主动折行并预留视口，避免长标题折行后残留重复内容。
 窗口尺寸优先通过 `stty size` 读取实际终端行列数，每次重绘重新检测，窗口调整大小后自动重排；不缓存宽度。仅无法读取终端尺寸时，才使用 `COLUMNS/LINES`、`tput` 或 80×24 默认值。
 这里的 `agent` 是 AI 客户端大类名称，`autonomous` 才是其中的自主智能体形态。
@@ -277,7 +277,7 @@ bash ai/umi-ocr/umi-ocr.sh prepare      # 准备 HTTP 服务
 ```
 
 Codex 的安装、路由和 profile 管理统一到 `ai/codex/codex.sh`，原来的三份入口已合并。
-CLI 使用 npm；App 调用保留在 `shell/ide/` 的安装器，继续执行原平台与兼容性检查，已安装时跳过，不提供原地升级。
+CLI 使用 npm；App 安装与 macOS 兼容性检查已内置在 `codex/codex.sh`，已安装时跳过，不提供原地升级。
 `-h`、`routing -h`、`profile -h` 均可直接显示帮助，不要求用户已有 Codex 配置。
 
 ```bash
@@ -319,7 +319,7 @@ Ollama 默认仅监听本机。卸载默认保留模型和配置，显式指定 
 1. 已核对迁移前后清单：工具 124 个、MCP 41 个、Skills 106 个（均不含模板），文件 ID 集合保持一致。
 2. 加载器已改为按目录发现分类，菜单、缓存和校验复用同一解析结果；每条配置只从一个位置加载。
 3. `conf/shared/mcp-servers/` 已迁入 `conf/mcp/`，`conf/shared/skills/` 已迁入 `conf/skills/`；原 `tools/cli/`、`tools/app/`、`tools/agent/` 已合并到 `01-agent-AI客户端/` 的对应形态目录，其余分类已按新名称迁移。
-4. Bash 入口实现已按工具拆分到 `ai/<工具名>/`，`ai/scripts/` 已删除；JSON、脚本内部路径、命令行入口、加载器约定和文档已同步；`shell/ide/` 未改动。
+4. Bash 入口实现已按工具拆分到 `ai/<工具名>/`，`ai/scripts/` 已删除；JSON、脚本内部路径、命令行入口、加载器约定和文档已同步。仓库根目录 `ide/` 中的 AI 客户端安装器（Codex、QoderWork、Qoder IDE、WorkBuddy、Cursor）随后也已整合或迁移到 `ai/` 对应目录，`ide/` 仅保留通用 IDE 与桌面工具脚本。
 5. 工具 JSON 的 `category` 已删除，分类映射函数已移除；现有 `id` 保留，新条目可省略并由文件名推导，显式填写时保持全局唯一，可与文件名不同。MCP / Skills 的业务分类与既有元数据格式继续保留。
 6. 验证命令：`cd ai && make check` 检查 Bash 语法及全部 JSON；`bash ai-hub.sh --validate` 检查全部分类（含客户端二级目录）、脚本引用及依赖。未安装的可选命令和缺少凭证会给出环境警告，结构错误则失败。重构用的四个 Python 回归脚本、联网 npm 测试脚本及 `make test` 入口已清理。
 
@@ -1145,7 +1145,7 @@ echo 'export FIGMA_ACCESS_TOKEN="你的Token"' >> ~/.zshrc
 source ~/.zshrc
 ```
 
-#### 方式三：桌面应用独立环境（Cursor / Trae / Windsurf）
+#### 方式三：桌面应用独立环境（Cursor / Trae / Devin Desktop（原 Windsurf））
 如果你主要通过桌面应用侧调用 MCP，可以直接在工具包生成的 `mcp.json`（或 `.cursor/mcp.json`）文件中，将 Token 写入对应 MCP 的 `env` 节点下（AI Hub 具备穿透更新功能，会自动将环境占位符映射到你的真实配置中）。
 
 ---

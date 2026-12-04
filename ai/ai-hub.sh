@@ -1418,11 +1418,20 @@ _fix_app_cli_path() {
     local id=$1; local name=$2
     [[ "$(uname -s)" != "Darwin" ]] && return
     local target_bin="/usr/local/bin/$id"; command -v "$id" >/dev/null 2>&1 && return
-    local app_path=""; case "$id" in "trae") app_path=$(ls -d /Applications/*Trae*.app 2>/dev/null | head -1) ;; "cursor") app_path="/Applications/Cursor.app" ;; "devin") app_path="/Applications/Devin.app" ;; esac
+    local app_path=""; case "$id" in "trae") app_path=$(ls -d /Applications/*Trae*.app 2>/dev/null | head -1) ;; "cursor") app_path="/Applications/Cursor.app" ;; "devin") app_path=$(ls -d /Applications/Devin.app /Applications/"Devin Desktop.app" /Applications/Windsurf.app 2>/dev/null | head -1) ;; esac
     if [[ -d "$app_path" && -w "/usr/local/bin" ]]; then
         local cli_src=""; [[ "$id" == "trae" ]] && cli_src="$app_path/Contents/Resources/app/bin/trae"
         [[ "$id" == "cursor" ]] && cli_src="$app_path/Contents/Resources/app/bin/code"
-        [[ "$id" == "devin" ]] && cli_src="$app_path/Contents/Resources/app/bin/devin"
+        # Devin Desktop（原 Windsurf）：更名后 CLI 二进制可能仍叫 windsurf，逐个探测
+        if [[ "$id" == "devin" ]]; then
+            local bin_name
+            for bin_name in devin windsurf; do
+                if [[ -f "$app_path/Contents/Resources/app/bin/$bin_name" ]]; then
+                    cli_src="$app_path/Contents/Resources/app/bin/$bin_name"
+                    break
+                fi
+            done
+        fi
         [[ -f "$cli_src" ]] && ln -sf "$cli_src" "$target_bin" && debug_log "已修复 $name 软链接"
     fi
 }

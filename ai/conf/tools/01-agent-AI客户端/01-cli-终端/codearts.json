@@ -1,0 +1,94 @@
+{
+  "id": "codearts",
+  "name": "华为云码道 CodeArts CLI",
+  "description": "华为云官方终端编码智能体（TUI / CLI，命令 codearts），支持项目理解、代码生成与重构、MCP、自定义 Agent、Skills、Codebase 索引与无头模式，覆盖 macOS / Linux / Windows。",
+  "tags": [
+    "ai",
+    "coding",
+    "agent",
+    "cli",
+    "huawei",
+    "codearts",
+    "cross-platform"
+  ],
+  "install": {
+    "methods": [
+      {
+        "name": "官方安装器（macOS / Linux / Windows）",
+        "type": "bash",
+        "command": "bash codearts/codearts.sh install",
+        "check": "bash codearts/codearts.sh status",
+        "uninstall": [
+          "bash codearts/codearts.sh uninstall"
+        ]
+      }
+    ],
+    "default_method": 0
+  },
+  "update": {
+    "command": "bash codearts/codearts.sh update",
+    "check": "bash codearts/codearts.sh status"
+  },
+  "config": {
+    "path": "$HOME/.codeartsdoer/codearts_cli.json",
+    "operations": {
+      "view": "for p in \"$HOME/.codeartsdoer/codearts_cli.json\" \"$HOME/.codeartsdoer/codearts_cli.jsonc\"; do if [ -f \"$p\" ]; then cat \"$p\"; exit 0; fi; done; echo '配置文件不存在（首次自定义命令 / 模型时创建）'",
+      "edit": "${EDITOR:-vim} $HOME/.codeartsdoer/codearts_cli.json",
+      "reset": [
+        "for p in \"$HOME/.codeartsdoer/codearts_cli.json\" \"$HOME/.codeartsdoer/codearts_cli.jsonc\"; do [ ! -f \"$p\" ] || cp \"$p\" \"$p.backup.$(date +%Y%m%d%H%M%S)\"; done",
+        "rm -f $HOME/.codeartsdoer/codearts_cli.json $HOME/.codeartsdoer/codearts_cli.jsonc"
+      ]
+    }
+  },
+  "commands": {
+    "start": "bash codearts/codearts.sh start",
+    "status": "bash codearts/codearts.sh status",
+    "version": "bash codearts/codearts.sh --version",
+    "print-url": "bash codearts/codearts.sh --print-url",
+    "login": "codearts console login",
+    "logout": "codearts console logout",
+    "models": "codearts models",
+    "headless": "codearts run",
+    "mcp": "codearts mcp",
+    "help": "codearts help",
+    "docs": "codearts docs"
+  },
+  "status_check": [
+    {
+      "name": "检查 CLI",
+      "command": "bash codearts/codearts.sh status && echo '已安装' || echo '未安装'"
+    },
+    {
+      "name": "检查配置",
+      "command": "ls -la $HOME/.codeartsdoer/codearts_cli.json $HOME/.codeartsdoer/codearts_cli.jsonc 2>/dev/null || echo '配置文件不存在（可按需创建）'"
+    }
+  ],
+  "capabilities": [
+    "交互式 TUI：直接执行 codearts 或 codearts <项目目录> 启动",
+    "无头模式：codearts run \"任务描述\"，支持 --continue、--model、--agent、--format json",
+    "生态扩展：MCP servers、Skills、自定义 Agent、Codebase / CodebaseWiki、LSP",
+    "会话管理：codearts session list / export / import；统计：codearts stats",
+    "模型管理：codearts models、自定义 provider 与 sandbox / full-access 权限模式"
+  ],
+  "requirements": {
+    "platform": "macOS x64 / arm64、Linux x64 / arm64（含 musl 变体）、Windows x64 / arm64",
+    "runtime": "官方安装器按平台发布预编译二进制；需要 curl（macOS/Linux）或 PowerShell（Windows）",
+    "subscription": "需先注册华为云账号并开通码道（CodeArts）代码智能体套餐",
+    "auth": "首次运行 codearts 自动打开浏览器授权；无桌面环境可设置 CODEARTS_CLI_AK / CODEARTS_CLI_SK",
+    "note": "安装器自动将 ~/.codeartsdoer/installers 写入 PATH；Windows 需要 PowerShell"
+  },
+  "mcp_servers": {},
+  "skills": {},
+  "references": {
+    "homepage": "https://support.huaweicloud.com/usermanual-cli/codeartsagent_cli_0005.html",
+    "docs": "https://support.huaweicloud.com/usermanual-cli/codeartsagent_cli_0005.html",
+    "commands": "https://support.huaweicloud.com/usermanual-cli/codeartsagent_cli_0034.html",
+    "install_script": "https://cnnorth4-cloudide-marketplace.obs.cn-north-4.myhuaweicloud.com/codearts/cli_tui/install_script/install.sh",
+    "install_script_windows": "https://cnnorth4-cloudide-marketplace.obs.cn-north-4.myhuaweicloud.com/codearts/cli_tui/install_script/install.ps1",
+    "version_manifest": "https://cnnorth4-cloudide-marketplace.obs.cn-north-4.myhuaweicloud.com/codearts/cli_tui/install_script/codearts_cli_versioninfo_v1.0.json",
+    "company": "华为云"
+  },
+  "notes": "1. 华为云码道 CodeArts 代码智能体 CLI 是官方终端编码 Agent，命令 codearts，与 CodeArts Snap IDE 插件是不同形态。2. 官方安装命令：macOS/Linux 为 sh -c \"$(curl -L https://cnnorth4-cloudide-marketplace.obs.cn-north-4.myhuaweicloud.com/codearts/cli_tui/install_script/install.sh)\"；Windows PowerShell 为 irm 同一目录 install.ps1 | iex。脚本会按 os/arch 从官方 codearts_cli_versioninfo_v1.0.json 选择包，安装到 ~/.codeartsdoer/installers，并把该目录加入 PATH。3. 升级使用 codearts upgrade；官方 codearts uninstall 需要交互确认且会删除所有相关文件，因此 ai-hub 脚本默认只删除 installers 安装目录，保留 ~/.codeartsdoer 下的配置、cli-data、会话和权限数据。4. 配置路径为 ~/.codeartsdoer/codearts_cli.json 或 .jsonc，项目级可放在 <项目根目录>/.codeartsdoer/；权限文件在 ~/.codeartsdoer/cli-data/storage/permission/global.json。5. 登录可使用浏览器授权，或在无桌面环境设置 CODEARTS_CLI_AK / CODEARTS_CLI_SK；使用前需开通华为云码道套餐。",
+  "post_install": [],
+  "post_uninstall": []
+}

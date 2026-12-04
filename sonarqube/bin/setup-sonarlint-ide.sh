@@ -111,9 +111,25 @@ detect_vscode_like_ides() {
     add_ide "cursor" "Cursor" \
         "/Applications/Cursor.app/Contents/Resources/app/bin/code" \
         "$home/Library/Application Support/Cursor/User/settings.json"
-    add_ide "windsurf" "Windsurf/Devin Desktop" \
-        "/Applications/Windsurf.app/Contents/Resources/app/bin/windsurf" \
-        "$home/Library/Application Support/Windsurf/User/settings.json"
+    # Devin Desktop（原 Windsurf）：兼容新旧应用名与 CLI 二进制名
+    local devin_app="" devin_cli="" devin_cfg="" _app _bin _cfg
+    for _app in "/Applications/Windsurf.app" "/Applications/Devin.app" "/Applications/Devin Desktop.app"; do
+        if [[ -d "$_app" ]]; then devin_app="$_app"; break; fi
+    done
+    for _cfg in "$home/Library/Application Support/Windsurf/User/settings.json" "$home/Library/Application Support/Devin/User/settings.json"; do
+        if [[ -f "$_cfg" ]]; then devin_cfg="$_cfg"; break; fi
+    done
+    if [[ -n "$devin_app" ]]; then
+        for _bin in windsurf devin; do
+            if [[ -x "$devin_app/Contents/Resources/app/bin/$_bin" ]]; then
+                devin_cli="$devin_app/Contents/Resources/app/bin/$_bin"
+                break
+            fi
+        done
+        add_ide "windsurf" "Windsurf/Devin Desktop" \
+            "${devin_cli:-$devin_app/Contents/Resources/app/bin/windsurf}" \
+            "${devin_cfg:-$home/Library/Application Support/Windsurf/User/settings.json}"
+    fi
     add_ide "trae" "Trae" \
         "/Applications/Trae.app/Contents/Resources/app/bin/trae" \
         "$home/Library/Application Support/Trae/User/settings.json"
@@ -124,9 +140,12 @@ detect_vscode_like_ides() {
     if command -v cursor >/dev/null 2>&1; then
         printf '%s\t%s\t%s\t%s\n' "cursor-cli" "Cursor (PATH)" "$(command -v cursor)" "$home/Library/Application Support/Cursor/User/settings.json"
     fi
-    if command -v windsurf >/dev/null 2>&1; then
-        printf '%s\t%s\t%s\t%s\n' "windsurf-cli" "Windsurf (PATH)" "$(command -v windsurf)" "$home/Library/Application Support/Windsurf/User/settings.json"
-    fi
+    for _bin in windsurf devin; do
+        if command -v "$_bin" >/dev/null 2>&1; then
+            printf '%s\t%s\t%s\t%s\n' "windsurf-cli" "Windsurf/Devin Desktop (PATH)" "$(command -v "$_bin")" "${devin_cfg:-$home/Library/Application Support/Windsurf/User/settings.json}"
+            break
+        fi
+    done
     if command -v trae >/dev/null 2>&1; then
         printf '%s\t%s\t%s\t%s\n' "trae-cli" "Trae (PATH)" "$(command -v trae)" "$home/Library/Application Support/Trae/User/settings.json"
     fi

@@ -342,6 +342,20 @@ confirm_action() {
     [[ "$response" =~ ^[Yy]$ ]]
 }
 
+# 必须显式确认的操作：忽略 CLEANUP_CONFIRMED（即使扫描结果已整体确认也不自动放行）。
+# 用于慢/重的子操作（如 Maven 仓库智能清理）：防止默认勾选后静默触发长时间依赖扫描。
+confirm_action_always() {
+    local message="$1"
+    local size="${2:-}"
+    if [[ -n "$size" ]]; then
+        echo -ne "  - 确认${message} (大小: ${YELLOW}${size}${NC})"
+    else
+        echo -ne "  - 确认${message}"
+    fi
+    read -r -p "? [y/N] " response
+    [[ "$response" =~ ^[Yy]$ ]]
+}
+
 # 清理项内部的细粒度确认：批量执行（主循环已整体验证过一次）时自动通过，
 # 避免每个子项再问一遍 y/N；单独运行某菜单项时仍保留询问。
 confirm_internal() {
@@ -3288,6 +3302,11 @@ cleanup_browsers() {
     cleanup_chromium_browser_caches "Vivaldi" "$HOME/Library/Application Support/Vivaldi"
     cleanup_chromium_browser_caches "Chromium" "$HOME/Library/Application Support/Chromium"
     cleanup_chromium_browser_caches "Opera" "$HOME/Library/Application Support/com.operasoftware.Opera"
+    # bb-browser 各配置目录本质是 Chromium profile，只清缓存副本
+    cleanup_chromium_browser_caches "BB-Browser" "$HOME/.bb-browser/browser/user-data"
+    cleanup_chromium_browser_caches "BB-Browser(clean)" "$HOME/.bb-browser/clean-profile"
+    cleanup_chromium_browser_caches "BB-Browser(chrome)" "$HOME/.bb-browser/chrome-data"
+    cleanup_chromium_browser_caches "BB-Browser(dingtalk)" "$HOME/.bb-browser/dingtalk-profile"
     cleanup_firefox_caches
     cleanup_safari_caches
     cleanup_chrome_code_sign_clones
@@ -3499,11 +3518,14 @@ cleanup_maven_repo() {
         return 1
     fi
     if [[ $BATCH_MODE -eq 0 ]]; then
-        if ! confirm_action "执行 Maven 仓库智能清理（保留活跃依赖，删除超期未用依赖）"; then
+        if ! confirm_action_always "执行 Maven 仓库智能清理（保留活跃依赖，删除超期未用依赖）"; then
             echo -e "  ${YELLOW}-${NC} 已跳过"
             return 0
         fi
     fi
+    # 完整扫描模式: 逐 pom 跑 mvn dependency:tree 以保护完整依赖树(含传递依赖)，
+    # 避免误删仍在用的传递依赖导致构建失败。该子步骤在交互模式下已由
+    # confirm_action_always 显式确认，不会被默认勾选静默拖入。
     if bash "$clean_script" --skip-upgrade --workspace="$HOME/workspace"; then
         echo -e "  ${GREEN}✓${NC} Maven 仓库智能清理完成"
         log_action "SUCCESS" "Maven 仓库智能清理"
@@ -4060,7 +4082,11 @@ cleanup_agent_session_caches() {
     echo -e "\n${YELLOW}正在清理 Agent 会话库与运行日志膨胀项...${NC}"
     local state_root="$HOME/.local/state"
     local snap_dir="$HOME/.local/share/opencode/snapshot"
-    local dbs=("$HOME/.codex/thread_history_1.sqlite" "$HOME/.local/share/opencode/opencode.db")
+    local dbs=(
+        "$HOME/.codex/thread_history_1.sqlite"
+        "$HOME/.local/share/opencode/opencode.db"
+        "$HOME/.hermes/state.db"
+    )
 
     local big_logs=() f kb
     while IFS= read -r f; do
@@ -4602,6 +4628,7 @@ cleanup_build_tool_caches() {
         "$HOME/Library/Caches/composer" "$HOME/.composer/cache"
         "$HOME/Library/Caches/bazel" "$HOME/.cache/bazel"
         "$HOME/Library/Caches/Yarn" "$HOME/.cache/yarn"
+        "$HOME/.bun/install/cache"
     )
     echo -e "\n${YELLOW}正在清理其他构建/包管理器缓存...${NC}"
     local d kb cleaned=0
@@ -4624,7 +4651,9 @@ cleanup_build_tool_caches() {
         if [[ -d "$HOME/.m2/repository" ]]; then
             local m2_size
             m2_size=$(get_dir_size "$HOME/.m2/repository")
-            if confirm_action "同时智能清理 Maven 本地仓库 (~/.m2, 保留活跃依赖)" "$m2_size"; then
+            # 用 confirm_action_always: 即使主循环已整体确认 (CLEANUP_CONFIRMED=1) 也要显式问一次,
+            # 避免默认勾选后静默触发 clean-maven.sh 的长时间依赖扫描
+            if confirm_action_always "同时智能清理 Maven 本地仓库 (~/.m2, 保留活跃依赖)" "$m2_size"; then
                 cleanup_maven_repo
             fi
         fi
@@ -4766,6 +4795,37 @@ cleanup_trae_cn_cache() {
     clear_dir_contents "$HOME/.trae-cn/trae-browser-screenshots" "TRAE 浏览器截图缓存"
 }
 
+# ai-hub 下载的本地工具仓库依赖 (node_modules)
+# 这些目录是 ai-hub 安装工具时落地/克隆的源码依赖, 删除后重新执行 ai-hub 安装即可恢复。
+ai_hub_node_modules_kb() {
+    local root="$HOME/.local/share/ai-hub" kb=0 d k
+    [[ -d "$root" ]] || { echo 0; return; }
+    while IFS= read -r -d '' d; do
+        k=$(du -sk "$d" 2>/dev/null | cut -f1)
+        [[ "$k" =~ ^[0-9]+$ ]] && kb=$((kb + k))
+    done < <(find "$root" -maxdepth 2 -type d -name node_modules -print0 2>/dev/null)
+    echo "$kb"
+}
+
+cleanup_ai_hub_node_modules() {
+    echo -e "\n${YELLOW}正在清理 ai-hub 本地工具依赖 (node_modules)...${NC}"
+    local root="$HOME/.local/share/ai-hub" d kb total=0 cleaned=0
+    [[ -d "$root" ]] || { echo -e "  - 未发现 ai-hub 本地安装目录"; return 0; }
+    while IFS= read -r -d '' d; do
+        kb=$(du -sk "$d" 2>/dev/null | cut -f1)
+        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
+        [[ "$kb" -eq 0 ]] && continue
+        if rm -rf "${d:?}" 2>/dev/null; then
+            total=$((total + kb)); ((cleaned++))
+            echo -e "  ${GREEN}✓${NC} 已清理 ${d/#$HOME/~} ($(format_size_kb "$kb"))"
+        else
+            echo -e "  ${RED}✗${NC} 清理失败: ${d/#$HOME/~}"
+        fi
+    done < <(find "$root" -maxdepth 2 -type d -name node_modules -print0 2>/dev/null)
+    (( cleaned == 0 )) && echo -e "  - 未检测到可清理的 node_modules"
+    return 0
+}
+
 # AI 客户端统一入口: Codex/opencode/Qoder/TRAE/Hermes/Claude/Gemini/Comate 等
 # 默认只清缓存/日志/临时文件; 体积大或含历史数据的项在交互时单独确认
 cleanup_ai_clients() {
@@ -4797,6 +4857,15 @@ cleanup_ai_clients() {
         if [[ -d "$HOME/.codex/sessions" ]]; then
             if confirm_action "同时删除 30 天前的 Codex 会话历史" "$(get_dir_size "$HOME/.codex/sessions")"; then
                 cleanup_codex_sessions
+            fi
+        fi
+        if [[ -d "$HOME/.local/share/ai-hub" ]]; then
+            local aihub_kb
+            aihub_kb=$(ai_hub_node_modules_kb)
+            if [[ "$aihub_kb" =~ ^[0-9]+$ ]] && [[ "$aihub_kb" -gt 0 ]]; then
+                if confirm_action "同时清理 ai-hub 本地工具依赖 node_modules (重新 ai-hub 安装可恢复)" "$(format_size_kb "$aihub_kb")"; then
+                    cleanup_ai_hub_node_modules
+                fi
             fi
         fi
     fi
@@ -5624,6 +5693,13 @@ scan_item() {
                 br_kb=$((br_kb + $(chromium_browser_cache_kb "$br_root")))
             done
             br_kb=$((br_kb + $(firefox_cache_kb) + $(safari_cache_kb)))
+            for br_root in \
+                "$HOME/.bb-browser/browser/user-data" \
+                "$HOME/.bb-browser/clean-profile" \
+                "$HOME/.bb-browser/chrome-data" \
+                "$HOME/.bb-browser/dingtalk-profile"; do
+                br_kb=$((br_kb + $(chromium_browser_cache_kb "$br_root")))
+            done
             br_sizes=("$(format_size_kb "$br_kb")" "$(composite_scan_size cleanup_chrome_code_sign_clones)")
             SCAN_RESULT_SIZES[$idx]=$(sum_scan_sizes "${br_sizes[@]}")
             ;;
@@ -5642,7 +5718,7 @@ scan_item() {
         "cleanup_build_tool_caches")
             local bt_sizes=() bt_kb=0 bt_d bt_k
             bt_sizes+=("$(composite_scan_size cleanup_gradle_cache cleanup_cargo_cache cleanup_go_cache)")
-            for bt_d in "$HOME/.nuget/packages" "$HOME/Library/Caches/composer" "$HOME/.composer/cache" "$HOME/Library/Caches/bazel" "$HOME/.cache/bazel" "$HOME/Library/Caches/Yarn" "$HOME/.cache/yarn"; do
+            for bt_d in "$HOME/.nuget/packages" "$HOME/Library/Caches/composer" "$HOME/.composer/cache" "$HOME/Library/Caches/bazel" "$HOME/.cache/bazel" "$HOME/Library/Caches/Yarn" "$HOME/.cache/yarn" "$HOME/.bun/install/cache"; do
                 [[ -d "$bt_d" ]] || continue
                 bt_k=$(du -sk "$bt_d" 2>/dev/null | cut -f1)
                 [[ "$bt_k" =~ ^[0-9]+$ ]] && bt_kb=$((bt_kb + bt_k))
@@ -5657,7 +5733,11 @@ scan_item() {
             SCAN_RESULT_SIZES[$idx]=$(composite_scan_size cleanup_codex_sessions cleanup_agent_session_caches)
             ;;
         "cleanup_ai_clients")
-            SCAN_RESULT_SIZES[$idx]=$(composite_scan_size cleanup_qoder_all cleanup_agent_session_caches cleanup_codex_cli_cache cleanup_claude_cache cleanup_gemini_cache cleanup_trae_cn_cache cleanup_hermes_cache cleanup_ai_app_caches cleanup_doubao_cache)
+            local ac_sizes=() ac_kb
+            ac_sizes+=("$(composite_scan_size cleanup_qoder_all cleanup_agent_session_caches cleanup_codex_cli_cache cleanup_claude_cache cleanup_gemini_cache cleanup_trae_cn_cache cleanup_hermes_cache cleanup_ai_app_caches cleanup_doubao_cache)")
+            ac_kb=$(ai_hub_node_modules_kb)
+            [[ "$ac_kb" =~ ^[0-9]+$ ]] && [[ "$ac_kb" -gt 0 ]] && ac_sizes+=("$(format_size_kb "$ac_kb")")
+            SCAN_RESULT_SIZES[$idx]=$(sum_scan_sizes "${ac_sizes[@]}")
             ;;
         "cleanup_xcode_all")
             local xc_kb=0 xc_d xc_k

@@ -1,0 +1,73 @@
+{
+  "id": "catpaw",
+  "name": "美团妙手 CatPaw",
+  "description": "美团推出的 AI 工作台与 Agent 平台桌面客户端（原 CatPaw AI IDE，官方现名「妙手」），支持多 Agent 协作、编码 / 办公任务、Skills、MCP、自定义模型与云端 7×24 任务执行。",
+  "tags": [
+    "ai",
+    "agent",
+    "ide",
+    "workbench",
+    "meituan",
+    "catpaw",
+    "desktop"
+  ],
+  "install": {
+    "methods": [
+      {
+        "name": "官方桌面安装包（macOS / Windows）",
+        "type": "bash",
+        "command": "bash catpaw/catpaw.sh install",
+        "check": "bash catpaw/catpaw.sh status",
+        "uninstall": [
+          "bash catpaw/catpaw.sh uninstall"
+        ]
+      }
+    ],
+    "default_method": 0
+  },
+  "update": {
+    "command": "bash catpaw/catpaw.sh update",
+    "check": "bash catpaw/catpaw.sh status"
+  },
+  "commands": {
+    "start": "bash catpaw/catpaw.sh start",
+    "status": "bash catpaw/catpaw.sh status",
+    "version": "bash catpaw/catpaw.sh --version",
+    "print-url": "bash catpaw/catpaw.sh --print-url",
+    "settings": "bash catpaw/catpaw.sh start && echo '请在妙手 → 设置中管理模型 / MCP / Skills'"
+  },
+  "status_check": [
+    {
+      "name": "检查桌面应用",
+      "command": "bash catpaw/catpaw.sh status && echo '已安装' || echo '未安装'"
+    }
+  ],
+  "capabilities": [
+    "多 Agent 协作：复杂任务自动拆解、并行执行、进度汇总与结果交付",
+    "编码与办公双场景：代码生成、文件处理、数据分析、报告 / Excel / PPT 交付",
+    "Skills：浏览器操作录制为可复用技能，支持自定义斜杠命令与专家广场",
+    "MCP：通过应用内设置接入外部工具与服务",
+    "PC / Mobile / Cloud 协同：桌面端下发任务，移动端接管，云端任务离线不中断",
+    "自定义模型：内置 LongCat 等模型，可接入 OpenAI 兼容 API"
+  ],
+  "requirements": {
+    "platform": "macOS 13+（Apple Silicon / Intel）、Windows 10 version 1809+ x64；Linux 暂无官方原生桌面包，可用 Web / Cloud",
+    "runtime": "macOS 使用官方 .dmg，Windows 使用官方 .exe；下载链接由官方版本 API 动态返回",
+    "subscription": "微信扫码 / 手机验证码登录；注册用户有初始对话额度，具体权益以官方当前策略为准",
+    "auth": "首次启动在应用内使用微信扫码或手机验证码登录",
+    "note": "Windows exe 未公开可靠静默参数；非交互安装需设置 CATPAW_WINDOWS_INSTALL_ARGS 或手动运行安装包"
+  },
+  "mcp_servers": {},
+  "skills": {},
+  "references": {
+    "homepage": "https://catpaw.meituan.com/",
+    "docs": "https://catpaw.meituan.com/docs",
+    "download": "https://catpaw.meituan.com/#/download",
+    "stable_api": "https://catx.nocode.cn/api/gateway/ide/latest",
+    "insider_api": "https://catx.nocode.cn/api/gateway/ide/insider",
+    "company": "美团"
+  },
+  "notes": "1. 官方产品名称现为「妙手」，CatPaw 为原名称 / 国际产品名；官网 catpaw.meituan.com 首页标题为「妙手官网｜美团 AI 工作台与 Agent 平台」。2. 官方下载 API 为 https://catx.nocode.cn/api/gateway/ide/latest?platform=<platform>，platform 仅支持 darwin-arm64、darwin、win32-x64；内测频道为 /ide/insider。API 返回 version 与 url，macOS 为 .dmg、Windows 为 .exe。3. 官方桌面端支持 macOS 13+ 与 Windows 10 1809+ x64，暂未提供 Linux 原生包；Linux 用户可使用 Web / Cloud 模式。4. 安装脚本 ai/catpaw/catpaw.sh 会解析官方 API、校验包体大小与格式，macOS 挂载 DMG 后安装到 /Applications（无权限时回退 ~/Applications）；Windows 启动官方 exe；支持 CATPAW_CHANNEL=stable|insider、CATPAW_DOWNLOAD_URL 覆盖、CATPAW_APP_DIR 指定应用路径。5. 配置、模型、MCP、Skills 通过应用内 GUI 管理，未在本 JSON 中硬编码不确定的配置文件路径。卸载只删除识别到的应用本体与本地版本标记，保留用户会话、Skills 与云端任务数据。",
+  "post_install": [],
+  "post_uninstall": []
+}

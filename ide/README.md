@@ -9,10 +9,11 @@
 | `vscode.sh` | Visual Studio Code 安装脚本 | ✅ | ✅ |
 | `intellij-idea.sh` | IntelliJ IDEA 安装脚本 | ✅ | ✅ |
 | `eclipse.sh` | Eclipse IDE 安装脚本 | ✅ | ✅ |
-| `cursor.sh` | Cursor AI 编辑器安装脚本 | ❌ | ❌ |
 | `HBuilderX-cli.sh` | HBuilderX CLI 安装脚本 | ✅ | ✅ |
 | `watt-toolkit.sh` | Watt Toolkit 安装脚本 | ❌ | ❌ |
 | `beyond4.sh` | Beyond4 管理脚本 | ✅ | ✅ |
+
+> AI 客户端类桌面安装器已收敛到 `ai/<工具名>/`：Cursor 桌面版 → `ai/cursor/cursor.sh`、WorkBuddy → `ai/workbuddy/workbuddy.sh`、Qoder 全家桶 → `ai/qoder/qoder.sh`、Codex → `ai/codex/codex.sh`、Devin Desktop（原 Windsurf）→ `ai/devin/devin.sh`。本目录只保留通用 IDE 与桌面工具的安装脚本；`ide/windsurf.sh` 已删除，其能力并入 `ai/devin/devin.sh` 并扩展为跨平台（macOS / Linux / Windows）。
 
 ## 🚀 快速开始
 
@@ -140,25 +141,15 @@ cd ide
 - 自动沿用原发行包（JEE 不会变成 Java SE），并迁移 `dropins/` 插件与 `-javaagent`（lombok 等）；
 - 旧安装是 `.p2` 包池安装时，升级会直接换成自包含包，顺带修好“打不开”。
 
-### 4. Cursor
+### 4. Cursor（已迁移到 `ai/`）
 
-**功能**：基于 VS Code 的 AI 驱动代码编辑器
+Cursor 属于 AI 客户端，桌面版安装器已移到 `ai/cursor/cursor.sh`：
 
-**安装方式**：
 ```bash
-./cursor.sh
+bash ../ai/cursor/cursor.sh
 ```
 
-**特色功能**：
-- AI 代码助手
-- 智能代码补全
-- 自动代码生成
-- 基于 VS Code
-
-**适用场景**：
-- AI 辅助编程
-- 快速原型开发
-- 代码重构
+功能仍是基于 VS Code 的 AI 驱动编辑器（AI 补全、代码生成、重构）。Cursor CLI（`agent` 命令）由 AI Hub 的 `ai/conf/tools/01-agent-AI客户端/01-cli-终端/cursor.json` 通过官方安装脚本单独管理，两者不是同一个组件。
 
 ### 5. HBuilderX CLI
 
@@ -216,7 +207,7 @@ cd ide
 | **通用编辑器** | VS Code | ✅ | ide/vscode.sh |
 | | Sublime Text | ❌ | - |
 | | Atom | ⚠️ | 已停止维护 |
-| | Cursor | ✅ | ide/cursor.sh |
+| | Cursor | ✅ | ai/cursor/cursor.sh |
 | **Java IDE** | IntelliJ IDEA | ✅ | ide/intellij-idea.sh |
 | | Eclipse | ✅ | ide/eclipse.sh |
 | | NetBeans | ❌ | - |
@@ -377,7 +368,6 @@ cp -r ~/backup/.vscode ~/
 
 ## 🚧 TODO
 
-- [ ] 为 cursor.sh 添加帮助函数和版本检测
 - [ ] 为 watt-toolkit.sh 添加帮助函数和版本检测
 - [ ] 添加 VS Code 常用插件安装脚本
 - [ ] 添加 IntelliJ IDEA 常用插件安装脚本

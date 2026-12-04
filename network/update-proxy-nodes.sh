@@ -805,6 +805,69 @@ integrate_local_sources() {
 }
 
 # --- 2. 抽取 + 去重 ----------------------------------------------------------
+detect_target_compatibility() {
+    # ClashX 的 .meta 是特权 helper，不能当普通 mihomo 执行 -v/-t。
+    # 只读其构建版本；测活内核和目标内核的能力取交集。
+    CLIENT="$CLIENT" CORE="$CORE" "$PY" - <<'PY' > "$WORK/compatibility.json"
+import gzip, json, os, re
+from pathlib import Path
+
+def version(path):
+    try:
+        opener = gzip.open if str(path).endswith('.gz') else open
+        with opener(path, 'rb') as f:
+            data = f.read(128 * 1024 * 1024)
+    except OSError:
+        return None
+    # 二进制可能含很长的数字常量：不能在整个文件上跑可回溯的版本正则。
+    # 先用字节搜索定位构建标记，再只匹配邻近的短字符串。
+    for marker in (b'go1.', b'Mihomo', b'mihomo', b'Clash Meta'):
+        offset = 0
+        while True:
+            pos = data.find(marker, offset)
+            if pos < 0:
+                break
+            offset = pos + len(marker)
+            if marker == b'go1.':
+                match = re.search(rb'v?([0-9]+\.[0-9]+\.[0-9]+)[\x00\r\n]+$', data[max(0, pos - 128):pos])
+            else:
+                match = re.match(rb'[\x00 :]+v?([0-9]+\.[0-9]+\.[0-9]+)', data[offset:offset + 128])
+            if match:
+                return tuple(map(int, match[1].decode().split('.')))
+    return None
+
+probe = version(os.environ['CORE']) if os.environ.get('CORE') else None
+target = probe
+if os.environ['CLIENT'] == 'meta':
+    home = Path.home()
+    filename = 'com.metacubex.ClashX.ProxyConfigHelper.meta'
+    candidates = [
+        home / 'Library/Application Support/com.metacubex.ClashX.meta/.private_core' / filename,
+        home / 'Library/Application Support/com.metacubex.ClashX.Meta/.private_core' / filename,
+        Path('/Applications/ClashX Meta.app/Contents/Resources') / filename,
+        Path('/Applications/ClashX Meta.app/Contents/Resources') / (filename + '.gz'),
+    ]
+    target = None
+    for path in candidates:
+        target = version(path)
+        if target is not None:
+            break
+
+# 与 clashx-meta.sh 中的 anytls 最低版本一致。未知目标版本保守过滤，
+# 不能因为校验内核较新就假定目标客户端也支持。
+blocked = ['anytls'] if target is None or target < (1, 19, 3) or (probe and probe < (1, 19, 3)) else []
+json.dump({'target_version': '.'.join(map(str, target)) if target else 'unknown',
+           'blocked': blocked}, __import__('sys').stdout)
+PY
+    local target_version
+    target_version=$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["target_version"])' "$WORK/compatibility.json")
+    export UNSUPPORTED_PROXY_TYPES
+    UNSUPPORTED_PROXY_TYPES=$("$PY" -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["blocked"]))' "$WORK/compatibility.json")
+    info "目标客户端内核: $target_version"
+    [[ -z "$UNSUPPORTED_PROXY_TYPES" ]] || warn "按目标/测活内核能力跳过协议: ${UNSUPPORTED_PROXY_TYPES}（保留履历，不写入配置）"
+    return 0
+}
+
 extract_nodes() {
     WORK="$WORK" "$PY" - <<'PY' > "$WORK/nodes.jsonl"
 import base64, hashlib, json, os, re, urllib.parse
@@ -815,6 +878,7 @@ ALLOWED = {
     'ss', 'shadowsocks', 'ssr', 'vmess', 'vless', 'trojan', 'hysteria', 'hysteria2',
     'anytls', 'snap', 'tuic', 'snell', 'wireguard',
 }
+unsupported = set(os.environ.get('UNSUPPORTED_PROXY_TYPES', '').split())
 work = os.environ['WORK']
 sources = [l.rstrip('\n').split('\t', 1) for l in open(os.path.join(work, 'sources.jsonl'), encoding='utf-8') if l.strip()]
 
@@ -1156,7 +1220,7 @@ def link_lines(text):
     return links
 
 seen_ep, used_names, nodes = set(), set(), []
-skip = {'no-name': 0, 'bad-type': 0, 'bad-endpoint': 0, 'bad-link': 0, 'bad-block': 0, 'dup': 0}
+skip = {'no-name': 0, 'bad-type': 0, 'unsupported': 0, 'bad-endpoint': 0, 'bad-link': 0, 'bad-block': 0, 'dup': 0}
 
 def add(raw_name, ntype, server, port, block):
     """YAML 区块和链接转换结果都汇到这里：校验、去重、统一改名。"""
@@ -1168,6 +1232,8 @@ def add(raw_name, ntype, server, port, block):
         skip['no-name'] += 1; return
     if ntype not in ALLOWED:
         skip['bad-type'] += 1; return
+    if ntype in unsupported:
+        skip['unsupported'] += 1; return
     if not re.fullmatch(r'\d+', port) or not (1 <= int(port) <= 65535) or \
        not re.fullmatch(r'[A-Za-z0-9_.\-:@\[\]]+', server):
         skip['bad-endpoint'] += 1; return
@@ -1383,7 +1449,7 @@ select_nodes() {
     PROBE_DEAD_BACKOFF_HOURS="$PROBE_DEAD_BACKOFF_HOURS" PROBE_DEAD_MAX_BACKOFF_HOURS="$PROBE_DEAD_MAX_BACKOFF_HOURS" \
     STATE_KEEP_GONE_DAYS="$STATE_KEEP_GONE_DAYS" \
     "$PY" - <<'PY' > "$WORK/final.jsonl"
-import json, os, time
+import json, os, re, time
 
 # 地区优先级：亚洲靠前，认不出地区的排最后。同一个区域内按下面列出的先后分组，
 # 组内再按 ISO 码，保证每次生成的菜单顺序一致，且同一个国家的节点总在一起
@@ -1604,6 +1670,12 @@ else:
         if fp in seen:
             continue
         r = dict(rec)
+        # 不支持的协议属于能力限制，不是节点失效；保留原履历，
+        # 不进入 carried_l，避免观察期/源抓取失败将其重新带回配置。
+        old_type = re.search(r'^type:\s*["\x27]?([a-zA-Z0-9_-]+)', r.get('block', ''), re.M)
+        if old_type and old_type[1].lower() in os.environ.get('UNSUPPORTED_PROXY_TYPES', '').split():
+            state_nodes[fp] = r
+            continue
         r.setdefault('first_seen', now)
         gone_hours = int((now - (r.get('last_alive') or r.get('first_seen') or now)) / 3600)
         old_enough = keep_hours <= 0 or gone_hours >= keep_hours
@@ -2234,6 +2306,7 @@ PY
 }
 
 main() {
+    detect_target_compatibility
     fetch_sources
     integrate_local_sources
     extract_nodes

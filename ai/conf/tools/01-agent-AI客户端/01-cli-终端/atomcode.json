@@ -1,0 +1,103 @@
+{
+  "id": "atomcode",
+  "name": "AtomCode",
+  "description": "CSDN / AtomGit 官方开源终端编码 Agent（Rust，命令 atomcode），支持多步 Agent loop、代码图工具、OpenAI / Claude / Ollama 兼容 Provider、Skills、MCP、Subagents 与无头模式，覆盖 macOS / Linux / Windows / 鸿蒙 PC。",
+  "tags": [
+    "ai",
+    "coding",
+    "agent",
+    "cli",
+    "atomgit",
+    "csdn",
+    "cross-platform"
+  ],
+  "install": {
+    "methods": [
+      {
+        "name": "官方安装器（macOS / Linux / 鸿蒙 PC / Windows）",
+        "type": "bash",
+        "command": "bash atomcode/atomcode.sh install",
+        "check": "bash atomcode/atomcode.sh status",
+        "uninstall": [
+          "bash atomcode/atomcode.sh uninstall"
+        ]
+      },
+      {
+        "name": "npm 全局安装（Node.js 18+）",
+        "type": "npm",
+        "command": "npm install -g \"@atomgit.com/atomcode\" --registry {{npm_registry}}",
+        "uninstall": [
+          "npm uninstall -g \"@atomgit.com/atomcode\""
+        ]
+      }
+    ],
+    "default_method": 0
+  },
+  "update": {
+    "command": "bash atomcode/atomcode.sh update",
+    "check": "bash atomcode/atomcode.sh status"
+  },
+  "config": {
+    "path": "$HOME/.atomcode/config.toml",
+    "operations": {
+      "view": "cat $HOME/.atomcode/config.toml 2>/dev/null || echo '配置文件不存在（首次运行向导或 /provider 后生成）'",
+      "edit": "${EDITOR:-vim} $HOME/.atomcode/config.toml",
+      "reset": [
+        "cp $HOME/.atomcode/config.toml $HOME/.atomcode/config.toml.backup.$(date +%Y%m%d%H%M%S) 2>/dev/null || true",
+        "rm -f $HOME/.atomcode/config.toml"
+      ]
+    }
+  },
+  "commands": {
+    "start": "bash atomcode/atomcode.sh start",
+    "status": "bash atomcode/atomcode.sh status",
+    "version": "bash atomcode/atomcode.sh --version",
+    "print-url": "bash atomcode/atomcode.sh --print-url",
+    "login": "atomcode login",
+    "logout": "atomcode logout",
+    "account": "atomcode status",
+    "headless": "atomcode -p",
+    "continue": "atomcode --continue",
+    "config": "atomcode --config $HOME/.atomcode/config.toml",
+    "completion": "atomcode completion zsh"
+  },
+  "status_check": [
+    {
+      "name": "检查 CLI",
+      "command": "bash atomcode/atomcode.sh status && echo '已安装' || echo '未安装'"
+    },
+    {
+      "name": "检查配置",
+      "command": "ls -la $HOME/.atomcode/config.toml 2>/dev/null || echo '配置文件不存在（首次运行向导或 /provider 后生成）'"
+    }
+  ],
+  "capabilities": [
+    "交互式 TUI：atomcode、-C 指定工作目录、-c 继续上次会话",
+    "无头模式：atomcode -p \"任务描述\"，适合脚本、CI 与批量任务",
+    "多 Provider：AtomGit CodingPlan OAuth，或 OpenAI / Claude / DeepSeek / GLM / Qwen / Ollama 等自定义模型",
+    "生态扩展：Skills、MCP、Subagents、代码图工具、视觉预处理 Provider",
+    "会话与成本：/resume、/compact、/diff、/undo、/cost、/status"
+  ],
+  "requirements": {
+    "platform": "macOS x64 / arm64、Linux x64 / arm64、Windows x64、HarmonyOS PC arm64",
+    "runtime": "官方一键脚本安装预编译二进制，无需 Rust；源码构建需 Rust 1.88+；npm 安装需 Node.js 18+",
+    "subscription": "AtomGit 账号可使用 CodingPlan 免费额度；也支持自有模型 API Key / Ollama，无强制订阅",
+    "auth": "atomcode login（命令行）或 TUI 内 /login；退出登录 atomcode logout / /logout",
+    "note": "官方安装脚本可写 /usr/local/bin；本仓库脚本固定用户态 ~/.local/bin，避免 sudo 与交互提示"
+  },
+  "mcp_servers": {},
+  "skills": {},
+  "references": {
+    "homepage": "https://atomcode.atomgit.com/docs/zh/getting-started.html",
+    "docs": "https://atomcode.atomgit.com/docs/zh/getting-started.html",
+    "configuration": "https://atomcode.atomgit.com/docs/zh/configuration.html",
+    "login": "https://atomcode.atomgit.com/docs/zh/login.html",
+    "repository": "https://atomgit.com/atomgit_atomcode/atomcode",
+    "install_script": "https://raw.atomgit.com/atomgit_atomcode/atomcode/raw/main/scripts/install.sh",
+    "install_script_windows": "https://raw.atomgit.com/atomgit_atomcode/atomcode/raw/main/scripts/install.ps1",
+    "company": "CSDN / AtomGit"
+  },
+  "notes": "1. AtomCode 是 CSDN / AtomGit 官方开源的 Rust 终端编码 Agent，命令 atomcode；不是 VS Code 插件。2. 官方一键安装：macOS/Linux/鸿蒙 PC 为 curl -fsSL https://raw.atomgit.com/atomgit_atomcode/atomcode/raw/main/scripts/install.sh | sh；Windows PowerShell 为 irm .../scripts/install.ps1 | iex。另有 npm 包 @atomgit.com/atomcode 与 Homebrew cask atomcode。3. 官方脚本默认优先 /usr/local/bin、不可写时回退 ~/.local/bin；本仓库脚本显式设置 ATOMCODE_PREFIX=$HOME/.local/bin，避免 sudo。4. 配置文件 ~/.atomcode/config.toml，OAuth 凭据 ~/.atomcode/auth.toml，会话 ~/.atomcode/sessions/；卸载优先 atomcode uninstall --yes --keep-data，保留整个数据目录。5. 登录 atomcode login 可领取 AtomGit CodingPlan 免费额度；也可通过 /provider 或 config.toml 使用自有 OpenAI / Claude / DeepSeek / GLM / Qwen / Ollama 模型。6. 支持 macOS、Linux、Windows、HarmonyOS PC；源码构建需 Rust 1.88+，普通安装不需要 Rust。",
+  "post_install": [],
+  "post_uninstall": []
+}

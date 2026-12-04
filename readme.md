@@ -388,7 +388,7 @@ bash java/jdk/switch-java.sh --version 11
 | `tools/rsync/` | rsync | 文件同步工具 | ✅ |
 | `tools/aria2/` | Aria2 | 多协议下载工具 | ✅ |
 | `tools/wget/` | wget | 文件下载工具 | ✅ |
-| `brew/` | Homebrew | Homebrew 包管理器 | ✅ |
+| `brew/` | Homebrew | Homebrew 包管理器（脚本 `brew/brew.sh`） | ✅ |
 | `beyond4/` | Beyond Compare | Beyond Compare 文件对比工具 | ✅ |
 | `teamview/` | TeamViewer | TeamViewer 远程桌面 | ✅ |
 | `gh-proxy/` | GH-Proxy | GitHub 加速代理 | ✅ |
@@ -678,6 +678,7 @@ chore:    构建/工具链更新
 - 安装脚本命名为 `install-{name}.sh`
 - 卸载脚本命名为 `uninstall-{name}.sh`
 - 配置脚本命名为 `config-{name}.sh`
+- 例外：顶层安装器集合 `ide/`、`brew/` 的脚本直接用 `<name>.sh`（如 `brew/brew.sh`、`ide/vscode.sh`），不带 `install-` 前缀；中间件 / 工具目录仍沿用上述命名。
 - 每个工具目录下必须包含 `README.md` 说明文档
 
 ---

@@ -597,9 +597,9 @@ IDE_APPS=(
     "IntelliJ IDEA:../ide/intellij-idea.sh:Java集成开发环境:可选"
     "Eclipse:../ide/eclipse.sh:Java集成开发环境:可选"
     "VS Code:../ide/vscode.sh:通用代码编辑器:可选"
-    "Cursor:../ide/cursor.sh:AI增强型编辑器:可选"
+    "Cursor:../ai/cursor/cursor.sh:AI增强型编辑器:可选"
     "Trae:../ai/trae/trae.sh:字节跳动AI IDE:可选"
-    "Windsurf:../ide/windsurf.sh:Codeium AI IDE:可选"
+    "Devin Desktop:../ai/devin/devin.sh:AI IDE（原 Windsurf，支持 macOS/Linux/Windows）:可选"
 )
 
 # 定义Java服务器环境推荐软件（按优先级排序：必需 → 推荐 → 可选）
@@ -957,8 +957,12 @@ get_software_version() {
                 version="已安装"
             fi
             ;;
-        "Windsurf")
-            if [ -d "/Applications/Windsurf.app" ]; then
+        "Devin Desktop")
+            # Devin Desktop 为 Windsurf 更名后的名称；兼容新旧应用名与 Linux 命令
+            if command -v devin-desktop >/dev/null 2>&1 || \
+               [ -d "/Applications/Devin.app" ] || \
+               [ -d "/Applications/Devin Desktop.app" ] || \
+               [ -d "/Applications/Windsurf.app" ]; then
                 version="已安装"
             fi
             ;;

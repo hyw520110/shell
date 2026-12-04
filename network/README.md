@@ -73,8 +73,13 @@ cd network
 ./update-proxy-nodes.sh --keep-hours 168    # 失效满 7 天才允许删（默认 72 小时＝3 天，0 为只看轮数）
 ```
 
-客户端目录和 API 端口由脚本探测（ClashX Meta → Clash Verge Rev → 独立 mihomo，按存在顺序取第一个），
-`--client meta|verge|mihomo` 可强制指定；`--config` 指定目标配置，`--inject` 改为往主配置写托管区块，
+客户端目录和 API 端口优先匹配正在运行的客户端；没有客户端运行时，再按 ClashX Meta → Clash Verge Rev → 独立 mihomo 的已存在目录回退。
+`--client meta|verge|mihomo` 可强制指定，`--config` 指定目标配置。
+
+生成前还会识别目标客户端内核版本。ClashX Meta 优先只读实际解压的 `.private_core`，再查 App 自带内核；不执行特权 helper。目标内核或测活内核低于 Mihomo 1.19.3 时，抽取阶段跳过 `anytls`，避免用 Verge 新内核校验通过、ClashX 旧内核却整份加载失败。无法识别目标版本时也保守跳过该协议，并显示提示。新内核正常保留 `anytls`。
+
+兼容过滤同时适用于 YAML 和链接订阅、`--no-test` 模式，以及历史履历回带；不支持的节点履历保留，之后升级内核可重新入选。过滤后没有足够节点时仍保留原配置，不强行写入空文件。当前明确的版本兼容规则针对 `anytls`，其他配置错误仍由既有内核校验阻止写入。
+`--inject` 改为往主配置写托管区块，
 `--no-test` 跳过测活。生成配置里的分流规则是「private/cn 的域名和地址一律 DIRECT，其余走节点」，
 所以国内访问与节点死活无关，`--extra-direct example.com` 可以再加自己指定的直连域。
 节点排序先分层再按地区：本轮测通的在最前，其次是不予判定的、观察期的、这次没从源里拉到的、从没用过的新面孔；

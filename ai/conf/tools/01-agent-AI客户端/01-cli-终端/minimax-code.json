@@ -1,0 +1,102 @@
+{
+  "id": "minimax-code",
+  "name": "MiniMax Code",
+  "description": "MiniMax 官方开源终端编码 Agent（TUI / CLI，命令 mcode）。支持 Plan 模式、多文件编辑与测试验证、mcode exec 无头模式、ACP 协议、Skills / MCP / Plugins、会话恢复与自定义 Provider；可用 M Plan 账号登录，也支持自带模型。",
+  "tags": [
+    "ai",
+    "coding",
+    "agent",
+    "cli",
+    "minimax",
+    "cross-platform"
+  ],
+  "install": {
+    "methods": [
+      {
+        "name": "官方安装器（macOS / Linux / WSL / Windows）",
+        "type": "bash",
+        "command": "bash minimax-code/minimax-code.sh install",
+        "check": "bash minimax-code/minimax-code.sh status",
+        "uninstall": [
+          "bash minimax-code/minimax-code.sh uninstall"
+        ]
+      },
+      {
+        "name": "npm 全局安装（需 Node.js 22.19+ / 24.2+ / 25 / 26）",
+        "type": "npm",
+        "command": "npm install -g @minimax-ai/code@latest --registry {{npm_registry}} --ignore-scripts=false --include=optional --allow-scripts=@minimax-ai/code,better-sqlite3",
+        "uninstall": [
+          "npm uninstall -g @minimax-ai/code"
+        ]
+      }
+    ],
+    "default_method": 0
+  },
+  "update": {
+    "command": "bash minimax-code/minimax-code.sh update",
+    "check": "bash minimax-code/minimax-code.sh status"
+  },
+  "config": {
+    "path": "$HOME/.minimax/config.yaml",
+    "operations": {
+      "view": "cat $HOME/.minimax/config.yaml 2>/dev/null || echo '配置文件不存在（首次运行 mcode 或自定义 Provider 时生成）'",
+      "edit": "${EDITOR:-vim} $HOME/.minimax/config.yaml",
+      "reset": [
+        "cp $HOME/.minimax/config.yaml $HOME/.minimax/config.yaml.backup.$(date +%Y%m%d_%H%M%S) 2>/dev/null || true",
+        "rm -f $HOME/.minimax/config.yaml"
+      ]
+    }
+  },
+  "commands": {
+    "start": "bash minimax-code/minimax-code.sh start",
+    "status": "bash minimax-code/minimax-code.sh status",
+    "version": "bash minimax-code/minimax-code.sh --version",
+    "print-url": "bash minimax-code/minimax-code.sh --print-url",
+    "login": "mcode login",
+    "login-global": "mcode login --region global",
+    "logout": "mcode logout",
+    "headless": "mcode exec",
+    "continue": "mcode --continue",
+    "init": "mcode init ."
+  },
+  "status_check": [
+    {
+      "name": "检查 CLI",
+      "command": "bash minimax-code/minimax-code.sh status && echo '已安装' || echo '未安装'"
+    },
+    {
+      "name": "检查配置",
+      "command": "ls -la $HOME/.minimax/config.yaml 2>/dev/null || echo '配置文件不存在（默认模型可直接使用）'"
+    }
+  ],
+  "capabilities": [
+    "交互式 TUI：Shift+Tab 切 Plan 模式，Alt+M 切 Ask / Auto / Full access 权限",
+    "无头模式：mcode exec [prompt]，适合 Shell、CI、批量任务",
+    "ACP 协议：mcode acp，可接入支持 Agent Client Protocol 的编辑器与客户端",
+    "会话恢复：mcode --continue / mcode --session；项目规则：mcode init . 生成 AGENTS.md",
+    "生态：Skills、MCP servers、Plugins；支持自定义 Provider / MiniMax API Key",
+    "模型与权限：~/.minimax/config.yaml 配置 defaultModel、permissionMode、minimaxModelSource"
+  ],
+  "requirements": {
+    "platform": "macOS、Linux、WSL、Windows（PowerShell）；官方安装器不支持 Alpine / musl Linux",
+    "runtime": "官方安装器会在需要时自动准备兼容 Node.js；手动/npm 安装需 Node.js 22.19+（22.x）、24.2+（24.x）、25 或 26",
+    "subscription": "使用 M Plan 账号登录；也支持自定义 Provider 或 MiniMax API Key",
+    "auth": "mcode login（中国大陆）/ mcode login --region global（全球）；浏览器登录，mcode logout 退出",
+    "note": "安装无需 sudo / 管理员权限；npm 安装必须保留 better-sqlite3 可选依赖并允许安装脚本"
+  },
+  "mcp_servers": {},
+  "skills": {},
+  "references": {
+    "homepage": "https://agent.minimax.io/docs/cli/quick-start",
+    "docs": "https://agent.minimax.io/docs/cli/quick-start",
+    "faq": "https://agent.minimax.io/docs/cli/faq",
+    "configuration": "https://agent.minimax.io/docs/cli/configuration",
+    "github": "https://github.com/MiniMax-AI/minimax-code",
+    "install_script": "https://filecdn.minimax.chat/public/install.sh",
+    "install_script_windows": "https://filecdn.minimax.chat/public/install.ps1",
+    "company": "MiniMax"
+  },
+  "notes": "1. MiniMax Code 是 MiniMax 官方开源终端编码 Agent（命令 mcode），与现有「MiniMax CLI」（id: minimax，命令 mmx，多模态通用工具）是两个独立产品；本条目专注编码，不与 mmx 共用命令或配置。2. 官方安装命令：macOS/Linux/WSL 为 curl -fsSL https://filecdn.minimax.chat/public/install.sh | bash；Windows PowerShell 为 irm https://filecdn.minimax.chat/public/install.ps1 | iex。默认安装到 ~/.minimax-code/bin/mcode，安装器按需准备隔离的兼容 Node.js，无需 sudo；不支持 Alpine/musl Linux。3. 自更新 mcode update；官方安装器没有卸载参数，脚本版卸载时删除 ~/.minimax-code，npm 版用 npm uninstall -g @minimax-ai/code；两种方式都保留数据目录 ~/.minimax（config.yaml、会话、登录态）。4. 数据目录默认 ~/.minimax，可用 MINIMAX_DATA_DIR 覆盖；配置 ~/.minimax/config.yaml，常用字段 defaultModel / defaultModelVariant / permissionMode / minimaxModelSource。5. 登录：mcode login（中国）/ mcode login --region global（全球），TUI 内 /status 查看账号、模型和运行状态；也支持自定义 Provider / MiniMax API Key。6. 中国大陆可设 MCODE_DOWNLOAD_MIRROR=cn；官方来源：文档 https://agent.minimax.io/docs/cli/quick-start ，FAQ https://agent.minimax.io/docs/cli/faq ，源码 https://github.com/MiniMax-AI/minimax-code 。",
+  "post_install": [],
+  "post_uninstall": []
+}

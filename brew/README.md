@@ -4,7 +4,7 @@
 
 ## 📂 文件说明
 
-- `install-brew.sh`: 一键安装并自动配置 Homebrew 的脚本。
+- `brew.sh`: 一键安装并自动配置 Homebrew 的脚本。
 
 ## 🚀 快速开始
 
@@ -13,7 +13,7 @@
 默认使用国内镜像源加速安装，并自动配置环境变量：
 
 ```bash
-./brew/install-brew.sh
+./brew/brew.sh
 ```
 
 ### 选项说明
