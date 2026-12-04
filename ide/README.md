@@ -11,7 +11,6 @@
 | `eclipse.sh` | Eclipse IDE 安装脚本 | ✅ | ✅ |
 | `HBuilderX-cli.sh` | HBuilderX CLI 安装脚本 | ✅ | ✅ |
 | `watt-toolkit.sh` | Watt Toolkit 安装脚本 | ❌ | ❌ |
-| `beyond4.sh` | Beyond4 管理脚本 | ✅ | ✅ |
 
 > AI 客户端类桌面安装器已收敛到 `ai/<工具名>/`：Cursor 桌面版 → `ai/cursor/cursor.sh`、WorkBuddy → `ai/workbuddy/workbuddy.sh`、Qoder 全家桶 → `ai/qoder/qoder.sh`、Codex → `ai/codex/codex.sh`、Devin Desktop（原 Windsurf）→ `ai/devin/devin.sh`。本目录只保留通用 IDE 与桌面工具的安装脚本；`ide/windsurf.sh` 已删除，其能力并入 `ai/devin/devin.sh` 并扩展为跨平台（macOS / Linux / Windows）。
 
@@ -190,15 +189,6 @@ bash ../ai/cursor/cursor.sh
 - 游戏玩家
 - 开发者测试
 - 网络优化
-
-### 7. Beyond4
-
-**功能**：Beyond4 管理工具
-
-**使用方式**：
-```bash
-./beyond4.sh --help
-```
 
 ## 📊 IDE 开发工具分析
 

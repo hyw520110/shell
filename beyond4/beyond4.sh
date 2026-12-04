@@ -195,7 +195,7 @@ install_macos() {
     fi
     
     local pkg_url="https://www.scootersoftware.com/files/BCompareOSX-4.4.7.28397.zip"
-    local pkg_path="/tmp/BCompareOSX.zip"
+    local pkg_path="${DOWNLOAD_DIR:-$HOME/Downloads}/BCompareOSX-4.4.7.28397.zip"
     local tmp_dir="/tmp/bcompare_install"
     
     # 下载
@@ -228,8 +228,8 @@ install_macos() {
 
 # Linux 安装
 install_linux() {
-    local apt_pkg="/tmp/bcompare-4.4.12.27003_amd64.deb"
-    local rpm_pkg="/tmp/bcompare-4.4.12.27003.x86_64.rpm"
+    local apt_pkg="${DOWNLOAD_DIR:-$HOME/Downloads}/bcompare-4.4.7.28397_amd64.deb"
+    local rpm_pkg="${DOWNLOAD_DIR:-$HOME/Downloads}/bcompare-4.4.7.28397.x86_64.rpm"
     
     if command -v apt-get &>/dev/null; then
         # Debian/Ubuntu
@@ -272,7 +272,7 @@ install_linux() {
 # 下载并安装 DEB
 download_and_install_deb() {
     local url="https://www.scootersoftware.com/files/bcompare-4.4.7.28397_amd64.deb"
-    local pkg="/tmp/bcompare.deb"
+    local pkg="${DOWNLOAD_DIR:-$HOME/Downloads}/bcompare-4.4.7.28397_amd64.deb"
     
     download_file "$url" "$pkg" || exit 1
     
@@ -288,7 +288,7 @@ download_and_install_deb() {
 # 下载并安装 RPM
 download_and_install_rpm() {
     local url="https://www.scootersoftware.com/files/bcompare-4.4.7.28397.x86_64.rpm"
-    local pkg="/tmp/bcompare.rpm"
+    local pkg="${DOWNLOAD_DIR:-$HOME/Downloads}/bcompare-4.4.7.28397.x86_64.rpm"
     
     download_file "$url" "$pkg" || exit 1
     
@@ -378,53 +378,136 @@ LICENSE
     success "密钥文件创建完成"
 }
 
+# 卸载 Beyond Compare 4（如意玲珑应用、安装目录、用户/系统配置）
+uninstall_bcompare() {
+    step "正在卸载 Beyond Compare ..."
+
+    # 检查如意玲珑应用
+    if [ -d "/var/lib/linglong/layers" ]; then
+        info "检测到如意玲珑环境，尝试卸载"
+        local ll_apps=$(find /var/lib/linglong/layers -path "*/com.scootersoftware.bcompare/*" 2>/dev/null | head -1)
+        if [ -n "$ll_apps" ]; then
+            local pkg_name=$(echo "$ll_apps" | grep -o "com.scootersoftware.bcompare[^/]*")
+            if [ -n "$pkg_name" ] && command -v ll-cli >/dev/null 2>&1; then
+                info "使用 ll-cli 卸载 $pkg_name ..."
+                if exec_sudo ll-cli uninstall "$pkg_name"; then
+                    info "如意玲珑应用 $pkg_name 已卸载"
+                else
+                    warn "如意玲珑卸载命令执行失败"
+                fi
+            else
+                info "找到如意玲珑包路径: $ll_apps（可用 ll-cli uninstall com.scootersoftware.bcompare 卸载）"
+            fi
+        fi
+    fi
+
+    # 删除可能的安装目录
+    local possible_paths=(
+        "/opt/apps/com.scootersoftware.bcompare"
+        "/usr/lib/beyondcompare"
+        "/opt/BeyondCompare"
+    )
+    for path in "${possible_paths[@]}"; do
+        if [ -d "$path" ]; then
+            info "删除目录: $path"
+            exec_sudo rm -rf "$path"
+        fi
+    done
+
+    # 删除用户配置
+    if [ -d ~/.config/bcompare ]; then
+        info "删除用户配置: ~/.config/bcompare"
+        rm -rf ~/.config/bcompare
+    fi
+    if [ -d ~/.config/bcomapre ]; then
+        info "删除用户配置: ~/.config/bcomapre"
+        rm -rf ~/.config/bcomapre
+    fi
+
+    # 删除系统级配置
+    if [ -d /etc/bcompare ]; then
+        info "删除系统配置: /etc/bcompare"
+        exec_sudo rm -rf /etc/bcompare
+    fi
+
+    success "卸载完成"
+}
+
 # 主函数
 main() {
-    echo ""
-    echo -e "${CYAN}╔══════════════════════════════════════════════════╗${NC}"
-    echo -e "${CYAN}║       Beyond Compare 4 安装与破解脚本          ║${NC}"
-    echo -e "${CYAN}║       支持: macOS, Linux                       ║${NC}"
-    echo -e "${CYAN}╚══════════════════════════════════════════════════╝${NC}"
-    echo ""
-    
-    local os
-    os=$(detect_os)
-    info "检测到操作系统: $os"
-    
-    # 检查是否已安装
-    if ! is_installed; then
-        warn "Beyond Compare 4 未安装"
-        printf "是否自动安装? [Y/n] "
-        read -r confirm
-        confirm="${confirm:-Y}"
-        if [[ "$confirm" =~ ^[Yy]$ ]]; then
-            install_beyond_compare
+    # 无参数：完整安装 + 破解
+    if [[ $# -eq 0 ]]; then
+        if ! is_installed; then
+            warn "Beyond Compare 4 未安装"
+            printf "是否自动安装? [Y/n] "
+            read -r confirm
+            confirm="${confirm:-Y}"
+            if [[ "$confirm" =~ ^[Yy]$ ]]; then
+                install_beyond_compare
+            else
+                info "请手动安装 Beyond Compare 4 后重新运行此脚本"
+                exit 0
+            fi
         else
-            info "请手动安装 Beyond Compare 4 后重新运行此脚本"
+            info "Beyond Compare 4 已安装"
+        fi
+
+        if is_activated; then
+            success "Beyond Compare 4 已激活，无需再次破解"
             exit 0
         fi
-    else
-        info "Beyond Compare 4 已安装"
+
+        crack_beyond_compare
+
+        echo ""
+        success "Beyond Compare 4 破解完成！"
+        echo ""
+        info "请按以下步骤完成激活："
+        info "1. 打开 Beyond Compare 4"
+        info "2. 密钥输入界面，输入以下密钥："
+        echo -e "${YELLOW}   GXN1eh9FbDiX1ACdd7XKMV7hL7x0ClBJLUJ-zFfKofjaj2yxE53xauIfkqZ8FoLpcZ0Ux6McTyNmODDSvSIHLYhg1QkTxjCeSCk6ARz0ABJcnUmd3dZYJNWFyJun14rmGByRnVPL49QH+Rs0kjRGKCB-cb8IT4Gf0Ue9WMQ1A6t31MO9jmjoYUeoUmbeAQSofvuK8GN1rLRv7WXfUJ0uyvYlGLqzq1ZoJAJDyo0Kdr4ThF-IXcv2cxVyWVW1SaMq8GFosDEGThnY7C-SgNXW30jqAOgiRjKKRX9RuNeDMFqgP2cuf0NMvyMrMScnM1ZyiAaJJtzbxqN5hZOMClUTE+++${NC}"
+        echo ""
+        info "3. 如果程序正在运行，请重启使更改生效"
+        return
     fi
-    
-    # 检查是否已破解
-    if is_activated; then
-        success "Beyond Compare 4 已激活，无需再次破解"
-        exit 0
-    fi
-    
-    # 执行破解
-    crack_beyond_compare
-    
-    echo ""
-    success "Beyond Compare 4 破解完成！"
-    echo ""
-    info "请按以下步骤完成激活："
-    info "1. 打开 Beyond Compare 4"
-    info "2. 密钥输入界面，输入以下密钥："
-    echo -e "${YELLOW}   GXN1eh9FbDiX1ACdd7XKMV7hL7x0ClBJLUJ-zFfKofjaj2yxE53xauIfkqZ8FoLpcZ0Ux6McTyNmODDSvSIHLYhg1QkTxjCeSCk6ARz0ABJcnUmd3dZYJNWFyJun14rmGByRnVPL49QH+Rs0kjRGKCB-cb8IT4Gf0Ue9WMQ1A6t31MO9jmjoYUeoUmbeAQSofvuK8GN1rLRv7WXfUJ0uyvYlGLqzq1ZoJAJDyo0Kdr4ThF-IXcv2cxVyWVW1SaMq8GFosDEGThnY7C-SgNXW30jqAOgiRjKKRX9RuNeDMFqgP2cuf0NMvyMrMScnM1ZyiAaJJtzbxqN5hZOMClUTE+++${NC}"
-    echo ""
-    info "3. 如果程序正在运行，请重启使更改生效"
+
+    # 子命令分发
+    case "${1:-}" in
+        install|INSTALL)
+            install_beyond_compare
+            ;;
+        crack|CRACK)
+            crack_beyond_compare
+            ;;
+        uninstall|UNINSTALL)
+            uninstall_bcompare
+            exit 0
+            ;;
+        check|CHECK)
+            if is_installed; then
+                info "Beyond Compare 已安装"
+                exit 0
+            else
+                error "Beyond Compare 未安装"
+                exit 1
+            fi
+            ;;
+        status|STATUS)
+            show_status
+            ;;
+        git|GIT)
+            show_git_guide
+            ;;
+        help|--help|-h)
+            show_help
+            ;;
+        *)
+            error "未知参数: $1"
+            echo "用法: beyond4.sh [install|crack|uninstall|check|status|git]"
+            echo "  -h, --help       显示帮助"
+            exit 1
+            ;;
+    esac
 }
 
 # 帮助信息
@@ -433,18 +516,27 @@ show_help() {
 用法: beyond4.sh [选项]
 
 选项:
-  install     仅安装 Beyond Compare 4（不破解）
-  crack       仅破解 Beyond Compare 4（不安装）
+  install     安装 Beyond Compare 4 并自动破解（不激活，需手动输入密钥）
+  crack       仅破解已安装的 Beyond Compare 4（不安装）
+  uninstall   卸载 Beyond Compare 4（如意玲珑应用、安装目录、用户/系统配置）
+  check       检查安装状态（退出码：0=已安装，1=未安装）
+  status      检查安装与激活状态
   git         显示 Git difftool/mergetool 配置指南
-  status      检查安装和激活状态
   -h, --help  显示帮助信息
 
 示例:
-  beyond4.sh              # 完整安装+破解
+  beyond4.sh              # 完整安装 + 破解
   beyond4.sh install      # 仅安装
   beyond4.sh crack        # 仅破解
+  beyond4.sh uninstall    # 卸载
+  beyond4.sh check        # 检查安装状态
+  beyond4.sh status       # 查看安装/激活状态
   beyond4.sh git          # 查看 Git 集成配置指南
-  beyond4.sh status       # 查看状态
+
+下载:
+  - 当系统装有 adl（AnyLink Downloader）时，优先使用 adl 下载，
+    文件默认保存到 $HOME/Downloads。
+  - 默认下载路径可经环境变量 DOWNLOAD_DIR 覆盖。
 
 Git 集成注意:
   macOS 建议先在 Beyond Compare 菜单中执行:
@@ -583,33 +675,4 @@ show_status() {
     info "详细说明: $0 git"
 }
 
-# 参数处理
-case "${1:-}" in
-    install)
-        install_beyond_compare
-        ;;
-    crack)
-        if ! is_installed; then
-            error "Beyond Compare 4 未安装，请先安装"
-            exit 1
-        fi
-        crack_beyond_compare
-        ;;
-    git|git-guide|git-config)
-        show_git_guide
-        ;;
-    status)
-        show_status
-        ;;
-    -h|--help)
-        show_help
-        ;;
-    "")
-        main
-        ;;
-    *)
-        error "未知参数: $1"
-        echo "使用 $0 --help 查看帮助信息"
-        exit 1
-        ;;
-esac
+main "$@"

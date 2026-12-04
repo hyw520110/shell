@@ -6,7 +6,7 @@
 
 | 脚本文件 | 说明 | 版本检测 | 帮助函数 |
 |---------|------|---------|---------|
-| `beyond4.sh` | Beyond4 工具脚本 | ❌ | ❌ |
+| `beyond4.sh` | Beyond4 安装/破解/卸载脚本 | ✅ | ✅ |
 
 ## 🚀 快速开始
 
@@ -14,32 +14,33 @@
 
 ```bash
 cd beyond4
-./beyond4.sh
-```
-
-查看 Git difftool/mergetool 配置指南：
-
-```bash
-./beyond4.sh git
+./beyond4.sh              # 完整安装 + 破解
+./beyond4.sh install      # 仅安装
+./beyond4.sh crack        # 仅破解
+./beyond4.sh check        # 检查安装状态（退出码：0=已安装，1=未安装）
+./beyond4.sh status       # 查看安装/激活状态
+./beyond4.sh uninstall    # 卸载
+./beyond4.sh git          # 查看 Git difftool/mergetool 配置指南
 ```
 
 ## 🔧 详细说明
 
-### beyond4.sh - Beyond4 工具脚本
+### beyond4.sh - Beyond4 安装/破解/卸载脚本
 
-**功能**: Beyond4 专用工具集
+**功能**: 移除 Beyond Compare 4 试用限制，支持 macOS / Linux
 
 **工具特性**:
-- 自动化部署
-- 环境配置
-- 系统管理
-- 监控告警
+- 自动化下载与安装（Debian/RPM/macOS）
+- 自动破解（写入许可证密钥）
+- 一键卸载（如意玲珑应用、安装目录、用户/系统配置）
+- 安装状态检查（退出码区分已安装/未安装）
+- Git difftool/mergetool 配置指南
 
 **适用场景**:
 - 系统初始化
-- 环境部署
-- 运维管理
-- 监控告警
+- Beyond Compare 试用解除
+- 卸载清理
+- Git 集成配置
 
 ## Git 集成注意事项
 
