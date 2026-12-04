@@ -39,8 +39,11 @@ docker-compose up -d
 
 ```bash
 cd database/mongodb
-# 安装 MongoDB
+# 安装 MongoDB（二进制包 / Linux）
 ./install.sh
+
+# 安装 MongoDB（Docker 或主机双模式，跨平台）
+./mongodb-docker.sh --mode auto
 
 # 备份数据
 ./mongodb_backup.sh
@@ -59,7 +62,7 @@ cd database/postgresql
 ```bash
 cd database/tidb
 # 安装 TiDB
-./install-tidb.sh
+./install.sh
 
 # 启动 TiDB
 ./startup.sh
@@ -179,7 +182,8 @@ pg_dump -U postgres mydb > backup.sql
 **目录结构**:
 ```
 mongodb/
-├── install.sh           # 安装脚本
+├── install.sh           # 安装脚本（二进制包 / Linux）
+├── mongodb-docker.sh    # 安装脚本（Docker / 主机双模式，跨平台）
 └── mongodb_backup.sh    # 备份脚本
 ```
 
@@ -292,7 +296,7 @@ CREATE (a)-[r:KNOWS]->(b)
 **目录结构**:
 ```
 tidb/
-├── install-tidb.sh     # 安装脚本
+├── install.sh          # 安装脚本
 ├── startup.sh          # 启动脚本
 ├── stop.sh             # 停止脚本
 ├── backup.sh           # 备份脚本

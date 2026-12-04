@@ -6,7 +6,7 @@
 
 | 脚本文件 | 说明 | 版本检测 | 帮助函数 |
 |---------|------|---------|---------|
-| `install-gh-proxy.sh` | GitHub Proxy 安装脚本 | ❌ | ❌ |
+| `gh-proxy.sh` | GitHub Proxy 安装脚本 | ❌ | ❌ |
 
 ## 🚀 快速开始
 
@@ -14,12 +14,12 @@
 
 ```bash
 cd gh-proxy
-./install-gh-proxy.sh
+./gh-proxy.sh
 ```
 
 ## 🔧 详细说明
 
-### install-gh-proxy.sh - GitHub Proxy 安装脚本
+### gh-proxy.sh - GitHub Proxy 安装脚本
 
 **功能**: 安装 GitHub 加速代理服务
 

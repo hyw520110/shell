@@ -71,7 +71,7 @@ cd java
 
 | 脚本文件 | 说明 | 版本检测 | 帮助函数 |
 |---------|------|---------|---------|
-| `build-tools/gradle/install-gradle.sh` | Gradle安装脚本 | ✅ | ✅ |
+| `build-tools/gradle/gradle.sh` | Gradle安装脚本 | ✅ | ✅ |
 
 #### Maven Daemon
 
@@ -167,8 +167,8 @@ cd java
 
 #### Gradle
 ```bash
-./build-tools/gradle/install-gradle.sh
-./build-tools/gradle/install-gradle.sh --version
+./build-tools/gradle/gradle.sh
+./build-tools/gradle/gradle.sh --version
 ```
 
 #### Maven Daemon（mvnd）
@@ -237,7 +237,7 @@ cd java-app
 | | JRE | ✅ (JDK包含) | - |
 | | GraalVM | ❌ | - |
 | **构建工具** | Maven | ✅ | build-tools/maven/maven.sh |
-| | Gradle | ✅ | build-tools/gradle/install-gradle.sh |
+| | Gradle | ✅ | build-tools/gradle/gradle.sh |
 | | mvnd | ✅ | build-tools/mvnd/mvnd.sh |
 | | Ant | ❌ | - |
 | **应用服务器** | Tomcat | ❌ | - |

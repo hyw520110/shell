@@ -6,7 +6,7 @@
 
 | 目录/文件 | 说明 | 版本检测 | 帮助函数 |
 |----------|------|---------|---------|
-| `install-go.sh` | Go 语言安装脚本 | ✅ | ✅ |
+| `go.sh` | Go 语言安装脚本 | ✅ | ✅ |
 | `goproxy/` | Go 代理工具 | - | - |
 
 ## 🚀 快速开始
@@ -15,37 +15,37 @@
 
 ```bash
 cd go
-./install-go.sh
+./go.sh
 ```
 
 ### 安装指定版本
 
 ```bash
-./install-go.sh --version 1.23.5
+./go.sh --version 1.23.5
 ```
 
 ## 🔧 详细说明
 
-### install-go.sh - Go 语言安装脚本
+### go.sh - Go 语言安装脚本
 
 **功能**：安装 Go 语言环境，支持多版本管理和国内镜像源
 
 **安装方式**：
 ```bash
 # 使用默认设置安装
-./install-go.sh
+./go.sh
 
 # 安装指定版本
-./install-go.sh --version 1.23.5
+./go.sh --version 1.23.5
 
 # 使用腾讯镜像源
-./install-go.sh --proxy tencent
+./go.sh --proxy tencent
 
 # 自定义安装目录
-./install-go.sh --install-dir /opt/go
+./go.sh --install-dir /opt/go
 
 # 仅下载不安装
-./install-go.sh --download-only
+./go.sh --download-only
 ```
 
 **支持的镜像源**：
@@ -127,7 +127,7 @@ source ~/.bashrc
 
 | 类别 | 工具 | 状态 | 脚本路径 |
 |------|------|------|----------|
-| **运行环境** | Go | ✅ | go/install-go.sh |
+| **运行环境** | Go | ✅ | go/go.sh |
 | | GCCGo | ❌ | - |
 | **版本管理** | GVM | ❌ | - |
 | | goup | ❌ | - |

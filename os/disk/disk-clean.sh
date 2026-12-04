@@ -4826,6 +4826,71 @@ cleanup_ai_hub_node_modules() {
     return 0
 }
 
+# Agent 运行时依赖 (node_modules / venv / 二进制)
+# 这些是各 Agent 工具安装时落地的依赖, 删除后重新安装即可恢复;
+# 若对应进程正在运行则整体跳过, 避免清掉运行中程序的文件。
+agent_runtime_dep_kb() {
+    local kb=0 d k
+    for d in \
+        "$HOME/.hermes/hermes-agent/node_modules" \
+        "$HOME/.hermes/hermes-agent/venv" \
+        "$HOME/.codex/packages" \
+        "$HOME/.local/share/opencode/bin"; do
+        [[ -d "$d" ]] || continue
+        k=$(du -sk "$d" 2>/dev/null | cut -f1)
+        [[ "$k" =~ ^[0-9]+$ ]] && kb=$((kb + k))
+    done
+    echo "$kb"
+}
+
+cleanup_agent_runtime_deps() {
+    echo -e "\n${YELLOW}正在清理 Agent 运行时依赖 (可重新安装恢复)...${NC}"
+    local cleaned=0 kb total=0
+
+    if pgrep -f "hermes-agent" >/dev/null 2>&1; then
+        echo -e "  ${YELLOW}⏭${NC} Hermes 正在运行，跳过 hermes-agent 依赖"
+    else
+        local d
+        for d in "$HOME/.hermes/hermes-agent/node_modules" "$HOME/.hermes/hermes-agent/venv"; do
+            [[ -d "$d" ]] || continue
+            kb=$(du -sk "$d" 2>/dev/null | cut -f1)
+            [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
+            [[ "$kb" -eq 0 ]] && continue
+            if rm -rf "${d:?}" 2>/dev/null; then
+                total=$((total + kb)); ((cleaned++))
+                echo -e "  ${GREEN}✓${NC} 已清理 ${d/#$HOME/~} ($(format_size_kb "$kb"))"
+            else
+                echo -e "  ${RED}✗${NC} 清理失败: ${d/#$HOME/~}"
+            fi
+        done
+    fi
+
+    if pgrep -f "codex" >/dev/null 2>&1; then
+        echo -e "  ${YELLOW}⏭${NC} Codex 正在运行，跳过 ~/.codex/packages"
+    elif [[ -d "$HOME/.codex/packages" ]]; then
+        kb=$(du -sk "$HOME/.codex/packages" 2>/dev/null | cut -f1)
+        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
+        if [[ "$kb" -gt 0 ]] && rm -rf "${HOME:?}/.codex/packages" 2>/dev/null; then
+            total=$((total + kb)); ((cleaned++))
+            echo -e "  ${GREEN}✓${NC} 已清理 ~/.codex/packages ($(format_size_kb "$kb"))"
+        fi
+    fi
+
+    if pgrep -f "opencode" >/dev/null 2>&1; then
+        echo -e "  ${YELLOW}⏭${NC} opencode 正在运行，跳过其二进制"
+    elif [[ -d "$HOME/.local/share/opencode/bin" ]]; then
+        kb=$(du -sk "$HOME/.local/share/opencode/bin" 2>/dev/null | cut -f1)
+        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
+        if [[ "$kb" -gt 0 ]] && rm -rf "${HOME:?}/.local/share/opencode/bin" 2>/dev/null; then
+            total=$((total + kb)); ((cleaned++))
+            echo -e "  ${GREEN}✓${NC} 已清理 ~/.local/share/opencode/bin ($(format_size_kb "$kb"))"
+        fi
+    fi
+
+    (( cleaned == 0 )) && echo -e "  - 无可清理的 Agent 运行时依赖"
+    return 0
+}
+
 # AI 客户端统一入口: Codex/opencode/Qoder/TRAE/Hermes/Claude/Gemini/Comate 等
 # 默认只清缓存/日志/临时文件; 体积大或含历史数据的项在交互时单独确认
 cleanup_ai_clients() {
@@ -4866,6 +4931,13 @@ cleanup_ai_clients() {
                 if confirm_action "同时清理 ai-hub 本地工具依赖 node_modules (重新 ai-hub 安装可恢复)" "$(format_size_kb "$aihub_kb")"; then
                     cleanup_ai_hub_node_modules
                 fi
+            fi
+        fi
+        local ar_kb
+        ar_kb=$(agent_runtime_dep_kb)
+        if [[ "$ar_kb" =~ ^[0-9]+$ ]] && [[ "$ar_kb" -gt 0 ]]; then
+            if confirm_action "同时清理 Agent 运行时依赖 (hermes/codex/opencode, 重装可恢复)" "$(format_size_kb "$ar_kb")"; then
+                cleanup_agent_runtime_deps
             fi
         fi
     fi
@@ -5736,6 +5808,8 @@ scan_item() {
             local ac_sizes=() ac_kb
             ac_sizes+=("$(composite_scan_size cleanup_qoder_all cleanup_agent_session_caches cleanup_codex_cli_cache cleanup_claude_cache cleanup_gemini_cache cleanup_trae_cn_cache cleanup_hermes_cache cleanup_ai_app_caches cleanup_doubao_cache)")
             ac_kb=$(ai_hub_node_modules_kb)
+            [[ "$ac_kb" =~ ^[0-9]+$ ]] && [[ "$ac_kb" -gt 0 ]] && ac_sizes+=("$(format_size_kb "$ac_kb")")
+            ac_kb=$(agent_runtime_dep_kb)
             [[ "$ac_kb" =~ ^[0-9]+$ ]] && [[ "$ac_kb" -gt 0 ]] && ac_sizes+=("$(format_size_kb "$ac_kb")")
             SCAN_RESULT_SIZES[$idx]=$(sum_scan_sizes "${ac_sizes[@]}")
             ;;

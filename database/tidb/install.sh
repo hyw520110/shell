@@ -81,7 +81,7 @@ show_usage() {
     cat << 'EOF'
 TiDB 一键安装配置脚本
 
-用法: ./install-tidb.sh [选项]
+用法: ./install.sh [选项]
 
 选项:
     -h, --help                  显示此帮助信息
@@ -102,10 +102,10 @@ TiDB 一键安装配置脚本
     主机模式: Linux 系统，至少 8GB 内存
 
 示例:
-    ./install-tidb.sh                           # 自动模式安装
-    ./install-tidb.sh --mode docker            # Docker 模式
-    ./install-tidb.sh --mode host --enable-service  # 主机模式 + 系统服务
-    ./install-tidb.sh --uninstall               # 卸载 TiDB
+    ./install.sh                           # 自动模式安装
+    ./install.sh --mode docker            # Docker 模式
+    ./install.sh --mode host --enable-service  # 主机模式 + 系统服务
+    ./install.sh --uninstall               # 卸载 TiDB
 
 使用指南:
     1. 安装完成后，使用 MySQL 客户端连接: mysql -h 127.0.0.1 -P 4000 -u root

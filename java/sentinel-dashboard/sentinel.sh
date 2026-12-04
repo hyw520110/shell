@@ -94,7 +94,7 @@ Sentinel Dashboard一键安装配置脚本
 
 Sentinel是面向分布式服务架构的流量控制组件，主要以流量为切入点，从流量控制、熔断降级、系统负载保护等多个维度来帮助您保障微服务的稳定性。
 
-用法: ./install-sentinel.sh [选项]
+用法: ./sentinel.sh [选项]
 
 选项:
     -h, --help                  显示此帮助信息
@@ -105,10 +105,10 @@ Sentinel是面向分布式服务架构的流量控制组件，主要以流量为
     --uninstall                 卸载Sentinel
 
 示例:
-    ./install-sentinel.sh                           # 使用默认设置安装
-    ./install-sentinel.sh --port 9000              # 指定端口
-    ./install-sentinel.sh --no-docker              # 不使用Docker
-    ./install-sentinel.sh --uninstall              # 卸载Sentinel
+    ./sentinel.sh                           # 使用默认设置安装
+    ./sentinel.sh --port 9000              # 指定端口
+    ./sentinel.sh --no-docker              # 不使用Docker
+    ./sentinel.sh --uninstall              # 卸载Sentinel
 
 使用指南:
     1. 启动Sentinel: cd $INSTALL_DIR && docker-compose up -d

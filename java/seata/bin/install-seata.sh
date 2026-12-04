@@ -320,6 +320,9 @@ install_seata() {
     if [[ -d "$INSTALL_DIR" ]]; then
         if [[ "$FORCE_INSTALL" == true ]]; then
             log_info "强制安装模式：安装目录 $INSTALL_DIR 已存在，将被覆盖"
+        elif [[ ! -t 0 ]]; then
+            # 非交互调用（如 java-env-setup.sh 批量安装）：不阻塞在 read，默认继续
+            log_info "非交互模式：安装目录 $INSTALL_DIR 已存在，继续安装（需覆盖请加 -f）"
         else
             read -p "安装目录 $INSTALL_DIR 已存在,是否继续安装？[Y/n] " -n 1 -r REPLY
             echo

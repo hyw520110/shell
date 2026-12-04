@@ -1197,11 +1197,11 @@ main() {
         install-espeak|setup-espeak)
             # 跨平台 espeak 一键安装/更新 (macOS Homebrew / Linux 各包管理器)
             local espeak_script
-            espeak_script="$(dirname "$(resolve_script_path "${BASH_SOURCE[0]}")")/install-espeak.sh"
+            espeak_script="$(dirname "$(resolve_script_path "${BASH_SOURCE[0]}")")/espeak.sh"
             if [ -x "$espeak_script" ]; then
                 "$espeak_script" "$@"
             else
-                printf '%s\n' "未找到 install-espeak.sh（应位于 $espeak_script）" >&2
+                printf '%s\n' "未找到 espeak.sh（应位于 $espeak_script）" >&2
                 return 1
             fi
             ;;

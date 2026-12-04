@@ -23,14 +23,14 @@
 
 ```bash
 # 安装并启动
-~/workspace/shell/cicd/harness/install-harness.sh install
+~/workspace/shell/cicd/harness/harness.sh install
 
 # 常用命令
-~/workspace/shell/cicd/harness/install-harness.sh start    # 启动
-~/workspace/shell/cicd/harness/install-harness.sh stop     # 停止
-~/workspace/shell/cicd/harness/install-harness.sh restart  # 重启
-~/workspace/shell/cicd/harness/install-harness.sh logs      # 查看日志
-~/workspace/shell/cicd/harness/install-harness.sh status    # 查看状态
+~/workspace/shell/cicd/harness/harness.sh start    # 启动
+~/workspace/shell/cicd/harness/harness.sh stop     # 停止
+~/workspace/shell/cicd/harness/harness.sh restart  # 重启
+~/workspace/shell/cicd/harness/harness.sh logs      # 查看日志
+~/workspace/shell/cicd/harness/harness.sh status    # 查看状态
 ```
 
 ### 方式二：Docker Compose
@@ -141,7 +141,7 @@ make build
 
 ```bash
 # 使用安装脚本卸载
-~/workspace/shell/cicd/harness/install-harness.sh uninstall
+~/workspace/shell/cicd/harness/harness.sh uninstall
 
 # 或手动卸载
 docker stop harness

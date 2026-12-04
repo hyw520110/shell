@@ -56,7 +56,7 @@ cd mq/activemq
 ```bash
 cd mq
 # 安装 Canal
-./install-canal.sh
+./canal.sh
 ```
 
 ## 🔧 详细说明
@@ -239,7 +239,7 @@ cd rocketmq-console
 ```bash
 # 安装 Canal
 cd mq
-./install-canal.sh
+./canal.sh
 
 # 配置数据源
 # 编辑 conf/canal.properties

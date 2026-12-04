@@ -11,6 +11,7 @@
 | `shadowsocks/` | Shadowsocks | 科学上网代理 |
 | `tools/` | 网络工具集 | 测速、扫描、代理、DNS、TCP 调优等 |
 | `tools/net_proxy.sh` | 代理环境变量 | 设置/取消 shell 的 `HTTP(S)_PROXY`，并把 `NO_PROXY` 直连例外（默认值 + `~/.net_proxy/no_proxy`）写进 `~/.zshrc` |
+| `tools/rustdesk.sh` | RustDesk | 自建 ID/中继服务端与客户端的安装、配置、状态检查、卸载（macOS/Linux） |
 | `clashx-meta/clashx-meta.sh` | ClashX Meta | macOS 代理客户端安装、更新、卸载 |
 | `update-proxy-nodes.sh` | 免费代理节点维护 | 拉取免费订阅（Clash YAML 或链接列表均可，自动转换），逐个真实握手测活，按 `<配置名>.state.json` 履历增删节点：暂时挂了的保留观察、从没用过的当新面孔保留、连败满 3 轮**并且**失效满 3 天（`--keep-fails` / `--keep-hours`）或上游下架满 3 天的才删除、通过率骤降时判定为本机出网问题本轮不判；默认生成独立 profile `free-nodes.yaml`，`--inject` 改写主配置托管区块，`--no-test` 跳过测活；自动探测 ClashX Meta / Clash Verge Rev / 独立 mihomo 的配置目录和 API 端口，`--client` 可强制指定；生成的配置国内域名与地址一律 DIRECT，`--extra-direct` 再追加自定义直连域，`--proxy-only`/`--extra-proxy` 可改成只代理点名的类别；节点先按状态分层（测通 > 本轮不判 > 观察期 > 源未拉到 > 新面孔），同层内亚洲靠前、同国聚拢、组内按延迟；定时任务用 `--install-schedule` / `--remove-schedule` / `--schedule-status` 装卸，默认每 6 小时一次且不落日志 |
 | `publish-dev-https.sh` | 开发环境 HTTPS 发布 | 通过 nginx + 可选 frp 发布服务并申请证书 |
@@ -22,7 +23,7 @@
 | `wol.sh` | 网络唤醒 | Wake-on-LAN 远程开机 |
 | `update-hosts.sh` | hosts 更新 | 下载并更新 /etc/hosts + 定时任务 |
 | `set-hosts-aliases.sh` | hosts 别名 | 将主机名列表指向本机 IP |
-| `install-hosts-font.sh` | 中文字体安装 | CentOS/RHEL 安装中文字体 |
+| `fonts.sh` | 中文字体安装 | CentOS/RHEL 安装中文字体 |
 
 ## 🚀 快速开始
 
@@ -199,7 +200,7 @@ cd network
 ./vpn.sh                      # openconnect VPN 连接（凭据通过环境变量提供）
 ./wol.sh                      # Wake-on-LAN 远程开机
 ./find_ports.sh               # 查找占用端口的进程
-./install-hosts-font.sh       # CentOS/RHEL 安装中文字体
+./fonts.sh       # CentOS/RHEL 安装中文字体
 ```
 
 `ssh-key-setup.sh` 的交互式端口探测顺序为：先检查 22 端口；22 不通时确认主机在线，再检查 2222；两个端口都不可用时提示输入自定义端口。命令行显式传入 `-p/--port` 时，以指定端口为准。

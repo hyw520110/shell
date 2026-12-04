@@ -121,7 +121,7 @@ MLFLOW_PORT=5000
 
 if [ ! -d "${MLFLOW_HOME}" ]; then
     echo "错误: MLflow未安装"
-    echo "请运行: install-mlflow.sh"
+    echo "请运行: mlflow.sh"
     exit 1
 fi
 

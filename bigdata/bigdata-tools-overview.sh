@@ -18,8 +18,9 @@ cat << 'EOF'
 EOF
 echo -e "${NC}"
 
-# 统计脚本数量
-TOTAL_SCRIPTS=$(find /Users/mac/workspace/shell/bigdata -name "install-*.sh" 2>/dev/null | wc -l)
+# 统计脚本数量（含已按目录风格去掉 install- 前缀的工具脚本）
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TOTAL_SCRIPTS=$(find "$SCRIPT_DIR" -type f -name "*.sh" ! -name "$(basename "$0")" 2>/dev/null | wc -l)
 
 echo -e "${BLUE}═══════════════════════════════════════════════════════════════${NC}"
 echo -e "${BLUE}第一优先级（大数据核心）- 已完成${NC}"
@@ -48,7 +49,7 @@ cat << 'EOF'
 ✅ 4. Apache Airflow - 工作流调度平台
    用途: 数据管道编排、工作流调度、ETL自动化
    适用: 数据调度、工作流管理
-   安装: ./orchestration/install-airflow.sh
+   安装: ./orchestration/airflow.sh
    官方: https://airflow.apache.org/
 
 ✅ 5. ClickHouse - OLAP分析数据库
@@ -107,7 +108,7 @@ cat << 'EOF'
 ✅ 12. MLflow - ML实验跟踪
    用途: ML实验管理、模型跟踪、部署
    适用: 机器学习、模型管理
-   安装: ./ai-ml/install-mlflow.sh
+   安装: ./ai-ml/mlflow.sh
    官方: https://mlflow.org/
 
 ⏳ 13. Dask - Python并行计算框架
@@ -126,10 +127,10 @@ cat << 'EOF'
 ✅ compute/install-spark.sh - Apache Spark
 ✅ compute/install-flink.sh - Apache Flink
 ✅ warehouse/install-hive.sh - Apache Hive
-✅ orchestration/install-airflow.sh - Apache Airflow
+✅ orchestration/airflow.sh - Apache Airflow
 ✅ warehouse/install-clickhouse.sh - ClickHouse
 ✅ warehouse/install-doris.sh - Apache Doris
-✅ ai-ml/install-mlflow.sh - MLflow
+✅ ai-ml/mlflow.sh - MLflow
 
 总计: 7个完成 / 13个计划
 EOF
@@ -153,7 +154,7 @@ cd /Users/mac/workspace/shell/bigdata
 ./warehouse/install-clickhouse.sh
 
 # 数据编排
-./orchestration/install-airflow.sh
+./orchestration/airflow.sh
 EOF
 
 echo ""

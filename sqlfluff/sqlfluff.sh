@@ -48,7 +48,7 @@ SQLFluff 是一个 SQL linter 和格式化工具，用于检查和修复 SQL 代
     - 自动创建默认配置文件
     - 支持安装/卸载/状态查看
 
-用法: ./install-sqlfluff.sh [选项]
+用法: ./sqlfluff.sh [选项]
 
 选项:
     -h, --help                  显示此帮助信息
@@ -62,11 +62,11 @@ SQLFluff 是一个 SQL linter 和格式化工具，用于检查和修复 SQL 代
     --dry-run                   试运行模式
 
 示例:
-    ./install-sqlfluff.sh                          # 安装（自动检测避免重复）
-    ./install-sqlfluff.sh --force                  # 强制重新安装
-    ./install-sqlfluff.sh --update                 # 更新到最新版本
-    ./install-sqlfluff.sh --status                 # 查看状态
-    ./install-sqlfluff.sh --uninstall              # 卸载
+    ./sqlfluff.sh                          # 安装（自动检测避免重复）
+    ./sqlfluff.sh --force                  # 强制重新安装
+    ./sqlfluff.sh --update                 # 更新到最新版本
+    ./sqlfluff.sh --status                 # 查看状态
+    ./sqlfluff.sh --uninstall              # 卸载
 
 使用指南:
     安装后使用:

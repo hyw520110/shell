@@ -9,10 +9,10 @@
 #   - 安装后验证 espeak / espeak-ng 命令与中文语音可用性
 #
 # 用法:
-#   install-espeak.sh            安装或更新
-#   install-espeak.sh --check    仅检查并打印状态, 不安装
-#   install-espeak.sh --force    强制更新 (即使已是最新)
-#   install-espeak.sh --quiet    静默模式 (仅输出错误与提示)
+#   espeak.sh            安装或更新
+#   espeak.sh --check    仅检查并打印状态, 不安装
+#   espeak.sh --force    强制更新 (即使已是最新)
+#   espeak.sh --quiet    静默模式 (仅输出错误与提示)
 #
 # 环境变量:
 #   ESK_FORCE=true        强制更新

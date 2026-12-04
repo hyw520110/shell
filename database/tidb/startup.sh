@@ -82,7 +82,7 @@ parse_arguments() {
 # === 检查是否已安装 ===
 check_installed() {
     if [[ ! -d "$INSTALL_DIR" ]]; then
-        print_error "TiDB 未安装，请先运行 install-tidb.sh"
+        print_error "TiDB 未安装，请先运行 install.sh"
         exit 1
     fi
 }

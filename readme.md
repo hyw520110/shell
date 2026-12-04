@@ -317,6 +317,7 @@ bash java/jdk/switch-java.sh --version 11
 | `network/shadowsocks/` | Shadowsocks | Shadowsocks 代理安装 | ✅ |
 | `network/teamview/` | TeamViewer | TeamViewer 远程桌面安装/更新/卸载 | ✅ |
 | `network/tools/` | 网络工具集 | 测速、扫描、代理、DNS、TCP 调优等 | ✅ |
+| `network/tools/rustdesk.sh` | RustDesk | 自建 ID/中继服务端与客户端安装、配置、卸载 | ✅ |
 | `network/clashx-meta.sh` | ClashX Meta | macOS 代理客户端安装、更新、卸载 | ✅ |
 | `network/publish-dev-https.sh` | 开发环境 HTTPS 发布 | 通过 nginx + 可选 frp 发布服务并申请证书 | ✅ |
 | `network/register-domain.sh` | 域名注册 | 域名注册/购买脚本 | ✅ |
@@ -327,7 +328,7 @@ bash java/jdk/switch-java.sh --version 11
 | `network/set-hosts-aliases.sh` | hosts 别名 | 将主机名列表指向本机 IP | ✅ |
 | `network/vpn.sh` | VPN 连接 | openconnect 连接 VPN（凭据走环境变量） | ✅ |
 | `network/wol.sh` | 网络唤醒 | Wake-on-LAN 远程开机 | ✅ |
-| `network/install-hosts-font.sh` | 中文字体安装 | CentOS/RHEL 安装中文字体 | ✅ |
+| `network/fonts.sh` | 中文字体安装 | CentOS/RHEL 安装中文字体 | ✅ |
 
 ### 🔄 CI/CD
 
@@ -678,7 +679,10 @@ chore:    构建/工具链更新
 - 安装脚本命名为 `install-{name}.sh`
 - 卸载脚本命名为 `uninstall-{name}.sh`
 - 配置脚本命名为 `config-{name}.sh`
-- 例外：顶层安装器集合 `ide/`、`brew/` 的脚本直接用 `<name>.sh`（如 `brew/brew.sh`、`ide/vscode.sh`），不带 `install-` 前缀；中间件 / 工具目录仍沿用上述命名。
+- 例外（以目录内既有风格为准）：目录里其他脚本已是无前缀名时，安装脚本跟随该风格——
+  - 工具集合目录（`ide/`、`brew/`、`network/`、`network/tools/`、`tts/`、`ai/vllm/`）以及「目录内仅此一个脚本」的单文件工具目录（`sqlfluff/`、`browser/`、`playwright/`、`go/`、`gh-proxy/`、`os/ime/`、`mq/`、`bigdata/*/`、`web-server/*/`、`tts/*/`、`cicd/*/bin/`、`java/build-tools/gradle/`、`java/sentinel-dashboard/` 等）统一用 `<name>.sh`；
+  - 动词名集合目录（`database/tidb/` 的 backup/export/import/startup/stop…）用 `install.sh`；
+  - 与 `start.sh`/`stop.sh`/`startup.sh` 并列的服务部署目录，以及 `install-<name>.sh` / `uninstall-<name>.sh` 成对的部署目录（如 `docker/harbor/bin/`、`java/xxl-job/`、`java/zookeeper/`、`sonarqube/bin/`），安装与运行分属两个层级，`install-<name>.sh` 语义清晰，保持前缀不变。
 - 每个工具目录下必须包含 `README.md` 说明文档
 
 ---

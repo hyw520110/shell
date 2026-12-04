@@ -77,7 +77,7 @@ Install modes a script may support: `binary`, `package`, `source`, `docker`, `do
 
 - Directories: lowercase kebab-case. Every tool dir must have a `README.md`.
 - Scripts: `install-<name>.sh`, `uninstall-<name>.sh`, `config-<name>.sh`.
-- Exception: top-level installer collections `ide/` and `brew/` use plain `<name>.sh` (e.g. `brew/brew.sh`, `ide/vscode.sh`) without the `install-` prefix; middleware dirs keep the convention above.
+- Exception (match the directory's existing style): when sibling scripts are unprefixed, the installer follows — tool collections (`ide/`, `brew/`, `network/`, `network/tools/`, `tts/`, `ai/vllm/`) and single-file tool dirs (only one script in the dir: `sqlfluff/`, `browser/`, `playwright/`, `go/`, `web-server/*/`, `bigdata/*/`, `cicd/*/bin/`, etc.) use `<name>.sh`; verb-name dirs (`database/tidb/` with backup/export/startup…) use `install.sh`; service deploy dirs whose installer sits beside `start.sh`/`stop.sh`/`startup.sh`, and paired `install-<name>.sh` / `uninstall-<name>.sh` deploy dirs (e.g. `docker/harbor/bin/`, `java/xxl-job/`, `sonarqube/bin/`) keep the `install-` prefix, since install and run are different layers.
 - Commit messages use Conventional Commits prefixes: `feat:`, `fix:`, `docs:`, `style:`, `refactor:`, `test:`, `chore:` (Chinese subject lines are common).
 
 ## Secrets

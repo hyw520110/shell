@@ -131,7 +131,7 @@ show_usage() {
     cat << 'EOF'
 Gradle一键安装配置脚本
 
-用法: ./install-gradle.sh [选项]
+用法: ./gradle.sh [选项]
 
 选项:
     -h, --help                  显示此帮助信息
@@ -150,11 +150,11 @@ Gradle一键安装配置脚本
     official  - 官方源 (https://services.gradle.org/distributions/)
 
 示例:
-    ./install-gradle.sh                           # 使用默认设置安装
-    ./install-gradle.sh --version 8.5.0          # 安装特定版本
-    ./install-gradle.sh --mirror aliyun          # 使用阿里云镜像
-    ./install-gradle.sh --uninstall              # 卸载Gradle
-    ./install-gradle.sh --dry-run                # 试运行模式
+    ./gradle.sh                           # 使用默认设置安装
+    ./gradle.sh --version 8.5.0          # 安装特定版本
+    ./gradle.sh --mirror aliyun          # 使用阿里云镜像
+    ./gradle.sh --uninstall              # 卸载Gradle
+    ./gradle.sh --dry-run                # 试运行模式
 
 使用指南:
     1. 安装完成后，重启终端或执行: source ~/.zshrc (或 ~/.bashrc)

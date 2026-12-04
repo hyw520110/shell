@@ -17,34 +17,34 @@
 
 ```bash
 # 安装 Edge-TTS
-./install-edge-tts.sh install
+./edge-tts.sh install
 
 # 或者直接运行（默认是 install）
-./install-edge-tts.sh
+./edge-tts.sh
 ```
 
 ### 检查状态
 
 ```bash
-./install-edge-tts.sh status
+./edge-tts.sh status
 ```
 
 ### 卸载
 
 ```bash
-./install-edge-tts.sh uninstall
+./edge-tts.sh uninstall
 ```
 
 ### 查看帮助
 
 ```bash
-./install-edge-tts.sh help
+./edge-tts.sh help
 ```
 
 ### 列出所有语音
 
 ```bash
-./install-edge-tts.sh voices
+./edge-tts.sh voices
 ```
 
 ## 使用 Edge-TTS

@@ -199,7 +199,7 @@ CANAL_HOME=/opt/canal/current
 
 if [ ! -d "${CANAL_HOME}" ]; then
     echo "错误: Canal未安装"
-    echo "请运行: install-canal.sh"
+    echo "请运行: canal.sh"
     exit 1
 fi
 

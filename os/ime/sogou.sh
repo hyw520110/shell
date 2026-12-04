@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# install-sogou.sh - 搜狗输入法 / 中文输入法 一键安装脚本
+# sogou.sh - 搜狗输入法 / 中文输入法 一键安装脚本
 # -----------------------------------------------------------------------------
 # 支持的发行版:
 #   - Kali GNU/Linux Rolling   → 自动降级为 fcitx5 + 中文拼音
@@ -9,12 +9,12 @@
 #   - Ubuntu / Debian / Deepin / UOS → 搜狗输入法（fcitx4 + 官方 deb）
 # -----------------------------------------------------------------------------
 # 用法:
-#   sudo ./install-sogou.sh                        # 自动检测并安装
-#   sudo ./install-sogou.sh --deb /path/to.deb     # 使用本地搜狗 deb 包
-#   sudo ./install-sogou.sh --yes                  # 非交互（全部默认）
-#   sudo ./install-sogou.sh --fcitx5               # 强制 fcitx5 + 拼音方案
-#   sudo ./install-sogou.sh --force-sogou          # Kali 上强制尝试搜狗（不推荐）
-#   sudo ./install-sogou.sh --fix-mirror           # 仅修复 Kali apt 源（USTC https）
+#   sudo ./sogou.sh                        # 自动检测并安装
+#   sudo ./sogou.sh --deb /path/to.deb     # 使用本地搜狗 deb 包
+#   sudo ./sogou.sh --yes                  # 非交互（全部默认）
+#   sudo ./sogou.sh --fcitx5               # 强制 fcitx5 + 拼音方案
+#   sudo ./sogou.sh --force-sogou          # Kali 上强制尝试搜狗（不推荐）
+#   sudo ./sogou.sh --fix-mirror           # 仅修复 Kali apt 源（USTC https）
 # =============================================================================
 
 set -euo pipefail
@@ -34,15 +34,15 @@ SUDO="sudo"
 
 usage() {
   cat <<'EOF'
-install-sogou.sh - 搜狗输入法 / 中文输入法 一键安装脚本
+sogou.sh - 搜狗输入法 / 中文输入法 一键安装脚本
 
 用法:
-  sudo ./install-sogou.sh                        # 自动检测并安装
-  sudo ./install-sogou.sh --deb /path/to.deb     # 使用本地搜狗 deb 包
-  sudo ./install-sogou.sh --yes                  # 非交互（全部默认）
-  sudo ./install-sogou.sh --fcitx5               # 强制 fcitx5 + 拼音方案
-  sudo ./install-sogou.sh --force-sogou          # Kali 上强制尝试搜狗（不推荐）
-  sudo ./install-sogou.sh --fix-mirror           # 仅修复 Kali apt 源（USTC https）
+  sudo ./sogou.sh                        # 自动检测并安装
+  sudo ./sogou.sh --deb /path/to.deb     # 使用本地搜狗 deb 包
+  sudo ./sogou.sh --yes                  # 非交互（全部默认）
+  sudo ./sogou.sh --fcitx5               # 强制 fcitx5 + 拼音方案
+  sudo ./sogou.sh --force-sogou          # Kali 上强制尝试搜狗（不推荐）
+  sudo ./sogou.sh --fix-mirror           # 仅修复 Kali apt 源（USTC https）
 EOF
 }
 

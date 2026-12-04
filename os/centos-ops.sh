@@ -36,7 +36,7 @@ main_menu() {
     check_script "init_time.sh"
     check_script "init_kernel.sh"
     check_script "init_audit.sh"
-    check_script "install-hosts-font.sh"
+    check_script "fonts.sh"
     check_script "ssh-exec-remote.sh"
 
     while true; do

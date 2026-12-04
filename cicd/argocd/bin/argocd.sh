@@ -47,7 +47,7 @@ ArgoCD 一键安装配置脚本
 ArgoCD 是 Kubernetes 原生声明式持续交付工具，遵循 GitOps 模式。
 功能包括：应用同步、多集群管理、自动回滚、RBAC 权限控制等。
 
-用法: ./install-argocd.sh [选项]
+用法: ./argocd.sh [选项]
 
 选项:
     -h, --help              显示此帮助信息
@@ -62,22 +62,22 @@ ArgoCD 是 Kubernetes 原生声明式持续交付工具，遵循 GitOps 模式�
 
 示例:
     # 默认安装（自动检测 kubectl/helm）
-    ./install-argocd.sh
+    ./argocd.sh
 
     # 使用 kubectl 安装到 K8s
-    ./install-argocd.sh --mode kubectl
+    ./argocd.sh --mode kubectl
 
     # 使用 Helm 安装到 K8s
-    ./install-argocd.sh --mode helm
+    ./argocd.sh --mode helm
 
     # 仅安装 CLI 工具
-    ./install-argocd.sh --mode cli-only
+    ./argocd.sh --mode cli-only
 
     # 暴露服务并指定版本
-    ./install-argocd.sh --expose --version v2.12.0
+    ./argocd.sh --expose --version v2.12.0
 
     # 卸载
-    ./install-argocd.sh --uninstall
+    ./argocd.sh --uninstall
 
 使用指南:
     1. 获取初始密码:

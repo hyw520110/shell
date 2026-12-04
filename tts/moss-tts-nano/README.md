@@ -18,28 +18,28 @@
 
 ```bash
 # 安装 MOSS-TTS-Nano
-./install-moss-tts-nano.sh install
+./moss-tts-nano.sh install
 
 # 或者直接运行（默认是 install）
-./install-moss-tts-nano.sh
+./moss-tts-nano.sh
 ```
 
 ### 检查状态
 
 ```bash
-./install-moss-tts-nano.sh status
+./moss-tts-nano.sh status
 ```
 
 ### 卸载
 
 ```bash
-./install-moss-tts-nano.sh uninstall
+./moss-tts-nano.sh uninstall
 ```
 
 ### 查看帮助
 
 ```bash
-./install-moss-tts-nano.sh help
+./moss-tts-nano.sh help
 ```
 
 ## 使用 MOSS-TTS-Nano

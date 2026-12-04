@@ -61,7 +61,7 @@ show_usage() {
     cat << 'EOF'
 Go一键安装配置脚本
 
-用法: ./install-go.sh [选项]
+用法: ./go.sh [选项]
 
 选项:
     -h, --help                  显示此帮助信息
@@ -81,12 +81,12 @@ Go代理说明:
     official  - 官方代理 (https://proxy.golang.org)
 
 示例:
-    ./install-go.sh                           # 使用默认设置安装
-    ./install-go.sh --version 1.22.0         # 安装特定版本
-    ./install-go.sh --mirror aliyun          # 使用阿里云镜像
-    ./install-go.sh --gopath ~/dev/go        # 自定义GOPATH
-    ./install-go.sh --uninstall              # 卸载Go
-    ./install-go.sh --dry-run                # 试运行模式
+    ./go.sh                           # 使用默认设置安装
+    ./go.sh --version 1.22.0         # 安装特定版本
+    ./go.sh --mirror aliyun          # 使用阿里云镜像
+    ./go.sh --gopath ~/dev/go        # 自定义GOPATH
+    ./go.sh --uninstall              # 卸载Go
+    ./go.sh --dry-run                # 试运行模式
 
 使用指南:
     1. 安装完成后，重启终端或执行: source ~/.zshrc (或 ~/.bashrc)

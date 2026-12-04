@@ -1,5 +1,5 @@
 #!/bin/bash
-# install-chrome.sh - Google Chrome 安装/卸载/更新脚本
+# chrome.sh - Google Chrome 安装/卸载/更新脚本
 # 支持: macOS, Linux (Debian/Ubuntu, Fedora/RHEL)
 # 功能: 安装、卸载、更新（已安装则自动检测最新版本并更新）
 # 下载: 优先使用 adl 多线程断点续传
@@ -1396,7 +1396,7 @@ show_help() {
 Google Chrome 安装脚本
 
 用法:
-  ./install-chrome.sh [命令] [选项]
+  ./chrome.sh [命令] [选项]
 
 命令:
   install     安装 Chrome（若已安装则检查并更新到最新版本）
@@ -1431,28 +1431,28 @@ Google Chrome 安装脚本
 
 示例:
   # 安装标准版 Chrome（默认）
-  ./install-chrome.sh install
+  ./chrome.sh install
   
   # 安装 Chrome for Testing（自动选择兼容版本）
-  ./install-chrome.sh install --type testing
+  ./chrome.sh install --type testing
   
   # 安装指定版本的 Chrome for Testing
-  ./install-chrome.sh install --type testing --version 150.0.7871.124
+  ./chrome.sh install --type testing --version 150.0.7871.124
   
   # 更新标准版 Chrome
-  ./install-chrome.sh update
+  ./chrome.sh update
   
   # 查看安装状态
-  ./install-chrome.sh status
+  ./chrome.sh status
   
   # 卸载标准版 Chrome
-  ./install-chrome.sh uninstall --type standard
+  ./chrome.sh uninstall --type standard
   
   # 卸载 Chrome for Testing
-  ./install-chrome.sh uninstall --type testing
+  ./chrome.sh uninstall --type testing
   
   # 卸载所有 Chrome 版本
-  ./install-chrome.sh uninstall -y
+  ./chrome.sh uninstall -y
 EOF
 }
 

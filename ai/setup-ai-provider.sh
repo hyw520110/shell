@@ -117,6 +117,8 @@ usage() {
   $0 -p token173 -k sk-xxx -b https://token173.com/v1 -m hermes
   $0 -p nvidia --clients hermes --hermes-provider nvidia \\
      -b https://integrate.api.nvidia.com/v1 -m deepseek-ai/deepseek-v4
+  $0 --preset teleai -k <API_KEY> --clients hermes \\
+     --context-window 256000 --max-output-tokens 64000
   $0                         # 自动发现本机/局域网模型服务
   $0 --auto-discover
   $0 -b https://token173.com/v1
@@ -341,6 +343,7 @@ nvidia|NVIDIA NIM|https://integrate.api.nvidia.com/v1|meta/llama-3.1-70b-instruc
 sambanova|SambaNova Cloud|https://api.sambanova.ai/v1|gpt-oss-120b|aider,qwen,hermes,opencode|https://cloud.sambanova.ai/apis|OpenAI-compatible；有免费层级但配额/可用模型以 /v1/models 和控制台为准
 siliconflow|SiliconFlow|https://api.siliconflow.com/v1|Qwen/Qwen2.5-7B-Instruct|aider,qwen,hermes,opencode|https://cloud.siliconflow.com/account/ak|OpenAI-compatible；新用户通常有免费额度/部分免费模型，额度与模型以控制台为准
 cloudflare|Cloudflare Workers AI|https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1|@cf/meta/llama-3.1-8b-instruct|aider,qwen,hermes,opencode|https://dash.cloudflare.com/profile/api-tokens|OpenAI-compatible；需将 <ACCOUNT_ID> 替换为你的账号ID，免费每日额度以 Cloudflare 当前政策为准
+teleai|中国电信天翼AI星辰|https://api-maas.teleai.com.cn/v1|Xing4.0-29B-A4B|aider,qwen,hermes,opencode|https://www.teleai.com.cn/doc/HYOwsY0aKj5ABH0JOHpn/KPEIxpB0MGChEQy2bxUT|OpenAI-compatible Chat Completions（无 /responses，建议 codex 用 --wire-api chat）；需实名认证并订阅模型后在控制台「应用及API Key」获取长效 API Key；可选模型 Xing4.0-29B-A4B/TeleChat3-438B-A24B/Xing4.1-Preview，建议 --context-window 256000 --max-output-tokens 64000
 opencode|OpenCode Free|| |opencode|https://opencode.ai/|OpenCode 内置免费模型（opencode/*-free），无需在本脚本写入 provider；使用 opencode models 查看
 PRESETS
 }
@@ -2004,7 +2007,7 @@ prompt_for_missing_values() {
             fi
         fi
         if [[ -n "$api_key" && -n "$base_url" ]]; then
-            model=$(pick_model_interactively "$base_url" "$api_key" "$default_model" 8)
+            model=$(pick_model_interactively "$base_url" "$api_key" "$default_model" 8 | head -n 1)
         else
             printf '请输入模型名称 (默认: %s): ' "$default_model"
             read -r model

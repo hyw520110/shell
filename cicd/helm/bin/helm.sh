@@ -43,7 +43,7 @@ Helm 一键安装配置脚本
 
 Helm 是 Kubernetes 包管理器，类似 apt/yum，用于管理 K8s 应用的部署、升级和回滚。
 
-用法: ./install-helm.sh [选项]
+用法: ./helm.sh [选项]
 
 选项:
     -h, --help              显示此帮助信息
@@ -56,16 +56,16 @@ Helm 是 Kubernetes 包管理器，类似 apt/yum，用于管理 K8s 应用的�
 
 示例:
     # 默认安装最新稳定版
-    ./install-helm.sh
+    ./helm.sh
 
     # 指定版本
-    ./install-helm.sh --version 3.16.4
+    ./helm.sh --version 3.16.4
 
     # 指定安装目录
-    ./install-helm.sh --dir /usr/local/helm
+    ./helm.sh --dir /usr/local/helm
 
     # 卸载
-    ./install-helm.sh --uninstall
+    ./helm.sh --uninstall
 
 使用指南:
     1. 添加常用仓库:

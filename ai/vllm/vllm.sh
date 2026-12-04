@@ -2329,7 +2329,7 @@ download_model() {
   # 自动安装 hf (如果缺失)
   if ! command -v hf &>/dev/null; then
     info "检测到缺失 'hf' 下载引擎，正在尝试通过系统脚本补全..."
-    local hf_installer="${SCRIPT_DIR}/install-hf.sh"
+    local hf_installer="${SCRIPT_DIR}/hf.sh"
     if [[ -f "$hf_installer" ]]; then
       bash "$hf_installer"
     else
