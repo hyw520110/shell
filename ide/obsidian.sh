@@ -1,7 +1,7 @@
 #!/bin/bash
-# VLC 安装脚本（macOS）
-# 官方：https://get.videolan.org/vlc/last/macosx/
-# 用法：./install-vlc.sh [--status|--uninstall]
+# Obsidian 安装脚本（macOS）
+# 官方 GitHub release：https://github.com/obsidianmd/obsidian-releases/releases
+# 用法：./obsidian.sh [--status|--uninstall]
 
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -146,26 +146,22 @@ install_app() {
 # === 公共安装函数结束 ===
 
 
-APP_NAME="VLC"
-# 安全卸载: 变量非空 + /Applications 前缀 + 精确 VLC.app
+APP_NAME="Obsidian"
+# 安全卸载: 变量非空 + /Applications 前缀 + 精确 Obsidian.app
 safe_rm_app() {
     local target="$1"
     [[ -n "$target" ]] || { log_error "目标路径为空，拒绝删除"; return 1; }
     [[ "$target" == "/Applications/"* ]] || { log_error "非法目标路径: $target"; return 1; }
-    [[ "$(basename "$target")" == "VLC.app" ]] || { log_error "非预期 app 名: $target"; return 1; }
+    [[ "$(basename "$target")" == "Obsidian.app" ]] || { log_error "非预期 app 名: $target"; return 1; }
     rm -rf "$target" 2>/dev/null || sudo rm -rf "$target" 2>/dev/null || { log_error "删除失败: $target"; return 1; }
 }
 
-APP_GLOB="VLC.app"
-TARGET="/Applications/VLC.app"
+APP_GLOB="Obsidian.app"
+TARGET="/Applications/Obsidian.app"
 
-# 本机 x64 -> intel64；arm64 -> arm64
-ARCH="intel64"
-[[ "$(uname -m)" == "arm64" ]] && ARCH="arm64"
-VERSION="${VLC_VERSION:-3.0.24}"
-# 注意：必须用 download.videolan.org（官方主镜像，返回 octet-stream 真 dmg）；
-# get.videolan.org 对单文件直连返回 HTML 页面（反爬），导致下载到 HTML 而非 dmg。
-URL="https://download.videolan.org/vlc/${VERSION}/macosx/vlc-${VERSION}-${ARCH}.dmg"
+# 最新稳定版（GitHub release，已验证可达 1.15.1）
+VERSION="${OBSIDIAN_VERSION:-1.15.1}"
+URL="https://github.com/obsidianmd/obsidian-releases/releases/download/v${VERSION}/Obsidian-${VERSION}.dmg"
 
 case "${1:-}" in
     --status)

@@ -302,7 +302,7 @@ END_HOUR=22     # 结束检查时间
 | **测试框架** | pytest | ❌ | - |
 | | unittest | ⚠️ | Python内置 |
 | | nose | ❌ | - |
-| **IDE** | VS Code | ✅ | ../ide/install-vscode.sh |
+| **IDE** | VS Code | ✅ | ../ide/vscode.sh |
 | | PyCharm | ❌ | - |
 | | Jupyter | ❌ | - |
 | **数据分析** | pandas | ⚠️ | pydf.sh |

@@ -1,7 +1,7 @@
 #!/bin/bash
-# AnyDesk 安装脚本（macOS）
-# 官方：https://download.anydesk.com/anydesk.dmg（x64；arm64 用官网下载页选择）
-# 用法：./install-anydesk.sh [--status|--uninstall]
+# Chat2DB 安装脚本（macOS）
+# 官方 GitHub release：https://github.com/OtterMind/Chat2DB/releases
+# 用法：./chat2db.sh [--status|--uninstall]
 
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -146,21 +146,24 @@ install_app() {
 # === 公共安装函数结束 ===
 
 
-APP_NAME="AnyDesk"
-# 安全卸载: 变量非空 + /Applications 前缀 + 精确 AnyDesk.app
+APP_NAME="Chat2DB"
+# 安全卸载: 变量非空 + /Applications 前缀 + 精确 Chat2DB Community.app
 safe_rm_app() {
     local target="$1"
     [[ -n "$target" ]] || { log_error "目标路径为空，拒绝删除"; return 1; }
     [[ "$target" == "/Applications/"* ]] || { log_error "非法目标路径: $target"; return 1; }
-    [[ "$(basename "$target")" == "AnyDesk.app" ]] || { log_error "非预期 app 名: $target"; return 1; }
+    [[ "$(basename "$target")" == "Chat2DB Community.app" ]] || { log_error "非预期 app 名: $target"; return 1; }
     rm -rf "$target" 2>/dev/null || sudo rm -rf "$target" 2>/dev/null || { log_error "删除失败: $target"; return 1; }
 }
 
-APP_GLOB="AnyDesk.app"
-TARGET="/Applications/AnyDesk.app"
+APP_GLOB="Chat2DB*.app"
+TARGET="/Applications/Chat2DB Community.app"
 
-# x64 官方直链；arm64 无固定直链（官网下载页）
-URL="https://download.anydesk.com/anydesk.dmg"
+# x64 本机 -> x64 dmg；arm64 -> arm64
+ARCH="x64"
+[[ "$(uname -m)" == "arm64" ]] && ARCH="arm64"
+VERSION="${CHAT2DB_VERSION:-5.3.8}"
+URL="https://github.com/OtterMind/Chat2DB/releases/download/v${VERSION}/Chat2DB-Community-${VERSION}-${ARCH}.dmg"
 
 case "${1:-}" in
     --status)
@@ -189,10 +192,6 @@ esac
 if [[ -d "$TARGET" ]]; then
     echo "$APP_NAME 已安装，跳过"
     exit 0
-fi
-
-if [[ "$(uname -m)" == "arm64" ]]; then
-    log_warn "当前为 arm64，AnyDesk 官方 x64 直链可用（Rosetta），或从 https://anydesk.com/en/downloads/mac-os 下载 arm64"
 fi
 
 install_app "$APP_NAME" "$URL" "dmg" "$APP_GLOB"

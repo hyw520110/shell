@@ -594,12 +594,12 @@ DEV_APPS=(
 
 # 定义IDE软件（仅在开发环境且有图形桌面时推荐）
 IDE_APPS=(
-    "IntelliJ IDEA:../ide/install-intellij-idea.sh:Java集成开发环境:可选"
-    "Eclipse:../ide/install-eclipse.sh:Java集成开发环境:可选"
-    "VS Code:../ide/install-vscode.sh:通用代码编辑器:可选"
-    "Cursor:../ide/install-cursor.sh:AI增强型编辑器:可选"
+    "IntelliJ IDEA:../ide/intellij-idea.sh:Java集成开发环境:可选"
+    "Eclipse:../ide/eclipse.sh:Java集成开发环境:可选"
+    "VS Code:../ide/vscode.sh:通用代码编辑器:可选"
+    "Cursor:../ide/cursor.sh:AI增强型编辑器:可选"
     "Trae:../ai/trae/trae.sh:字节跳动AI IDE:可选"
-    "Windsurf:../ide/install-windsurf.sh:Codeium AI IDE:可选"
+    "Windsurf:../ide/windsurf.sh:Codeium AI IDE:可选"
 )
 
 # 定义Java服务器环境推荐软件（按优先级排序：必需 → 推荐 → 可选）

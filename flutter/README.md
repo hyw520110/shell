@@ -87,10 +87,10 @@ export PATH=$DART_HOME/bin:$PATH
 | | Dart SDK | ✅ | Flutter 内置 |
 | **包管理** | pub | ✅ | Dart 内置 |
 | | flutter pub | ✅ | Flutter 内置 |
-| **开发工具** | VS Code | ✅ | ../ide/install-vscode.sh |
+| **开发工具** | VS Code | ✅ | ../ide/vscode.sh |
 | | Android Studio | ⚠️ | 需要手动安装 |
 | | Xcode | ⚠️ | 系统工具 |
-| | IntelliJ IDEA | ✅ | ../ide/install-intellij-idea.sh |
+| | IntelliJ IDEA | ✅ | ../ide/intellij-idea.sh |
 | **测试框架** | flutter test | ✅ | Flutter 内置 |
 | | Mockito | ⚠️ | pub install |
 | | integration_test | ⚠️ | 需要配置 |

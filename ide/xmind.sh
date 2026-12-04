@@ -4,12 +4,12 @@
 # XMind 思维导图工具（Electron 应用）
 #
 # 用法:
-#   ./install-xmind.sh              安装/更新到最新版
-#   ./install-xmind.sh install      安装/更新到最新版
-#   ./install-xmind.sh update       更新到最新版
-#   ./install-xmind.sh status       查看安装状态与版本
-#   ./install-xmind.sh uninstall    卸载（默认保留用户数据，--purge 连数据删）
-#   ./install-xmind.sh --print-url  打印最新版下载 URL
+#   ./xmind.sh              安装/更新到最新版
+#   ./xmind.sh install      安装/更新到最新版
+#   ./xmind.sh update       更新到最新版
+#   ./xmind.sh status       查看安装状态与版本
+#   ./xmind.sh uninstall    卸载（默认保留用户数据，--purge 连数据删）
+#   ./xmind.sh --print-url  打印最新版下载 URL
 #
 # 环境变量:
 #   DOWNLOAD_DIR   下载目录 (默认 ~/Downloads)

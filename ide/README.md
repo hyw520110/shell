@@ -6,12 +6,12 @@
 
 | 脚本文件 | 说明 | 版本检测 | 帮助函数 |
 |---------|------|---------|---------|
-| `install-vscode.sh` | Visual Studio Code 安装脚本 | ✅ | ✅ |
-| `install-intellij-idea.sh` | IntelliJ IDEA 安装脚本 | ✅ | ✅ |
-| `install-eclipse.sh` | Eclipse IDE 安装脚本 | ✅ | ✅ |
-| `install-cursor.sh` | Cursor AI 编辑器安装脚本 | ❌ | ❌ |
-| `install-HBuilderX-cli.sh` | HBuilderX CLI 安装脚本 | ✅ | ✅ |
-| `install-watt-toolkit.sh` | Watt Toolkit 安装脚本 | ❌ | ❌ |
+| `vscode.sh` | Visual Studio Code 安装脚本 | ✅ | ✅ |
+| `intellij-idea.sh` | IntelliJ IDEA 安装脚本 | ✅ | ✅ |
+| `eclipse.sh` | Eclipse IDE 安装脚本 | ✅ | ✅ |
+| `cursor.sh` | Cursor AI 编辑器安装脚本 | ❌ | ❌ |
+| `HBuilderX-cli.sh` | HBuilderX CLI 安装脚本 | ✅ | ✅ |
+| `watt-toolkit.sh` | Watt Toolkit 安装脚本 | ❌ | ❌ |
 | `beyond4.sh` | Beyond4 管理脚本 | ✅ | ✅ |
 
 ## 🚀 快速开始
@@ -20,21 +20,21 @@
 
 ```bash
 cd ide
-./install-vscode.sh
+./vscode.sh
 ```
 
 ### IntelliJ IDEA（Java开发）
 
 ```bash
 cd ide
-./install-intellij-idea.sh
+./intellij-idea.sh
 ```
 
 ### Eclipse（经典IDE）
 
 ```bash
 cd ide
-./install-eclipse.sh
+./eclipse.sh
 ```
 
 ## 🔧 详细说明
@@ -45,7 +45,7 @@ cd ide
 
 **安装方式**：
 ```bash
-./install-vscode.sh
+./vscode.sh
 ```
 
 **特色功能**：
@@ -68,7 +68,7 @@ cd ide
 
 **安装方式**：
 ```bash
-./install-intellij-idea.sh
+./intellij-idea.sh
 ```
 
 **特色功能**：
@@ -90,7 +90,7 @@ cd ide
 
 **安装方式**：
 ```bash
-./install-eclipse.sh
+./eclipse.sh
 ```
 
 **特色功能**：
@@ -110,8 +110,8 @@ cd ide
 先诊断，再修复：
 
 ```bash
-./install-eclipse.sh --check     # 诊断：指出具体是哪个路径/组件失效
-./install-eclipse.sh --repair    # 修复：删除损坏安装并重装（自动沿用原发行包，如 JEE）
+./eclipse.sh --check     # 诊断：指出具体是哪个路径/组件失效
+./eclipse.sh --repair    # 修复：删除损坏安装并重装（自动沿用原发行包，如 JEE）
 ```
 
 最常见的病因：用 Eclipse Installer 装出来的 Eclipse 属于 "bundle pool" 安装，
@@ -126,10 +126,10 @@ cd ide
 **升级版本**
 
 ```bash
-./install-eclipse.sh --latest          # 查最新正式版（当前 2026-09）
-./install-eclipse.sh --update          # 升级到最新正式版
-./install-eclipse.sh --update 2026-09  # 升级/切换到指定版本
-./install-eclipse.sh --check           # 顺便告诉你能不能升级
+./eclipse.sh --latest          # 查最新正式版（当前 2026-09）
+./eclipse.sh --update          # 升级到最新正式版
+./eclipse.sh --update 2026-09  # 升级/切换到指定版本
+./eclipse.sh --check           # 顺便告诉你能不能升级
 ```
 
 升级行为：
@@ -146,7 +146,7 @@ cd ide
 
 **安装方式**：
 ```bash
-./install-cursor.sh
+./cursor.sh
 ```
 
 **特色功能**：
@@ -166,7 +166,7 @@ cd ide
 
 **安装方式**：
 ```bash
-./install-HBuilderX-cli.sh
+./HBuilderX-cli.sh
 ```
 
 **特色功能**：
@@ -186,7 +186,7 @@ cd ide
 
 **安装方式**：
 ```bash
-./install-watt-toolkit.sh
+./watt-toolkit.sh
 ```
 
 **特色功能**：
@@ -213,25 +213,25 @@ cd ide
 
 | 类别 | 工具 | 状态 | 脚本路径 |
 |------|------|------|----------|
-| **通用编辑器** | VS Code | ✅ | ide/install-vscode.sh |
+| **通用编辑器** | VS Code | ✅ | ide/vscode.sh |
 | | Sublime Text | ❌ | - |
 | | Atom | ⚠️ | 已停止维护 |
-| | Cursor | ✅ | ide/install-cursor.sh |
-| **Java IDE** | IntelliJ IDEA | ✅ | ide/install-intellij-idea.sh |
-| | Eclipse | ✅ | ide/install-eclipse.sh |
+| | Cursor | ✅ | ide/cursor.sh |
+| **Java IDE** | IntelliJ IDEA | ✅ | ide/intellij-idea.sh |
+| | Eclipse | ✅ | ide/eclipse.sh |
 | | NetBeans | ❌ | - |
 | **Python IDE** | PyCharm | ⚠️ | 需要安装 |
-| | VS Code + Python | ✅ | ide/install-vscode.sh |
+| | VS Code + Python | ✅ | ide/vscode.sh |
 | | Jupyter Notebook | ⚠️ | Python环境 |
-| **前端 IDE** | VS Code | ✅ | ide/install-vscode.sh |
+| **前端 IDE** | VS Code | ✅ | ide/vscode.sh |
 | | WebStorm | ⚠️ | 需要安装 |
-| | HBuilderX | ✅ | ide/install-HBuilderX-cli.sh |
+| | HBuilderX | ✅ | ide/HBuilderX-cli.sh |
 | **Go IDE** | GoLand | ⚠️ | 需要安装 |
-| | VS Code + Go | ✅ | ide/install-vscode.sh |
+| | VS Code + Go | ✅ | ide/vscode.sh |
 | **C/C++ IDE** | CLion | ⚠️ | 需要安装 |
-| | VS Code + C++ | ✅ | ide/install-vscode.sh |
+| | VS Code + C++ | ✅ | ide/vscode.sh |
 | | Qt Creator | ❌ | - |
-| **游戏工具** | Watt Toolkit | ✅ | ide/install-watt-toolkit.sh |
+| **游戏工具** | Watt Toolkit | ✅ | ide/watt-toolkit.sh |
 | | Steam | ⚠️ | 需要安装 |
 
 ## 🔗 相关链接
@@ -377,8 +377,8 @@ cp -r ~/backup/.vscode ~/
 
 ## 🚧 TODO
 
-- [ ] 为 install-cursor.sh 添加帮助函数和版本检测
-- [ ] 为 install-watt-toolkit.sh 添加帮助函数和版本检测
+- [ ] 为 cursor.sh 添加帮助函数和版本检测
+- [ ] 为 watt-toolkit.sh 添加帮助函数和版本检测
 - [ ] 添加 VS Code 常用插件安装脚本
 - [ ] 添加 IntelliJ IDEA 常用插件安装脚本
 - [ ] 添加 Eclipse 常用插件安装脚本

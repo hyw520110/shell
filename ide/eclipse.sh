@@ -825,7 +825,7 @@ create_command_launcher() {
 
     cat > "$bin" << 'EOF'
 #!/bin/bash
-# Eclipse 启动器（由 ide/install-eclipse.sh 生成）
+# Eclipse 启动器（由 ide/eclipse.sh 生成）
 self="$(readlink -f "$0" 2>/dev/null || echo "$0")"
 for candidate in \
     "${ECLIPSE_HOME:-}" \
@@ -848,7 +848,7 @@ done
 for candidate in /usr/lib/eclipse/eclipse /usr/share/eclipse/eclipse; do
     [ -x "$candidate" ] && exec "$candidate" "$@"
 done
-echo "未找到可运行的 Eclipse，请先执行 ide/install-eclipse.sh --install" >&2
+echo "未找到可运行的 Eclipse，请先执行 ide/eclipse.sh --install" >&2
 exit 1
 EOF
     chmod +x "$bin"

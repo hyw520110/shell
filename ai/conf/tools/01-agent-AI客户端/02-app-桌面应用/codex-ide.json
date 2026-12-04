@@ -56,5 +56,5 @@
     "cli_npm": "@openai/codex",
     "install_script": "ai/codex/codex.sh"
   },
-  "notes": "使用 ai/codex/codex.sh install cli|app|all 选择组件，routing/profile 管理路由，skills/register-mcp 管理配置。桌面应用调用 ide/install-codex.sh，保留原兼容性检查及已安装时跳过的行为；该安装器不提供桌面版原地升级。CLI 在 AI Hub 中继续保留 npm 元数据与既有 cc-connect 安装钩子。"
+  "notes": "使用 ai/codex/codex.sh install cli|app|all 选择组件，routing/profile 管理路由，skills/register-mcp 管理配置。桌面应用安装逻辑已整合进 ai/codex/codex.sh，保留原平台检测、macOS 兼容性检查及已安装时跳过的行为；该脚本不提供桌面版原地升级。CLI 在 AI Hub 中继续保留 npm 元数据与既有 cc-connect 安装钩子。"
 }

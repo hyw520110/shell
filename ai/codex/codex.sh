@@ -8,6 +8,214 @@ CODEX_REPO_DIR="$(dirname "$CODEX_AI_DIR")"
 
 codex_error() { printf '[codex] 错误: %s\n' "$*" >&2; }
 
+# === 桌面应用安装（原 ide 安装脚本的逻辑，已整合至此） ===
+CODEX_APP_DMG_URL="https://persistent.oaistatic.com/codex-app-prod/Codex.dmg"
+CODEX_APP_COMPAT_VERSION="26.721.41059"
+CODEX_APP_COMPAT_BUILD="5848"
+CODEX_APP_COMPAT_URL="https://persistent.oaistatic.com/codex-app-prod/ChatGPT-darwin-x64-${CODEX_APP_COMPAT_VERSION}.zip"
+CODEX_APP_COMPAT_MAX_MAJOR="12"
+
+codex_log_info() { printf '[codex] %s\n' "$*"; }
+codex_log_success() { printf '[codex] ✓ %s\n' "$*"; }
+codex_log_warn() { printf '[codex] 警告: %s\n' "$*" >&2; }
+codex_log_error() { printf '[codex] 错误: %s\n' "$*" >&2; }
+codex_log_header() { printf '[codex] >>> %s\n' "$*"; }
+
+codex_detect_os() {
+    case "$(uname -s)" in
+        Darwin*) echo macos ;;
+        Linux*) echo linux ;;
+        CYGWIN*|MINGW*|MSYS*) echo windows ;;
+        *) echo unknown ;;
+    esac
+}
+
+codex_get_user_home() {
+    if [[ -n "${SUDO_USER:-}" ]]; then
+        eval echo "~$SUDO_USER"
+    else
+        echo "$HOME"
+    fi
+}
+
+codex_find_adl() {
+    if command -v adl >/dev/null 2>&1; then
+        echo adl
+        return 0
+    fi
+    local p
+    for p in "$CODEX_REPO_DIR/network/tools/adl" "$(dirname "$CODEX_REPO_DIR")/network/tools/adl"; do
+        if [[ -x "$p" ]]; then
+            echo "$p"
+            return 0
+        fi
+    done
+    return 1
+}
+
+codex_download_file() {
+    local url="$1" output="$2" adl_cmd dir file
+    if adl_cmd=$(codex_find_adl); then
+        codex_log_info "使用 adl 加速下载..."
+        dir=$(dirname "$output")
+        file=$(basename "$output")
+        if "$adl_cmd" "$url" "$dir" "$file"; then
+            return 0
+        fi
+        codex_log_warn "adl 下载失败，尝试 curl..."
+    fi
+    curl -f -L --retry 3 --connect-timeout 30 --max-time 600 -o "$output" "$url"
+}
+
+codex_macos_major() { sw_vers -productVersion 2>/dev/null | cut -d. -f1 || echo 99; }
+codex_macos_full() { sw_vers -productVersion 2>/dev/null || echo '0.0.0'; }
+
+codex_check_macos_compat() {
+    local volume="$1" app_name="$2"
+    local app_path="$volume/$app_name"
+    local min_os exe bin_minos="" cur_ver cur_major req req_major
+
+    min_os=$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$app_path/Contents/Info.plist" 2>/dev/null || echo '')
+    exe=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$app_path/Contents/Info.plist" 2>/dev/null || echo '')
+    if [[ -n "$exe" && -f "$app_path/Contents/MacOS/$exe" ]]; then
+        bin_minos=$(otool -l "$app_path/Contents/MacOS/$exe" 2>/dev/null | grep -A3 'LC_BUILD_VERSION' | grep minos | head -1 | awk '{print $2}')
+    fi
+
+    cur_ver=$(sw_vers -productVersion 2>/dev/null || echo '12.0')
+    cur_major=$(echo "$cur_ver" | cut -d. -f1)
+    if [[ -n "$bin_minos" ]]; then
+        req="$bin_minos"
+    elif [[ -n "$min_os" ]]; then
+        req="$min_os"
+    fi
+    if [[ -z "$req" ]]; then
+        codex_log_info '未检测到系统版本要求，跳过兼容性检查'
+        return 0
+    fi
+    req_major=$(echo "$req" | cut -d. -f1)
+    codex_log_info "应用要求 macOS $req+，当前系统 $cur_ver"
+    if (( req_major > cur_major )); then
+        codex_log_error "不兼容：此应用要求 macOS $req+，当前系统为 $cur_major，无法安装。"
+        return 1
+    fi
+    codex_log_success "兼容性检查通过 (应用要求 $req+，当前 $cur_ver)"
+}
+
+codex_install_app() {
+    local os
+    os=$(codex_detect_os)
+    case "$os" in
+        windows)
+            codex_log_info '正在打开 Microsoft Store 下载页面...'
+            start 'https://apps.microsoft.com/detail/9plm9xgg6vks' 2>/dev/null || true
+            return 0
+            ;;
+        linux)
+            codex_log_warn 'Linux 系统不支持 Codex Desktop App，请使用 CLI。'
+            return 0
+            ;;
+        macos) ;;
+        *) codex_log_error "不支持的操作系统: $os"; return 1 ;;
+    esac
+
+    codex_log_header '安装 Codex Desktop App'
+    if [[ -d /Applications/Codex.app || -d /Applications/ChatGPT.app ]]; then
+        codex_log_success 'OpenAI Codex (ChatGPT) Desktop App 已安装，跳过。'
+        return 0
+    fi
+
+    local user_home downloads_dir dmg_file compat_url='' compat_file='' cur_major
+    user_home=$(codex_get_user_home)
+    downloads_dir="$user_home/Downloads"
+    dmg_file="$downloads_dir/Codex.dmg"
+    cur_major=$(codex_macos_major)
+    if [[ "$cur_major" != '99' ]] && (( cur_major <= CODEX_APP_COMPAT_MAX_MAJOR )); then
+        codex_log_warn "当前 macOS $(codex_macos_full) <= 12.x，使用兼容版 v${CODEX_APP_COMPAT_VERSION} (构建 ${CODEX_APP_COMPAT_BUILD})"
+        compat_url="$CODEX_APP_COMPAT_URL"
+        compat_file="$downloads_dir/$(basename "$CODEX_APP_COMPAT_URL")"
+        dmg_file="$compat_file"
+    fi
+
+    mkdir -p "$downloads_dir"
+    local dl_url="${compat_url:-$CODEX_APP_DMG_URL}"
+    codex_log_info "下载地址: $dl_url"
+    codex_log_info "保存路径: $dmg_file"
+    if ! codex_download_file "$dl_url" "$dmg_file"; then
+        codex_log_error "下载失败，请手动下载: $dl_url"
+        return 1
+    fi
+    if [[ ! -f "$dmg_file" || ! -s "$dmg_file" ]]; then
+        codex_log_error '下载的文件不存在或为空。'
+        return 1
+    fi
+
+    local volume='' is_zip=0 extract_dir app_name=''
+    if [[ "$dmg_file" == *.zip ]]; then
+        is_zip=1
+        codex_log_info '正在解压 ZIP 文件...'
+        extract_dir=$(mktemp -d "${TMPDIR:-/tmp}/codex-extract.XXXXXX")
+        if ! unzip -q "$dmg_file" -d "$extract_dir"; then
+            codex_log_error '解压 ZIP 文件失败。'
+            rm -rf -- "$extract_dir"
+            return 1
+        fi
+        volume="$extract_dir"
+    else
+        codex_log_info '正在挂载 DMG 文件...'
+        volume=$(hdiutil attach "$dmg_file" 2>/dev/null | grep 'Volumes' | awk -F '\t' '{print $NF}')
+        if [[ -z "$volume" ]]; then
+            codex_log_error '挂载 DMG 文件失败。'
+            return 1
+        fi
+    fi
+
+    if [[ -d "$volume/Codex.app" ]]; then
+        app_name='Codex.app'
+    elif [[ -d "$volume/ChatGPT.app" ]]; then
+        app_name='ChatGPT.app'
+    fi
+
+    if [[ -z "$app_name" ]]; then
+        codex_log_error '未在镜像中找到 Codex.app 或 ChatGPT.app。'
+        if (( is_zip )); then rm -rf -- "$volume"; else hdiutil detach "$volume" >/dev/null 2>&1 || true; fi
+        return 1
+    fi
+    if ! codex_check_macos_compat "$volume" "$app_name"; then
+        if (( is_zip )); then rm -rf -- "$volume"; else hdiutil detach "$volume" >/dev/null 2>&1 || true; fi
+        return 1
+    fi
+
+    codex_log_info '正在安装到 /Applications...'
+    cp -R "$volume/$app_name" /Applications
+    if (( is_zip )); then rm -rf -- "$volume"; else hdiutil detach "$volume" >/dev/null 2>&1 || true; fi
+    rm -f -- "$dmg_file"
+    codex_log_success "Codex Desktop App 安装完成 ($app_name)。"
+}
+
+codex_uninstall_app() {
+    local os removed=0 app
+    os=$(codex_detect_os)
+    case "$os" in
+        windows) codex_log_info '请在 Windows 设置 > 应用 > 已安装的应用 中卸载 Codex。'; return 0 ;;
+        linux) codex_log_warn 'Linux 系统没有可自动卸载的 Codex Desktop App。'; return 0 ;;
+        macos) ;;
+        *) codex_log_warn "当前系统 ($os) 不支持自动卸载桌面应用。"; return 0 ;;
+    esac
+    codex_log_header '卸载 Codex Desktop App'
+    for app in Codex ChatGPT 'OpenAI Codex'; do
+        if [[ -d "/Applications/$app.app" ]]; then
+            codex_log_info "正在卸载 /Applications/$app.app ..."
+            rm -rf -- "/Applications/$app.app"
+            removed=1
+        fi
+    done
+    if (( removed == 1 )); then
+        codex_log_success 'Codex Desktop App 已卸载（CLI 与用户配置保留）。'
+    else
+        codex_log_warn '未找到 Codex.app 或 ChatGPT.app。'
+    fi
+}
+
 codex_usage() {
     cat <<EOF
 用法: $0 <命令> [参数]
@@ -41,7 +249,7 @@ codex_usage() {
   $0 routing plan
   $0 profile src-recon plan
 
-CLI 需要可用的 npm；桌面应用继续使用仓库 ide/install-codex.sh 的平台和兼容性检查。
+CLI 需要可用的 npm；桌面应用安装使用本脚本内置的平台检测与 macOS 兼容性检查（支持 Codex.app / ChatGPT.app）。
 EOF
 }
 
@@ -66,8 +274,8 @@ codex_component_action() {
     fi
     if [[ "$component" == app || "$component" == all ]]; then
         case "$action" in
-            install) bash "$CODEX_REPO_DIR/ide/install-codex.sh" --install-app ;;
-            uninstall) bash "$CODEX_REPO_DIR/ide/install-codex.sh" --uninstall ;;
+            install) codex_install_app ;;
+            uninstall) codex_uninstall_app ;;
             status)
                 local name found=false
                 for name in Codex ChatGPT 'OpenAI Codex'; do

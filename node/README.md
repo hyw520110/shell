@@ -174,8 +174,8 @@ export PATH=~/.npm-global/bin:$PATH
 | | Vue | ⚠️ | npm install -g @vue/cli |
 | | Angular | ⚠️ | npm install -g @angular/cli |
 | | Svelte | ❌ | - |
-| **IDE** | VS Code | ✅ | ../ide/install-vscode.sh |
-| | WebStorm | ⚠️ | ../ide/install-intellij-idea.sh |
+| **IDE** | VS Code | ✅ | ../ide/vscode.sh |
+| | WebStorm | ⚠️ | ../ide/intellij-idea.sh |
 | | Sublime Text | ❌ | - |
 | **构建工具** | Webpack | ⚠️ | 项目依赖 |
 | | Vite | ⚠️ | npm install -g create-vite |

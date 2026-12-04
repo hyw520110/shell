@@ -1,7 +1,7 @@
 #!/bin/bash
 # Sublime Text 安装脚本（macOS）
 # 官方下载：https://download.sublimetext.com/sublime_text_build_<ver>_mac.zip
-# 用法：./install-sublime.sh [--status|--uninstall]
+# 用法：./sublime.sh [--status|--uninstall]
 
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

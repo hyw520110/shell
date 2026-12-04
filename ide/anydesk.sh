@@ -1,7 +1,7 @@
 #!/bin/bash
-# Obsidian 安装脚本（macOS）
-# 官方 GitHub release：https://github.com/obsidianmd/obsidian-releases/releases
-# 用法：./install-obsidian.sh [--status|--uninstall]
+# AnyDesk 安装脚本（macOS）
+# 官方：https://download.anydesk.com/anydesk.dmg（x64；arm64 用官网下载页选择）
+# 用法：./anydesk.sh [--status|--uninstall]
 
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -146,22 +146,21 @@ install_app() {
 # === 公共安装函数结束 ===
 
 
-APP_NAME="Obsidian"
-# 安全卸载: 变量非空 + /Applications 前缀 + 精确 Obsidian.app
+APP_NAME="AnyDesk"
+# 安全卸载: 变量非空 + /Applications 前缀 + 精确 AnyDesk.app
 safe_rm_app() {
     local target="$1"
     [[ -n "$target" ]] || { log_error "目标路径为空，拒绝删除"; return 1; }
     [[ "$target" == "/Applications/"* ]] || { log_error "非法目标路径: $target"; return 1; }
-    [[ "$(basename "$target")" == "Obsidian.app" ]] || { log_error "非预期 app 名: $target"; return 1; }
+    [[ "$(basename "$target")" == "AnyDesk.app" ]] || { log_error "非预期 app 名: $target"; return 1; }
     rm -rf "$target" 2>/dev/null || sudo rm -rf "$target" 2>/dev/null || { log_error "删除失败: $target"; return 1; }
 }
 
-APP_GLOB="Obsidian.app"
-TARGET="/Applications/Obsidian.app"
+APP_GLOB="AnyDesk.app"
+TARGET="/Applications/AnyDesk.app"
 
-# 最新稳定版（GitHub release，已验证可达 1.15.1）
-VERSION="${OBSIDIAN_VERSION:-1.15.1}"
-URL="https://github.com/obsidianmd/obsidian-releases/releases/download/v${VERSION}/Obsidian-${VERSION}.dmg"
+# x64 官方直链；arm64 无固定直链（官网下载页）
+URL="https://download.anydesk.com/anydesk.dmg"
 
 case "${1:-}" in
     --status)
@@ -190,6 +189,10 @@ esac
 if [[ -d "$TARGET" ]]; then
     echo "$APP_NAME 已安装，跳过"
     exit 0
+fi
+
+if [[ "$(uname -m)" == "arm64" ]]; then
+    log_warn "当前为 arm64，AnyDesk 官方 x64 直链可用（Rosetta），或从 https://anydesk.com/en/downloads/mac-os 下载 arm64"
 fi
 
 install_app "$APP_NAME" "$URL" "dmg" "$APP_GLOB"

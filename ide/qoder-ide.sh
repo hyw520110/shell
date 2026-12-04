@@ -8,7 +8,7 @@
 #   x64:   https://download.qoder.com/release/latest/Qoder-IDE-darwin-x64.dmg
 #
 # 用法:
-#   install-qoder-ide.sh [install|update|status|uninstall|start] [选项]
+#   qoder-ide.sh [install|update|status|uninstall|start] [选项]
 #
 # 选项:
 #   -y, --yes         已安装时强制覆盖（update 等价于 install --yes）
@@ -63,7 +63,7 @@ host_arch() {
 
 usage() {
     cat <<'EOF'
-用法: install-qoder-ide.sh [install|update|status|uninstall|start] [选项]
+用法: qoder-ide.sh [install|update|status|uninstall|start] [选项]
 
 操作:
   install    安装 Qoder IDE（默认；已安装则跳过，加 --yes 强制覆盖）
@@ -86,10 +86,10 @@ usage() {
   QODER_IDE_KEEP_DMG=1       安装后保留 DMG
 
 示例:
-  install-qoder-ide.sh
-  install-qoder-ide.sh update
-  install-qoder-ide.sh status
-  install-qoder-ide.sh --print-url
+  qoder-ide.sh
+  qoder-ide.sh update
+  qoder-ide.sh status
+  qoder-ide.sh --print-url
 EOF
 }
 

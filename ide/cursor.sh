@@ -8,7 +8,7 @@ Cursor AI 编辑器安装脚本
 
 安装 Cursor - 基于 VS Code 的 AI 驱动代码编辑器，提供智能编程助手。
 
-用法: ./install-cursor.sh [选项]
+用法: ./cursor.sh [选项]
 
 选项:
     -h, --help            显示此帮助信息
@@ -29,8 +29,8 @@ Cursor AI 编辑器安装脚本
     - 代码解释功能
 
 示例:
-    ./install-cursor.sh              # 安装 Cursor
-    ./install-cursor.sh --version    # 显示版本信息
+    ./cursor.sh              # 安装 Cursor
+    ./cursor.sh --version    # 显示版本信息
 
 使用方式:
     # 安装后启动

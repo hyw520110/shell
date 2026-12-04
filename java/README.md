@@ -290,9 +290,9 @@ cd java-app
 | | Redis | ✅ | ../database/redis/bin/install.sh |
 | **CI/CD** | Jenkins | ⚠️ | ../cicd/jenkins/ |
 | | GitLab CI | ⚠️ | - |
-| **IDE** | IntelliJ IDEA | ✅ | ../ide/install-intellij-idea.sh |
-| | Eclipse | ✅ | ../ide/install-eclipse.sh |
-| | VS Code | ✅ | ../ide/install-vscode.sh |
+| **IDE** | IntelliJ IDEA | ✅ | ../ide/intellij-idea.sh |
+| | Eclipse | ✅ | ../ide/eclipse.sh |
+| | VS Code | ✅ | ../ide/vscode.sh |
 | | NetBeans | ❌ | - |
 
 ## ❓ 常见问题

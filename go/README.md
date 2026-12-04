@@ -145,8 +145,8 @@ source ~/.bashrc
 | | Echo | ⚠️ | 需要安装 |
 | | Beego | ⚠️ | 需要安装 |
 | | Fiber | ❌ | - |
-| **IDE** | VS Code | ✅ | ../ide/install-vscode.sh |
-| | GoLand | ⚠️ | ../ide/install-intellij-idea.sh |
+| **IDE** | VS Code | ✅ | ../ide/vscode.sh |
+| | GoLand | ⚠️ | ../ide/intellij-idea.sh |
 | | LiteIDE | ❌ | - |
 | **构建工具** | make | ⚠️ | 系统工具 |
 | | Mage | ❌ | - |

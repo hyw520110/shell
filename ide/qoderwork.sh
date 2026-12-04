@@ -5,7 +5,7 @@
 # 全部由 ai/qoder/qoder.sh 统一处理（QoderWork / Qoder 桌面版 / Qoder CLI）。
 #
 # 用法:
-#   install-qoderwork.sh [install|update|status|uninstall|start] [选项]
+#   qoderwork.sh [install|update|status|uninstall|start] [选项]
 #
 # 旧参数 -v / --version 会映射为统一脚本的 status。
 

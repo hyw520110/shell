@@ -7,7 +7,7 @@ Watt Toolkit 安装脚本
 
 安装 Watt Toolkit - 游戏平台加速工具，支持 Steam、Epic 等平台加速。
 
-用法: ./install-watt-toolkit.sh [选项]
+用法: ./watt-toolkit.sh [选项]
 
 选项:
     -h, --help            显示此帮助信息
@@ -28,8 +28,8 @@ Watt Toolkit 安装脚本
     - 其他游戏平台
 
 示例:
-    ./install-watt-toolkit.sh              # 安装 Watt Toolkit
-    ./install-watt-toolkit.sh --version    # 显示版本信息
+    ./watt-toolkit.sh              # 安装 Watt Toolkit
+    ./watt-toolkit.sh --version    # 显示版本信息
 
 使用方式:
     # 安装后启动 Watt Toolkit

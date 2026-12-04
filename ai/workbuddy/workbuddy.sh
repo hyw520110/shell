@@ -3,4 +3,4 @@
 set -euo pipefail
 AI_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO_DIR="$(dirname "$AI_DIR")"
-exec bash "$REPO_DIR/ide/install-workbuddy.sh" "$@"
+exec bash "$REPO_DIR/ide/workbuddy.sh" "$@"

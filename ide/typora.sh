@@ -1,7 +1,7 @@
 #!/bin/bash
 # Typora 安装脚本（macOS）
 # 官方最新版：https://downloads.typora.io/mac/Typora.dmg（通用链接，自动最新）
-# 用法：./install-typora.sh [--status|--uninstall|--crack]
+# 用法：./typora.sh [--status|--uninstall|--crack]
 # 说明：Typora 付费（15天试用）。--crack 执行破解（修改 app.asar license 校验），需先安装。
 
 set -uo pipefail
