@@ -128,7 +128,7 @@ Qoder 官方已公告 QoderWork 将于 **2027-09-05** 停止运营，建议后�
 ai/
 ├── ai-hub.sh               # 主入口
 ├── Makefile                # 静态检查入口：make check / make lint
-├── setup-ai-provider.sh    # AI 提供商多端配置 (Codex/Claude/Aider/Qwen)
+├── setup-ai-provider.sh    # AI 提供商多端配置 (Codex/Claude/Aider/Qwen/Hermes/OpenCode)
 ├── conf/                   # 工具元数据与公共配置
 │   ├── global.json         # 全局配置 (场景注册表/代理/推荐工具)
 │   ├── tools/              # 工具元数据 (按分类，共 124 个)
@@ -296,6 +296,16 @@ bash ai/codex/codex.sh mcp-status
 桌面版与终端版允许在不同类型目录中使用同名配置文件。例如两份 `antigravity.json` 分别保留内部 ID `antigravity-ide` 和 `antigravity`，避免已有状态及关联冲突。
 
 ### 辅助入口收敛
+
+Qwen Code 卸载入口为 `bash ai/qwen/qwen.sh uninstall`，移除当前 npm 环境的程序和 AI Provider 管理块中的 Qwen wrapper。未指定 `--purge` 时，单独询问是否删除配置，默认保留；指定 `--purge` 时清理 `~/.qwen`、HOME 下所有 `~/.qwen-*` 目录（包括 `~/.qwen-agent`）及 wrapper 明确引用的隔离目录，包含其中的登录凭据、会话、skills 和扩展。先用 `--purge --dry-run` 逐项预览范围；非交互完整卸载用 `--purge --yes`。`--yes` 仅跳过卸载确认，未指定 `--purge` 时仍需回答配置清理问题，未收到选择则取消卸载。符号链接只移除链接，不删除目标；不扫描项目目录，不动 Hermes/OpenCode 或混合管理块中其他客户端的入口和共享 Key。AI Hub 提供 `uninstall-plan` 和 `uninstall-clean` 操作。修改 shell rc 前生成 0600 的备份；配置目录删除不可恢复。
+
+TeleAI 等 OpenAI-compatible 服务可通过 `./ai/setup-ai-provider.sh --preset teleai --clients opencode` 配置，Key 按提示输入。省略 `--model` 时，输入 Key 后实时查询 `/models`，完整显示接口返回的模型，按编号或模型 ID 选择；查询最多等待 8 秒，选择等待 30 秒，回车或超时使用默认模型。TeleAI 编程与 Agent 场景默认推荐 [Xing4.1-Preview](https://www.teleai.com.cn/product/Xing4-1-Preview)（预览版）；若返回列表没有它，依次尝试 `Xing4.0-29B-A4B`、`TeleChat3-438B-A24B`，最后从返回列表选默认值。查询失败、超时或列表为空时使用预设推荐模型并提示未验证权限；模型可见不代表已订阅或具备调用权限，请以服务商控制台为准。`--model ID` 固定模型并跳过查询。模型缓存按地址和 Key 隔离，交互选择每次重新查询。
+
+再次执行时，脚本先检查指定的 Key 环境变量，再读取本次所选客户端中同 provider 已保存的 Key；未找到时尝试同 provider 的 OpenCode、Hermes、Codex 隔离配置及本脚本管理的 wrapper。已有 Key 在输入提示中脱敏显示，回车复用，输入新值则更新；`--api-key` 显式指定时跳过提示。只解析 JSON/YAML、`.env` 和管理块，不执行其中的 Shell 命令，不额外保存一份密钥。更换客户端时也可复用同 provider 的 Key。
+
+仅配置 OpenCode 时，预览只显示接口、模型与目标配置文件，不显示无关的 shell rc 或 wrapper 信息，也不输出 Key 片段。脚本合并 `providers.<name>`，保留其他 provider、模型元数据、settings 选项、默认模型和 MCP；新 provider 或模型自动新增，已有条目按本次输入更新。OpenCode/Hermes 按配置内容比较，无变化时保留原文件、格式和修改时间，不创建重复备份；wrapper 内容相同时也跳过写入。有变化时先备份再更新，并显示备份路径。`opencode models` 用于查看模型列表，实际模型在 OpenCode 客户端中切换。这里“配置已保存”表示本地文件写入成功，不代表 API 连通性已验证。
+
+`setup-ai-provider.sh` 按客户端能力决定是否生成 wrapper：Hermes 和 OpenCode 使用原生多 provider 配置，单独或组合配置这两者均不读写 shell rc、不生成启动函数、不要求 `source ~/.zshrc`。Hermes 的 Key 保存到其自身 `~/.hermes/.env`，`config.yaml` 通过 `key_env` 引用；沿用原先行为，将默认 provider/model 切换到本次指定值，预览中会说明。凭据文件按需备份、以 0600 权限写入，保留其他 Key 和注释。Codex、Claude、Aider、Qwen 仍使用现有 wrapper；混合选择时只为这些客户端更新 rc。旧 rc 中已有的管理块不自动删除，以免误删其他客户端入口。
 
 - ClawX 使用 `ai/clawx/clawx.sh install|update|uninstall|status`；CodeWhale 使用 JSON 中的 npm 命令。插件执行器、插件脚本及工具 JSON 的 `plugin` 字段已移除。
 - `ai/python-mcp/python-mcp.sh` 保留为多个 MCP 共用的 Python 安装入口，负责选择 uv / pipx / pip。

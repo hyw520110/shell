@@ -17,7 +17,7 @@
         "command": "npm install -g @qwen-code/qwen-code --registry {{npm_registry}}",
         "check": "npm list -g @qwen-code/qwen-code --depth=0",
         "uninstall": [
-          "npm uninstall -g @qwen-code/qwen-code"
+          "bash \"${SCRIPT_DIR}/qwen/qwen.sh\" uninstall"
         ]
       }
     ],
@@ -42,7 +42,9 @@
     "start": "qwen",
     "version": "qwen --version",
     "login": "qwen /login",
-    "model": "qwen /model"
+    "model": "qwen /model",
+    "uninstall-clean": "bash \"${SCRIPT_DIR}/qwen/qwen.sh\" uninstall --purge",
+    "uninstall-plan": "bash \"${SCRIPT_DIR}/qwen/qwen.sh\" uninstall --purge --dry-run"
   },
   "status_check": [
     {
@@ -130,7 +132,7 @@
     ],
     "shared_skills": []
   },
-  "notes": "通义千问提供每日免费额度",
+  "notes": "卸载移除 npm 包及已管理的 Qwen wrapper；未指定 --purge 时询问是否删除配置，默认保留。--purge 清理 ~/.qwen、所有 ~/.qwen-* 目录（包括 ~/.qwen-agent）和 wrapper 引用的隔离目录，含凭据及会话。uninstall-plan 可先预览；符号链接只移除链接，不删除目标。保留混合管理块中其他客户端的入口和共享配置。",
   "post_install": [],
   "post_uninstall": []
 }

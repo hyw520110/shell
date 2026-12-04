@@ -9,7 +9,7 @@
 #   - Codex:   ~/.codex-<provider>/{config.toml,auth.json}
 #   - Aider:   ~/.aider.model.{metadata.json,settings.yml}
 #   - Qwen:    ~/.qwen-<provider>/settings.json
-#   - Hermes:  ~/.hermes/config.yaml (native providers.<name> + model.provider)
+#   - Hermes:  ~/.hermes/config.yaml + ~/.hermes/.env (native providers and credentials)
 #   - OpenCode:~/.config/opencode/opencode.json (providers.<name>)
 # - Shell wrappers: managed block in ~/.bashrc/~/.zshrc exports API key env vars
 #   and defines per-client functions (codex-*/claude-*/aider-*/qwen-*). Hermes
@@ -23,6 +23,7 @@
 #
 
 set -euo pipefail
+umask 077
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -72,13 +73,18 @@ usage() {
 选项:
   -p, --provider NAME       Provider 名称；默认从 base_url 的域名主体提取
   -k, --api-key KEY         API Key；不推荐在命令行传真实 key，优先交互输入
-  --api-key-env NAME        写入 shell rc 管理块的密钥变量名；默认: API_KEY_<PROVIDER>
+                            已保存的 Key 脱敏显示，回车复用，输入新值则更新
+  --api-key-env NAME        密钥变量名；Hermes 写入自身 .env，其余 wrapper 写入 rc
+                            默认: API_KEY_<PROVIDER>
   -b, --base-url URL        请求基础地址；默认: ${DEFAULT_OFFICIAL_BASE_URL}
-  -m, --model MODEL         模型名称；默认: ${DEFAULT_MODEL}
+  -m, --model MODEL         指定模型并跳过查询；省略时输入 Key 后查询全部模型
+                            查询最多 8 秒，选择等待 30 秒；回车或超时使用默认模型
+                            默认采用预设推荐模型；无预设时为 ${DEFAULT_MODEL}
   --reasoning-effort VALUE  reasoning effort；默认: ${DEFAULT_REASONING_EFFORT}
   --wire-api VALUE          wire_api；默认: ${DEFAULT_WIRE_API}
   --codex-home DIR          自定义 CODEX_HOME；默认: ~/.codex-<provider>
-  --clients LIST            生成哪些客户端 wrapper；默认: ${DEFAULT_CLIENTS}
+  --clients LIST            配置哪些客户端；原生多 provider 客户端不生成 wrapper
+                            默认: ${DEFAULT_CLIENTS}
                             可选值: codex,claude,aider,qwen,hermes,opencode，用逗号分隔
   --no-prefix               函数名不加 client 前缀，直接用 provider 名称
                             （仅单 client 时推荐；多 client 会函数名冲突）
@@ -128,7 +134,8 @@ usage() {
 
 说明:
   自定义 provider 不会修改 ~/.codex/config.toml 或 ~/.codex/auth.json。
-  API Key 和 provider 环境变量直接写入 shell rc 的 ai-provider 管理块。
+  Hermes 使用自身 config.yaml/.env，OpenCode 使用自身 providers 配置。
+  只有 Codex/Claude/Aider/Qwen 的 wrapper 需要 shell rc 管理块。
   配置阶段会写入 ~/.codex-<provider>/auth.json；生成的 codex-<provider>
   函数只通过 CODEX_HOME=~/.codex-<provider> 启动 Codex。
   生成的 claude-<provider> 函数只在进程环境中设置 ANTHROPIC_API_KEY
@@ -324,12 +331,35 @@ validate_clients() {
     done
 }
 
+clients_need_wrappers() {
+    local clients="$1" name
+    for name in codex claude aider qwen; do
+        client_enabled "$clients" "$name" && return 0
+    done
+    return 1
+}
+
+hermes_provider_ref() {
+    case "$2" in
+        openai-api|openai|custom) printf 'custom:%s' "$1" ;;
+        *) printf '%s' "$2" ;;
+    esac
+}
+
 validate_hermes_provider() {
     local hermes_provider="$1"
 
     if [[ ! "$hermes_provider" =~ ^[a-zA-Z0-9_.-]+$ ]]; then
         error "Hermes provider 名称不合法: $hermes_provider"
         exit 1
+    fi
+}
+
+validate_model_id() {
+    local value="$1"
+    if [[ -z "$value" || "$value" == *[[:space:][:cntrl:]]* ]]; then
+        error "模型 ID 不能为空或包含空白、换行、终端控制字符；配置未写入"
+        return 1
     fi
 }
 
@@ -343,7 +373,7 @@ nvidia|NVIDIA NIM|https://integrate.api.nvidia.com/v1|meta/llama-3.1-70b-instruc
 sambanova|SambaNova Cloud|https://api.sambanova.ai/v1|gpt-oss-120b|aider,qwen,hermes,opencode|https://cloud.sambanova.ai/apis|OpenAI-compatible；有免费层级但配额/可用模型以 /v1/models 和控制台为准
 siliconflow|SiliconFlow|https://api.siliconflow.com/v1|Qwen/Qwen2.5-7B-Instruct|aider,qwen,hermes,opencode|https://cloud.siliconflow.com/account/ak|OpenAI-compatible；新用户通常有免费额度/部分免费模型，额度与模型以控制台为准
 cloudflare|Cloudflare Workers AI|https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1|@cf/meta/llama-3.1-8b-instruct|aider,qwen,hermes,opencode|https://dash.cloudflare.com/profile/api-tokens|OpenAI-compatible；需将 <ACCOUNT_ID> 替换为你的账号ID，免费每日额度以 Cloudflare 当前政策为准
-teleai|中国电信天翼AI星辰|https://api-maas.teleai.com.cn/v1|Xing4.0-29B-A4B|aider,qwen,hermes,opencode|https://www.teleai.com.cn/doc/HYOwsY0aKj5ABH0JOHpn/KPEIxpB0MGChEQy2bxUT|OpenAI-compatible Chat Completions（无 /responses，建议 codex 用 --wire-api chat）；需实名认证并订阅模型后在控制台「应用及API Key」获取长效 API Key；可选模型 Xing4.0-29B-A4B/TeleChat3-438B-A24B/Xing4.1-Preview，建议 --context-window 256000 --max-output-tokens 64000
+teleai|中国电信天翼AI星辰|https://api-maas.teleai.com.cn/v1|Xing4.1-Preview|aider,qwen,hermes,opencode|https://www.teleai.com.cn/doc/gWIMlX7SG3URnprakWGF/zBu7z5IBYuEJwcDsFB8g|OpenAI-compatible Chat Completions（无 /responses）；编程与 Agent 推荐 Xing4.1-Preview（预览版），可选 Xing4.0-29B-A4B/TeleChat3-438B-A24B；需订阅对应模型并获取 API Key，实际权限以控制台为准
 opencode|OpenCode Free|| |opencode|https://opencode.ai/|OpenCode 内置免费模型（opencode/*-free），无需在本脚本写入 provider；使用 opencode models 查看
 PRESETS
 }
@@ -558,6 +588,103 @@ key_env_for() {
     local suffix
     suffix=$(printf '%s' "$provider_name" | tr '[:lower:]-' '[:upper:]_')
     printf 'API_KEY_%s' "$suffix"
+}
+
+read_saved_provider_key() {
+    # 只解析配置数据，不 source/eval 用户的 rc 或 .env；stdout 仅供调用方捕获。
+    local provider_name="$1" key_name="$2"
+    local opencode_path codex_path
+    opencode_path=$(expand_home_path "${opencode_config:-${HOME}/.config/opencode/opencode.json}")
+    codex_path=$(expand_home_path "${codex_home:-$(provider_home_for "$provider_name")}")
+    python3 - "$provider_name" "$key_name" "$opencode_path" "$codex_path" "${clients:-}" <<'PY'
+import json, os, re, shlex, sys
+from pathlib import Path
+
+provider, key_name, opencode_path, codex_path, clients = sys.argv[1:]
+home = Path.home()
+
+def literal(value):
+    if not isinstance(value, str) or not value or any(c in value for c in "\r\n\x00"):
+        return ""
+    match = re.fullmatch(r"\{env:([A-Za-z_][A-Za-z0-9_]*)\}", value)
+    if match:
+        return os.environ.get(match[1], "")
+    match = re.fullmatch(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))", value)
+    if match:
+        return os.environ.get(match[1] or match[2], "")
+    if value.startswith("{file:"):
+        return ""
+    return value
+
+def assignment(text, name):
+    value = ""
+    for line in text.splitlines():
+        match = re.match(r"^\s*(?:export\s+)?" + re.escape(name) + r"\s*=\s*(.*)$", line)
+        if match:
+            try:
+                raw = match[1].rstrip()
+                if raw.endswith("\\"):
+                    raw = raw[:-1]
+                parts = shlex.split(raw, comments=True)
+                if len(parts) == 1:
+                    value = literal(parts[0])
+            except ValueError:
+                pass
+    return value
+
+def opencode_key():
+    path = Path(opencode_path)
+    if not path.is_file():
+        return ""
+    cfg = json.loads(path.read_text(encoding="utf-8"))
+    entry = cfg.get("providers", {}).get(provider, {})
+    return literal(entry.get("settings", {}).get("apiKey", ""))
+
+def hermes_key():
+    env_path = home / ".hermes/.env"
+    if not env_path.is_file():
+        return ""
+    name = key_name
+    cfg_path = home / ".hermes/config.yaml"
+    if cfg_path.is_file():
+        try:
+            import yaml
+            cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+            name = cfg.get("providers", {}).get(provider, {}).get("key_env") or key_name
+        except Exception:
+            # 旧配置或缺少 YAML 解析器时，仍可读取本脚本约定的凭据变量。
+            pass
+    return assignment(env_path.read_text(encoding="utf-8"), name)
+
+def codex_key():
+    path = Path(codex_path) / "auth.json"
+    return literal(json.loads(path.read_text(encoding="utf-8")).get("OPENAI_API_KEY", "")) if path.is_file() else ""
+
+def wrapper_key():
+    start, end = f"# >>> ai-provider: {provider} >>>", f"# <<< ai-provider: {provider} <<<"
+    for filename in (".zshrc", ".bashrc"):
+        path = home / filename
+        if path.is_file():
+            text = path.read_text(encoding="utf-8")
+            if start in text and end in text:
+                block = text.split(start, 1)[1].split(end, 1)[0]
+                value = assignment(block, key_name) or assignment(block, "OPENAI_API_KEY")
+                if value:
+                    return value
+    return ""
+
+readers = {"opencode": opencode_key, "hermes": hermes_key, "codex": codex_key}
+# 优先本次所选客户端，再尝试同 provider 的其他客户端；不额外保存一份密钥。
+order = list(dict.fromkeys(clients.split(",") + ["opencode", "hermes", "codex", "wrapper"]))
+for client in order:
+    try:
+        value = readers.get(client, wrapper_key)()
+    except (OSError, ValueError, TypeError, AttributeError):
+        value = ""
+    if value:
+        sys.stdout.write(value)
+        break
+PY
 }
 
 provider_env_prefix_for() {
@@ -1083,12 +1210,15 @@ write_hermes_config() {
     local base_url="$3"
     local model="$4"
     local hermes_provider="$5"
+    local api_key="$6"
 
     command_exists python3 || { error "配置 hermes client 需要 python3"; exit 1; }
 
     local hermes_home="${HOME}/.hermes"
     local config_file="$hermes_home/config.yaml"
     local tmp_file="${config_file}.tmp.$$"
+    local env_file="$hermes_home/.env"
+    local env_tmp_file="${env_file}.tmp.$$"
     local backup_file=""
 
     mkdir -p "$hermes_home"
@@ -1098,12 +1228,10 @@ write_hermes_config() {
     # NVIDIA 官方等特殊 provider 保留传入值并直接写入 model.provider。
     local hermes_cfg_provider="$hermes_provider"
     local model_provider_ref=""
-    if [[ "$hermes_cfg_provider" == "openai-api" || "$hermes_cfg_provider" == "openai" ]]; then
+    if [[ "$hermes_cfg_provider" == "openai-api" || "$hermes_cfg_provider" == "openai" || "$hermes_cfg_provider" == custom ]]; then
         hermes_cfg_provider="custom"
-        model_provider_ref="custom:${provider_name}"
-    else
-        model_provider_ref="$hermes_cfg_provider"
     fi
+    model_provider_ref=$(hermes_provider_ref "$provider_name" "$hermes_provider")
 
     if ! HERMES_CONFIG_FILE="$config_file" \
          HERMES_PROVIDER_NAME="$provider_name" \
@@ -1112,8 +1240,11 @@ write_hermes_config() {
          HERMES_MODEL="$model" \
          HERMES_CFG_PROVIDER="$hermes_cfg_provider" \
          HERMES_MODEL_PROVIDER_REF="$model_provider_ref" \
+         HERMES_API_KEY="$api_key" \
+         HERMES_ENV_FILE="$env_file" \
+         HERMES_ENV_TMP_FILE="$env_tmp_file" \
          python3 - <<'PY' > "$tmp_file"
-import os, sys
+import copy, json, os, re, shlex, sys
 try:
     import yaml
 except Exception as e:
@@ -1129,9 +1260,11 @@ cfg_provider = os.environ["HERMES_CFG_PROVIDER"]
 model_provider_ref = os.environ["HERMES_MODEL_PROVIDER_REF"]
 
 cfg = {}
+original_text = ""
 if os.path.exists(path):
     with open(path, "r", encoding="utf-8") as f:
-        loaded = yaml.safe_load(f)
+        original_text = f.read()
+        loaded = yaml.safe_load(original_text)
     if isinstance(loaded, dict):
         cfg = loaded
     elif loaded is None:
@@ -1139,6 +1272,8 @@ if os.path.exists(path):
     else:
         print(f"Unexpected config format in {path}", file=sys.stderr)
         sys.exit(3)
+
+original_cfg = copy.deepcopy(cfg)
 
 if cfg_provider == "custom":
     providers = cfg.get("providers")
@@ -1159,17 +1294,54 @@ if not isinstance(model_cfg, dict):
 model_cfg["provider"] = model_provider_ref
 model_cfg["default"] = model
 model_cfg["base_url"] = base_url
+model_cfg["key_env"] = key_env
 cfg["model"] = model_cfg
 
-yaml.safe_dump(cfg, sys.stdout, allow_unicode=True, sort_keys=False)
+env_path = os.environ["HERMES_ENV_FILE"]
+env_text = open(env_path, encoding="utf-8").read() if os.path.exists(env_path) else ""
+assignment = re.compile(r'^[ \t]*(?:export[ \t]+)?' + re.escape(key_env) + r'[ \t]*=(.*)$', re.M)
+replacement = key_env + "=" + json.dumps(os.environ["HERMES_API_KEY"], ensure_ascii=False)
+matches = list(assignment.finditer(env_text))
+unchanged = False
+if matches:
+    try:
+        values = [shlex.split(match.group(1), comments=True) for match in matches]
+        unchanged = all(parts == [os.environ["HERMES_API_KEY"]] for parts in values)
+    except ValueError:
+        pass
+if unchanged:
+    pass
+elif matches:
+    env_text = assignment.sub(lambda _: replacement, env_text)
+else:
+    env_text = env_text.rstrip("\n") + ("\n" if env_text else "") + replacement + "\n"
+with open(os.environ["HERMES_ENV_TMP_FILE"], "w", encoding="utf-8") as f:
+    f.write(env_text)
+
+if original_text and cfg == original_cfg:
+    sys.stdout.write(original_text)
+else:
+    yaml.safe_dump(cfg, sys.stdout, allow_unicode=True, sort_keys=False)
 PY
     then
-        rm -f "$tmp_file"
+        rm -f "$tmp_file" "$env_tmp_file"
         error "写入 Hermes 配置失败: $config_file（需要 python3 + PyYAML）"
         exit 1
     fi
 
-    chmod 600 "$tmp_file"
+    chmod 600 "$tmp_file" "$env_tmp_file"
+    if [[ -f "$env_file" ]] && cmp -s "$env_tmp_file" "$env_file"; then
+        rm -f "$env_tmp_file"
+    else
+        if [[ -f "$env_file" ]]; then
+            backup_file="${env_file}.backup.$(date +%Y%m%d_%H%M%S)"
+            cp "$env_file" "$backup_file"
+            rotate_backups "$env_file" "${AI_PROVIDER_BACKUP_KEEP:-3}"
+            info "备份 Hermes 凭据文件: $backup_file"
+        fi
+        mv "$env_tmp_file" "$env_file"
+        success "Hermes 凭据已保存: $env_file"
+    fi
     if [[ -f "$config_file" ]] && cmp -s "$tmp_file" "$config_file"; then
         rm -f "$tmp_file"
         success "Hermes 配置未变化: $config_file"
@@ -1213,15 +1385,15 @@ write_opencode_config() {
     if [[ -f "$opencode_config" ]]; then
         jq             --arg pn "$provider_name"             --arg base "$base_url"             --arg key "$api_key"             --arg model "$model"             '.providers = (.providers // {}) |
              .providers[$pn] = ((.providers[$pn] // {}) + {
-                "name": $pn,
+                "name": (.providers[$pn].name // $pn),
                 "env": [("API_KEY_" + ($pn | gsub("-"; "_") | ascii_upcase))],
                 "package": "@opencode/ai/providers/openai-compatible",
-                "settings": {
+                "settings": ((.providers[$pn].settings // {}) + {
                     "baseURL": $base,
                     "apiKey": $key
-                },
+                }),
                 "models": ((.providers[$pn].models // {}) + {
-                    ($model): ((.providers[$pn].models[$model] // {}) + {"name": $model})
+                    ($model): ((.providers[$pn].models[$model] // {}) + {"name": (.providers[$pn].models[$model].name // $model)})
                 })
              })' "$opencode_config" > "$tmp_file" || { rm -f "$tmp_file"; error "写入 OpenCode 配置失败: $opencode_config"; exit 1; }
     else
@@ -1245,7 +1417,7 @@ write_opencode_config() {
     fi
 
     chmod 600 "$tmp_file"
-    if [[ -f "$opencode_config" ]] && cmp -s "$tmp_file" "$opencode_config"; then
+    if [[ -f "$opencode_config" ]] && jq -e --slurpfile candidate "$tmp_file" '. == $candidate[0]' "$opencode_config" >/dev/null; then
         rm -f "$tmp_file"
         success "OpenCode 配置未变化: $opencode_config"
         return
@@ -1258,7 +1430,7 @@ write_opencode_config() {
         info "备份 OpenCode 配置: $backup_file"
     fi
     mv "$tmp_file" "$opencode_config"
-    success "写入 OpenCode 配置: $opencode_config (providers.${provider_name})"
+    success "OpenCode 配置已保存: $opencode_config"
 }
 
 generate_ai_provider_rc_block() {
@@ -1272,6 +1444,7 @@ generate_ai_provider_rc_block() {
     local model="${_CFG[model]}"
     local codex_home="${_CFG[codex_home]}"
     local clients="${_CFG[clients]}"
+    clients_need_wrappers "$clients" || return 0
     local claude_base_url="${_CFG[claude_base_url]}"
     local aider_metadata_file="${_CFG[aider_metadata_file]}"
     local aider_settings_file="${_CFG[aider_settings_file]}"
@@ -1317,12 +1490,6 @@ EOF
 export ${key_env}=${key_expr}
 export ${env_prefix}_OPENAI_BASE_URL=${base_url_expr}
 export ${env_prefix}_MODEL=${model_expr}
-EOF
-    fi
-    # Hermes 原生通过 config.yaml key_env 引用环境变量；无 wrapper 时也要导出 key。
-    if [[ "$qwen_only" == "true" ]] && client_enabled "$clients" hermes; then
-        cat <<EOF
-export ${key_env}=${key_expr}
 EOF
     fi
 
@@ -1396,11 +1563,6 @@ ${qwen_func}() {
 EOF
         fi
     fi
-    if client_enabled "$clients" hermes; then
-        # Hermes 原生支持多 provider：配置写入 ~/.hermes/config.yaml 的 providers。
-        # 不创建 wrapper；只导出 key 环境变量供 key_env 引用。
-        :
-    fi
     cat <<EOF
 # <<< ai-provider: ${provider_name} <<<
 EOF
@@ -1463,20 +1625,35 @@ update_shell_function() {
     local key_env="${_CFG[key_env]}"
     local clients="${_CFG[clients]}"
 
-    if [[ ! -f "$rc_file" ]]; then
-        info "创建文件: $rc_file"
-        touch "$rc_file"
+    local candidate="${rc_file}.candidate.$$"
+    if [[ -f "$rc_file" ]]; then
+        cp -p "$rc_file" "$candidate"
+    else
+        touch "$candidate"
     fi
-
-    remove_managed_shell_function "$rc_file" "$provider_name" true
-    local normalized_file="${rc_file}.normalized.$$"
+    remove_managed_shell_function "$candidate" "$provider_name" true
+    local normalized_file="${candidate}.normalized"
     awk '
         NF { for (i = 0; i < blank; i++) print ""; blank = 0; print; next }
         { blank++ }
-    ' "$rc_file" > "$normalized_file"
-    mv "$normalized_file" "$rc_file"
-    [[ -s "$rc_file" ]] && printf '\n' >> "$rc_file"
-    generate_ai_provider_rc_block CFG "$include_helpers" >> "$rc_file"
+    ' "$candidate" > "$normalized_file"
+    cat "$normalized_file" > "$candidate"
+    rm -f "$normalized_file"
+    [[ -s "$candidate" ]] && printf '\n' >> "$candidate"
+    generate_ai_provider_rc_block "$2" "$include_helpers" >> "$candidate"
+    if [[ -f "$rc_file" ]] && cmp -s "$candidate" "$rc_file"; then
+        rm -f "$candidate"
+        success "shell 配置未变化: $rc_file"
+        return
+    fi
+    if [[ -f "$rc_file" ]]; then
+        local backup_file="${rc_file}.backup.$(date +%Y%m%d_%H%M%S)"
+        cp -p "$rc_file" "$backup_file"
+        chmod 600 "$backup_file"
+        rotate_backups "$rc_file" "${AI_PROVIDER_BACKUP_KEEP:-3}"
+        info "备份 shell 配置: $backup_file"
+    fi
+    mv "$candidate" "$rc_file"
     success "写入 shell 配置: ${key_env}, clients=${clients} (到 ${rc_file})"
 }
 
@@ -1544,6 +1721,24 @@ validate_config() {
     local hermes_provider="${_CFG[hermes_provider]:-$DEFAULT_HERMES_PROVIDER}"
     local opencode_config="${_CFG[opencode_config]:-$DEFAULT_OPENCODE_CONFIG}"
     local _codex_fn _claude_fn _aider_fn _qwen_fn _hermes_fn
+    if ! clients_need_wrappers "$clients"; then
+        printf '\n配置预览\n'
+        printf '  客户端: %s\n' "$clients"
+        printf '  Provider: %s\n' "$provider_name"
+        printf '  接口: %s\n' "$base_url"
+        printf '  模型: %s/%s\n' "$provider_name" "$model"
+        printf '  API Key: 已提供\n'
+        if client_enabled "$clients" hermes; then
+            printf '  Hermes 配置: %s/.hermes/config.yaml\n' "$HOME"
+            printf '  Hermes 密钥: %s/.hermes/.env (%s)\n' "$HOME" "$key_env"
+            printf '  Hermes 默认 provider: %s\n' "$(hermes_provider_ref "$provider_name" "$hermes_provider")"
+        fi
+        if client_enabled "$clients" opencode; then
+            printf '  配置文件: %s\n' "$opencode_config"
+            printf '  配置项: providers.%s（保留已有模型与其他配置）\n' "$provider_name"
+        fi
+        return 0
+    fi
     if [[ "$no_prefix" == "true" ]]; then
         _codex_fn="$provider_name"; _claude_fn="$provider_name"; _aider_fn="$provider_name"
         _qwen_fn="$provider_name"; _hermes_fn="$provider_name"
@@ -1554,7 +1749,7 @@ validate_config() {
 
     echo ""
     echo "========================================"
-    echo "         配置验证"
+    echo "         配置预览"
     echo "========================================"
     echo "Provider 名称: $provider_name"
     if client_enabled "$clients" codex; then
@@ -1568,7 +1763,7 @@ validate_config() {
     fi
     echo "API Key 变量: $key_env"
     echo "API Key: $(mask_secret "$api_key")"
-    echo "shell rc 文件: $rc_file"
+    [[ -z "$rc_file" ]] || echo "shell rc 文件: $rc_file"
     echo "Clients: $clients"
     if client_enabled "$clients" claude; then
         echo "Claude base URL: $claude_base_url"
@@ -1589,7 +1784,8 @@ validate_config() {
         echo "Qwen timeout: ${qwen_timeout_ms}ms"
     fi
     if client_enabled "$clients" hermes; then
-        echo "Hermes config: ${HOME}/.hermes/config.yaml (providers.${provider_name}, model.provider=custom:${provider_name})"
+        echo "Hermes config: ${HOME}/.hermes/config.yaml (model.provider=$(hermes_provider_ref "$provider_name" "$hermes_provider"))"
+        echo "Hermes credentials: ${HOME}/.hermes/.env ($key_env)"
     fi
     if client_enabled "$clients" opencode; then
         echo "OpenCode config: ${opencode_config:-$DEFAULT_OPENCODE_CONFIG}"
@@ -1616,7 +1812,7 @@ validate_config() {
         echo "  ${opencode_config:-$DEFAULT_OPENCODE_CONFIG} (providers.${provider_name})"
     fi
     echo ""
-    echo "将更新 shell wrapper:"
+    echo "客户端入口:"
     if client_enabled "$clients" codex; then
         echo "  ${_codex_fn}"
     fi
@@ -1630,10 +1826,10 @@ validate_config() {
         echo "  ${_qwen_fn}"
     fi
     if client_enabled "$clients" hermes; then
-        echo "  (无 shell wrapper；写入 Hermes providers 配置)"
+        echo "  Hermes: hermes（原生 provider）"
     fi
     if client_enabled "$clients" opencode; then
-        echo "  (无 shell wrapper；写入 OpenCode providers 配置)"
+        echo "  OpenCode: opencode（原生 provider）"
     fi
     echo "========================================"
 }
@@ -1670,13 +1866,9 @@ list_models_from_json() {
         return 1
     fi
     printf '%s' "$json" | jq -r '
-        [
-          (.data[]?.id?),
-          (.models[]?.id?),
-          (.models[]?.name?),
-          (.[]?.id?)
-        ]
-        | map(select(type == "string" and length > 0))
+        (if type == "array" then . else [(.data[]?), (.models[]?)] end)
+        | map(if type == "string" then . else .id? // .name? end)
+        | map(select(type == "string" and length > 0) | select(test("[\\s\\x00-\\x1f\\x7f]") | not))
         | unique
         | .[]
     ' 2>/dev/null
@@ -1708,9 +1900,12 @@ select_preferred_model_from_json() {
 
 cache_models_json_path() {
     local base_url="$1"
+    local api_key="${2:-}"
     local cache_dir="${AI_PROVIDER_CACHE_DIR:-${HOME}/.cache/ai-provider}"
     local key
-    key=$(printf '%s' "$(normalize_base_url "$base_url")" | sha256sum | awk '{print $1}')
+    # 不同 Key 可能对应不同模型权限，缓存必须隔离；文件名不包含明文 Key。
+    key=$(printf '%s\n%s' "$(normalize_base_url "$base_url")" "$api_key" |
+        python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')
     printf '%s/models-%s.json' "$cache_dir" "$key"
 }
 
@@ -1723,12 +1918,12 @@ fetch_models_json() {
 
     command_exists curl || return 1
     url=$(normalize_base_url "$base_url")
-    cache_file=$(cache_models_json_path "$url")
+    cache_file=$(cache_models_json_path "$url" "$api_key")
     cache_dir=$(dirname "$cache_file")
 
     if [[ "$cache_ttl" =~ ^[0-9]+$ ]] && (( cache_ttl > 0 )) && [[ -f "$cache_file" ]]; then
         now=$(date +%s)
-        mtime=$(stat -c %Y "$cache_file" 2>/dev/null || echo 0)
+        mtime=$(stat -c %Y "$cache_file" 2>/dev/null || stat -f %m "$cache_file" 2>/dev/null || echo 0)
         if [[ "$mtime" =~ ^[0-9]+$ ]] && (( now - mtime < cache_ttl )); then
             cat "$cache_file"
             return 0
@@ -1752,87 +1947,64 @@ pick_model_interactively() {
     local api_key="$2"
     local current_model="$3"
     local timeout_seconds="${4:-8}"
+    local selection_timeout="${5:-30}"
     local models_json models default_model
     local -a model_arr
     local i choice
 
     printf '%b[INFO]%b %s\n' "$BLUE" "$NC" "正在获取模型列表: $(normalize_base_url "$base_url")/models (超时 ${timeout_seconds}s)..." >&2
-    models_json=$(fetch_models_json "$base_url" "$api_key" "$timeout_seconds") || {
-        warn "获取模型列表失败或超时，保留当前模型: ${current_model}"
+    models_json=$(AI_PROVIDER_MODELS_CACHE_TTL=0 fetch_models_json "$base_url" "$api_key" "$timeout_seconds") || {
+        warn "获取模型列表失败或超时，使用默认模型: ${current_model}（未验证模型权限）" >&2
         printf '%s' "$current_model"
         return 0
     }
 
     models=$(list_models_from_json "$models_json" || true)
     if [[ -z "$models" ]]; then
-        warn "模型列表为空，保留当前模型: ${current_model}"
+        warn "模型列表为空或格式不支持，使用默认模型: ${current_model}（未验证模型权限）" >&2
         printf '%s' "$current_model"
         return 0
     fi
 
-    mapfile -t model_arr < <(printf '%s\n' "$models" | python3 -c '
-import sys
-seen=set()
-models=[]
-for line in sys.stdin:
-    m=line.rstrip("\n").strip()
-    if not m or m in seen:
-        continue
-    seen.add(m)
-    models.append(m)
-free=[m for m in models if m.endswith(":free")]
-rest=[m for m in models if not m.endswith(":free")]
-for m in free + rest:
-    print(m)
-')
+    mapfile -t model_arr <<< "$models"
     if (( ${#model_arr[@]} == 0 )); then
-        warn "未解析到可用模型，保留当前模型: ${current_model}"
+        warn "未解析到可用模型，保留当前模型: ${current_model}" >&2
         printf '%s' "$current_model"
         return 0
     fi
 
-    local has_free=false
-    local m
-    for m in "${model_arr[@]}"; do
-        [[ "$m" == *:free ]] && has_free=true && break
-    done
-
-    # 默认模型优先选择 :free，且必须来自显示/可选列表
-    default_model=""
-    local free_default
-    free_default=$(printf '%s\n' "${model_arr[@]}" | awk '/:free$/{print; found=1; exit} END{if(!found) exit 1}' || true)
-    if [[ -n "$current_model" ]] && printf '%s\n' "${model_arr[@]}" | grep -Fqx "$current_model"; then
-        if [[ "$current_model" == *:free || -z "$free_default" ]]; then
-            default_model="$current_model"
-        else
-            default_model="$free_default"
-            printf '%b[INFO]%b %s\n' "$BLUE" "$NC" "检测到免费模型，默认优先选择: ${default_model}（当前为 ${current_model}）" >&2
-        fi
-    else
-        if [[ -n "$current_model" ]]; then
-            printf '%b[WARN]%b %s\n' "$YELLOW" "$NC" "当前/预设模型 ${current_model} 不在可选模型列表中，将从列表中选择默认值" >&2
-        fi
-        default_model="${free_default:-${model_arr[0]}}"
+    # 推荐模型优先；推荐模型缺席时，默认值仍必须来自接口返回的列表。
+    local -a preferred_models=("$current_model")
+    if [[ "$(normalize_base_url "$base_url")" == "https://api-maas.teleai.com.cn/v1" ]]; then
+        preferred_models+=("Xing4.0-29B-A4B" "TeleChat3-438B-A24B")
     fi
-
-    if [[ "$has_free" != true ]]; then
-        printf '%b[WARN]%b %s\n' "$YELLOW" "$NC" "未发现 :free 模型；OpenRouter 多数模型需要 credits，402 表示账户无额度/余额不足" >&2
+    default_model=""
+    local preferred m
+    for preferred in "${preferred_models[@]}"; do
+        for m in "${model_arr[@]}"; do
+            if [[ "$m" == "$preferred" ]]; then
+                default_model="$m"
+                break 2
+            fi
+        done
+    done
+    if [[ -z "$default_model" ]]; then
+        default_model=$(select_preferred_model_from_json "$models_json")
+    fi
+    if [[ "$default_model" != "$current_model" ]]; then
+        warn "推荐/当前模型 ${current_model} 未出现在返回列表，改用列表中的默认模型: ${default_model}" >&2
     fi
 
     {
         echo ""
-        if [[ "$has_free" == true ]]; then
-            echo "可用模型（优先显示 :free，共 ${#model_arr[@]} 个）:"
-        else
-            echo "可用模型（共 ${#model_arr[@]} 个；未发现 :free，通常需要 credits）:"
-        fi
+        echo "接口返回的全部模型（共 ${#model_arr[@]} 个；实际调用权限以服务商为准）:"
         for i in "${!model_arr[@]}"; do
             local idx=$((i + 1))
             local mark=" "
             [[ "${model_arr[$i]}" == "$default_model" ]] && mark="*"
             printf "  %s %2d) %s\n" "$mark" "$idx" "${model_arr[$i]}"
         done
-        echo "  * 默认: ${default_model}"
+        echo "  * 默认: ${default_model}（回车或 ${selection_timeout} 秒未选择时使用）"
         echo ""
     } >&2
 
@@ -1842,8 +2014,8 @@ for m in free + rest:
         return 0
     fi
 
-    printf '请选择模型编号或输入模型ID (默认: %s, %ss 超时): ' "$default_model" "$timeout_seconds" >&2
-    if ! IFS= read -r -t "$timeout_seconds" choice; then
+    printf '请选择模型编号或输入模型ID (默认: %s, %ss 超时): ' "$default_model" "$selection_timeout" >&2
+    if ! IFS= read -r -t "$selection_timeout" choice; then
         echo "" >&2
         printf '%b[INFO]%b %s\n' "$BLUE" "$NC" "超时或无输入，使用默认模型: ${default_model}" >&2
         printf '%s' "$default_model"
@@ -1855,8 +2027,15 @@ for m in free + rest:
         printf '%s' "$default_model"
         return 0
     fi
-    if [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#model_arr[@]} )); then
-        printf '%s' "${model_arr[$((choice - 1))]}"
+    if [[ "$choice" =~ ^[0-9]+$ ]]; then
+        for i in "${!model_arr[@]}"; do
+            if [[ "$choice" =~ ^0*$((i + 1))$ ]]; then
+                printf '%s' "${model_arr[$i]}"
+                return 0
+            fi
+        done
+        warn "模型编号超出范围，使用默认模型: ${default_model}" >&2
+        printf '%s' "$default_model"
         return 0
     fi
 
@@ -1952,6 +2131,16 @@ prompt_for_missing_values() {
         base_url="${base_url:-$DEFAULT_OFFICIAL_BASE_URL}"
     fi
 
+    if [[ -z "$provider_name" ]]; then
+        local default_name
+        default_name=$(slugify_provider_name "$(extract_provider_name "$base_url")")
+        printf '请输入 Provider 名称 (默认: %s): ' "$default_name"
+        read -r provider_name
+        provider_name="${provider_name:-$default_name}"
+    fi
+    provider_name=$(slugify_provider_name "$provider_name")
+    validate_provider_name "$provider_name"
+
     if [[ "$base_url" == "$DEFAULT_OFFICIAL_BASE_URL" || "$base_url" == https://api.openai.com* ]]; then
         warn "官方地址建议保留给默认 ~/.codex 和 Codex Desktop；本脚本不会修改 ~/.codex。"
         if [[ -z "$api_key" ]]; then
@@ -1961,16 +2150,21 @@ prompt_for_missing_values() {
     fi
 
     if [[ -z "$api_key" ]]; then
-        # 如果已有对应的 key 环境变量（如 ~/.bashrc 中的 API_KEY_<provider>），显示脱敏后的默认值
-        # provider_name 已在 main 中设好，这里使用它构造变量名
-        key_var_name="API_KEY_${provider_name^^}"
-        if [[ -n "${!key_var_name}" ]]; then
-            masked=$(mask_secret "${!key_var_name}")
+        # 可选环境变量在 set -u 下也必须安全读取；复用与写入端相同的名称规则。
+        local key_var_name existing_key masked new_key
+        key_var_name="${key_env:-$(key_env_for "$provider_name")}"
+        validate_key_env "$key_var_name"
+        existing_key="${!key_var_name:-}"
+        if [[ -z "$existing_key" ]]; then
+            existing_key=$(read_saved_provider_key "$provider_name" "$key_var_name")
+        fi
+        if [[ -n "$existing_key" ]]; then
+            masked=$(mask_secret "$existing_key")
             printf '已有 API Key (脱敏): %s (回车使用默认，或输入新 key): ' "$masked"
             read -rs new_key
             echo ""
             if [[ -z "$new_key" ]]; then
-                api_key="${!key_var_name}"
+                api_key="$existing_key"
             else
                 api_key="$new_key"
             fi
@@ -1986,17 +2180,6 @@ prompt_for_missing_values() {
         exit 1
     fi
 
-    if [[ -z "$provider_name" ]]; then
-        local default_name
-        default_name=$(slugify_provider_name "$(extract_provider_name "$base_url")")
-        printf '请输入 Provider 名称 (默认: %s): ' "$default_name"
-        read -r provider_name
-        provider_name="${provider_name:-$default_name}"
-    fi
-
-    provider_name=$(slugify_provider_name "$provider_name")
-    validate_provider_name "$provider_name"
-
     if [[ "${model_explicit:-}" != true ]]; then
         local default_model="${model:-$DEFAULT_MODEL}"
         if [[ -z "$model" ]]; then
@@ -2007,7 +2190,7 @@ prompt_for_missing_values() {
             fi
         fi
         if [[ -n "$api_key" && -n "$base_url" ]]; then
-            model=$(pick_model_interactively "$base_url" "$api_key" "$default_model" 8 | head -n 1)
+            model=$(pick_model_interactively "$base_url" "$api_key" "$default_model" 8)
         else
             printf '请输入模型名称 (默认: %s): ' "$default_model"
             read -r model
@@ -2342,13 +2525,12 @@ main() {
     fi
 
     if [[ -n "$preset" ]]; then
-        local preset_line preset_name preset_base_url preset_model preset_clients preset_note
+        local preset_line preset_name preset_base_url preset_model preset_clients
         preset_line=$(find_preset "$preset") || { error "未知推荐预设: $preset；使用 --ls 查看"; exit 1; }
         preset_name=$(preset_field "$preset_line" 1)
         preset_base_url=$(preset_field "$preset_line" 3)
         preset_model=$(preset_field "$preset_line" 4)
         preset_clients=$(preset_field "$preset_line" 5)
-        preset_note=$(preset_field "$preset_line" 7)
         if [[ "$preset_name" == "opencode" ]]; then
             warn "opencode 预设是 OpenCode 内置免费模型，无需本脚本写入 provider；请用: opencode models"
             exit 0
@@ -2367,7 +2549,7 @@ main() {
             hermes_provider="nvidia"
         fi
         model_set=true
-        success "使用推荐预设: ${preset}；${preset_note}"
+        success "使用预设: ${preset}"
     fi
 
     if [[ "$show_mode" == true ]]; then
@@ -2427,6 +2609,7 @@ main() {
     qwen_home=$(expand_home_path "$qwen_home")
     aider_metadata_file=$(expand_home_path "$aider_metadata_file")
     aider_settings_file=$(expand_home_path "$aider_settings_file")
+    opencode_config=$(expand_home_path "$opencode_config")
     key_env="${key_env:-$(key_env_for "$provider_name")}"
     clients="${clients//[[:space:]]/}"
     claude_base_url="${claude_base_url:-$(claude_base_url_for "$base_url")}"
@@ -2434,6 +2617,7 @@ main() {
     validate_key_env "$key_env"
     validate_clients "$clients"
     validate_hermes_provider "$hermes_provider"
+    validate_model_id "$model" || exit 1
     if client_enabled "$clients" codex; then
         assert_safe_codex_home "$codex_home"
     fi
@@ -2442,12 +2626,11 @@ main() {
         exit 1
     fi
 
-    local shell_type rc_file
-    shell_type=$(detect_shell)
-    rc_file=$(get_rc_file "$shell_type")
-
-    info "检测到 shell: $shell_type"
-    info "使用 rc 文件: $rc_file"
+    local shell_type="" rc_file=""
+    if clients_need_wrappers "$clients"; then
+        shell_type=$(detect_shell)
+        rc_file=$(get_rc_file "$shell_type")
+    fi
 
     build_cfg CFG
     validate_config CFG
@@ -2465,12 +2648,12 @@ main() {
         write_qwen_config "$provider_name" "$key_env" "$base_url" "$model" "$context_window" "$max_output_tokens" "$qwen_home" "$qwen_timeout_ms"
     fi
     if client_enabled "$clients" hermes; then
-        write_hermes_config "$provider_name" "$key_env" "$base_url" "$model" "$hermes_provider"
+        write_hermes_config "$provider_name" "$key_env" "$base_url" "$model" "$hermes_provider" "$api_key"
     fi
     if client_enabled "$clients" opencode; then
         write_opencode_config "$provider_name" "$base_url" "$api_key" "$model" "$opencode_config"
     fi
-    if client_enabled "$clients" codex || client_enabled "$clients" claude || client_enabled "$clients" aider || client_enabled "$clients" qwen || client_enabled "$clients" hermes; then
+    if clients_need_wrappers "$clients"; then
         update_shell_function "$rc_file" CFG
     fi
 
@@ -2485,10 +2668,22 @@ main() {
     fi
 
     echo ""
+    if ! clients_need_wrappers "$clients"; then
+        if client_enabled "$clients" hermes; then
+            printf '启动 Hermes: hermes\n'
+            printf '默认模型: %s (%s)\n' "$model" "$(hermes_provider_ref "$provider_name" "$hermes_provider")"
+        fi
+        if client_enabled "$clients" opencode; then
+            printf '启动: opencode\n'
+            printf '模型: %s/%s（在客户端选择）\n' "$provider_name" "$model"
+            printf '查看模型列表: opencode models\n'
+        fi
+        return 0
+    fi
     success "配置完成！"
     echo ""
     echo "使用方式:"
-    if client_enabled "$clients" codex || client_enabled "$clients" claude || client_enabled "$clients" aider || client_enabled "$clients" qwen || client_enabled "$clients" hermes; then
+    if clients_need_wrappers "$clients"; then
         echo "  1. 执行: source ${rc_file}"
     fi
     if client_enabled "$clients" codex; then
@@ -2504,10 +2699,11 @@ main() {
         echo "  运行 Qwen Code: ${_fn_qwen}"
     fi
     if client_enabled "$clients" hermes; then
-        echo "  运行 Hermes: hermes  (已写入 ~/.hermes/config.yaml，model.provider=custom:${provider_name})"
+        echo "  运行 Hermes: hermes (provider=$(hermes_provider_ref "$provider_name" "$hermes_provider"))"
     fi
     if client_enabled "$clients" opencode; then
-        echo "  OpenCode: 执行 opencode models 选择 ${provider_name}/${model}"
+        echo "  OpenCode: opencode；在客户端选择 ${provider_name}/${model}"
+        echo "  查看模型列表: opencode models"
     fi
     echo ""
     if client_enabled "$clients" codex; then
@@ -2533,7 +2729,6 @@ main() {
     fi
     if client_enabled "$clients" hermes; then
         echo "直接运行 Hermes:"
-        echo "  source $(shell_quote "$rc_file")"
         echo "  hermes"
         echo ""
     fi
