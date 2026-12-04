@@ -199,7 +199,7 @@ cd network
 ./set-hosts-aliases.sh        # 将主机名别名指向本机 IP（需 root）
 ./vpn.sh                      # openconnect VPN 连接（凭据通过环境变量提供）
 ./wol.sh                      # Wake-on-LAN 远程开机
-./find_ports.sh               # 查找占用端口的进程
+./tools/find_ports.sh         # 查找占用端口的进程（已移入 tools/）
 ./fonts.sh       # CentOS/RHEL 安装中文字体
 ```
 

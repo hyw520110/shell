@@ -17,5 +17,3 @@ sudo mv /etc/anydesk/service.conf /etc/anydesk/service.conf.bak
 
 sudo systemctl start anydesk.service
 echo anydesk init complete
-
-rm -rf $0

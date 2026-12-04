@@ -321,7 +321,7 @@ bash java/jdk/switch-java.sh --version 11
 | `network/clashx-meta.sh` | ClashX Meta | macOS 代理客户端安装、更新、卸载 | ✅ |
 | `network/publish-dev-https.sh` | 开发环境 HTTPS 发布 | 通过 nginx + 可选 frp 发布服务并申请证书 | ✅ |
 | `network/register-domain.sh` | 域名注册 | 域名注册/购买脚本 | ✅ |
-| `network/find_ports.sh` | 端口查找 | 查找占用端口的进程 | ✅ |
+| `network/tools/find_ports.sh` | 端口查找 | 查找占用端口的进程 | ✅ |
 | `network/ssh_key_setup.sh` | SSH 密钥配置 | SSH 免密登录配置 | ✅ |
 | `network/ssh-exec-remote.sh` | 远程命令执行 | 自动连接目标主机执行命令 | ✅ |
 | `network/update-hosts.sh` | hosts 更新 | 下载并更新 /etc/hosts + 定时任务 | ✅ |

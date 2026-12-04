@@ -152,8 +152,8 @@ get_local_ip() {
         return 0
     fi
 
-    if [ -x "$CURRENT_DIR/../../os/ip.sh" ]; then
-        "$CURRENT_DIR/../../os/ip.sh" | head -n 1
+    if [ -x "$CURRENT_DIR/../../os/monitor/ip.sh" ]; then
+        "$CURRENT_DIR/../../os/monitor/ip.sh" | head -n 1
         return 0
     fi
 

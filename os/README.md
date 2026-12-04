@@ -28,7 +28,6 @@ os/
 │   ├── listen_conn.sh        # 连接监听
 │   ├── eatcpu.sh             # CPU 压测
 │   ├── eatmemory.sh          # 内存压测
-│   ├── pydf.sh               # 磁盘使用（彩色）
 │   └── aliyunlog.sh          # 阿里云日志采集
 ├── network/          # 已整合到顶层 network/ 目录（SSH、hosts、VPN、唤醒等）
 ├── sshm              # SSH 连接管理器（交互式，原位于 network/ 下，现位于 os/ 根目录）
@@ -58,8 +57,7 @@ os/
 │   └── ziti_install.sh       # Ziti 安装脚本
 ├── centos/           # CentOS 专用脚本
 │   ├── centos-init.sh        # CentOS 初始化
-│   ├── centos-secure.sh      # CentOS 安全加固
-│   └── centos7_auto_secure_audit.sh
+│   └── centos-secure.sh      # CentOS 安全加固
 ├── envs              # 环境变量管理（公共脚本）
 └── README.md         # 本文件
 ```
