@@ -1206,6 +1206,62 @@ write_qwen_config() {
     fi
 }
 
+canonicalize_provider_models() {
+    local file="$1" format="$2" provider="$3" base_url="$4" catalog="$5"
+    [[ "$base_url" == "https://api-maas.teleai.com.cn/v1" && "${catalog_verified:-false}" == true ]] || return 0
+    python3 - "$file" "$format" "$provider" "$catalog" <<'PY'
+import json, sys
+from collections import defaultdict
+path, fmt, provider, catalog = sys.argv[1:]
+if fmt == "yaml":
+    import yaml
+    load, dump = yaml.safe_load, lambda value: yaml.safe_dump(value, allow_unicode=True, sort_keys=False)
+else:
+    load, dump = json.loads, lambda value: json.dumps(value, ensure_ascii=False, indent=2) + "\n"
+with open(path, encoding="utf-8") as f:
+    cfg = load(f.read())
+models = cfg.get("providers", {}).get(provider, {}).get("models", {})
+groups = defaultdict(set)
+for model in json.loads(catalog):
+    groups[model.casefold()].add(model)
+aliases = {old: next(iter(groups[old.casefold()])) for old in models
+           if len(groups[old.casefold()]) == 1 and old not in groups[old.casefold()]}
+def merge(old, current):
+    result = dict(old)
+    for key, value in current.items():
+        result[key] = merge(result[key], value) if isinstance(result.get(key), dict) and isinstance(value, dict) else value
+    return result
+for old, canonical in aliases.items():
+    previous, current = models.pop(old), models.get(canonical, {})
+    if isinstance(previous, dict) and isinstance(current, dict):
+        combined = merge(previous, current)
+        if previous.get("name") not in (None, old) and current.get("name") == canonical:
+            combined["name"] = previous["name"]
+        models[canonical] = combined
+    else:
+        models.setdefault(canonical, previous)
+def references(value, in_provider=False):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key in ("model", "default", "default_model", "small_model", "smallModel", "fallback_model") and isinstance(item, str):
+                if in_provider and item in aliases:
+                    value[key] = aliases[item]
+                elif item.startswith(provider + "/") and item[len(provider)+1:] in aliases:
+                    value[key] = provider + "/" + aliases[item[len(provider)+1:]]
+            references(value[key], in_provider)
+    elif isinstance(value, list):
+        for item in value:
+            references(item, in_provider)
+if aliases:
+    references(cfg)
+    references(cfg["providers"][provider], True)
+    if fmt == "yaml" and isinstance(cfg.get("model"), dict) and cfg["model"].get("provider") == "custom:" + provider:
+        references(cfg["model"], True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(dump(cfg))
+PY
+}
+
 write_hermes_config() {
     local provider_name="$1"
     local key_env="$2"
@@ -1344,6 +1400,7 @@ PY
         exit 1
     fi
 
+    canonicalize_provider_models "$tmp_file" yaml "$provider_name" "$base_url" "$models_json"
     chmod 600 "$tmp_file" "$env_tmp_file"
     if [[ -f "$env_file" ]] && cmp -s "$env_tmp_file" "$env_file"; then
         rm -f "$env_tmp_file"
@@ -1429,6 +1486,7 @@ write_opencode_config() {
             }' > "$tmp_file"
     fi
 
+    canonicalize_provider_models "$tmp_file" json "$provider_name" "$base_url" "$models_json"
     chmod 600 "$tmp_file"
     if [[ -f "$opencode_config" ]] && jq -e --slurpfile candidate "$tmp_file" '. == $candidate[0]' "$opencode_config" >/dev/null; then
         rm -f "$tmp_file"
@@ -2643,11 +2701,12 @@ main() {
         fi
     fi
 
-    local models_catalog_file models_json
+    local models_catalog_file models_json catalog_verified=false
     models_catalog_file=$(mktemp "${TMPDIR:-/tmp}/ai-provider-models.XXXXXX")
     # 路径由 mktemp 生成，以 shell 转义后的字面量登记清理，避免函数返回后的局部变量失效。
     trap "rm -f -- $(printf '%q' "$models_catalog_file")" EXIT
     prompt_for_missing_values
+    [[ ! -s "$models_catalog_file" ]] || catalog_verified=true
     models_json=$(jq -Rn --arg model "$model" '[inputs | select(length > 0)] + [$model] | unique' < "$models_catalog_file")
     rm -f -- "$models_catalog_file"
     if client_enabled "$clients" opencode || client_enabled "$clients" hermes; then

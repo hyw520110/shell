@@ -20,6 +20,7 @@ MODE=""           # 空=未指定 (待交互或默认)
 BROKER_ID=""      # 空=未指定
 NAMESRV_IP=""
 AUTO_YES=0
+BROKER_CONF=""
 
 # === 模式映射 ===
 declare -a MODE_NAMES=("" "2m-noslave" "2m-2s-async" "2m-2s-sync")
@@ -48,6 +49,7 @@ RocketMQ 启动脚本
     -b, --broker ID     指定 broker ID (a 或 b)，仅 mode=2/3 需要
     -n, --namesrv IP    额外的 namesrv IP (可选，多节点集群使用)
     -y, --yes           跳过确认提示 (自动化/CI 场景)
+    -c, --config FILE   单机 broker 配置；默认复用安装目录 conf/broker.conf
     -h, --help          显示此帮助信息
 
 交互模式:
@@ -102,6 +104,9 @@ parse_arguments() {
                 NAMESRV_IP="$2"
                 shift 2
                 ;;
+            -c|--config)
+                [[ -n "${2:-}" ]] || { log_error "--config 需要文件路径"; exit 1; }
+                BROKER_CONF="$2"; shift 2 ;;
             -y|--yes)
                 AUTO_YES=1
                 shift
@@ -212,6 +217,20 @@ modify_config_value() {
 start_standalone() {
     local bin_dir="$INSTALL_DIR/bin"
     local log_dir="$INSTALL_DIR/logs"
+    local conf="${BROKER_CONF:-$INSTALL_DIR/conf/broker.conf}"
+    local -a broker_args=()
+    if [[ -f "$conf" ]]; then
+        # 不覆盖用户配置；仅缺少 brokerIP1 时为本次启动传入自动探测值。
+        broker_args=(-c "$conf")
+        if ! grep -Eq '^[[:space:]]*brokerIP1[[:space:]]*=' "$conf"; then
+            broker_args+=("brokerIP1=$IP")
+        fi
+    elif [[ -n "$BROKER_CONF" ]]; then
+        log_error "Broker 配置不存在: $conf"; return 1
+    else
+        broker_args=("brokerIP1=$IP")
+    fi
+    [[ -f "$bin_dir/mqbroker" ]] || { log_error "Broker 启动脚本不存在"; return 1; }
 
     if [ ! -f "$bin_dir/mqnamesrv" ]; then
         log_error "NameServer 启动脚本不存在: $bin_dir/mqnamesrv"
@@ -244,7 +263,7 @@ start_standalone() {
     create_pid_file "namesrv" "$namesrv_pid" "$INSTALL_DIR"
 
     log_info "启动 Broker (单机模式)"
-    nohup sh "$bin_dir/mqbroker" -n "127.0.0.1:9876" autoCreateTopicEnable=true > "$log_dir/broker.log" 2>&1 &
+    nohup sh "$bin_dir/mqbroker" -n "127.0.0.1:9876" "${broker_args[@]}" autoCreateTopicEnable=true > "$log_dir/broker.log" 2>&1 &
     local broker_pid=$!
     sleep 5
 

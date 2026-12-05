@@ -41,6 +41,8 @@ USERS=100; MULTIPLIER=1.5; SPAWN_RATE=20; RUN_TIME=60
 MAX_CONCURRENCY=$MAX_USERS_DEFAULT
 ADAPTIVE_MODE="false"               # 默认不开启自适应递进模式
 MODE="standalone"; REMOTE_NODES=()
+MASTER_HOST="127.0.0.1"; MASTER_PORT=5557; EXPECT_WORKERS=1
+WORKER_PIDS=()
 SESSION_LABEL=""                    # 测试备注标签（空则自动生成）
 QUIET_MODE="false"                  # 是否开启简洁模式（带进度条）
 DESTRUCTIVE="false"                 # 是否开启破坏性测试模式（默认关闭）
@@ -225,8 +227,7 @@ show_top_memory_processes() {
 check_and_optimize_env() {
     log_info "正在进行发起端环境预检与调优..."
     
-    # 自动清理历史残留进程
-    pkill -f "locust.*distributedbench.py" >/dev/null 2>&1 || true
+    # 不终止其他会话或先启动的远端 worker。
 
     # 1. ulimit 提升
     local current_ulimit=$(ulimit -n)
@@ -332,6 +333,10 @@ show_help() {
     echo ""
     echo "模式切换:"
     echo "  -d             开启本地多核分布式模式"
+    echo "  -M <数量>      远端 worker 的 master 模式，等待指定数量 worker"
+    echo "  -W <主机>      worker 模式，连接指定 master（不启动本机 master）"
+    echo "  -P <端口>      master 通信端口，默认 5557"
+    echo "  -A <路径列表>  额外 GET 路由，如 '/about,关于;/health,健康'"
     echo "  -x             开启破坏性测试模式 (无视 SLA 熔断)"
     echo "  -q             开启简洁模式 (显示实时进度条)"
     exit 0
@@ -341,7 +346,7 @@ show_help() {
 # 4. 参数解析与执行入口
 # ==============================================================================
 
-while getopts "hH:u:t:r:m:c:L:S:F:w:dxq" opt; do
+while getopts "hH:u:t:r:m:c:L:S:F:w:M:W:P:A:dxq" opt; do
     case $opt in
         h) show_help ;;
         H) TARGET_HOST=$OPTARG ;;
@@ -356,11 +361,18 @@ while getopts "hH:u:t:r:m:c:L:S:F:w:dxq" opt; do
         w) IFS=':' read -r LOCUST_MIN_WAIT LOCUST_MAX_WAIT <<< "$OPTARG"
            export LOCUST_MIN_WAIT; export LOCUST_MAX_WAIT ;;
         d) MODE="master" ;;
+        M) MODE="remote-master"; EXPECT_WORKERS="$OPTARG" ;;
+        W) MODE="worker"; MASTER_HOST="$OPTARG" ;;
+        P) MASTER_PORT="$OPTARG" ;;
+        A) export LOCUST_ADDITIONAL_PATHS="$OPTARG" ;;
         x) export DESTRUCTIVE=true ;;
         q) QUIET_MODE=true ;;
         *) exit 1 ;;
     esac
 done
+[[ "$MASTER_PORT" =~ ^[0-9]{1,5}$ ]] && (( 10#$MASTER_PORT >= 1 && 10#$MASTER_PORT <= 65535 )) || { log_err "无效的 master 端口"; exit 1; }
+[[ "$EXPECT_WORKERS" =~ ^[1-9][0-9]{0,3}$ ]] || { log_err "worker 数量必须为 1-9999"; exit 1; }
+[[ "$MASTER_HOST" =~ ^[a-zA-Z0-9._:-]+$ ]] || { log_err "无效的 master 主机"; exit 1; }
 
 # 环境初始化
 init_env() {
@@ -373,9 +385,15 @@ init_env() {
         "$VENV_PATH/bin/pip" install -q locust pandas beautifulsoup4 lxml requests
         log_info "✅ 虚拟环境初始化完成"
     fi
-    check_and_optimize_env
+    if [[ "$MODE" != worker ]]; then check_and_optimize_env; fi
 }
 init_env
+if [[ "$MODE" == worker ]]; then
+    exec "$VENV_PATH/bin/locust" -f "$SCRIPT_DIR/distributedbench.py" --worker \
+        --master-host="$MASTER_HOST" --master-port="$MASTER_PORT"
+fi
+# 测试文件、翻译器和熔断标记均相对脚本目录解析。
+cd "$SCRIPT_DIR"
 
 # 运行准备
 DOMAIN=$(echo "$TARGET_HOST" | awk -F[/:] '{print $4}')
@@ -385,6 +403,16 @@ mkdir -p "$REPORT_DIR"
 # 优化建议 6: 使用进程组清理所有子进程，避免遗留 Python 子进程
 SUMMARY_SHOWN="false"  # 标记汇总报告是否已显示
 CLEANUP_DONE="false"   # 标记清理是否已完成
+stop_local_workers() {
+    local worker_pid
+    for worker_pid in "${WORKER_PIDS[@]:-}"; do
+        [[ -n "$worker_pid" ]] || continue
+        kill "$worker_pid" 2>/dev/null || true
+        wait "$worker_pid" 2>/dev/null || true
+    done
+    WORKER_PIDS=()
+}
+trap stop_local_workers EXIT
 cleanup_all() {
     # 防止重复执行
     [ "$CLEANUP_DONE" == "true" ] && return 0
@@ -392,8 +420,6 @@ cleanup_all() {
     log_info "正在清理所有子进程..."
     # 清理整个进程组，包括所有 Python 子进程
     pkill -P $MAIN_PID 2>/dev/null || true
-    # 额外清理可能残留的 locust 进程
-    pkill -f "locust" 2>/dev/null || true
     # 只在未显示过时才显示汇总报告
     if [ "$SUMMARY_SHOWN" == "false" ]; then
         show_duration_summary
@@ -422,8 +448,9 @@ while true; do
     v_locust="$VENV_PATH/bin/locust"
     v_python="$VENV_PATH/bin/python3"
 
-    if [ "$MODE" == "master" ]; then
-        workers=$(sysctl -n hw.ncpu || nproc || echo 4)
+    if [[ "$MODE" == master || "$MODE" == remote-master ]]; then
+        workers="$EXPECT_WORKERS"
+        if [[ "$MODE" == master ]]; then workers=$(sysctl -n hw.ncpu || nproc || echo 4); fi
         log_info "启动分布式模式 (Workers: $workers)..."
         
         # 创建 Worker 日志目录
@@ -431,15 +458,21 @@ while true; do
         mkdir -p "$WORKER_LOG_DIR"
         
         # 启动 Worker 并记录日志
+        WORKER_PIDS=()
+        if [[ "$MODE" == master ]]; then
         for i in $(seq 1 "$workers"); do
             "$v_locust" -f distributedbench.py --worker --master-host=127.0.0.1 \
+                --master-port="$MASTER_PORT" \
                 --logfile "${WORKER_LOG_DIR}/worker_${i}.log" > /dev/null 2>&1 &
+            WORKER_PIDS+=("$!")
         done
+        fi
         log_info "Worker 日志目录：$WORKER_LOG_DIR"
         
         "$v_locust" -f distributedbench.py --master --headless -u "$CURRENT_USERS" -r "$SPAWN_RATE" --run-time "${CURRENT_RUN_TIME}s" \
-               --host="$TARGET_HOST" --html "${REPORT_BASE}.html" --csv "${REPORT_BASE}" --expect-workers "$workers"
-        pkill -f "locust.*--worker" || true
+               --host="$TARGET_HOST" --html "${REPORT_BASE}.html" --csv "${REPORT_BASE}" --expect-workers "$workers" \
+               --master-bind-port="$MASTER_PORT" --expect-workers-max-wait=60
+        stop_local_workers
     else
         # 简洁模式下静默 locust 输出，避免与进度条交叉
         if [ "$QUIET_MODE" == "true" ]; then

@@ -197,6 +197,7 @@ Maven Daemon 是 Apache Maven 的守护进程版本，提供更快的构建速�
 它通过在后台保持 JVM 进程运行，避免了每次构建都启动 JVM 的开销。
 
 用法: ./${SCRIPT_NAME} [选项]
+构建: ./${SCRIPT_NAME} run <mvnd 参数...> 或 ./${SCRIPT_NAME} clean package
 
 选项:
     -h, --help                  显示此帮助信息
@@ -969,7 +970,23 @@ do_upgrade() {
 }
 
 # === 主函数 ===
+run_mvnd() {
+    local binary
+    binary=$(command -v mvnd 2>/dev/null || true)
+    if [[ -z "$binary" ]]; then
+        for binary in "$INSTALL_DIR/bin/mvnd" "$HOME/.mvnd/bin/mvnd" "$HOME/mvnd/bin/mvnd"; do
+            [[ ! -x "$binary" ]] || break
+        done
+    fi
+    [[ -n "$binary" && -x "$binary" ]] || { print_error "mvnd 未安装，请先运行本脚本安装"; return 1; }
+    exec "$binary" "$@"
+}
+
 main() {
+    case "${1:-}" in
+        run|--) shift; run_mvnd "$@"; return ;;
+        clean|package|test|verify|compile|install|deploy|validate|site|*:*) run_mvnd "$@"; return ;;
+    esac
     # 先解析参数，因为可能在参数处理中就需要退出
     parse_arguments "$@"
 

@@ -10,6 +10,20 @@ MIN_WAIT = float(os.getenv('LOCUST_MIN_WAIT', 1.0))
 MAX_WAIT = float(os.getenv('LOCUST_MAX_WAIT', 2.0))
 POST_PATH = os.getenv('POST_API_PATH')
 
+def parse_additional_paths(value):
+    paths = []
+    for item in value.split(';'):
+        if not item.strip():
+            continue
+        path, _, name = item.strip().partition(',')
+        if not path.startswith('/') or path.startswith('//') or any(c in path for c in '\r\n'):
+            raise ValueError('LOCUST_ADDITIONAL_PATHS requires relative paths starting with /')
+        if path != '/' and (path, name or path) not in paths:
+            paths.append((path, name or path))
+    return paths
+
+ADDITIONAL_PATHS = parse_additional_paths(os.getenv('LOCUST_ADDITIONAL_PATHS', ''))
+
 # SLA 阈值（支持环境变量覆盖）
 MAX_RT = int(os.getenv('MAX_AVERAGE_RESPONSE_TIME', DEFAULT_SLA['max_avg_rt']))
 MAX_FAIL_RATE = float(os.getenv('MAX_FAILURE_RATE', DEFAULT_SLA['max_fail_rate']))
@@ -49,7 +63,16 @@ class WebsiteUser(FastHttpUser):
     @task(3)
     def index(self):
         """基础 GET 请求"""
-        self.client.get("/", name="首页")
+        with self.client.get("/", name="首页", catch_response=True) as response:
+            if response.status_code != 200:
+                response.failure(f"Unexpected status: {response.status_code}")
+
+    @task(1)
+    def custom_paths(self):
+        for path, name in ADDITIONAL_PATHS:
+            with self.client.get(path, name=name, catch_response=True) as response:
+                if response.status_code != 200:
+                    response.failure(f"Unexpected status: {response.status_code}")
 
     @task(1)
     def complex_scenario(self):

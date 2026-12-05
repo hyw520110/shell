@@ -16,6 +16,8 @@ PASSWORD_SET=0
 YES=0
 NO_START=0
 FORCE_DOWNLOAD=0
+RESET_TARGET=""
+DRY_RUN=0
 
 MAC_URL="https://download.teamviewer.com/download/TeamViewer.dmg"
 DEB_URL="https://download.teamviewer.com/download/linux/teamviewer_amd64.deb"
@@ -72,6 +74,8 @@ TeamViewer 一键安装、更新和卸载脚本
   -i, --install             安装或更新（默认）
   -u, --uninstall           卸载 TeamViewer
   -s, --status              显示版本、设备 ID 和服务状态
+      --reset TARGET       Linux 配置重置：teamviewer / anydesk / all
+      --dry-run            仅预览重置文件与服务，不执行操作
 
 参数:
   -d, --install-dir DIR     安装目录（系统包路径固定，仅用于显式校验）
@@ -104,6 +108,11 @@ parse_args() {
             -i|--install) ACTION="install"; shift ;;
             -u|--uninstall) ACTION="uninstall"; shift ;;
             -s|--status) ACTION="status"; shift ;;
+            --reset)
+                [[ $# -gt 1 ]] || { log_error "--reset 需要明确目标"; exit 1; }
+                case "$2" in teamviewer|anydesk|all) RESET_TARGET="$2" ;; *) log_error "无效的重置目标"; exit 1 ;; esac
+                ACTION=reset; shift 2 ;;
+            --dry-run) DRY_RUN=1; shift ;;
             -d|--install-dir)
                 [[ $# -gt 1 ]] || { log_error "$1 需要目录参数"; exit 1; }
                 INSTALL_DIR="$(expand_path "$2")"; shift 2 ;;
@@ -123,6 +132,8 @@ parse_args() {
         esac
     done
 
+    if [[ "$ACTION" == reset ]]; then return 0; fi
+    [[ "$DRY_RUN" == 0 ]] || { log_error "--dry-run 仅支持 --reset"; exit 1; }
     INSTALL_DIR="${INSTALL_DIR:-$(default_install_dir)}"
     DOWNLOAD_DIR="${DOWNLOAD_DIR:-$(default_download_dir)}"
     if [[ "$INSTALL_DIR" != "$(default_install_dir)" ]]; then
@@ -393,6 +404,59 @@ install_or_update() {
     show_status
 }
 
+reset_configs() {
+    is_linux || { log_error "配置重置当前仅支持 Linux"; return 1; }
+    local user user_home file service active answer suffix
+    local -a files=() services=()
+    user=$(target_user)
+    user_home=$(home_for_user "$user")
+    [[ "$user_home" == /* && "$user_home" != / ]] || { log_error "无法确定目标用户主目录"; return 1; }
+    if [[ "$RESET_TARGET" == teamviewer || "$RESET_TARGET" == all ]]; then
+        files+=(/opt/teamviewer/config/global.conf)
+        services+=(teamviewerd)
+    fi
+    if [[ "$RESET_TARGET" == anydesk || "$RESET_TARGET" == all ]]; then
+        files+=("$user_home/.anydesk/system.conf" "$user_home/.anydesk/service.conf" /etc/anydesk/system.conf /etc/anydesk/service.conf)
+        services+=(anydesk)
+    fi
+    log_info "重置目标: ${RESET_TARGET}；用户: $user"
+    printf '服务: %s\n' "${services[@]}"
+    for file in "${files[@]}"; do
+        [[ ! -L "$file" ]] || { log_error "拒绝处理符号链接: $file"; return 1; }
+        printf '备份并移开（存在时）: %s\n' "$file"
+    done
+    [[ "$DRY_RUN" == 0 ]] || return 0
+    command_exists systemctl || { log_error "此重置操作需要 systemd"; return 1; }
+    if [[ "$YES" != 1 ]]; then
+        read -r -p "重置会改变设备配置并可能断开远程连接，继续？[y/N]: " answer
+        [[ "$answer" == y || "$answer" == Y ]] || { log_info "已取消"; return 0; }
+    fi
+    sudo -v || return 1
+    suffix=".backup.$(date +%Y%m%d_%H%M%S).$$"
+    # 每个服务单独停止/恢复，失败时也恢复原本运行中的服务。
+    for service in "${services[@]}"; do
+        active=0
+        if systemctl is-active --quiet "$service"; then
+            active=1; sudo systemctl stop "$service" || return 1
+        fi
+        for file in "${files[@]}"; do
+            case "$service:$file" in
+                teamviewerd:/opt/teamviewer/*|anydesk:*/.anydesk/*|anydesk:/etc/anydesk/*) ;;
+                *) continue ;;
+            esac
+            if sudo test -f "$file"; then
+                if ! sudo cp -p -- "$file" "$file$suffix" || ! sudo chmod 600 "$file$suffix" || ! sudo rm -- "$file"; then
+                    log_error "重置失败，配置备份保留在原文件旁: $file$suffix"
+                    [[ "$active" == 0 ]] || sudo systemctl start "$service"
+                    return 1
+                fi
+                log_info "配置备份: $file$suffix"
+            fi
+        done
+        [[ "$active" == 0 ]] || sudo systemctl start "$service" || return 1
+    done
+}
+
 main() {
     is_macos || is_linux || { log_error "不支持的系统: $(uname -s)"; exit 1; }
     parse_args "$@"
@@ -400,6 +464,7 @@ main() {
         install) install_or_update ;;
         uninstall) uninstall_teamviewer ;;
         status) show_status ;;
+        reset) reset_configs ;;
     esac
 }
 

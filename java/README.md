@@ -79,6 +79,8 @@ cd java
 |---------|------|---------|---------|
 | `build-tools/mvnd/mvnd.sh` | mvnd安装脚本 | ✅ | ✅ |
 
+旧 `build-tools/maven/mvnd.sh` 的构建透传已并入 `build-tools/mvnd/mvnd.sh`：已安装 mvnd 时可执行 `bash java/build-tools/mvnd/mvnd.sh run clean package`，常见构建目标也可直接写 `bash java/build-tools/mvnd/mvnd.sh clean package`。以 `-D`、`-pl` 等参数开头时使用 `run` 或 `--`，避免与安装器选项冲突；参数逐个透传，不加载 shell rc。找不到 mvnd 时提示先安装，不静默修改环境。
+
 ### 应用管理
 
 | 脚本文件 | 说明 | 版本检测 | 帮助函数 |
