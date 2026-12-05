@@ -2,6 +2,19 @@
 
 Linux 系统运维脚本集合，按功能分类管理。
 
+## 日志与缓存统一入口
+
+日志清理统一为 `disk/clean_logs.sh`，根目录及 `utils` 下的旧入口已迁移。旧 cron 不会自动修改，应核对后改为新路径：
+
+```bash
+bash os/disk/clean_logs.sh -d ~/logs -r 10 --dry-run
+bash os/disk/clean_logs.sh -d ~/logs -r 10 --schedule --dry-run
+```
+
+缺失目录直接报错，不回退扫描 `/`；目标目录必须在运维仓库外。只处理过期 `.log/.log.gz`，跳过使用中的文件；实际清理需要 lsof 或 fuser。只有显式 `--schedule` 才登记每天 01:00 的任务，该操作先备份当前 crontab，且不立即清理；重复配置不重写。`--dry-run` 不改文件或 cron。旧位置参数目录仍可使用，但已有 cron 的脚本路径需要更新。
+
+缓存操作统一为 `utils/cachemanager.sh`。手动清理先 sync；支持 `monitor memavailable [MB] [秒] [类型]`、`monitor zone [秒]`、旧 `config [GB]` 和独立的 extra/min/swappiness 参数。旧 GB 模式保留二进制换算，不隐式修改 swappiness；RocketMQ 旧 setcache 的十进制数值请通过 `--extra-kbytes/--min-kbytes` 明确传入。`--dry-run` 可预览所有写操作；实际监控与内核修改仅支持 Linux/root。
+
 ## 目录结构
 
 ```
