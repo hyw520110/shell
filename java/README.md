@@ -182,9 +182,11 @@ cd java
 ### Java 应用管理
 
 **部署应用**：
+
+本仓库保存从实际项目同步的运维副本，具体能力、配套关系和同步规则见 [应用运维说明](java-app/README.md)。
+
 ```bash
-cd java-app
-./deploy.sh --services user-service,order-service
+bash java-app/deploy.sh --project-dir /path/to/project --services user-service,order-service
 ```
 
 **构建应用**：

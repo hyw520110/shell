@@ -28,15 +28,15 @@ get_now_ms() {
 readonly SCRIPT_START_TIME_MS=$(get_now_ms)
 readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ -f "$SCRIPT_DIR/pom.xml" ] || [ -f "$SCRIPT_DIR/package.sh" ]; then
-    readonly CURRENT_DIR="$SCRIPT_DIR"
+    CURRENT_DIR="$SCRIPT_DIR"
 elif [ -f "$SCRIPT_DIR/../pom.xml" ] || [ -f "$SCRIPT_DIR/../package.sh" ]; then
-    readonly CURRENT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+    CURRENT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 else
-    readonly CURRENT_DIR="$SCRIPT_DIR"
+    CURRENT_DIR="$SCRIPT_DIR"
 fi
-readonly PROJECT_NAME="${PROJECT_NAME:-$(basename "$CURRENT_DIR")}"
-readonly BUILD_FILE="$CURRENT_DIR/package.sh"
-readonly DEPENDENCY_FILE="${CURRENT_DIR}/.service-order.conf"
+PROJECT_NAME="${PROJECT_NAME:-}"
+BUILD_FILE="$CURRENT_DIR/package.sh"
+DEPENDENCY_FILE="${CURRENT_DIR}/.service-order.conf"
 # SSH 优化：增加连接复用与保活，并避免 ssh-agent 中过多身份导致认证失败
 readonly SSH_OPTS='-o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ServerAliveInterval=30 -o IdentitiesOnly=yes -o ControlMaster=auto -o ControlPath=/tmp/ssh-%r@%h:%p -o ControlPersist=60s'
 if [ -n "${DEPLOY_SSH_PASSWORD:-}" ] && command -v sshpass >/dev/null 2>&1; then
@@ -74,10 +74,14 @@ SKYWALKING_AGENT_JAR="${SKYWALKING_AGENT_JAR:-}"
 REMOTE_HEALTH_PORT="${REMOTE_HEALTH_PORT:-}"
 REMOTE_HEALTH_PATH="${REMOTE_HEALTH_PATH:-}"
 REMOTE_HEALTH_TIMEOUT="${REMOTE_HEALTH_TIMEOUT:-60}"
+JAR_FILE="${JAR_FILE:-}"
+HEALTH_URL="${HEALTH_URL:-}"
+HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-60}"
 
 # 标志位
 FAIL_FAST="${FAIL_FAST:-}"
 PERFORM_ROLLBACK="${PERFORM_ROLLBACK:-false}"
+ROLLBACK_ONLY=false
 FORCE_DEPLOYMENT="${FORCE_DEPLOYMENT:-false}"
 FORCE_BUILD="${FORCE_BUILD:-false}"
 SKIP_BUILD="${SKIP_BUILD:-false}"
@@ -91,7 +95,7 @@ MAVEN_PROFILE="${MAVEN_PROFILE:-dev}"
 
 # 缓存变量
 SOURCE_HASHES_MANIFEST="${DEFAULT_DEPLOY_TMP_DIR}/.${PROJECT_NAME}.manifest"
-REMOTE_MANIFEST_PATH="${HOME}/tmp/.deploy.manifest"
+REMOTE_MANIFEST_PATH="${DEPLOY_BASE_DIR}/.deploy.manifest"
 CACHED_PRUNE_EXPR=""
 MODULE_LIST=()
 
@@ -105,11 +109,14 @@ show_help() {
   -s, --services <列表>    需部署的服务名列表，支持多个(,分隔)，不指定默认所有。
   -r, --remotes <列表>     远程主机列表，格式: "user1@host1,user2@host2"。
   --src-dir <目录>         服务包(.tar.gz)源目录。默认: ~/tmp。
+  --project-dir <目录>     指定项目根目录，读取该项目的构建脚本与服务顺序。
+  --jar <文件>            发布单个 JAR，必须用 --services 指定一个服务名。
   -d, --deploy-dir <目录>  基础部署目录。默认: ~/webapps。
   -P, --profile <环境>     Maven 部署环境/Profile (dev, test, prod)。默认: dev。
   -j, --jvm <参数>         指定JVM参数。
   --fail-fast             首个服务部署失败时立即终止；默认 dev 关闭，test/staging/prod 开启。
   --rollback              部署失败时自动回滚到上一个版本。
+  --rollback-only         手动恢复一个服务的最新备份，必须指定 --services。
   --backup-dir <目录>      指定备份目录。
   --keep-backups <数量>    保留的备份数量 (默认: 5)。
   --dry-run-cleanup       仅显示备份清理信息而不实际删除。
@@ -127,6 +134,8 @@ show_help() {
   --remote-health-port <端口>   每台远端部署后检查该节点端口，成功后才继续下一台。
   --remote-health-path <路径>   可选 HTTP 健康路径；留空仅做 TCP 检查。
   --remote-health-timeout <秒>  单台远端健康检查超时，默认 60 秒。
+  --health-url <URL>       每个服务启动后检查 HTTP/HTTPS 地址；失败时本次发布失败。
+  --health-timeout <秒>    HTTP 健康检查总超时，默认 60 秒。
   -h, --help               显示此帮助信息。
 
 EOF
@@ -272,6 +281,41 @@ normalize_remotes() {
 
 check_command() {
     for cmd in "$@"; do command -v "$cmd" >/dev/null 2>&1 || die "必需的命令 $cmd 未找到"; done
+}
+
+deploy_real_path() {
+    local path="$1" parent leaf
+    [[ "$path" == /* ]] || path="$PWD/$path"
+    if [ -d "$path" ]; then (cd "$path" && pwd -P); return; fi
+    parent=$(deploy_real_path "$(dirname "$path")") || return 1
+    leaf=$(basename "$path")
+    case "$leaf" in
+        .) printf '%s\n' "$parent" ;;
+        ..) dirname "$parent" ;;
+        *) printf '%s/%s\n' "${parent%/}" "$leaf" ;;
+    esac
+}
+
+validate_deploy_directory() {
+    local target probe home
+    [ -n "$1" ] || { log_error '部署目录不能为空'; return 1; }
+    target=$(deploy_real_path "$1") || return 1
+    home=$(deploy_real_path "$HOME") || return 1
+    case "$target" in /|"$home") log_error '拒绝使用根目录或用户主目录'; return 1 ;; esac
+    [[ ! -e "$target" || -d "$target" ]] || { log_error '部署目标不是目录'; return 1; }
+    [[ ! -L "$target" ]] || { log_error '部署目标包含无法解析的软链接'; return 1; }
+    # 入口既可在项目中运行，也可独立分发；不依赖运维仓库辅助文件。
+    for probe in "$SCRIPT_DIR" "$target"; do
+        while [[ "$probe" != / ]]; do
+            if [[ -f "$probe/AGENTS.md" && -f "$probe/ai/ai-hub.sh" ]]; then
+                case "$target/" in "$probe/"*) log_error '拒绝将部署数据写入运维仓库'; return 1 ;; esac
+                case "$probe/" in "$target/"*) log_error '部署目录包含运维仓库，拒绝操作'; return 1 ;; esac
+            fi
+            probe="${probe%/*}"
+            [ -n "$probe" ] || probe=/
+        done
+    done
+    printf '%s\n' "$target"
 }
 
 find_support_file() {
@@ -581,6 +625,10 @@ detect_changes() {
 }
 find_package_path() {
     local name=$1; local dir=$2
+    if [ -n "$JAR_FILE" ]; then
+        [ -f "$JAR_FILE" ] && printf '%s\n' "$JAR_FILE"
+        return 0
+    fi
     local p=""
     for f in "${dir}/${name}-"*.tar.gz "${dir}/${name}.tar.gz"; do
         if [ -f "$f" ]; then p="$f"; break; fi
@@ -590,7 +638,36 @@ find_package_path() {
             if [ -f "$f" ]; then p="$f"; break; fi
         done
     fi
+    if [ -z "$p" ] && [ -d "$dir" ]; then
+        while IFS= read -r f; do
+            p="$f"; break
+        done < <(find "$dir" -type f \( -name "${name}-*.tar.gz" -o -name "${name}.tar.gz" \) -print | sort)
+    fi
     echo "$p"
+}
+
+check_service_health() {
+    [ -n "$HEALTH_URL" ] || return 0
+    local deadline=$((SECONDS + HEALTH_TIMEOUT)) remaining request_timeout
+    while (( SECONDS < deadline )); do
+        remaining=$((deadline - SECONDS))
+        request_timeout=$remaining
+        (( request_timeout <= 5 )) || request_timeout=5
+        if curl --fail --silent --show-error --connect-timeout "$request_timeout" --max-time "$request_timeout" "$HEALTH_URL" >/dev/null 2>&1; then
+            return 0
+        fi
+        (( SECONDS < deadline )) && sleep 1
+    done
+    log_error "HTTP 健康检查超时: $HEALTH_URL"
+    return 1
+}
+
+service_is_running() {
+    local dir="${DEPLOY_BASE_DIR}/$1"
+    ps -axo command= | awk -v path="$dir/" '
+        /(^|[ \/])java([[:space:]]|$)/ && index($0, path) { found=1 }
+        END { exit !found }
+    '
 }
 
 kill_process_tree() {
@@ -668,6 +745,7 @@ rollback_to_backup() {
     fi
 
     local deploy_dir="${deploy_base_dir}/${service_name}"
+    validate_deploy_directory "$deploy_dir" >/dev/null || return 1
 
     log_info "开始回退服务 $service_name 到备份版本: $latest_backup_dir"
 
@@ -686,20 +764,20 @@ rollback_to_backup() {
     log_info "服务 $service_name 已回退到备份版本，尝试重新启动..."
 
     # 尝试启动回退后的服务
+    export CUSTOM_JVM_OPTS
     local t=$((STARTUP_TIMEOUT + 30))
-    if run_start_script_with_timeout "$service_name" "$deploy_dir" "$t"; then
+    if run_start_script_with_timeout "$service_name" "$deploy_dir" "$t" && check_service_health; then
         log_info "回退后的服务 $service_name 启动成功"
         return 0
     else
         log_error "回退后的服务 $service_name 启动失败"
-        # 即使回退后的服务启动失败，也不返回错误
-        # 这样可以让部署流程继续
-        return 0
+        return 1
     fi
 }
 
 deploy_service() {
     local name=$1; local dir="${DEPLOY_BASE_DIR}/${name}"; local lock="/tmp/${name}.deploy.lock"
+    validate_deploy_directory "$dir" >/dev/null || return 1
     local prod_backup_dir=""
     local staging_dir="${DEPLOY_BASE_DIR}/.deploy-staging/${name}.$$"
     if [ -f "$lock" ]; then
@@ -740,8 +818,16 @@ deploy_service() {
         restore_backup_snapshot "$name" "$dir" "$prod_backup_dir" || true
         return 1
     fi
-    if ! tar -xzf "$pkg" -C "$staging_dir" --strip-components=1; then
-        log_error "解压服务包失败: $pkg"
+    local package_ready=false
+    if [ -n "$JAR_FILE" ]; then
+        if mkdir -p "$staging_dir/lib" "$staging_dir/conf" && cp "$pkg" "$staging_dir/lib/$name.jar"; then
+            package_ready=true
+        fi
+    elif tar -xzf "$pkg" -C "$staging_dir" --strip-components=1; then
+        package_ready=true
+    fi
+    if [ "$package_ready" != true ]; then
+        log_error "准备服务包失败: $pkg"
         restore_backup_snapshot "$name" "$dir" "$prod_backup_dir" || true
         safe_remove_tree "$staging_dir" || true
         return 1
@@ -789,7 +875,7 @@ deploy_service() {
     fi
     export CUSTOM_JVM_OPTS SKYWALKING_ENABLED SKYWALKING_BACKEND_SERVICES SW_AGENT_COLLECTOR_BACKEND_SERVICES SKYWALKING_GRPC_LOG_LEVEL SKYWALKING_AGENT_VERSION SKYWALKING_AGENT_JAR
     local t=$((STARTUP_TIMEOUT + 30))
-    if ! run_start_script_with_timeout "$name" "$dir" "$t"; then
+    if ! run_start_script_with_timeout "$name" "$dir" "$t" || ! check_service_health; then
         log_error "$name 启动失败"
         if [ "$IS_DEV_MODE" = true ]; then
             safe_remove_tree "$staging_dir" || true
@@ -818,52 +904,87 @@ deploy_service() {
 execute_deployment_plan() {
     local list=$1; local start=$(get_now_ms); local succ=0; local fail=0; local skip=0
     install_deploy_root_helpers
-    [ -f "$REMOTE_MANIFEST_PATH" ] && while read -r h n; do local safe_n=${n//[^a-zA-Z0-9_]/_}; eval "DEPLOYED_HASH_${safe_n}='$h'"; done < "$REMOTE_MANIFEST_PATH"
-    local to_dep=()
     local failed_services=()
     local skipped_services=()
-    IFS=',' read -r -a input <<< "$list"; local new_m=$(mktemp)
+    local input=() s p pn ph old_h unchanged ok
+    IFS=',' read -r -a input <<< "$list"
+    local new_m
+    new_m=$(mktemp "${DEPLOY_BASE_DIR}/.deploy-manifest.XXXXXX") || return 1
+    if [ -f "$REMOTE_MANIFEST_PATH" ]; then cp "$REMOTE_MANIFEST_PATH" "$new_m"; fi
+    log_info "按依赖顺序处理服务: $list"
     for s in "${input[@]}"; do
-        local p=$(find_package_path "$s" "$GZ_FILE_DIR")
-        if [ -n "$p" ]; then
-            local pn=$(basename "$p"); local ph=$(calculate_file_hash "$p"); local safe_pn=${pn//[^a-zA-Z0-9_]/_}; local old_h=""
-            eval "old_h=\"\${DEPLOYED_HASH_${safe_pn}:-}\""
-            if [ "$FORCE_DEPLOYMENT" = true ] || [ -z "$old_h" ] || [ "$ph" != "$old_h" ]; then to_dep+=("$s")
-            else ((skip+=1)); skipped_services+=("$s"); log_debug "跳过未变更: $s"; fi
-            echo "$ph $pn" >> "$new_m"
+        if [[ ! "$s" =~ ^[A-Za-z0-9_-][A-Za-z0-9_.-]*$ || "$s" = '.' || "$s" = '..' ]]; then
+            log_error '服务名包含不支持的字符'
+            ((fail+=1)); failed_services+=("$s")
+            [ "$FAIL_FAST" != true ] || break
+            continue
+        fi
+        p=$(find_package_path "$s" "$GZ_FILE_DIR")
+        if [ -z "$p" ]; then
+            log_error "未找到服务包: $s"
+            ((fail+=1)); failed_services+=("$s")
+            [ "$FAIL_FAST" != true ] || break
+            continue
+        fi
+        pn=$(basename "$p"); ph=$(calculate_file_hash "$p")
+        if [ -z "$ph" ]; then
+            log_error "读取服务包哈希失败: $s"
+            ((fail+=1)); failed_services+=("$s")
+            [ "$FAIL_FAST" != true ] || break
+            continue
+        fi
+        old_h=$(awk -v name="$pn" -v service="$s" '$2 == name && ($3 == service || $3 == "") {print $1; exit}' "$new_m")
+        unchanged=false; ok=false
+        if [ "$FORCE_DEPLOYMENT" != true ] && [ "$ph" = "$old_h" ] && [ -x "$DEPLOY_BASE_DIR/$s/bin/start.sh" ]; then
+            unchanged=true
+            if service_is_running "$s"; then
+                if check_service_health; then ok=true; fi
+            else
+                log_info "$s 的包未变化，但进程未运行，尝试启动"
+                if run_start_script_with_timeout "$s" "$DEPLOY_BASE_DIR/$s" "$STARTUP_TIMEOUT" && check_service_health; then ok=true; fi
+            fi
+        elif deploy_service "$s"; then
+            ok=true
+        fi
+        if [ "$ok" = true ]; then
+            if [ "$unchanged" = true ]; then
+                ((skip+=1)); skipped_services+=("$s")
+            else
+                ((succ+=1))
+                awk -v name="$pn" -v service="$s" '!($2 == name && ($3 == service || $3 == ""))' "$new_m" > "$new_m.next"
+                printf '%s %s %s\n' "$ph" "$pn" "$s" >> "$new_m.next"
+                mv "$new_m.next" "$new_m"
+            fi
+        else
+            ((fail+=1)); failed_services+=("$s")
+            [ "$FAIL_FAST" != true ] || break
         fi
     done
-    if [ ${#to_dep[@]} -eq 0 ]; then log_info "所有服务 ($skip 个) 无需变更。"
-    else log_info "开始部署 ${#to_dep[@]} 个服务: ${to_dep[*]}"
-        if [ ${#to_dep[@]} -gt 1 ]; then
-            if [ "$FAIL_FAST" = true ]; then
-                log_info "部署失败策略: 快速失败（遇到单服务启动失败即中断整体部署）"
-            else
-                log_info "部署失败策略: 容错继续（单服务启动失败将继续尝试部署其他服务）"
-            fi
-        fi
-        for s in "${to_dep[@]}"; do
-            if deploy_service "$s"; then
-                ((succ+=1))
-            else
-                ((fail+=1))
-                failed_services+=("$s")
-                [ "$FAIL_FAST" = true ] && break
-            fi
-        done
-    fi
-    [ -s "$new_m" ] && mv "$new_m" "$REMOTE_MANIFEST_PATH" || rm -f "$new_m"
+    if [ -s "$new_m" ]; then mv "$new_m" "$REMOTE_MANIFEST_PATH"; else rm -f "$new_m"; fi
     log_info "任务结束: 成功 $succ, 失败 $fail, 跳过 $skip (总耗时 $(format_duration_ms $(($(get_now_ms) - start))))"
     [ ${#failed_services[@]} -gt 0 ] && log_warn "失败服务: ${failed_services[*]}"
     [ ${#skipped_services[@]} -gt 0 ] && log_info "跳过服务: ${skipped_services[*]}"
-    if [ ${#failed_services[@]} -gt 0 ] && [ "$FAIL_FAST" = true ]; then
-        return 1
-    fi
+    [ ${#failed_services[@]} -eq 0 ] || return 1
     return 0
 }
 
 # 编排逻辑
 prepare_packages() {
+    if [ -n "$JAR_FILE" ]; then
+        export ORDERED_SERVICE_LIST="$SERVICE_NAMES"
+        return 0
+    fi
+    if [ "$SKIP_BUILD" = true ] && [ ! -f "$CURRENT_DIR/pom.xml" ]; then
+        if [ -f "$DEPENDENCY_FILE" ]; then source "$DEPENDENCY_FILE"; fi
+        if [ -n "$SERVICE_NAMES" ]; then
+            export ORDERED_SERVICE_LIST="$SERVICE_NAMES"
+        elif [[ -n ${SERVICE_DEPENDENCY_ORDER+x} ]] && [ ${#SERVICE_DEPENDENCY_ORDER[@]} -gt 0 ]; then
+            export ORDERED_SERVICE_LIST=$(join_array_comma "${SERVICE_DEPENDENCY_ORDER[@]}")
+        else
+            die "独立发布服务包需要 --services 或项目 .service-order.conf"
+        fi
+        return 0
+    fi
     init_module_path_cache
     # 当依赖顺序文件不存在时，复用 package.sh 的 --gen-deps 生成完整文件
     # 避免 Jenkins 干净检出后 .service-order.conf 缺失导致领域服务变更无法映射到服务名
@@ -980,12 +1101,20 @@ distribute_to_remote() {
 
     cmd+="export GZ_FILE_DIR=\"\$HOME/$r_tmp\" DEPLOY_BASE_DIR=\"\$HOME/webapps\" MAVEN_PROFILE='$MAVEN_PROFILE' "
     cmd+="ORDERED_SERVICE_LIST='$ORDERED_SERVICE_LIST' FORCE_DEPLOYMENT='$FORCE_DEPLOYMENT' "
+    cmd+="SERVICE_NAMES='$ORDERED_SERVICE_LIST' "
     cmd+="CUSTOM_JVM_OPTS='$CUSTOM_JVM_OPTS' LOG_LEVEL='$LOG_LEVEL' STARTUP_TIMEOUT='$STARTUP_TIMEOUT' "
     cmd+="SKYWALKING_ENABLED='$SKYWALKING_ENABLED' SKYWALKING_BACKEND_SERVICES='$SKYWALKING_BACKEND_SERVICES' "
     cmd+="SW_AGENT_COLLECTOR_BACKEND_SERVICES='$SW_AGENT_COLLECTOR_BACKEND_SERVICES' SKYWALKING_GRPC_LOG_LEVEL='$SKYWALKING_GRPC_LOG_LEVEL' "
     cmd+="SKYWALKING_AGENT_VERSION='$SKYWALKING_AGENT_VERSION' SKYWALKING_AGENT_JAR='$SKYWALKING_AGENT_JAR' "
     cmd+="KEEP_BACKUPS='$KEEP_BACKUPS' PERFORM_ROLLBACK='$PERFORM_ROLLBACK' FAIL_FAST='$FAIL_FAST' "
     cmd+="NO_STARTUP_LOG='$NO_STARTUP_LOG' DRY_RUN_CLEANUP='$DRY_RUN_CLEANUP' "
+    local quoted_health quoted_jar
+    printf -v quoted_health '%q' "$HEALTH_URL"
+    cmd+="HEALTH_URL=$quoted_health HEALTH_TIMEOUT='$HEALTH_TIMEOUT' "
+    if [ -n "$JAR_FILE" ]; then
+        printf -v quoted_jar '%q' "$r_tmp/$(basename "$JAR_FILE")"
+        cmd+="JAR_FILE=\"\$HOME\"/$quoted_jar "
+    fi
     cmd+="&& chmod +x \"\$HOME/$r_tmp/deploy.sh\" && \"\$HOME/$r_tmp/deploy.sh\" --remote-execution"
 
     # 执行远程部署命令，增加调试信息
@@ -1033,14 +1162,22 @@ verify_remote_health() {
 parse_args() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
+            -s|--services|-r|--remotes|--src-dir|--project-dir|--jar|-d|--deploy-dir|-P|--profile|-j|--jvm|--backup-dir|--keep-backups|--wait|--log-level|--skywalking-backend|--skywalking-log-level|--skywalking-agent-version|--skywalking-agent-jar|--remote-health-port|--remote-health-path|--remote-health-timeout|--health-url|--health-timeout)
+                [[ $# -ge 2 && -n "$2" ]] || die "参数 $1 缺少值"
+                ;;
+        esac
+        case "$1" in
             -s|--services) SERVICE_NAMES="$2"; shift 2 ;;
             -r|--remotes) REMOTES_STR="$2"; shift 2 ;;
             --src-dir) GZ_FILE_DIR="$2"; shift 2 ;;
+            --project-dir) CURRENT_DIR="$2"; shift 2 ;;
+            --jar) JAR_FILE="$2"; SKIP_BUILD=true; shift 2 ;;
             -d|--deploy-dir) DEPLOY_BASE_DIR="$2"; shift 2 ;;
             -P|--profile) MAVEN_PROFILE="$2"; shift 2 ;;
             -j|--jvm) CUSTOM_JVM_OPTS="$2"; shift 2 ;;
             --fail-fast) FAIL_FAST=true; shift ;;
             --rollback) PERFORM_ROLLBACK=true; shift ;;
+            --rollback-only) ROLLBACK_ONLY=true; shift ;;
             --backup-dir) CUSTOM_BACKUP_DIR="$2"; shift 2 ;;
             --keep-backups) KEEP_BACKUPS="$2"; shift 2 ;;
             --dry-run-cleanup) DRY_RUN_CLEANUP=true; shift ;;
@@ -1058,6 +1195,8 @@ parse_args() {
             --remote-health-port) REMOTE_HEALTH_PORT="$2"; shift 2 ;;
             --remote-health-path) REMOTE_HEALTH_PATH="$2"; shift 2 ;;
             --remote-health-timeout) REMOTE_HEALTH_TIMEOUT="$2"; shift 2 ;;
+            --health-url) HEALTH_URL="$2"; shift 2 ;;
+            --health-timeout) HEALTH_TIMEOUT="$2"; shift 2 ;;
             --remote-execution) IS_REMOTE_EXECUTION=true; shift ;;
             -h|--help) show_help; exit 0 ;;
             *) echo "未知参数: $1"; exit 1 ;;
@@ -1092,11 +1231,48 @@ apply_deploy_failure_policy() {
 
 main() {
     parse_args "$@"
+    CURRENT_DIR=$(cd "$CURRENT_DIR" && pwd -P) || die '项目目录不存在'
+    PROJECT_NAME="${PROJECT_NAME:-$(basename "$CURRENT_DIR")}"
+    BUILD_FILE="$CURRENT_DIR/package.sh"
+    DEPENDENCY_FILE="$CURRENT_DIR/.service-order.conf"
+    SOURCE_HASHES_MANIFEST="${DEFAULT_DEPLOY_TMP_DIR}/.${PROJECT_NAME}.manifest"
+    DEPLOY_BASE_DIR=$(validate_deploy_directory "$DEPLOY_BASE_DIR") || return 1
+    REMOTE_MANIFEST_PATH="${DEPLOY_BASE_DIR}/.deploy.manifest"
+    if [ -n "$CUSTOM_BACKUP_DIR" ]; then CUSTOM_BACKUP_DIR=$(validate_deploy_directory "$CUSTOM_BACKUP_DIR") || return 1; fi
+    [[ "$HEALTH_TIMEOUT" =~ ^[1-9][0-9]*$ && ${#HEALTH_TIMEOUT} -le 6 ]] || die '--health-timeout 必须为正整数（最多六位）'
+    if [ -n "$HEALTH_URL" ]; then
+        [[ "$HEALTH_URL" =~ ^https?://[^[:space:]]+$ ]] || die '--health-url 必须为 HTTP/HTTPS URL'
+        check_command curl
+    fi
+    if [ -n "$JAR_FILE" ]; then
+        [[ "$SERVICE_NAMES" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ && "$SERVICE_NAMES" != '.' && "$SERVICE_NAMES" != '..' ]] || die '--jar 需要 --services 指定一个合法服务名'
+        [ -f "$JAR_FILE" ] || die 'JAR 文件不存在'
+        [[ "$(basename "$JAR_FILE")" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*\.jar$ ]] || die 'JAR 文件名仅支持字母、数字、下划线、点和连字符'
+        JAR_FILE="$(cd "$(dirname "$JAR_FILE")" && pwd -P)/$(basename "$JAR_FILE")"
+        [ -n "$(find_support_file start.sh)" ] || die 'JAR 发布需要配套 start.sh'
+    fi
     apply_deploy_failure_policy
-    check_command tar ssh rsync grep awk sed "$HASH_CMD"
+    if [ "$ROLLBACK_ONLY" = true ]; then
+        check_command rsync awk
+        [[ "$SERVICE_NAMES" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ && "$SERVICE_NAMES" != '.' && "$SERVICE_NAMES" != '..' ]] || die '--rollback-only 需要 --services 指定一个合法服务名'
+        [ -z "$REMOTES_STR" ] && [ -z "$JAR_FILE" ] || die '--rollback-only 在目标服务器执行，不接受 --remotes 或 --jar'
+        if ! rollback_to_backup "$SERVICE_NAMES" "$DEPLOY_BASE_DIR"; then return 1; fi
+        # 恢复备份后清除该服务的成功快照，确保下一次发布重新校验。
+        if [ -f "$REMOTE_MANIFEST_PATH" ]; then
+            local manifest_tmp
+            manifest_tmp=$(mktemp "$DEPLOY_BASE_DIR/.deploy-manifest.XXXXXX") || return 1
+            if ! awk -v service="$SERVICE_NAMES" '$3 != service && $3 != ""' "$REMOTE_MANIFEST_PATH" > "$manifest_tmp"; then
+                rm -f "$manifest_tmp"; return 1
+            fi
+            mv "$manifest_tmp" "$REMOTE_MANIFEST_PATH"
+        fi
+        return 0
+    fi
+    check_command tar ssh rsync grep awk sed "${HASH_CMD%% *}"
     mkdir -p "$GZ_FILE_DIR"
+    local overall_status=0
     if [ "$IS_REMOTE_EXECUTION" = true ]; then
-        # 远程执行模式默认不中断；启用 --fail-fast 时由 execute_deployment_plan 返回失败。
+        # 容错模式继续处理后续服务，任一服务失败仍向调用方返回失败。
         execute_deployment_plan "$ORDERED_SERVICE_LIST"
     else prepare_packages
         if [ -n "$REMOTES_STR" ]; then
@@ -1105,6 +1281,7 @@ main() {
         if [ "$LOCAL_DEPLOY_REQUESTED" = true ] || [ -z "$REMOTES_STR" ]; then
             log_info "=== 本机(localhost)部署开始 ==="
             if ! execute_deployment_plan "$ORDERED_SERVICE_LIST"; then
+                overall_status=1
                 [ "$FAIL_FAST" = true ] && exit 1
             fi
             log_info "=== 本机(localhost)部署完成 ==="
@@ -1114,6 +1291,7 @@ main() {
             IFS=',' read -r -a rs <<< "$REMOTES_STR"
             for r in "${rs[@]}"; do
                 if ! distribute_to_remote "$r"; then
+                    overall_status=1
                     log_error "远程部署到 $r 失败"
                     if [ "$FAIL_FAST" = true ]; then
                         log_error "由于启用快速失败模式，停止部署"
@@ -1126,6 +1304,7 @@ main() {
         fi
         local total_elapsed_ms=$(( $(get_now_ms) - SCRIPT_START_TIME_MS ))
         log_info "所有任务结束，总计耗时 $(format_duration_ms "$total_elapsed_ms")"
+        return "$overall_status"
     fi
 }
 main "$@"

@@ -1,7 +1,6 @@
 #!/bin/bash
 # sshm - SSH 连接管理器
 # 基于 ~/.ssh/config，支持服务器管理、权限修复、密钥管理
-# 合并自 sshm + sshs
 
 set -euo pipefail
 
@@ -662,7 +661,7 @@ resolve_server_choice() {
     fi
 }
 
-# 显式迁移旧 sshs 配置；不用 eval/source，也不导入明文密码。
+# 导入 INI 服务器配置；不用 eval/source，也不导入明文密码。
 import_ini() {
     local source_file="${1:-$SSH_DIR/servers.ini}"
     command -v python3 >/dev/null 2>&1 || { error '导入 INI 需要 python3'; return 1; }
@@ -719,7 +718,7 @@ def migrate(source, destination):
         if key:
             if any(ord(char) < 32 or ord(char) == 127 for char in key):
                 raise ValueError("key_file 包含控制字符")
-            # sshs 会把 id_rsa.pub 当作 IdentityFile 保存；迁移时改为私钥。
+            # IdentityFile 使用私钥；公钥路径需转换为对应的私钥路径。
             if key.endswith(".pub"):
                 key = key[:-4]
                 if not os.path.isfile(os.path.expanduser(key)):
@@ -735,7 +734,7 @@ def migrate(source, destination):
         return
     before = "".join(lines[:insert_at])
     updated = before + ("\n" if before and not before.endswith("\n") else "")
-    updated += "# Imported from legacy sshs INI\n" + "".join(blocks) + "".join(lines[insert_at:])
+    updated += "# Imported from INI by sshm\n" + "".join(blocks) + "".join(lines[insert_at:])
     parent = os.path.dirname(target)
     stamp = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
     backup_fd, backup = tempfile.mkstemp(prefix=os.path.basename(target) + ".bak." + stamp + ".", dir=parent)
@@ -1321,7 +1320,7 @@ ${C_YELLOW}选项:${C_RESET}
   doctor                检查重复 Host、孤立 Match、缺失密钥、不可达直连 IP
   clean                 交互清理当前网络不可达的直连 IP Host
   test NAME             测试指定 Host 的解析、TCP 可达性和免密登录
-  --import-ini [FILE]    导入旧 sshs INI，默认 ~/.ssh/servers.ini；同名跳过
+  --import-ini [FILE]    导入 INI 服务器配置，默认 ~/.ssh/servers.ini；同名跳过
   --known               列表中附带 known_hosts 发现项
   -r, --reachable       启用可达性检测
   -R, --fix-perm        仅修复 SSH 文件权限
@@ -1332,7 +1331,7 @@ ${C_YELLOW}选项:${C_RESET}
 
 ${C_YELLOW}示例:${C_RESET}
   sshm                  # 列出服务器，输入编号或名称连接
-  sshm --import-ini      # 迁移旧配置；不导入密码，不删除原文件
+  sshm --import-ini      # 导入 INI 配置；不导入密码，不删除原文件
   sshm my-server        # 直接连接 my-server
   sshm sky@192.168.0.105 # 直连 IPv4，自动探测 22/2222 端口
   sshm 192.168.0.105    # 使用 SSH 配置中的 User，自动探测 22/2222

@@ -13,7 +13,7 @@ bash os/disk/clean_logs.sh -d ~/logs -r 10 --schedule --dry-run
 
 缺失目录直接报错，不回退扫描 `/`；目标目录必须在运维仓库外。只处理过期 `.log/.log.gz`，跳过使用中的文件；实际清理需要 lsof 或 fuser。只有显式 `--schedule` 才登记每天 01:00 的任务，该操作先备份当前 crontab，且不立即清理；重复配置不重写。`--dry-run` 不改文件或 cron。旧位置参数目录仍可使用，但已有 cron 的脚本路径需要更新。
 
-缓存操作统一为 `utils/cachemanager.sh`。手动清理先 sync；支持 `monitor memavailable [MB] [秒] [类型]`、`monitor zone [秒]`、旧 `config [GB]` 和独立的 extra/min/swappiness 参数。旧 GB 模式保留二进制换算，不隐式修改 swappiness；RocketMQ 旧 setcache 的十进制数值请通过 `--extra-kbytes/--min-kbytes` 明确传入。`--dry-run` 可预览所有写操作；实际监控与内核修改仅支持 Linux/root。
+缓存操作统一为 `utils/cachemanager.sh`。手动清理先 sync；支持 `monitor memavailable [MB] [秒] [类型]`、`monitor zone [秒]`、`config [GB]` 和独立的 extra/min/swappiness 参数。GB 模式使用二进制换算，不隐式修改 swappiness；指定 kB 数值时使用 `--extra-kbytes/--min-kbytes`。`--dry-run` 可预览所有写操作；实际监控与内核修改仅支持 Linux/root。
 
 ## 目录结构
 
@@ -60,7 +60,6 @@ os/
 │   ├── random-gen.sh         # 随机生成
 │   ├── kernel-clean.sh       # 内核清理
 │   ├── shengji.sh            # 系统升级
-│   ├── deploy.sh             # 部署脚本
 │   ├── startAll.sh           # 批量启动
 │   ├── use.sh                # 使用说明
 │   ├── java-apps.sh          # Java 应用管理
@@ -98,7 +97,7 @@ bash init/init_kernel.sh
 # 添加新服务器
 ./sshm -a
 
-# 导入旧 sshs 的服务器配置（默认 ~/.ssh/servers.ini）
+# 导入 INI 服务器配置（默认 ~/.ssh/servers.ini）
 ./sshm --import-ini
 ./sshm --import-ini /path/to/servers.ini
 
@@ -113,12 +112,12 @@ bash init/init_kernel.sh
 SSHM_IP_PREFIX=192.168 ./sshm 0.105
 ```
 
-SSH 管理统一使用 `sshm`，旧 `sshs` 脚本已移除。交互列表支持输入编号或 Host 名称，直接执行 `sshm NAME` 仍按名称连接。旧 INI 导入需要 Python 3，仅迁移主机、用户、端口和密钥路径；同名 Host（忽略大小写）跳过，重复导入不重复写入。新增条目放在已有 Host/Match 块前、全局选项后，避免排在通配 Host 之后而丢失优先级。导入前自动备份 SSH config，原 INI 保留，密码字段不会导入或输出。旧 `.pub` 路径仅在对应私钥存在时转换为私钥路径。Include 文件中的同名 Host 需自行核对。
+SSH 管理使用 `sshm`。交互列表支持输入编号或 Host 名称，直接执行 `sshm NAME` 按名称连接。INI 导入需要 Python 3，仅导入主机、用户、端口和密钥路径；同名 Host（忽略大小写）跳过，重复导入不重复写入。新增条目放在已有 Host/Match 块前、全局选项后，避免排在通配 Host 之后而丢失优先级。导入前自动备份 SSH config，原 INI 保留，密码字段不会导入或输出。`.pub` 路径仅在对应私钥存在时转换为私钥路径。Include 文件中的同名 Host 需自行核对。
 
-### 网络脚本（已整合到顶层 network/ 目录）
+### 网络脚本
 
 ```bash
-# 原 os/network/ 下的脚本已合并到顶层 network/，用法不变
+# 网络工具位于顶层 network/ 目录
 bash ../network/ssh_key_setup.sh       # 配置 SSH 免密登录
 bash ../network/ssh-exec-remote.sh     # 远程命令执行
 bash ../network/update-hosts.sh        # hosts 文件更新
