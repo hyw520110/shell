@@ -22,10 +22,10 @@ cd mq/rocketmq
 ./bin/install.sh
 
 # 启动 NameServer
-./bin/startup.sh namesrv
+./bin/start.sh -m standalone -y
 
 # 启动 Broker
-./bin/startup.sh broker
+./bin/start.sh -m standalone -y
 
 # 查看控制台
 cd ../rocketmq-console
@@ -83,7 +83,7 @@ cd mq
 rocketmq/
 └── bin/
     ├── install.sh     # 安装脚本
-    ├── startup.sh     # 启动脚本
+    ├── start.sh      # 启动脚本
     └── stop.sh        # 停止脚本
 ```
 
@@ -94,10 +94,10 @@ cd rocketmq
 ./bin/install.sh
 
 # 启动 NameServer
-./bin/startup.sh namesrv
+./bin/start.sh -m standalone -y
 
 # 启动 Broker
-./bin/startup.sh broker
+./bin/start.sh -m standalone -y
 
 # 停止服务
 ./bin/stop.sh
