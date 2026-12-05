@@ -33,6 +33,7 @@ os/
 ├── sshm              # SSH 连接管理器（交互式，原位于 network/ 下，现位于 os/ 根目录）
 ├── disk/             # 磁盘和文件管理
 │   ├── disk_cleanup.sh       # 磁盘清理
+│   ├── clean_logs.sh         # 日志清理
 │   ├── diskspeed.sh          # 磁盘测速
 │   ├── delete_duplicates.sh  # 重复文件删除
 │   ├── show_files.sh         # 文件展示
@@ -42,7 +43,6 @@ os/
 │   ├── backup_env_and_softs.sh  # 环境和软件备份
 │   └── recovery.sh              # 恢复脚本
 ├── utils/            # 实用工具
-│   ├── clean_logs.sh         # 日志清理
 │   ├── cachemanager.sh       # 缓存管理
 │   ├── random-gen.sh         # 随机生成
 │   ├── kernel-clean.sh       # 内核清理
