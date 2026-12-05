@@ -322,7 +322,7 @@ bash java/jdk/switch-java.sh --version 11
 | `network/publish-dev-https.sh` | 开发环境 HTTPS 发布 | 通过 nginx + 可选 frp 发布服务并申请证书 | ✅ |
 | `network/register-domain.sh` | 域名注册 | 域名注册/购买脚本 | ✅ |
 | `network/tools/find_ports.sh` | 端口查找 | 查找占用端口的进程 | ✅ |
-| `network/ssh_key_setup.sh` | SSH 密钥配置 | SSH 免密登录配置 | ✅ |
+| `network/ssh-key-setup.sh` | SSH 密钥配置 | SSH 免密登录配置 | ✅ |
 | `network/ssh-exec-remote.sh` | 远程命令执行 | 自动连接目标主机执行命令 | ✅ |
 | `network/update-hosts.sh` | hosts 更新 | 下载并更新 /etc/hosts + 定时任务 | ✅ |
 | `network/set-hosts-aliases.sh` | hosts 别名 | 将主机名列表指向本机 IP | ✅ |
@@ -391,7 +391,6 @@ bash java/jdk/switch-java.sh --version 11
 | `tools/wget/` | wget | 文件下载工具 | ✅ |
 | `brew/` | Homebrew | Homebrew 包管理器（脚本 `brew/brew.sh`） | ✅ |
 | `beyond4/` | Beyond Compare | Beyond Compare 文件对比工具 | ✅ |
-| `teamview/` | TeamViewer | TeamViewer 远程桌面 | ✅ |
 | `gh-proxy/` | GH-Proxy | GitHub 加速代理 | ✅ |
 | `certs/` | 证书管理 | SSL/TLS 证书管理工具 | ✅ |
 | `dependency-track/` | Dependency-Track | OWASP Dependency-Track 软件供应链分析 | ✅ |
