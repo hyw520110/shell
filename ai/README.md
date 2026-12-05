@@ -301,6 +301,10 @@ Qwen Code 卸载入口为 `bash ai/qwen/qwen.sh uninstall`，移除当前 npm �
 
 TeleAI 等 OpenAI-compatible 服务可通过 `./ai/setup-ai-provider.sh --preset teleai --clients opencode` 配置，Key 按提示输入。省略 `--model` 时，输入 Key 后实时查询 `/models`，完整显示接口返回的模型，按编号或模型 ID 选择；查询最多等待 8 秒，选择等待 30 秒，回车或超时使用默认模型。TeleAI 编程与 Agent 场景默认推荐 [Xing4.1-Preview](https://www.teleai.com.cn/product/Xing4-1-Preview)（预览版）；若返回列表没有它，依次尝试 `Xing4.0-29B-A4B`、`TeleChat3-438B-A24B`，最后从返回列表选默认值。查询失败、超时或列表为空时使用预设推荐模型并提示未验证权限；模型可见不代表已订阅或具备调用权限，请以服务商控制台为准。`--model ID` 固定模型并跳过查询。模型缓存按地址和 Key 隔离，交互选择每次重新查询。
 
+模型排序是所有服务商共用的功能：默认项置顶、预设推荐项随后，其余按名称排序（忽略大小写），显示和写入保留接口原始 ID。TeleAI 的推荐顺序为 `Xing4.1-Preview`、`Xing4.0-29B-A4B`、`TeleChat3-438B-A24B`，匹配允许文档名称与接口 ID 大小写不同，例如 `xing4.1-preview`；其他服务商的 ID 仍精确匹配。
+
+OpenCode 和 Hermes 均支持多厂商、多模型。未指定 `--model` 且查询成功时，脚本将本次返回的全部模型及所选模型合并到 `providers.<name>.models`，保留已有厂商、模型及其元数据；推荐模型用于默认选择，不再限制为只写入一个模型。OpenCode 保留原有全局默认模型，由用户在客户端切换；Hermes 将本次所选模型设为该厂商及当前默认模型。`--model ID` 跳过查询，仅新增或更新该模型；查询失败时也仅处理回退模型，不删除已保存的模型。目录中可能包含视频、图像等非聊天模型，登记目录不代表它们支持客户端的聊天、编程或工具调用；是否可调用仍取决于模型能力及账户权限。
+
 再次执行时，脚本先检查指定的 Key 环境变量，再读取本次所选客户端中同 provider 已保存的 Key；未找到时尝试同 provider 的 OpenCode、Hermes、Codex 隔离配置及本脚本管理的 wrapper。已有 Key 在输入提示中脱敏显示，回车复用，输入新值则更新；`--api-key` 显式指定时跳过提示。只解析 JSON/YAML、`.env` 和管理块，不执行其中的 Shell 命令，不额外保存一份密钥。更换客户端时也可复用同 provider 的 Key。
 
 仅配置 OpenCode 时，预览只显示接口、模型与目标配置文件，不显示无关的 shell rc 或 wrapper 信息，也不输出 Key 片段。脚本合并 `providers.<name>`，保留其他 provider、模型元数据、settings 选项、默认模型和 MCP；新 provider 或模型自动新增，已有条目按本次输入更新。OpenCode/Hermes 按配置内容比较，无变化时保留原文件、格式和修改时间，不创建重复备份；wrapper 内容相同时也跳过写入。有变化时先备份再更新，并显示备份路径。`opencode models` 用于查看模型列表，实际模型在 OpenCode 客户端中切换。这里“配置已保存”表示本地文件写入成功，不代表 API 连通性已验证。

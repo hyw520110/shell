@@ -80,6 +80,8 @@ usage() {
   -m, --model MODEL         指定模型并跳过查询；省略时输入 Key 后查询全部模型
                             查询最多 8 秒，选择等待 30 秒；回车或超时使用默认模型
                             默认采用预设推荐模型；无预设时为 ${DEFAULT_MODEL}
+                            模型列表通用排序：默认/推荐优先，其余按名称排序
+                            OpenCode/Hermes 查询成功后合并全部模型，保留已有厂商和模型
   --reasoning-effort VALUE  reasoning effort；默认: ${DEFAULT_REASONING_EFFORT}
   --wire-api VALUE          wire_api；默认: ${DEFAULT_WIRE_API}
   --codex-home DIR          自定义 CODEX_HOME；默认: ~/.codex-<provider>
@@ -1211,6 +1213,7 @@ write_hermes_config() {
     local model="$4"
     local hermes_provider="$5"
     local api_key="$6"
+    local models_json="${7:-[]}"
 
     command_exists python3 || { error "配置 hermes client 需要 python3"; exit 1; }
 
@@ -1238,6 +1241,7 @@ write_hermes_config() {
          HERMES_KEY_ENV="$key_env" \
          HERMES_BASE_URL="$base_url" \
          HERMES_MODEL="$model" \
+         HERMES_MODELS_JSON="$models_json" \
          HERMES_CFG_PROVIDER="$hermes_cfg_provider" \
          HERMES_MODEL_PROVIDER_REF="$model_provider_ref" \
          HERMES_API_KEY="$api_key" \
@@ -1285,6 +1289,17 @@ if cfg_provider == "custom":
     entry["api"] = base_url
     entry["key_env"] = key_env
     entry["default_model"] = model
+    model_entries = entry.get("models", {})
+    if isinstance(model_entries, str):
+        model_entries = {model_entries: {}}
+    if isinstance(model_entries, list):
+        model_entries = {m if isinstance(m, str) else m["id"]: ({} if isinstance(m, str) else m)
+                         for m in model_entries if isinstance(m, str) or (isinstance(m, dict) and isinstance(m.get("id"), str))}
+    if not isinstance(model_entries, dict):
+        model_entries = {}
+    for model_id in json.loads(os.environ["HERMES_MODELS_JSON"]) + [model]:
+        model_entries.setdefault(model_id, {})
+    entry["models"] = model_entries
     providers[provider_name] = entry
     cfg["providers"] = providers
 
@@ -1373,6 +1388,7 @@ write_opencode_config() {
     local api_key="$3"
     local model="$4"
     local opencode_config="$5"
+    local models_json="${6:-[]}"
 
     command_exists jq || { error "配置 opencode client 需要 jq"; exit 1; }
 
@@ -1383,7 +1399,7 @@ write_opencode_config() {
 
     tmp_file="${opencode_config}.tmp.$$"
     if [[ -f "$opencode_config" ]]; then
-        jq             --arg pn "$provider_name"             --arg base "$base_url"             --arg key "$api_key"             --arg model "$model"             '.providers = (.providers // {}) |
+        jq --argjson models "$models_json" --arg pn "$provider_name" --arg base "$base_url" --arg key "$api_key" --arg model "$model" '.providers = (.providers // {}) |
              .providers[$pn] = ((.providers[$pn] // {}) + {
                 "name": (.providers[$pn].name // $pn),
                 "env": [("API_KEY_" + ($pn | gsub("-"; "_") | ascii_upcase))],
@@ -1392,12 +1408,11 @@ write_opencode_config() {
                     "baseURL": $base,
                     "apiKey": $key
                 }),
-                "models": ((.providers[$pn].models // {}) + {
-                    ($model): ((.providers[$pn].models[$model] // {}) + {"name": (.providers[$pn].models[$model].name // $model)})
-                })
+                "models": (reduce ($models + [$model])[] as $id ((.providers[$pn].models // {});
+                    .[$id] = ((.[$id] // {}) + {"name": (.[$id].name // $id)})))
              })' "$opencode_config" > "$tmp_file" || { rm -f "$tmp_file"; error "写入 OpenCode 配置失败: $opencode_config"; exit 1; }
     else
-        jq -n             --arg pn "$provider_name"             --arg base "$base_url"             --arg key "$api_key"             --arg model "$model"             '{
+        jq -n --argjson models "$models_json" --arg pn "$provider_name" --arg base "$base_url" --arg key "$api_key" --arg model "$model" '{
                 "$schema": "https://opencode.ai/config.json",
                 "providers": {
                     ($pn): {
@@ -1408,9 +1423,7 @@ write_opencode_config() {
                             "baseURL": $base,
                             "apiKey": $key
                         },
-                        "models": {
-                            ($model): {"name": $model}
-                        }
+                        "models": (reduce ($models + [$model])[] as $id ({}; .[$id] = {"name": $id}))
                     }
                 }
             }' > "$tmp_file"
@@ -1942,6 +1955,24 @@ fetch_models_json() {
     printf '%s' "$resp"
 }
 
+sort_model_ids() {
+    # 通用排序：默认项置顶、推荐项随后，其余按名称排序，保留原始 ID。
+    python3 -c '
+import sys
+default, *recommended = sys.argv[1:]
+priority = {name.casefold(): i for i, name in enumerate(recommended)}
+def order(model):
+    if model == default:
+        return (0, 0, "", "")
+    name = model.casefold()
+    if name in priority:
+        return (1, priority[name], name, model)
+    return (2, 0, name, model)
+for model in sorted(set(sys.stdin.read().splitlines()) - {""}, key=order):
+    print(model)
+' "$@"
+}
+
 pick_model_interactively() {
     local base_url="$1"
     local api_key="$2"
@@ -1975,14 +2006,18 @@ pick_model_interactively() {
 
     # 推荐模型优先；推荐模型缺席时，默认值仍必须来自接口返回的列表。
     local -a preferred_models=("$current_model")
+    local teleai=false
     if [[ "$(normalize_base_url "$base_url")" == "https://api-maas.teleai.com.cn/v1" ]]; then
+        teleai=true
         preferred_models+=("Xing4.0-29B-A4B" "TeleChat3-438B-A24B")
     fi
     default_model=""
     local preferred m
     for preferred in "${preferred_models[@]}"; do
         for m in "${model_arr[@]}"; do
-            if [[ "$m" == "$preferred" ]]; then
+            # TeleAI 的目录 ID 使用小写，而文档使用混合大小写。
+            # 仅匹配时忽略大小写，写入时始终保留接口返回的原始 ID。
+            if [[ "$m" == "$preferred" ]] || { [[ "$teleai" == true && "${m,,}" == "${preferred,,}" ]]; }; then
                 default_model="$m"
                 break 2
             fi
@@ -1991,13 +2026,19 @@ pick_model_interactively() {
     if [[ -z "$default_model" ]]; then
         default_model=$(select_preferred_model_from_json "$models_json")
     fi
-    if [[ "$default_model" != "$current_model" ]]; then
+    if [[ "$default_model" != "$current_model" ]] && ! { [[ "$teleai" == true && "${default_model,,}" == "${current_model,,}" ]]; }; then
         warn "推荐/当前模型 ${current_model} 未出现在返回列表，改用列表中的默认模型: ${default_model}" >&2
+    fi
+
+    mapfile -t model_arr < <(printf '%s\n' "${model_arr[@]}" | sort_model_ids "$default_model" "${preferred_models[@]}")
+    if [[ -n "${models_catalog_file:-}" ]]; then
+        printf '%s\n' "${model_arr[@]}" > "$models_catalog_file"
     fi
 
     {
         echo ""
-        echo "接口返回的全部模型（共 ${#model_arr[@]} 个；实际调用权限以服务商为准）:"
+        echo "接口返回的全部模型（共 ${#model_arr[@]} 个；默认/推荐优先，其余按名称排序）:"
+        echo "实际调用权限以服务商为准。"
         for i in "${!model_arr[@]}"; do
             local idx=$((i + 1))
             local mark=" "
@@ -2602,7 +2643,16 @@ main() {
         fi
     fi
 
+    local models_catalog_file models_json
+    models_catalog_file=$(mktemp "${TMPDIR:-/tmp}/ai-provider-models.XXXXXX")
+    # 路径由 mktemp 生成，以 shell 转义后的字面量登记清理，避免函数返回后的局部变量失效。
+    trap "rm -f -- $(printf '%q' "$models_catalog_file")" EXIT
     prompt_for_missing_values
+    models_json=$(jq -Rn --arg model "$model" '[inputs | select(length > 0)] + [$model] | unique' < "$models_catalog_file")
+    rm -f -- "$models_catalog_file"
+    if client_enabled "$clients" opencode || client_enabled "$clients" hermes; then
+        info "本次合并模型数: $(jq 'length' <<< "$models_json")；默认选择: ${model}（保留已有厂商和模型）"
+    fi
     codex_home="${codex_home:-$(provider_home_for "$provider_name")}"
     codex_home=$(expand_home_path "$codex_home")
     qwen_home="${qwen_home:-$(qwen_home_for "$provider_name")}"
@@ -2648,10 +2698,10 @@ main() {
         write_qwen_config "$provider_name" "$key_env" "$base_url" "$model" "$context_window" "$max_output_tokens" "$qwen_home" "$qwen_timeout_ms"
     fi
     if client_enabled "$clients" hermes; then
-        write_hermes_config "$provider_name" "$key_env" "$base_url" "$model" "$hermes_provider" "$api_key"
+        write_hermes_config "$provider_name" "$key_env" "$base_url" "$model" "$hermes_provider" "$api_key" "$models_json"
     fi
     if client_enabled "$clients" opencode; then
-        write_opencode_config "$provider_name" "$base_url" "$api_key" "$model" "$opencode_config"
+        write_opencode_config "$provider_name" "$base_url" "$api_key" "$model" "$opencode_config" "$models_json"
     fi
     if clients_need_wrappers "$clients"; then
         update_shell_function "$rc_file" CFG
