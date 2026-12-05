@@ -102,10 +102,19 @@ EOF
             else
                 # 汇总所有 Normal zone，避免多 NUMA 节点产生多行数值。
                 read -r pages high < <(awk '
-                    /^Node .*zone/ {normal=($NF=="Normal")}
-                    normal && $1=="nr_free_pages" {pages+=$2; found=1}
-                    normal && $1=="high" {high+=$2; water=1}
-                    END {if(found && water) print pages,high}
+                    function flush_zone() {
+                        if (!normal) return
+                        if (!water || (!modern && !legacy)) {bad=1; return}
+                        total+=(modern ? modern_pages : legacy_pages); high+=zone_high; zones++
+                    }
+                    /^Node .*zone/ {
+                        flush_zone(); normal=($NF=="Normal")
+                        modern=legacy=water=0; modern_pages=legacy_pages=zone_high=0
+                    }
+                    normal && $1=="nr_free_pages" {legacy_pages=$2; legacy=1}
+                    normal && $1=="pages" && $2=="free" {modern_pages=$3; modern=1}
+                    normal && $1=="high" {zone_high=$2; water=1}
+                    END {flush_zone(); if(zones && !bad) print total,high}
                 ' /proc/zoneinfo) || { echo '未取得 Normal zone 水位' >&2; exit 1; }
                 if (( pages<=high )); then drop_caches 3; drop_caches 1; fi
             fi

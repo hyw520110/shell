@@ -25,6 +25,7 @@ readonly DEFAULT_SONARQUBE_PORT=9000
 readonly DEFAULT_INSTALL_DIR="$HOME/sonarqube"
 readonly DOCKER_COMPOSE_FILE="docker-compose.yml"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../../lib/ops-paths.sh"
 
 # === 全局变量 ===
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
@@ -390,10 +391,11 @@ EOF
 }
 
 copy_bin_scripts() {
+    ops_external_dir "$INSTALL_DIR/bin" >/dev/null || return 1
     mkdir -p "$INSTALL_DIR/bin"
 
     local script
-    for script in startup.sh stop.sh; do
+    for script in startup.sh stop.sh common.sh; do
         if [ ! -f "$SCRIPT_DIR/$script" ]; then
             print_error "缺少脚本: $SCRIPT_DIR/$script"
             exit 1
@@ -402,6 +404,11 @@ copy_bin_scripts() {
         chmod +x "$INSTALL_DIR/bin/$script"
         print_success "复制脚本: $INSTALL_DIR/bin/$script"
     done
+    # 安装后的入口可独立运行，同时记住原运维仓库以保护删除/部署边界。
+    {
+        printf 'OPS_REPOSITORY_ROOT=%q\n' "$OPS_REPOSITORY_ROOT"
+        cat "$SCRIPT_DIR/../../lib/ops-paths.sh"
+    } > "$INSTALL_DIR/bin/ops-paths.sh"
 }
 
 # === 下载文件通用函数 ===
@@ -729,6 +736,14 @@ main() {
     
     # 解析参数
     parse_arguments "$@"
+    INSTALL_DIR=$(ops_external_dir "$INSTALL_DIR")
+    DOWNLOAD_DIR=$(ops_external_dir "$DOWNLOAD_DIR")
+    local runtime_dir
+    for runtime_dir in bin conf data extensions logs; do
+        ops_external_dir "$INSTALL_DIR/$runtime_dir" >/dev/null || return 1
+    done
+    TMPDIR=$(ops_external_dir "${TMPDIR:-/tmp}")
+    export TMPDIR
     
     # 状态模式
     if [ "$STATUS_MODE" = true ]; then

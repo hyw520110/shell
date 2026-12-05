@@ -7,9 +7,8 @@
 | 目录 | 说明 |
 |------|------|
 | `bin/` | 安装、启动、停止脚本目录 |
-| `conf/` | 配置文件目录 |
-| `data/` | 数据存储目录 |
-| `docker-compose.yml` | Docker 部署配置 |
+| `docker-compose.example.yml` | 历史部署示例，不在仓库内直接运行 |
+| `bin/common.sh` | JDK、Compose 及真实安装目录的公共处理 |
 | `bin/install-sonarqube.sh` | SonarQube 安装脚本 |
 | `bin/setup-sonarlint-ide.sh` | SonarLint IDE 联动配置脚本 |
 
@@ -18,11 +17,15 @@
 ### 使用 Docker 部署
 
 ```bash
-cd sonarqube
-docker-compose up -d
+bash sonarqube/bin/install-sonarqube.sh --mode docker --dir ~/sonarqube
+bash sonarqube/bin/startup.sh --dir ~/sonarqube
 ```
 
 ### 使用安装脚本
+
+本仓库只保存运维脚本和示例。官方默认 `sonar.properties`、旧 Java Wrapper 配置与发行包许可证副本已从运维仓库移除，真实安装仍保留官方包提供的配置和许可。安装、下载、运行目录均拒绝仓库内部、其祖先目录、根目录和用户主目录本身。
+
+仓库中的 startup/stop 默认操作 `~/sonarqube`；可用 `--dir DIR` 或 `SONARQUBE_HOME` 指定已有安装。安装器将两个入口及公共辅助文件复制到真实安装目录，复制后的入口默认操作该目录，无需把运维仓库当成软件目录。`--dry-run` 只显示目标，`stop.sh -f` 才移除 Compose 容器。历史 Compose 示例使用环境变量提供数据库密码；新安装以安装器在外部目录生成的配置为准。
 
 ```bash
 cd sonarqube

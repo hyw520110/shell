@@ -1013,9 +1013,11 @@ perform_uninstall() {
 main() {
     # 包括已有目录的符号链接，拒绝将运行环境或下载包落到运维仓库。
     local node_target
-    for node_target in "$HOME/.fnm" "$HOME/Downloads" "${FNM_DIR:-$HOME/.local/share/fnm}" "$(find_nvm_dir)"; do
+    for node_target in "$HOME/.fnm" "$HOME/Downloads" "${FNM_DIR:-$HOME/.local/share/fnm}" "${NVM_DIR:-$(find_nvm_dir)}" "$(find_nvm_dir)"; do
         ops_external_dir "$node_target" >/dev/null || return 1
     done
+    TMPDIR=$(ops_external_dir "${TMPDIR:-/tmp}") || return 1
+    export TMPDIR
     if [ "$ACTION" != "install" ]; then
         perform_uninstall
         return $?

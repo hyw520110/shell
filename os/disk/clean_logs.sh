@@ -27,6 +27,8 @@ done
 RETENTION_DAYS=$((10#$RETENTION_DAYS))
 LOG_DIR=$(ops_external_dir "$LOG_DIR")
 [[ -d "$LOG_DIR" ]] || { echo "日志目录不存在，未执行任何清理: $LOG_DIR" >&2; exit 1; }
+TMPDIR=$(ops_external_dir "${TMPDIR:-/tmp}")
+export TMPDIR
 shell_quote() {
     local value="$1"
     value=${value//\'/\'\\\'\'}
@@ -39,8 +41,12 @@ if [[ "$SCHEDULE" == 1 ]]; then
     if [[ "$DRY_RUN" == 1 ]]; then printf '%s\n' "$command_line"; exit 0; fi
     command -v crontab >/dev/null || { echo '需要 crontab' >&2; exit 1; }
     temp=$(mktemp)
-    trap 'rm -f -- "$temp" "$temp.new"' EXIT
-    crontab -l > "$temp" 2>/dev/null || :
+    trap 'rm -f -- "$temp" "$temp.new" "$temp.err"' EXIT
+    if ! crontab -l > "$temp" 2> "$temp.err"; then
+        if ! grep -qi 'no crontab' "$temp.err"; then
+            echo '读取现有 crontab 失败，未更新任何任务' >&2; exit 1
+        fi
+    fi
     if grep -Fqx -- "$command_line" "$temp"; then echo '定时任务未变化'; exit 0; fi
     backup_dir=$(ops_external_dir "$HOME/.local/state/ops/cron")
     mkdir -p "$backup_dir"

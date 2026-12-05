@@ -104,7 +104,11 @@ check_prerequisites() {
         missing+=("docker")
     fi
 
-    if ! docker compose version &>/dev/null 2>&1 && ! command -v docker-compose &>/dev/null; then
+    if docker compose version &>/dev/null 2>&1; then
+        COMPOSE_CMD=(docker compose)
+    elif command -v docker-compose &>/dev/null; then
+        COMPOSE_CMD=(docker-compose)
+    else
         missing+=("docker-compose")
     fi
 
@@ -137,7 +141,7 @@ do_uninstall() {
 
     info "停止并移除 Docker 容器..."
     cd "$INSTALL_DIR"
-    docker compose down -v --remove-orphans 2>/dev/null || true
+    "${COMPOSE_CMD[@]}" down -v --remove-orphans 2>/dev/null || true
 
     read -p "是否删除安装目录 $INSTALL_DIR? (y/N): " confirm
     if [[ "$confirm" =~ ^[Yy]$ ]]; then
@@ -201,7 +205,7 @@ do_install() {
 
     # 启动服务
     info "启动 Docker Compose 服务..."
-    docker compose up -d --build || {
+    "${COMPOSE_CMD[@]}" up -d --build || {
         err "Docker Compose 启动失败"
         exit 1
     }

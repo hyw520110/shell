@@ -3,6 +3,7 @@
 # TiDB 启动脚本
 
 set -e
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)/lib/ops-paths.sh"
 
 # === 颜色定义 ===
 readonly RED='\033[0;31m'
@@ -136,6 +137,7 @@ start_host_mode() {
 main() {
     # 解析参数
     parse_arguments "$@"
+    INSTALL_DIR=$(ops_external_dir "$INSTALL_DIR")
     
     # 检查是否已安装
     check_installed

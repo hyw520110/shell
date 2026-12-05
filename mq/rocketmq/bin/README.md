@@ -1,33 +1,25 @@
-### Operating system tuning
-Before deploying broker servers, it's highly recommended to run **os.sh**, which is to optimize your operating system for better performance.
+# RocketMQ 运维脚本
 
-## Notice
-### os.sh should be executed only once with root permission.
-### os.sh parameter settings are for reference purpose only. You can tune them according to your target host configurations.
+本目录只保存安装、启停与公共运维代码。官方发行包自带的缓存脚本、`os.sh`、`play.sh/.cmd`、`startfsrv.sh` 不再复制到运维仓库；需要时使用实际安装目录中该版本提供的脚本。
 
+默认安装目录为 `~/rocketmq`，下载目录为 `~/Downloads`。安装、启动和停止拒绝运维仓库内部及危险目录；`cluster-startup.sh` 仅转发到 `start.sh`，不再把仓库当作安装目录。
 
-### Start broker
-* Unix platform
+```bash
+bash mq/rocketmq/bin/start.sh --dir ~/rocketmq --mode standalone
+bash mq/rocketmq/bin/start.sh --dir ~/rocketmq --mode 2 --broker a
+bash mq/rocketmq/bin/stop.sh --dir ~/rocketmq
+```
 
-  `nohup sh mqbroker &`
+单机启动复用安装目录中的 `conf/broker.conf`，也可通过 `--config FILE` 指定。已有 brokerIP1 保持不变，缺少时只为当前启动补入本机 IP。
 
-### Shutdown broker
-  sh mqshutdown broker
+## 缓存运维迁移
 
-### Start Nameserver
-* Unix platform
+统一使用 `os/utils/cachemanager.sh`，先预览：
 
-  `nohup sh mqnamesrv &`
+```bash
+bash os/utils/cachemanager.sh clean --dry-run
+bash os/utils/cachemanager.sh monitor zone 1 --dry-run
+bash os/utils/cachemanager.sh config --extra-kbytes 3000000 --min-kbytes 1000000 --swappiness 0 --dry-run
+```
 
-### Shutdown Nameserver
-    sh mqshutdown namesrv
-
-### Update or create Topic
-    sh mqadmin updateTopic -b 127.0.0.1:10911 -t TopicA
-
-### Update or create subscription group
-    sh mqadmin updateSubGroup -b 127.0.0.1:10911 -g SubGroupA
-
-### 单机旧入口迁移
-
-原 `single-startup.sh`、`single-stop.sh` 的入口统一为 `start.sh -m standalone` 和 `stop.sh`。单机启动自动读取安装目录 `conf/broker.conf`，也可用 `--config FILE` 显式指定；缺少显式配置文件时会在启动任何服务前报错。已有 `brokerIP1` 保持不变，缺少时仅为当前启动补入本机 IP，不改写配置文件。未提供且不存在默认配置时使用开发默认参数。
+zone 模式保留检查 Normal zone 水位、先清类型 3 再清类型 1 的策略；MemAvailable 是独立模式。旧 setcache 的两个参数按十进制百万换算，不能直接替换为 `config GB`。旧 cleancache.v1 的连续覆盖行为不再复制，应明确设置最终值。官方 os.sh 的整机调优按发行包说明单独评估，不在启动时隐式应用。

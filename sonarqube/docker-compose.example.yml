@@ -1,3 +1,4 @@
+# 历史部署示例，不能在运维仓库内直接运行。新部署使用安装脚本生成外部配置。
 version: '3.1'
 services:
   postgres:
@@ -14,7 +15,7 @@ services:
     environment:
       TZ: Asia/Shanghai
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: 123456
+      POSTGRES_PASSWORD: ${SONAR_DB_PASSWORD:?请在外部部署环境设置数据库密码}
       POSTGRES_DB: sonar
     logging:
       driver: "json-file"
@@ -46,8 +47,8 @@ services:
 #      - -Dsonar.core.serverBaseURL=https://sonarqube.example.com
     environment:
       TZ: Asia/Shanghai
-      SONARQUBE_JDBC_USERNAME: root
-      SONARQUBE_JDBC_PASSWORD: sonar@zx
+      SONARQUBE_JDBC_USERNAME: postgres
+      SONARQUBE_JDBC_PASSWORD: ${SONAR_DB_PASSWORD:?请在外部部署环境设置数据库密码}
       SONARQUBE_JDBC_URL: jdbc:postgresql://postgres:5432/sonar
     logging:
       driver: "json-file"

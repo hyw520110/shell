@@ -4,6 +4,7 @@
 # 分布式关系型数据库，支持 MySQL 协议
 
 set -e
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)/lib/ops-paths.sh"
 
 # === 颜色定义 ===
 readonly RED='\033[0;31m'
@@ -524,6 +525,8 @@ main() {
     
     # 解析参数
     parse_arguments "$@"
+    INSTALL_DIR=$(ops_external_dir "$INSTALL_DIR")
+    DATA_DIR=$(ops_external_dir "$DATA_DIR")
     
     # 检查依赖
     check_dependencies

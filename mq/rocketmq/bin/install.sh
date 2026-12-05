@@ -192,6 +192,10 @@ parse_args() {
 
     INSTALL_DIR="$(ops_external_dir "$INSTALL_DIR")"
     DOWNLOAD_DIR="$(ops_external_dir "$DOWNLOAD_DIR")"
+    local runtime_dir
+    for runtime_dir in bin conf lib logs store run; do
+        ops_external_dir "$INSTALL_DIR/$runtime_dir" >/dev/null || return 1
+    done
 
     case "$MEMORY_PROFILE" in
         dev)
