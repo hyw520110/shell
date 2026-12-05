@@ -10,6 +10,8 @@
 
 所有项目路径从入口位置或显式参数解析；部署目录、服务根目录、工具、SSH 用户和后端地址由参数、环境变量或 SSH 配置提供。配套复制后不查找运维仓库，也不写入其绝对路径。标准用户缓存和默认部署目录可以覆盖，不作为项目绑定。
 
+保留已有自定义服务主机名，包括 `xxl-admin`、`xxl-job-admin`、`nacos-server`、`redis-server`、`mysql-server`；它们默认加入 JVM 代理绕过列表，`NON_PROXY_HOSTS` 可显式覆盖。目录路径通用化不删除这些服务别名。
+
 ```bash
 bash ./package.sh -P prod --with-tests
 bash ./package.sh --module user-service --force-build

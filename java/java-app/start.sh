@@ -136,7 +136,7 @@ else
 fi
 readonly JAVA17_JVM_OPTS="-XX:-UseContainerSupport"
 readonly JAVA21_JVM_OPTS="-XX:+UseZGC -XX:+ZGenerational -Dspring.threads.virtual.enabled=true"
-readonly DEFAULT_NON_PROXY_HOSTS="${NON_PROXY_HOSTS:-localhost|127.*|192.168.*|*.local}"
+readonly DEFAULT_NON_PROXY_HOSTS="${NON_PROXY_HOSTS:-localhost|127.*|192.168.*|*.local|xxl-admin|xxl-job-admin|nacos-server|redis-server|mysql-server}"
 readonly DEFAULT_DEBUG_PORT=5005
 readonly DEFAULT_LOG_CONTEXT=50
 # 成功关键字命中后继续观察的秒数，避免应用刚暴露端口后又因注册中心等异步初始化失败退出。
@@ -202,7 +202,7 @@ show_help() {
 环境变量:
   PORT_EXCLUDE_PATTERN         端口排除正则表达式，默认排除以222开头的5位端口（22200-22299）
                                例如：export PORT_EXCLUDE_PATTERN="^222[0-9]{2}$"
-  NON_PROXY_HOSTS              JVM 不走代理的主机名名单，项目内网服务名通过此变量追加
+  NON_PROXY_HOSTS              JVM 不走代理的主机名名单，默认保留 xxl-admin、xxl-job-admin、nacos-server、redis-server、mysql-server；设置此变量可覆盖
   SKYWALKING_AGENT_JAR         显式指定 skywalking-agent.jar 路径，优先级最高
   SW_AGENT_COLLECTOR_BACKEND_SERVICES 显式后端地址优先；未设置时探测常见本机和服务地址
   SKYWALKING_GRPC_LOG_LEVEL    是否通过 SkyWalking 上报应用日志，默认 OFF；可设 INFO/WARN/ERROR
