@@ -27,26 +27,27 @@ get_now_ms() {
 
 readonly SCRIPT_START_TIME_MS=$(get_now_ms)
 readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [ -f "$SCRIPT_DIR/pom.xml" ] || [ -f "$SCRIPT_DIR/package.sh" ]; then
-    CURRENT_DIR="$SCRIPT_DIR"
-elif [ -f "$SCRIPT_DIR/../pom.xml" ] || [ -f "$SCRIPT_DIR/../package.sh" ]; then
-    CURRENT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-else
-    CURRENT_DIR="$SCRIPT_DIR"
-fi
+CURRENT_DIR="$SCRIPT_DIR"
+while [ ! -f "$CURRENT_DIR/pom.xml" ] && [ ! -f "$CURRENT_DIR/package.sh" ] && [ "$CURRENT_DIR" != / ]; do
+    CURRENT_DIR=$(dirname "$CURRENT_DIR")
+done
+[ "$CURRENT_DIR" != / ] || CURRENT_DIR="$SCRIPT_DIR"
 PROJECT_NAME="${PROJECT_NAME:-}"
 BUILD_FILE="$CURRENT_DIR/package.sh"
 DEPENDENCY_FILE="${CURRENT_DIR}/.service-order.conf"
-# SSH 优化：增加连接复用与保活，并避免 ssh-agent 中过多身份导致认证失败
-readonly SSH_OPTS='-o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ServerAliveInterval=30 -o IdentitiesOnly=yes -o ControlMaster=auto -o ControlPath=/tmp/ssh-%r@%h:%p -o ControlPersist=60s'
-if [ -n "${DEPLOY_SSH_PASSWORD:-}" ] && command -v sshpass >/dev/null 2>&1; then
+# SSH 参数始终以数组传递；主机指纹按 OpenSSH 配置校验。
+SSH_ARGS=(ssh -o ConnectTimeout=10 -o ServerAliveInterval=30)
+if [ -n "${DEPLOY_SSH_KEY:-}" ]; then SSH_ARGS+=(-i "$DEPLOY_SSH_KEY" -o IdentitiesOnly=yes); fi
+if [ -n "${DEPLOY_KNOWN_HOSTS:-}" ]; then SSH_ARGS+=(-o "UserKnownHostsFile=$DEPLOY_KNOWN_HOSTS"); fi
+if [ -n "${DEPLOY_SSH_PASSWORD:-}" ]; then
+    command -v sshpass >/dev/null 2>&1 || { echo '密码连接需要 sshpass' >&2; exit 1; }
     export SSHPASS="$DEPLOY_SSH_PASSWORD"
-    readonly SSH_CMD="sshpass -e ssh $SSH_OPTS"
-    readonly RSYNC_SSH="sshpass -e ssh $SSH_OPTS"
+    SSH_ARGS=(sshpass -e "${SSH_ARGS[@]}")
 else
-    readonly SSH_CMD="ssh $SSH_OPTS"
-    readonly RSYNC_SSH="ssh $SSH_OPTS"
+    SSH_ARGS+=(-o BatchMode=yes)
 fi
+printf -v RSYNC_SSH '%q ' "${SSH_ARGS[@]}"
+run_ssh() { "${SSH_ARGS[@]}" "$@"; }
 readonly SCRIPTS_AND_CONFIGS=("start.sh" "stop.sh" "status.sh" "skywalking-agent.sh")
 readonly BACKUPS_TO_KEEP_DEFAULT=5
 
@@ -55,7 +56,9 @@ DEFAULT_DEPLOY_TMP_DIR="$HOME/tmp"
 DEFAULT_DEPLOY_BASE_DIR="$HOME/webapps"
 
 # 全局状态变量
-GZ_FILE_DIR="${GZ_FILE_DIR:-$DEFAULT_DEPLOY_TMP_DIR}"
+GZ_FILE_DIR="${GZ_FILE_DIR:-}"
+DEPLOY_DIR_EXPLICIT=false
+[[ -z "${DEPLOY_BASE_DIR:-}" ]] || DEPLOY_DIR_EXPLICIT=true
 DEPLOY_BASE_DIR="${DEPLOY_BASE_DIR:-$DEFAULT_DEPLOY_BASE_DIR}"
 SERVICE_NAMES="${SERVICE_NAMES:-}"
 REMOTES_STR="${REMOTES_STR:-}"
@@ -65,7 +68,10 @@ CUSTOM_BACKUP_DIR="${CUSTOM_BACKUP_DIR:-}"
 STARTUP_TIMEOUT="${STARTUP_TIMEOUT:-60}"
 KEEP_BACKUPS="${KEEP_BACKUPS:-$BACKUPS_TO_KEEP_DEFAULT}"
 LOG_LEVEL="${LOG_LEVEL:-INFO}"
-SKYWALKING_ENABLED="${SKYWALKING_ENABLED:-false}"
+SKYWALKING_ENABLED="${SKYWALKING_ENABLED:-auto}"
+NACOS_DISCOVERY_GROUP="${NACOS_DISCOVERY_GROUP:-}"
+NACOS_DISCOVERY_IP="${NACOS_DISCOVERY_IP:-}"
+DEPLOY_COLOR="${DEPLOY_COLOR:-}"
 SKYWALKING_BACKEND_SERVICES="${SKYWALKING_BACKEND_SERVICES:-${SW_AGENT_COLLECTOR_BACKEND_SERVICES:-}}"
 SW_AGENT_COLLECTOR_BACKEND_SERVICES="${SW_AGENT_COLLECTOR_BACKEND_SERVICES:-$SKYWALKING_BACKEND_SERVICES}"
 SKYWALKING_GRPC_LOG_LEVEL="${SKYWALKING_GRPC_LOG_LEVEL:-OFF}"
@@ -85,6 +91,7 @@ ROLLBACK_ONLY=false
 FORCE_DEPLOYMENT="${FORCE_DEPLOYMENT:-false}"
 FORCE_BUILD="${FORCE_BUILD:-false}"
 SKIP_BUILD="${SKIP_BUILD:-false}"
+DRY_RUN=false
 NO_STARTUP_LOG="${NO_STARTUP_LOG:-false}"
 DRY_RUN_CLEANUP="${DRY_RUN_CLEANUP:-false}"
 IS_DEV_MODE=false
@@ -94,10 +101,7 @@ HAS_DETECTED_CHANGES=false
 MAVEN_PROFILE="${MAVEN_PROFILE:-dev}"
 
 # 缓存变量
-SOURCE_HASHES_MANIFEST="${DEFAULT_DEPLOY_TMP_DIR}/.${PROJECT_NAME}.manifest"
 REMOTE_MANIFEST_PATH="${DEPLOY_BASE_DIR}/.deploy.manifest"
-CACHED_PRUNE_EXPR=""
-MODULE_LIST=()
 
 show_help() {
     cat << EOF
@@ -120,6 +124,7 @@ show_help() {
   --backup-dir <目录>      指定备份目录。
   --keep-backups <数量>    保留的备份数量 (默认: 5)。
   --dry-run-cleanup       仅显示备份清理信息而不实际删除。
+  --dry-run               只显示部署目标和操作，不构建、不传输、不修改目录。
   --wait <秒>              服务启动等待超时时间 (默认: 60秒)。
   -n, --no-startup-log     启动时不打印应用日志。
   -f, --force              强制部署，忽略版本哈希检查。
@@ -127,6 +132,9 @@ show_help() {
   --skip-build            跳过构建，仅使用 --src-dir 中已有服务包执行部署。
   --log-level <级别>       日志级别 (DEBUG, INFO, WARN, ERROR)。
   --skywalking            启用 SkyWalking Java Agent。
+  --nacos-group <分组>     设置应用服务发现分组。
+  --nacos-ip <地址>        设置服务注册 IP。
+  --deploy-color <名称>   设置发布颜色标记。
   --skywalking-backend <地址> SkyWalking OAP gRPC 地址，例如 skywalking-server:11800。
   --skywalking-log-level <级别> 应用日志上报到 SkyWalking 的级别，默认 OFF。
   --skywalking-agent-version <版本> 指定 SkyWalking Java Agent 版本。
@@ -263,7 +271,7 @@ normalize_remotes() {
         fi
         case "$remote" in
             app-*)
-                remote="${DEPLOY_APP_REMOTE_USER:-yuanhangzhe}@${remote#app-}"
+                if [ -n "${DEPLOY_APP_REMOTE_USER:-}" ]; then remote="$DEPLOY_APP_REMOTE_USER@${remote#app-}"; fi
                 ;;
         esac
         if is_local_remote "$remote"; then
@@ -271,8 +279,8 @@ normalize_remotes() {
             LOCAL_DEPLOY_REQUESTED=true
             continue
         fi
-        if [[ "$remote" != *@* ]]; then
-            die "远程主机列表格式错误: $remote。远程部署必须使用 user@host；本机部署请留空或使用 localhost。"
+        if [[ ! "$remote" =~ ^([A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]]; then
+            die "远程主机格式错误，请使用 SSH 别名或 user@host；本机部署使用 localhost。"
         fi
         normalized+=("$remote")
     done
@@ -320,7 +328,9 @@ validate_deploy_directory() {
 
 find_support_file() {
     local name=$1
-    if [ -f "$CURRENT_DIR/$name" ]; then
+    if [ -f "$CURRENT_DIR/scripts/java-app/$name" ]; then
+        echo "$CURRENT_DIR/scripts/java-app/$name"
+    elif [ -f "$CURRENT_DIR/$name" ]; then
         echo "$CURRENT_DIR/$name"
     elif [ -f "$CURRENT_DIR/scripts/$name" ]; then
         echo "$CURRENT_DIR/scripts/$name"
@@ -416,212 +426,8 @@ format_duration_ms() {
 
 join_array_comma() { local IFS=','; echo "$*"; }
 
-get_prune_expr() {
-    [ -n "$CACHED_PRUNE_EXPR" ] && echo "$CACHED_PRUNE_EXPR" && return
-    local excludes=(".git" "node_modules" "target" "dist" ".*" "unpackage")
-    if [ -f "$CURRENT_DIR/.gitignore" ]; then
-        while IFS= read -r line;
-        do
-            line=$(echo "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-            [[ -z "$line" || "$line" =~ ^# || "$line" =~ ^! ]] && continue
-            local dir_name=$(echo "$line" | sed 's|^/||' | sed 's|^\*\*/||' | sed 's|/\*\*$||' | sed 's|/$||')
-            [ -n "$dir_name" ] && excludes+=("$dir_name")
-        done < "$CURRENT_DIR/.gitignore"
-    fi
-    local unique_excludes=()
-    if [ ${#excludes[@]} -gt 0 ]; then
-        while IFS= read -r item; do
-            unique_excludes+=("$item")
-        done < <(printf "%s\n" "${excludes[@]}" | sort -u)
-    fi
-    local expr=""
-    for dir in "${unique_excludes[@]}"; do
-        local safe_dir=$(echo "$dir" | sed "s/'/'\\''/g")
-        local part; [[ "$safe_dir" == *"/"* ]] && part="-path '*/${safe_dir}*'" || part="-name '$safe_dir'"
-        [ -z "$expr" ] && expr="$part" || expr="$expr -o $part"
-    done
-    CACHED_PRUNE_EXPR=$(echo "$expr" | sed 's/\*\*+/*/g'); echo "$CACHED_PRUNE_EXPR"
-}
-
-init_module_path_cache() {
-    log_debug "正在扫描项目模块结构..."
-    local expr=$(get_prune_expr); local tmp_file=$(mktemp)
-    eval "find \"$CURRENT_DIR\" \( $expr \) -prune -o -name \"pom.xml\" -type f -print" > "$tmp_file"
-    while read -r pom;
-    do
-        local dir=$(dirname "$pom"); local name=$(basename "$dir"); local safe_name=${name//[^a-zA-Z0-9_]/_}
-        eval "MODULE_PATH_${safe_name}='$dir'"; MODULE_LIST+=("$name")
-        local art_id=$(sed -n '/<project/,/<dependencies/p' "$pom" | sed -n 's/.*<artifactId>\([^<]*\)<\/artifactId>.*/\1/p' | head -n 1)
-        if [ -n "$art_id" ]; then
-            local safe_art_id=${art_id//[^a-zA-Z0-9_]/_}; eval "MODULE_PATH_${safe_art_id}='$dir'"
-            [ "$name" != "$art_id" ] && MODULE_LIST+=("$art_id")
-        fi
-    done < "$tmp_file"; rm -f "$tmp_file"
-}
-
-find_service_module_path() {
-    local name=$1; local safe_name=${name//[^a-zA-Z0-9_]/_}; local path_var="MODULE_PATH_${safe_name}"; local path=""
-    eval "path=\"\${$path_var:-}\""
-    if [ -n "$path" ]; then echo "$path"; elif [ -d "$CURRENT_DIR/$name/src" ]; then echo "$CURRENT_DIR/$name"; fi
-}
-
-# 核心逻辑：POM 发现与依赖检测
-discover_modules_from_pom() {
-    [ ${#MODULE_LIST[@]} -eq 0 ] && init_module_path_cache
-    local all_modules=()
-
-    # 1. 从根 pom.xml 中读取顶层模块
-    if [ -f "$CURRENT_DIR/pom.xml" ]; then
-        while IFS= read -r module; do
-            module=$(echo "$module" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-            [ -n "$module" ] && all_modules+=("$module")
-        done < <(sed -n 's/.*<module>\(.*\)<\/module>.*/\1/p' "$CURRENT_DIR/pom.xml")
-    fi
-
-    # 2. 遍历每个模块，读取其子模块
-    for name in "${MODULE_LIST[@]}"; do
-        local path=$(find_service_module_path "$name")
-        if [ -n "$path" ] && [ -f "$path/pom.xml" ]; then
-            while IFS= read -r submodule; do
-                submodule=$(echo "$submodule" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-                [ -n "$submodule" ] && all_modules+=("$submodule")
-            done < <(sed -n 's/.*<module>\(.*\)<\/module>.*/\1/p' "$path/pom.xml")
-        fi
-    done
-
-    # 3. 将 MODULE_LIST 中所有有 src 目录的模块名加入结果
-    #    覆盖领域服务等嵌套子模块（其目录名通过 init_module_path_cache 扫描 pom.xml 得到）
-    for name in "${MODULE_LIST[@]}"; do
-        local path=$(find_service_module_path "$name")
-        [ -n "$path" ] && [ -d "${path}/src" ] && all_modules+=("$name")
-    done
-
-    # 4. 去重并返回
-    if [ ${#all_modules[@]} -gt 0 ]; then
-        printf '%s\n' "${all_modules[@]}" | sort -u
-    fi
-}
-
-find_dependent_services() {
-    local mod_name=$1; local deps=()
-    [ ${#MODULE_LIST[@]} -eq 0 ] && init_module_path_cache
-    for name in "${MODULE_LIST[@]}"; do
-        local dir=$(find_service_module_path "$name")
-        if [ -n "$dir" ] && [ -f "$dir/pom.xml" ]; then
-            if grep -q "<artifactId>${mod_name}</artifactId>" "$dir/pom.xml"; then
-                local dir_name=$(basename "$dir")
-                for svc in "${SERVICE_DEPENDENCY_ORDER[@]}"; do
-                    if [[ "$svc" == *"$dir_name"* ]] || [[ "$dir_name" == *"$svc"* ]]; then deps+=("$svc"); fi
-                done
-            fi
-        fi
-    done
-    if [ ${#deps[@]} -gt 0 ]; then
-        printf '%s\n' "${deps[@]}" | sort -u
-    fi
-}
-
-is_shared_runtime_module() {
-    case "$1" in
-        core|common)
-            return 0
-            ;;
-        *)
-            return 1
-            ;;
-    esac
-}
-
 calculate_file_hash() {
     local file_path=$1; [ -f "$file_path" ] && $HASH_CMD "$file_path" 2>/dev/null | awk '{print $1}' || echo ""
-}
-
-calculate_module_hash() {
-    local root=$1; [ ! -d "${root}/src" ] && return
-    local src_h=$(find "${root}/src" -type f -print0 2>/dev/null | xargs -0 $HASH_CMD | sort | $HASH_CMD | cut -d' ' -f1)
-    local pom_h=""; [ -f "${root}/pom.xml" ] && pom_h=$($HASH_CMD "${root}/pom.xml" | cut -d' ' -f1)
-    if [ -z "$pom_h" ]; then echo "$src_h"; else echo "${src_h}${pom_h}" | $HASH_CMD | cut -d' ' -f1; fi
-}
-
-update_project_source_manifest() {
-    log_info "正在更新源码哈希快照..."
-    local start=$(get_now_ms); local temp="${SOURCE_HASHES_MANIFEST}.tmp"
-    local mods=$(discover_modules_from_pom)
-    local written_paths=":"
-    > "$temp"
-    while IFS= read -r m;
-    do
-        local p=$(find_service_module_path "$m")
-        if [ -n "$p" ] && [[ "$written_paths" != *":${p}:"* ]]; then
-            local h
-            h=$(calculate_module_hash "$p")
-            if [ -n "$h" ]; then
-                echo "$p $h" >> "$temp"
-                written_paths="${written_paths}${p}:"
-            fi
-        fi
-    done <<< "$mods"; mv "$temp" "$SOURCE_HASHES_MANIFEST"
-    log_info "快照更新完成，耗时 $(format_duration_ms $(($(get_now_ms) - start)))"
-}
-
-detect_changes() {
-    # 源码哈希清单不存在时，直接全量构建
-    if [ ! -f "$SOURCE_HASHES_MANIFEST" ]; then
-        log_info "源码哈希清单不存在，执行全量构建"
-        HAS_DETECTED_CHANGES=true
-        SERVICE_NAMES=""  # 清空服务名，触发全量构建
-        return
-    fi
-
-    local detected=()
-    log_info "使用源码哈希检测变更..."
-    local mods=$(discover_modules_from_pom)
-    local checked_paths=":"
-    while IFS= read -r m; do
-        local p=$(find_service_module_path "$m"); [ -z "$p" ] && continue
-        if [[ "$checked_paths" == *":${p}:"* ]]; then continue; fi
-        checked_paths="${checked_paths}${p}:"
-        
-        local cur_h=$(calculate_module_hash "$p")
-        local rec_h=$(grep "^${p} " "$SOURCE_HASHES_MANIFEST" 2>/dev/null | awk '{print $2}' | head -n 1 || echo "")
-        if [ -n "$cur_h" ] && [ "$cur_h" != "$rec_h" ]; then
-            local mn=$(basename "$p"); local found=false
-            log_info "模块变更: $mn"
-            if is_shared_runtime_module "$mn"; then
-                log_info "共享基础模块变更，标记所有可部署服务"
-                detected+=("${SERVICE_DEPENDENCY_ORDER[@]}")
-                continue
-            fi
-            for s in "${SERVICE_DEPENDENCY_ORDER[@]}"; do
-                if [[ "$s" == *"$mn"* ]]; then detected+=("$s"); found=true; fi
-            done
-            if [ "$found" = false ]; then
-                local sd=$(find_dependent_services "$mn")
-                [ -n "$sd" ] && while read -r d; do detected+=("$d"); done <<< "$sd"
-            fi
-        fi
-    done <<< "$mods"
-
-    if [ ${#detected[@]} -gt 0 ]; then
-        HAS_DETECTED_CHANGES=true
-        local unique=()
-        while IFS= read -r item; do
-            unique+=("$item")
-        done < <(printf "%s\n" "${detected[@]}" | sort -u)
-        if [ -z "$SERVICE_NAMES" ]; then
-            SERVICE_NAMES=$(join_array_comma "${unique[@]}")
-            log_info "检测到变更服务: $SERVICE_NAMES"
-        else
-            local selected=()
-            local merged=()
-            IFS=',' read -r -a selected <<< "$SERVICE_NAMES"
-            while IFS= read -r item; do
-                [ -n "$item" ] && merged+=("$item")
-            done < <(printf "%s\n" "${selected[@]}" "${unique[@]}" | sed '/^[[:space:]]*$/d' | sort -u)
-            SERVICE_NAMES=$(join_array_comma "${merged[@]}")
-            log_info "已将依赖变更服务合并到部署清单: $SERVICE_NAMES"
-        fi
-    fi
 }
 find_package_path() {
     local name=$1; local dir=$2
@@ -629,18 +435,13 @@ find_package_path() {
         [ -f "$JAR_FILE" ] && printf '%s\n' "$JAR_FILE"
         return 0
     fi
-    local p=""
+    local p="" f
     for f in "${dir}/${name}-"*.tar.gz "${dir}/${name}.tar.gz"; do
-        if [ -f "$f" ]; then p="$f"; break; fi
+        if [ -f "$f" ] && { [ -z "$p" ] || [ "$f" -nt "$p" ]; }; then p="$f"; fi
     done
-    if [ -z "$p" ]; then
-        for f in "${dir}/"*"${name}"*.tar.gz; do
-            if [ -f "$f" ]; then p="$f"; break; fi
-        done
-    fi
     if [ -z "$p" ] && [ -d "$dir" ]; then
         while IFS= read -r f; do
-            p="$f"; break
+            if [ -z "$p" ] || [ "$f" -nt "$p" ]; then p="$f"; fi
         done < <(find "$dir" -type f \( -name "${name}-*.tar.gz" -o -name "${name}.tar.gz" \) -print | sort)
     fi
     echo "$p"
@@ -691,6 +492,8 @@ run_start_script_with_timeout() {
     local elapsed=0
     local status_file=""
     local start_args=("./bin/start.sh" "-t" "$startup_timeout")
+    [ "$SKYWALKING_ENABLED" != true ] || start_args+=(--skywalking)
+    if [ "$SKYWALKING_ENABLED" != false ] && [ -n "$SKYWALKING_BACKEND_SERVICES" ]; then start_args+=(--skywalking-backend "$SKYWALKING_BACKEND_SERVICES"); fi
 
     [ "$NO_STARTUP_LOG" = "true" ] && start_args+=("-n")
 
@@ -775,6 +578,26 @@ rollback_to_backup() {
     fi
 }
 
+update_application_env() {
+    local directory="$1" key value temp
+    local entries=()
+    if [ -n "$NACOS_DISCOVERY_GROUP" ]; then entries+=("NACOS_DISCOVERY_GROUP=$NACOS_DISCOVERY_GROUP" "NACOS_GROUP=$NACOS_DISCOVERY_GROUP" "SPRING_CLOUD_NACOS_DISCOVERY_GROUP=$NACOS_DISCOVERY_GROUP"); fi
+    if [ -n "$NACOS_DISCOVERY_IP" ]; then entries+=("NACOS_DISCOVERY_IP=$NACOS_DISCOVERY_IP" "SPRING_CLOUD_NACOS_DISCOVERY_IP=$NACOS_DISCOVERY_IP"); fi
+    [ -z "$DEPLOY_COLOR" ] || entries+=("DEPLOY_COLOR=$DEPLOY_COLOR")
+    [ ${#entries[@]} -gt 0 ] || return 0
+    temp=$(mktemp "$directory/.env.XXXXXX") || return 1
+    if [ -f "$directory/.env" ]; then cat "$directory/.env" > "$temp" || return 1; fi
+    local entry
+    for entry in "${entries[@]}"; do
+        key="${entry%%=*}"; value="${entry#*=}"
+        awk -F= -v key="$key" '$1 != key' "$temp" > "$temp.next" || return 1
+        printf '%s=%q\n' "$key" "$value" >> "$temp.next"
+        mv "$temp.next" "$temp" || return 1
+    done
+    chmod 600 "$temp"
+    mv "$temp" "$directory/.env"
+}
+
 deploy_service() {
     local name=$1; local dir="${DEPLOY_BASE_DIR}/${name}"; local lock="/tmp/${name}.deploy.lock"
     validate_deploy_directory "$dir" >/dev/null || return 1
@@ -854,6 +677,12 @@ deploy_service() {
         safe_remove_tree "$staging_dir" || true
         return 1
     fi
+    if [ ! -f "$staging_dir/.env" ]; then
+        local previous_env="$dir/.env"
+        [ -z "$prod_backup_dir" ] || previous_env="$prod_backup_dir/.env"
+        if [ -f "$previous_env" ]; then cp -p "$previous_env" "$staging_dir/.env" || return 1; fi
+    fi
+    update_application_env "$staging_dir" || return 1
     if [ -f "$DEPENDENCY_FILE" ] && ! cp "$DEPENDENCY_FILE" "${staging_dir}/"; then
         log_error "复制依赖顺序文件失败: $DEPENDENCY_FILE"
         restore_backup_snapshot "$name" "$dir" "$prod_backup_dir" || true
@@ -970,82 +799,85 @@ execute_deployment_plan() {
 
 # 编排逻辑
 prepare_packages() {
-    if [ -n "$JAR_FILE" ]; then
-        export ORDERED_SERVICE_LIST="$SERVICE_NAMES"
-        return 0
-    fi
-    if [ "$SKIP_BUILD" = true ] && [ ! -f "$CURRENT_DIR/pom.xml" ]; then
-        if [ -f "$DEPENDENCY_FILE" ]; then source "$DEPENDENCY_FILE"; fi
-        if [ -n "$SERVICE_NAMES" ]; then
-            export ORDERED_SERVICE_LIST="$SERVICE_NAMES"
-        elif [[ -n ${SERVICE_DEPENDENCY_ORDER+x} ]] && [ ${#SERVICE_DEPENDENCY_ORDER[@]} -gt 0 ]; then
-            export ORDERED_SERVICE_LIST=$(join_array_comma "${SERVICE_DEPENDENCY_ORDER[@]}")
-        else
-            die "独立发布服务包需要 --services 或项目 .service-order.conf"
+    if [ -n "$JAR_FILE" ]; then export ORDERED_SERVICE_LIST="$SERVICE_NAMES"; return 0; fi
+    local rows="" order module service helm package target
+    local available=() selected=() requested=()
+    if [ -f "$BUILD_FILE" ] && [ -f "$CURRENT_DIR/pom.xml" ]; then
+        if [ "$SKIP_BUILD" != true ]; then
+            local build_args=(-P "$MAVEN_PROFILE")
+            [ "$FORCE_BUILD" != true ] || build_args+=(--force-build)
+            [ -z "$SERVICE_NAMES" ] || build_args+=("--module=$SERVICE_NAMES")
+            bash "$BUILD_FILE" "${build_args[@]}" || return $?
         fi
-        return 0
+        rows=$(bash "$BUILD_FILE" --list-modules --format=tsv) || return $?
+        while IFS=$'\t' read -r order module service helm; do
+            [ -z "$service" ] || available+=("$service")
+        done <<< "$rows"
+    elif [ "$SKIP_BUILD" != true ]; then
+        die '构建需要项目 package.sh 和 pom.xml；可用 --project-dir 指定项目，或 --skip-build 发布已有制品'
     fi
-    init_module_path_cache
-    # 当依赖顺序文件不存在时，复用 package.sh 的 --gen-deps 生成完整文件
-    # 避免 Jenkins 干净检出后 .service-order.conf 缺失导致领域服务变更无法映射到服务名
-    if [ ! -f "$DEPENDENCY_FILE" ] && [ -f "$BUILD_FILE" ]; then
-        "$BUILD_FILE" --gen-deps
+    if [ ${#available[@]} -eq 0 ] && [ -f "$DEPENDENCY_FILE" ]; then
+        source "$DEPENDENCY_FILE"
+        available=(${SERVICE_DEPENDENCY_ORDER[@]+"${SERVICE_DEPENDENCY_ORDER[@]}"})
     fi
-    [ -f "$DEPENDENCY_FILE" ] && source "$DEPENDENCY_FILE"
-    if [[ -z ${SERVICE_DEPENDENCY_ORDER+x} ]] || [ ${#SERVICE_DEPENDENCY_ORDER[@]} -eq 0 ]; then
-        local disc=$(discover_modules_from_pom); [ -n "$disc" ] && SERVICE_DEPENDENCY_ORDER=($disc)
+    if [ -n "$SERVICE_NAMES" ]; then
+        IFS=',' read -r -a requested <<< "$SERVICE_NAMES"
+        if [ ${#available[@]} -eq 0 ]; then available=("${requested[@]}"); fi
+        for service in "${available[@]}"; do
+            for target in "${requested[@]}"; do
+                if [[ "$service" == "$target" || "$service" == *"$target"* ]]; then selected+=("$service"); break; fi
+            done
+        done
+        for target in "${requested[@]}"; do
+            local matched=false
+            for service in ${selected[@]+"${selected[@]}"}; do [[ "$service" != *"$target"* ]] || matched=true; done
+            [ "$matched" = true ] || die "未找到请求的服务: $target"
+        done
+    else
+        selected=(${available[@]+"${available[@]}"})
     fi
-    if [ "$SKIP_BUILD" = true ]; then
-        log_info "跳过构建阶段，仅使用服务包目录: $GZ_FILE_DIR"
-    elif [ "$IS_DEV_MODE" = true ]; then
-        local user_specified_services=false
-        [ -n "$SERVICE_NAMES" ] && user_specified_services=true
-        
-        [ "$USE_HASH_DETECTION" = true ] && detect_changes
-        
-        # 如果用户明确指定了服务名 (-s) 或检测到变更，则触发构建
-        if [ "$FORCE_BUILD" = true ] || [ "$HAS_DETECTED_CHANGES" = true ] || [ "$user_specified_services" = true ]; then
-            if [ -n "$SERVICE_NAMES" ]; then
-                IFS=',' read -r -a cur_t <<< "$SERVICE_NAMES"
-                [ ${#cur_t[@]} -ge ${#SERVICE_DEPENDENCY_ORDER[@]} ] && log_info "切换全量构建..." && SERVICE_NAMES=""
-            fi
-            local target="${SERVICE_NAMES:-ALL}"
-            local build_cmd="$BUILD_FILE -P $MAVEN_PROFILE"
-            [ "$target" != "ALL" ] && build_cmd="$BUILD_FILE -P $MAVEN_PROFILE --module=$target"
-            log_info "启动构建: $build_cmd"
-            local b_start=$(get_now_ms)
-            [ "$target" = "ALL" ] && "$BUILD_FILE" -P "$MAVEN_PROFILE" || "$BUILD_FILE" -P "$MAVEN_PROFILE" --module="$target"
-            log_info "构建完成，耗时 $(format_duration_ms $(($(get_now_ms) - b_start)))"
-            find "$CURRENT_DIR" -name "*.tar.gz" -path "*/target*" -exec rsync -a {} "$GZ_FILE_DIR/" \;
-            update_project_source_manifest
-        else
-            local found=false
-            if [ -n "$SERVICE_NAMES" ]; then
-                IFS=',' read -r -a ts <<< "$SERVICE_NAMES"
-                for t in "${ts[@]}"; do find "$CURRENT_DIR" -maxdepth 5 -name "*${t}*.tar.gz" -exec rsync -a {} "$GZ_FILE_DIR/" \; && found=true; done
-            else find "$CURRENT_DIR" -maxdepth 5 -name "*.tar.gz" -exec rsync -a {} "$GZ_FILE_DIR/" \; && found=true; fi
-            [ "$found" = false ] && { log_warn "未找到包，强制构建..."; FORCE_BUILD=true; prepare_packages; return; }
-        fi
+    [ ${#selected[@]} -gt 0 ] || die '未识别到服务；请用 --services 指定服务名'
+    if [ "$SKIP_BUILD" != true ]; then
+        while IFS=$'\t' read -r order module service helm; do
+            for target in "${selected[@]}"; do
+                [ "$service" = "$target" ] || continue
+                package=$(find_package_path "$service" "$CURRENT_DIR/$module/target")
+                [ -n "$package" ] || die "未找到构建产物: $service"
+                rsync -a "$package" "$GZ_FILE_DIR/" || return 1
+            done
+        done <<< "$rows"
     fi
-    local final=(); local ts; [ -n "$SERVICE_NAMES" ] && IFS=',' read -r -a ts <<< "$SERVICE_NAMES" || ts=("${SERVICE_DEPENDENCY_ORDER[@]}")
-    for o in "${SERVICE_DEPENDENCY_ORDER[@]}"; do
-        for t in "${ts[@]}"; do if [[ "$o" == *"$t"* ]] && [ -n "$(find_package_path "$o" "$GZ_FILE_DIR")" ]; then final+=("$o"); break; fi done
-    done
-    export ORDERED_SERVICE_LIST=$(join_array_comma "${final[@]}")
-    if [ -z "$ORDERED_SERVICE_LIST" ]; then die "未识别到有效服务包"; fi
+    export ORDERED_SERVICE_LIST=$(join_array_comma "${selected[@]}")
+}
+
+verify_package_checksums() {
+    local manifest="${1:-$GZ_FILE_DIR/SHA256SUMS}"
+    [ -f "$manifest" ] || return 0
+    awk '{name=$2; sub(/^\*/, "", name); sub(/^\.\//, "", name); if(NF!=2 || length($1)!=64 || $1 ~ /[^a-fA-F0-9]/ || name ~ /[\/\\]/ || name=="..") exit 1}' "$manifest" || { log_error '制品校验清单格式无效'; return 1; }
+    (
+        cd "$GZ_FILE_DIR" || exit 1
+        if command -v sha256sum >/dev/null; then sha256sum -c "$manifest" >/dev/null
+        elif command -v shasum >/dev/null; then shasum -a 256 -c "$manifest" >/dev/null
+        else log_error '校验制品需要 sha256sum 或 shasum'; return 1; fi
+    )
 }
 
 distribute_to_remote() {
-    local remote="$1"; local host="${remote#*@}"; local user="${remote%@*}"; local r_tmp="tmp"
+    local remote="$1"; local host="${remote#*@}"; local user="${remote%@*}"
+    local project_slug="${PROJECT_NAME//[^A-Za-z0-9_.-]/_}"
+    local r_tmp="tmp/$project_slug/deploy-$(date +%Y%m%d%H%M%S)-$$"
     log_info ">>> 正在部署远程主机: $host"
 
     # 检查SSH连接是否可用
-    if ! $SSH_CMD "$remote" "mkdir -p $r_tmp"; then
+    if ! run_ssh "$remote" "mkdir -p \"\$HOME/$r_tmp\""; then
         log_error "无法连接到远程主机: $remote (如果使用密码，请确保安装了sshpass)"
         return 1
     fi
 
     local files=("$0")
+    local checksums checksum_name package_hash
+    checksums=$(mktemp /tmp/ops-deploy-checksums.XXXXXX) || return 1
+    checksum_name=$(basename "$checksums")
     if [ -f "$DEPENDENCY_FILE" ]; then
         files+=("$DEPENDENCY_FILE")
     fi
@@ -1058,20 +890,27 @@ distribute_to_remote() {
     local total_b=0
     for v in "${svcs[@]}"; do
         local p=$(find_package_path "$v" "$GZ_FILE_DIR")
+        if [ -z "$p" ]; then rm -f "$checksums"; log_error "缺少待传输制品: $v"; return 1; fi
         if [ -n "$p" ]; then
+            package_hash=$(calculate_file_hash "$p")
+            [[ ${#package_hash} -eq 64 ]] || { rm -f "$checksums"; log_error '无法生成制品 SHA256'; return 1; }
+            printf '%s  %s\n' "$package_hash" "$(basename "$p")" >> "$checksums"
             files+=("$p")
             local sz=$(stat -f%z "$p" 2>/dev/null || stat -c%s "$p" 2>/dev/null || echo 0)
             total_b=$(($total_b + $sz))
         fi
     done
+    files+=("$checksums")
     log_info "正在同步文件 (共 ${#files[@]} 个, 总大小 $(format_file_size $total_b))..."
     log_info "远程同步命令: rsync -rt --itemize-changes --progress -e '${RSYNC_SSH}' ${#files[@]}文件 -> ${remote}:${r_tmp}/"
     local s_start=$(get_now_ms); local r_args=(-rt --itemize-changes --progress -e "$RSYNC_SSH"); local r_log=$(mktemp)
     if ! rsync "${r_args[@]}" "${files[@]}" "${remote}:${r_tmp}/" 2>&1 | tee "$r_log"; then
         log_error "文件同步失败到远程主机: $remote"
         rm -f "$r_log"
+        rm -f "$checksums"
         return 1
     fi
+    rm -f "$checksums"
     local s_dur=$(($(get_now_ms) - s_start))
     local s_dur_sec=$((s_dur / 1000)); [ $s_dur_sec -eq 0 ] && s_dur_sec=1
     local speed=0; [ $s_dur_sec -gt 0 ] && speed=$(($total_b / $s_dur_sec))
@@ -1081,45 +920,51 @@ distribute_to_remote() {
         [ ${#sync_files[@]} -gt 5 ] && log_info "实际同步文件: ${sync_files[*]:0:5} ...等 ${#sync_files[@]} 个" || log_info "实际同步文件: ${sync_files[*]}"
     fi
     rm -f "$r_log"
-    # 远程主机总是使用 $HOME/webapps 作为部署目录，并且用双引号使远端bash解析$HOME
-    local cmd="mkdir -p \"\$HOME/webapps\" && "
-    
-    if [ "$MAVEN_PROFILE" = "dev" ]; then
-        # 仅在 dev 环境下，自动探测本地 Git 分支，并安全写入远程的全局 .env 以实现隔离
-        local git_branch=""
-        if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-            git_branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
-        fi
-        if [ -n "$git_branch" ] && [ "$git_branch" != "HEAD" ]; then
-            log_info "探测到本地分支为 ${git_branch}，仅限于 dev 环境配置远程注册中心命名空间隔离"
-            # 安全更新 .env 中的 NACOS_DISCOVERY_NAMESPACE 而不覆盖其他内容
-            cmd+="touch \"\$HOME/webapps/.env\" && grep -v '^NACOS_DISCOVERY_NAMESPACE=' \"\$HOME/webapps/.env\" > \"\$HOME/webapps/.env.tmp\" || true && "
-            cmd+="echo 'NACOS_DISCOVERY_NAMESPACE=${git_branch}' >> \"\$HOME/webapps/.env.tmp\" && "
-            cmd+="mv \"\$HOME/webapps/.env.tmp\" \"\$HOME/webapps/.env\" && "
+    local root_expr='"$HOME/webapps"' quoted
+    if [ "$DEPLOY_DIR_EXPLICIT" = true ]; then
+        if [[ "$DEPLOY_BASE_DIR" == "$HOME/"* ]]; then
+            printf -v quoted '%q' "${DEPLOY_BASE_DIR#$HOME/}"
+            root_expr='"$HOME"/'"$quoted"
+        else
+            printf -v root_expr '%q' "$DEPLOY_BASE_DIR"
         fi
     fi
-
-    cmd+="export GZ_FILE_DIR=\"\$HOME/$r_tmp\" DEPLOY_BASE_DIR=\"\$HOME/webapps\" MAVEN_PROFILE='$MAVEN_PROFILE' "
-    cmd+="ORDERED_SERVICE_LIST='$ORDERED_SERVICE_LIST' FORCE_DEPLOYMENT='$FORCE_DEPLOYMENT' "
-    cmd+="SERVICE_NAMES='$ORDERED_SERVICE_LIST' "
-    cmd+="CUSTOM_JVM_OPTS='$CUSTOM_JVM_OPTS' LOG_LEVEL='$LOG_LEVEL' STARTUP_TIMEOUT='$STARTUP_TIMEOUT' "
-    cmd+="SKYWALKING_ENABLED='$SKYWALKING_ENABLED' SKYWALKING_BACKEND_SERVICES='$SKYWALKING_BACKEND_SERVICES' "
-    cmd+="SW_AGENT_COLLECTOR_BACKEND_SERVICES='$SW_AGENT_COLLECTOR_BACKEND_SERVICES' SKYWALKING_GRPC_LOG_LEVEL='$SKYWALKING_GRPC_LOG_LEVEL' "
-    cmd+="SKYWALKING_AGENT_VERSION='$SKYWALKING_AGENT_VERSION' SKYWALKING_AGENT_JAR='$SKYWALKING_AGENT_JAR' "
-    cmd+="KEEP_BACKUPS='$KEEP_BACKUPS' PERFORM_ROLLBACK='$PERFORM_ROLLBACK' FAIL_FAST='$FAIL_FAST' "
-    cmd+="NO_STARTUP_LOG='$NO_STARTUP_LOG' DRY_RUN_CLEANUP='$DRY_RUN_CLEANUP' "
-    local quoted_health quoted_jar
-    printf -v quoted_health '%q' "$HEALTH_URL"
-    cmd+="HEALTH_URL=$quoted_health HEALTH_TIMEOUT='$HEALTH_TIMEOUT' "
+    local cmd="mkdir -p $root_expr && "
+    if [ "$MAVEN_PROFILE" = dev ]; then
+        local git_branch=""
+        git_branch=$(git -C "$CURRENT_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+        if [[ "$git_branch" != HEAD && "$git_branch" =~ ^[A-Za-z0-9_./-]+$ ]]; then
+            printf -v quoted '%q' "NACOS_DISCOVERY_NAMESPACE=$git_branch"
+            cmd+="touch $root_expr/.env && (grep -v '^NACOS_DISCOVERY_NAMESPACE=' $root_expr/.env || true) > $root_expr/.env.next && "
+            cmd+="printf '%s\\n' $quoted >> $root_expr/.env.next && chmod 600 $root_expr/.env.next && mv $root_expr/.env.next $root_expr/.env && "
+        fi
+    fi
+    cmd+="export GZ_FILE_DIR=\"\$HOME/$r_tmp\" DEPLOY_BASE_DIR=$root_expr "
+    local assignments=(
+        "MAVEN_PROFILE=$MAVEN_PROFILE" "ORDERED_SERVICE_LIST=$ORDERED_SERVICE_LIST" "SERVICE_NAMES=$ORDERED_SERVICE_LIST"
+        "FORCE_DEPLOYMENT=$FORCE_DEPLOYMENT" "CUSTOM_JVM_OPTS=$CUSTOM_JVM_OPTS" "LOG_LEVEL=$LOG_LEVEL" "STARTUP_TIMEOUT=$STARTUP_TIMEOUT"
+        "SKYWALKING_ENABLED=$SKYWALKING_ENABLED" "SKYWALKING_BACKEND_SERVICES=$SKYWALKING_BACKEND_SERVICES"
+        "SW_AGENT_COLLECTOR_BACKEND_SERVICES=$SW_AGENT_COLLECTOR_BACKEND_SERVICES" "SKYWALKING_GRPC_LOG_LEVEL=$SKYWALKING_GRPC_LOG_LEVEL"
+        "SKYWALKING_AGENT_VERSION=$SKYWALKING_AGENT_VERSION" "SKYWALKING_AGENT_JAR=$SKYWALKING_AGENT_JAR"
+        "KEEP_BACKUPS=$KEEP_BACKUPS" "PERFORM_ROLLBACK=$PERFORM_ROLLBACK" "FAIL_FAST=$FAIL_FAST"
+        "NO_STARTUP_LOG=$NO_STARTUP_LOG" "DRY_RUN_CLEANUP=$DRY_RUN_CLEANUP" "HEALTH_URL=$HEALTH_URL" "HEALTH_TIMEOUT=$HEALTH_TIMEOUT"
+        "NACOS_DISCOVERY_GROUP=$NACOS_DISCOVERY_GROUP" "NACOS_DISCOVERY_IP=$NACOS_DISCOVERY_IP" "DEPLOY_COLOR=$DEPLOY_COLOR"
+        "DEPLOY_CHECKSUM_FILE=$checksum_name"
+    )
+    local assignment
+    for assignment in "${assignments[@]}"; do
+        printf -v quoted '%q' "$assignment"
+        cmd+="$quoted "
+    done
     if [ -n "$JAR_FILE" ]; then
-        printf -v quoted_jar '%q' "$r_tmp/$(basename "$JAR_FILE")"
-        cmd+="JAR_FILE=\"\$HOME\"/$quoted_jar "
+        printf -v quoted '%q' "$r_tmp/$(basename "$JAR_FILE")"
+        cmd+="JAR_FILE=\"\$HOME\"/$quoted "
     fi
     cmd+="&& chmod +x \"\$HOME/$r_tmp/deploy.sh\" && \"\$HOME/$r_tmp/deploy.sh\" --remote-execution"
 
     # 执行远程部署命令，增加调试信息
-    log_debug "执行远程命令: $cmd"
-    if ! $SSH_CMD "$remote" "$cmd"; then
+    log_debug "执行远程发布: $remote（参数已安全引用）"
+    if ! run_ssh "$remote" "$cmd"; then
         log_error "远程执行部署脚本失败: $remote"
         return 1
     fi
@@ -1152,7 +997,7 @@ verify_remote_health() {
         check_cmd="timeout 3 bash -c '</dev/tcp/127.0.0.1/${REMOTE_HEALTH_PORT}'"
     fi
 
-    if ! $SSH_CMD "$remote" "deadline=\$((SECONDS + $REMOTE_HEALTH_TIMEOUT)); until $check_cmd; do if (( SECONDS >= deadline )); then exit 1; fi; sleep 2; done"; then
+    if ! run_ssh "$remote" "deadline=\$((SECONDS + $REMOTE_HEALTH_TIMEOUT)); until $check_cmd; do if (( SECONDS >= deadline )); then exit 1; fi; sleep 2; done"; then
         log_error "$remote 节点健康检查超时，停止后续主机发布"
         return 1
     fi
@@ -1162,7 +1007,7 @@ verify_remote_health() {
 parse_args() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            -s|--services|-r|--remotes|--src-dir|--project-dir|--jar|-d|--deploy-dir|-P|--profile|-j|--jvm|--backup-dir|--keep-backups|--wait|--log-level|--skywalking-backend|--skywalking-log-level|--skywalking-agent-version|--skywalking-agent-jar|--remote-health-port|--remote-health-path|--remote-health-timeout|--health-url|--health-timeout)
+            -s|--services|-r|--remotes|--src-dir|--project-dir|--jar|-d|--deploy-dir|-P|--profile|-j|--jvm|--backup-dir|--keep-backups|--wait|--log-level|--skywalking-backend|--skywalking-log-level|--skywalking-agent-version|--skywalking-agent-jar|--remote-health-port|--remote-health-path|--remote-health-timeout|--health-url|--health-timeout|--nacos-group|--nacos-ip|--deploy-color)
                 [[ $# -ge 2 && -n "$2" ]] || die "参数 $1 缺少值"
                 ;;
         esac
@@ -1172,7 +1017,7 @@ parse_args() {
             --src-dir) GZ_FILE_DIR="$2"; shift 2 ;;
             --project-dir) CURRENT_DIR="$2"; shift 2 ;;
             --jar) JAR_FILE="$2"; SKIP_BUILD=true; shift 2 ;;
-            -d|--deploy-dir) DEPLOY_BASE_DIR="$2"; shift 2 ;;
+            -d|--deploy-dir) DEPLOY_BASE_DIR="$2"; DEPLOY_DIR_EXPLICIT=true; shift 2 ;;
             -P|--profile) MAVEN_PROFILE="$2"; shift 2 ;;
             -j|--jvm) CUSTOM_JVM_OPTS="$2"; shift 2 ;;
             --fail-fast) FAIL_FAST=true; shift ;;
@@ -1181,6 +1026,7 @@ parse_args() {
             --backup-dir) CUSTOM_BACKUP_DIR="$2"; shift 2 ;;
             --keep-backups) KEEP_BACKUPS="$2"; shift 2 ;;
             --dry-run-cleanup) DRY_RUN_CLEANUP=true; shift ;;
+            --dry-run) DRY_RUN=true; shift ;;
             --wait) STARTUP_TIMEOUT="$2"; shift 2 ;;
             -n|--no-startup-log) NO_STARTUP_LOG=true; shift ;;
             -f|--force) FORCE_DEPLOYMENT=true; USE_HASH_DETECTION=false; shift ;;
@@ -1197,6 +1043,9 @@ parse_args() {
             --remote-health-timeout) REMOTE_HEALTH_TIMEOUT="$2"; shift 2 ;;
             --health-url) HEALTH_URL="$2"; shift 2 ;;
             --health-timeout) HEALTH_TIMEOUT="$2"; shift 2 ;;
+            --nacos-group) NACOS_DISCOVERY_GROUP="$2"; shift 2 ;;
+            --nacos-ip) NACOS_DISCOVERY_IP="$2"; shift 2 ;;
+            --deploy-color) DEPLOY_COLOR="$2"; shift 2 ;;
             --remote-execution) IS_REMOTE_EXECUTION=true; shift ;;
             -h|--help) show_help; exit 0 ;;
             *) echo "未知参数: $1"; exit 1 ;;
@@ -1233,10 +1082,11 @@ main() {
     parse_args "$@"
     CURRENT_DIR=$(cd "$CURRENT_DIR" && pwd -P) || die '项目目录不存在'
     PROJECT_NAME="${PROJECT_NAME:-$(basename "$CURRENT_DIR")}"
+    GZ_FILE_DIR="${GZ_FILE_DIR:-$HOME/tmp/${PROJECT_NAME//[^A-Za-z0-9_.-]/_}/deploy-$(date +%Y%m%d%H%M%S)-$$}"
     BUILD_FILE="$CURRENT_DIR/package.sh"
     DEPENDENCY_FILE="$CURRENT_DIR/.service-order.conf"
-    SOURCE_HASHES_MANIFEST="${DEFAULT_DEPLOY_TMP_DIR}/.${PROJECT_NAME}.manifest"
     DEPLOY_BASE_DIR=$(validate_deploy_directory "$DEPLOY_BASE_DIR") || return 1
+    GZ_FILE_DIR=$(validate_deploy_directory "$GZ_FILE_DIR") || return 1
     REMOTE_MANIFEST_PATH="${DEPLOY_BASE_DIR}/.deploy.manifest"
     if [ -n "$CUSTOM_BACKUP_DIR" ]; then CUSTOM_BACKUP_DIR=$(validate_deploy_directory "$CUSTOM_BACKUP_DIR") || return 1; fi
     [[ "$HEALTH_TIMEOUT" =~ ^[1-9][0-9]*$ && ${#HEALTH_TIMEOUT} -le 6 ]] || die '--health-timeout 必须为正整数（最多六位）'
@@ -1252,6 +1102,10 @@ main() {
         [ -n "$(find_support_file start.sh)" ] || die 'JAR 发布需要配套 start.sh'
     fi
     apply_deploy_failure_policy
+    if [ "$DRY_RUN" = true ]; then
+        printf '项目: %s\nProfile: %s\n制品目录: %s\n部署目录: %s\n服务: %s\n目标: %s\n手动回滚: %s\n' "$CURRENT_DIR" "$MAVEN_PROFILE" "$GZ_FILE_DIR" "$DEPLOY_BASE_DIR" "${SERVICE_NAMES:-自动发现}" "${REMOTES_STR:-本机}" "$ROLLBACK_ONLY"
+        return 0
+    fi
     if [ "$ROLLBACK_ONLY" = true ]; then
         check_command rsync awk
         [[ "$SERVICE_NAMES" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ && "$SERVICE_NAMES" != '.' && "$SERVICE_NAMES" != '..' ]] || die '--rollback-only 需要 --services 指定一个合法服务名'
@@ -1272,9 +1126,15 @@ main() {
     mkdir -p "$GZ_FILE_DIR"
     local overall_status=0
     if [ "$IS_REMOTE_EXECUTION" = true ]; then
+        if [ -n "${DEPLOY_CHECKSUM_FILE:-}" ]; then
+            [[ "$DEPLOY_CHECKSUM_FILE" =~ ^ops-deploy-checksums\.[A-Za-z0-9]+$ ]] || die '远端校验清单名称无效'
+            [ -f "$GZ_FILE_DIR/$DEPLOY_CHECKSUM_FILE" ] || die '远端缺少校验清单'
+            verify_package_checksums "$GZ_FILE_DIR/$DEPLOY_CHECKSUM_FILE" || return 1
+        fi
         # 容错模式继续处理后续服务，任一服务失败仍向调用方返回失败。
         execute_deployment_plan "$ORDERED_SERVICE_LIST"
-    else prepare_packages
+    else prepare_packages || return $?
+        verify_package_checksums || return 1
         if [ -n "$REMOTES_STR" ]; then
             normalize_remotes "$REMOTES_STR"
         fi
@@ -1307,4 +1167,6 @@ main() {
         return "$overall_status"
     fi
 }
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi

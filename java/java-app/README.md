@@ -1,8 +1,28 @@
-# Java 应用运维副本
+# Java 应用脚本副本备份
 
-本目录的脚本从实际项目中同步。项目是功能演进来源，运维仓库保存可复用副本；同步前应阅读差异、配套脚本和调用接口，按实际功能及修复情况选择版本，不按文件名或修改时间直接覆盖。
+本目录是应用服务脚本的副本备份。项目是功能演进来源；更新时先逐项比较项目脚本、Java 配套脚本和 Jenkins 编排，整合功能与修复，再同步独立可用的完整配套到项目验证，最后保持本目录副本一致。不按文件名、目录名或修改时间判断功能重复，也不把运维仓库当作唯一上游。
 
-当前 `deploy.sh` 以 `/Users/mac/workspace/lhp/deploy.sh` 的完整功能版本为基础。它支持多模块构建、依赖排序、增量发布、远程分发、备份回滚与 SkyWalking；本目录还集成单 JAR 发布、部署后 HTTP 健康检查及未变更服务的进程恢复。项目文件保持独立，不依赖本运维仓库的绝对路径或软链接，也不在运行时自动同步。
+`package.sh` 保留实际项目中的 Maven/mvnd 构建、公共模块安装、本地运行模式和进度日志能力。`deploy.sh` 统一委托它构建，负责分发、发布、健康检查和回滚。运行时由 `start.sh`、`stop.sh`、`status.sh` 及 SkyWalking 辅助脚本组成。项目文件保持独立，不依赖本运维仓库的绝对路径或软链接，也不在运行时自动同步。
+
+## 构建与打包
+
+构建与部署配套包含 `package.sh`、`deploy.sh`、`start.sh`、`stop.sh`、`status.sh`、`skywalking-agent.sh`。将构建入口放在项目根目录，运行脚本可放在项目根目录或 `scripts/java-app/`。打包后采用 `bin/`、`lib/`、`conf/` 布局；`conf/` 支持 properties、yml、yaml，已有 `config/` 运行目录仍可读取。
+
+所有项目路径从入口位置或显式参数解析；部署目录、服务根目录、工具、SSH 用户和后端地址由参数、环境变量或 SSH 配置提供。配套复制后不查找运维仓库，也不写入其绝对路径。标准用户缓存和默认部署目录可以覆盖，不作为项目绑定。
+
+```bash
+bash ./package.sh -P prod --with-tests
+bash ./package.sh --module user-service --force-build
+bash ./package.sh --local-run --install
+bash ./package.sh --settings /path/to/settings.xml
+bash ./package.sh --list-modules --format=tsv
+```
+
+默认使用已安装的 Maven；通过 `MAVEN_COMMAND=mvn`、`MAVEN_COMMAND=mvnd` 或工具绝对路径选择构建器。仅显式设置 `USE_MVND=true` 且存在安装入口时才尝试安装。无需为普通构建自动下载工具。
+
+有 Python 3 时，构建计划比较源文件、POM、工具链及构建参数，并展开公共库的下游依赖。缺失产物会触发重建；失败不更新成功快照。成功快照位于 `~/.cache/ops/java-build/`，不在源码仓库中。没有 Python 3 时保守地执行全量构建。显式模块构建不更新全量成功快照。`--change-base COMMIT` 可额外检查本地 Git 变更；不自动拉取远程引用。
+
+运行脚本、配置或 JAR 变化会重新打包；输入相同时复用压缩包。每个压缩包有 `.inputs.sha256` 回执。目标目录有多个同服务版本时，发布及流水线归档选择修改时间最新的压缩包；需要固定版本时使用只含目标制品的 `--src-dir`。
 
 ## 发布
 
@@ -21,7 +41,11 @@ bash java/java-app/deploy.sh --jar ~/packages/user-service.jar --services user-s
 bash java/java-app/deploy.sh --rollback-only --services user-service --deploy-dir ~/webapps
 ```
 
-JAR 文件名支持字母、数字、下划线、点和连字符，必须指定一个服务名。端口与应用参数可通过应用配置或 JVM 参数设置。HTTP 健康检查使用有超时的请求；失败会使本次发布失败，配置 `--rollback` 时尝试恢复备份并重新检查。备份清理预览 `--dry-run-cleanup` 仅控制备份清理，不是整个部署的预览。
+JAR 文件名支持字母、数字、下划线、点和连字符，必须指定一个服务名。端口与应用参数可通过应用配置或 JVM 参数设置。HTTP 健康检查使用有超时的请求；失败会使本次发布失败，配置 `--rollback` 时尝试恢复备份并重新检查。`--dry-run` 预览整个发布，不构建或传输；`--dry-run-cleanup` 仅预览备份清理。
+
+远程发布支持 SSH 别名或 `user@host`，使用 SSH 配置和主机指纹验证；`DEPLOY_SSH_KEY` 指定私钥，`DEPLOY_KNOWN_HOSTS` 指定主机指纹文件。临时分发目录按项目和本次任务隔离。CI 制品目录中的 `SHA256SUMS` 在发布前检查，远程分发另行生成校验清单并在停止服务前校验。
+
+运行脚本支持应用根目录和 `bin/` 两种位置，`--base-dir` 可明确应用目录。停止前核对 PID 对应的 Java 命令和目录；批量停止使用反向依赖顺序。注册中心预摘流需要显式配置 `NACOS_SERVER`，登录凭据只从 `NACOS_USERNAME`、`NACOS_PASSWORD` 读取。`SKYWALKING_ENABLED=false` 明确关闭 Agent；启用时优先使用显式后端地址。
 
 部署与备份目标拒绝根目录、用户主目录、运维仓库及其祖先目录；目录解析包含已有软链接，脚本独立分发后也会识别位于目标路径中的运维仓库。
 
@@ -31,4 +55,23 @@ JAR 文件名支持字母、数字、下划线、点和连字符，必须指定�
 
 分发部署入口时同时分发 `start.sh`、`stop.sh`、`status.sh` 和需要的 Agent 辅助脚本，保持同一项目版本的参数约定。CI 使用已构建产物和 `--skip-build`，应用顺序通过 `.service-order.conf` 提供，不在通用脚本中固化项目名称。
 
-后续从项目同步时，先对比本目录已经集成的能力和验证结果，再更新副本及相应文档；生成器模板属于生成器项目，由该项目按版本维护。此目录不反向自动覆盖项目或生成产物。
+后续从项目同步时，先对比已集成能力和配套调用，再更新副本及相应文档。生成器自身 Boot 运行包、前端资源打包及移动端测试启动属于项目专有流程，需保留对应入口。
+
+| 项目类型 | 配套位置与保留逻辑 |
+|---|---|
+| lhp、cmp-platform、moonJava | 根目录完整配套；Jenkinsfile 调用项目入口 |
+| javaAppTest | 根目录构建入口，通用运行配套位于 `scripts/java-app/`；测试启动由项目入口编排 |
+| generator 生成的 Java 项目 | `assets/` 提供完整配套；前端子模块保留资源构建流程 |
+| generator 工具本身 | 保留 Boot2/Boot3 运行包构建；容器发布支持 Compose |
+| pip、echobot-engine | 根目录薄入口调用项目内构建脚本，仅构建；pip 保留自定义 Maven settings |
+
+`blue-green.sh` 可选复制到需要双节点发布的项目。必须显式提供 `BLUE_REMOTE`、`GREEN_REMOTE`、`BLUE_IP`、`GREEN_IP`；切流还需 `LB_REMOTE` 和 Nginx 路径配置。可用 `REMOTE_DEPLOY_DIR`、`DEPLOY_PROFILE`、`GATEWAY_PORT` 覆盖环境。先执行 `--dry-run prepare` 或 `--dry-run switch blue` 检查计划，不预设项目 IP、账号或 Nginx 安装目录。
+
+## 验证
+
+```bash
+python3 -B -m unittest discover -s java/java-app/tests -v
+python3 -B -m unittest discover -s cicd/tests -v
+```
+
+测试在临时目录模拟 Maven、Java、Docker 和应用入口，覆盖失败重试、缓存失效、配套打包及发布回滚契约。真实项目构建、SSH 发布和 Jenkins 任务仍需在各自环境验证。

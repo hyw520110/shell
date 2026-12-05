@@ -454,27 +454,22 @@ die() {
 
 # 获取应用PID（PID 文件优先，进程名匹配备选）
 get_pid() {
-    local service_name=$1
-    local service_dir="${SERVICES_BASE_DIR}/${service_name}"
-    local pid_file="${service_dir}/${service_name}.pid"
-    
-    if [ -f "$pid_file" ]; then
-        local pid
-        pid=$(cat "$pid_file")
-        # 验证PID是否仍然有效
-        if kill -0 "$pid" 2>/dev/null; then
-            echo "$pid"
-            return
-        else
-            # PID文件存在但进程不存在，删除PID文件
-            rm -f "$pid_file"
+    local service_name="$1" pid command_line state
+    local directory="$SERVICES_BASE_DIR/$service_name"
+    if [ -d "$directory" ]; then directory=$(cd "$directory" && pwd -P); fi
+    local candidates=""
+    if [ -f "$directory/$service_name.pid" ]; then candidates=$(cat "$directory/$service_name.pid"); fi
+    candidates="$candidates"$'\n'"$(pgrep -f java 2>/dev/null || true)"
+    local java_pattern='(^|[ /])java([[:space:]]|$)'
+    while IFS= read -r pid; do
+        [[ "$pid" =~ ^[0-9]+$ && "$pid" -gt 1 ]] || continue
+        command_line=$(ps -p "$pid" -o command= 2>/dev/null || true)
+        state=$(ps -p "$pid" -o stat= 2>/dev/null || true)
+        if [[ -n "$state" && "$state" != *Z* && "$command_line" == *"$directory/"* && "$command_line" =~ $java_pattern ]]; then
+            printf '%s\n' "$pid"; return 0
         fi
-    fi
-    
-    # 备选：通过进程命令行匹配（支持 nohup / systemd / 无 PID 文件场景）
-    if command -v pgrep >/dev/null 2>&1; then
-        pgrep -f "java.*${service_name}" 2>/dev/null | head -n1
-    fi
+    done <<< "$candidates"
+    return 0
 }
 
 # 获取应用监听的端口
@@ -1056,8 +1051,22 @@ parse_service_list() {
 }
 
 # 批量启动服务
+run_service_with_timeout() {
+    local seconds="$1"; shift
+    if command -v timeout >/dev/null 2>&1; then timeout "$seconds" "$@"; return $?; fi
+    "$@" &
+    local worker=$! timer result
+    (sleep "$seconds"; kill -TERM "$worker" 2>/dev/null || true) &
+    timer=$!
+    if wait "$worker"; then result=0; else result=$?; fi
+    kill "$timer" 2>/dev/null || true
+    wait "$timer" 2>/dev/null || true
+    return "$result"
+}
+
 start_services() {
     local services_to_start=("$@")
+    local failed=0
     
     log_info "开始批量启动服务: ${services_to_start[*]}"
     
@@ -1066,27 +1075,32 @@ start_services() {
         
         if [ ! -d "$service_dir" ]; then
             log_error "服务目录不存在: $service_dir"
+            failed=1
             continue
         fi
         
         local start_script="${service_dir}/bin/start.sh"
         if [ ! -f "$start_script" ]; then
             log_error "启动脚本不存在: $start_script"
+            failed=1
             continue
         fi
         
         log_info "启动服务: $service"
-        if timeout 120 "$start_script"; then
+        if run_service_with_timeout 120 "$start_script"; then
             log_info "服务 $service 启动命令已发送"
         else
             log_error "服务 $service 启动失败或超时（120s）"
+            failed=1
         fi
     done
+    return "$failed"
 }
 
 # 批量停止服务
 stop_services() {
     local services_to_stop=("$@")
+    local failed=0
     
     log_info "开始批量停止服务: ${services_to_stop[*]}"
     
@@ -1133,16 +1147,19 @@ stop_services() {
         local stop_script="${service_dir}/bin/stop.sh"
         if [ ! -f "$stop_script" ]; then
             log_error "停止脚本不存在: $stop_script"
+            failed=1
             continue
         fi
         
         log_info "停止服务: $service"
-        if timeout 60 "$stop_script"; then
+        if run_service_with_timeout 120 "$stop_script"; then
             log_info "服务 $service 停止命令已发送"
         else
-            log_error "服务 $service 停止失败或超时（60s）"
+            log_error "服务 $service 停止失败或超时（120s）"
+            failed=1
         fi
     done
+    return "$failed"
 }
 
 # 主函数
@@ -1182,8 +1199,10 @@ main() {
                 shift
                 ;;
             --watch|-w)
-                WATCH_INTERVAL="${2:-2}"
-                [[ "$1" == "-w" || "$1" == "--watch" ]] && { shift; [[ "$1" =~ ^[0-9]+$ ]] && { WATCH_INTERVAL="$1"; shift; }; }
+                WATCH_INTERVAL=2
+                shift
+                if [[ $# -gt 0 && "$1" =~ ^[0-9]+$ ]]; then WATCH_INTERVAL="$1"; shift; fi
+                [[ "$WATCH_INTERVAL" =~ ^[1-9][0-9]*$ ]] || die '刷新间隔必须为正整数'
                 ;;
             -h|--help)
                 show_help

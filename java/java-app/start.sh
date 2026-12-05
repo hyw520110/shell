@@ -15,10 +15,22 @@ NETWORK_PREFERRED_IP="${NETWORK_PREFERRED_IP:-}"
 
 # --- 全局变量定义 ---
 readonly CURRENT_DIR="$(cd "$(dirname "$0")" && pwd)"
-readonly BASE_DIR="${CURRENT_DIR%/*}"
-readonly SERVICES_BASE_DIR="$HOME/webapps"
+if [ "$(basename "$CURRENT_DIR")" = bin ]; then BASE_DIR="${CURRENT_DIR%/*}"; else BASE_DIR="$CURRENT_DIR"; fi
+BASE_DIR="${APP_HOME:-$BASE_DIR}"
+resolve_start_directory() {
+    while [[ $# -gt 0 ]]; do
+        case "$1" in --base-dir) [[ $# -ge 2 ]] || { echo '--base-dir 需要目录' >&2; return 1; }; BASE_DIR="$2"; shift 2 ;; *) shift ;; esac
+    done
+}
+resolve_start_directory "$@"
+BASE_DIR=$(cd "$BASE_DIR" && pwd -P) || { echo '应用目录不存在' >&2; exit 1; }
+if [ -d "$BASE_DIR/lib" ] || [ "$(basename "$CURRENT_DIR")" = bin ]; then
+    SERVICES_BASE_DIR="${SERVICES_BASE_DIR:-${BASE_DIR%/*}}"
+else
+    SERVICES_BASE_DIR="${SERVICES_BASE_DIR:-$HOME/webapps}"
+fi
 readonly APP_NAME="$(basename "${BASE_DIR}")"
-readonly LOG_DIR="${BASE_DIR}/logs"
+readonly LOG_DIR="${LOG_DIR:-${BASE_DIR}/logs}"
 readonly LOG_FILE="${LOG_DIR}/${APP_NAME}.log"
 
 # --- 日志轮转配置 ---
@@ -124,14 +136,14 @@ else
 fi
 readonly JAVA17_JVM_OPTS="-XX:-UseContainerSupport"
 readonly JAVA21_JVM_OPTS="-XX:+UseZGC -XX:+ZGenerational -Dspring.threads.virtual.enabled=true"
-readonly DEFAULT_NON_PROXY_HOSTS="${NON_PROXY_HOSTS:-localhost|127.*|192.168.*|*.local|xxl-job-admin|nacos-server|redis-server|mysql-server}"
+readonly DEFAULT_NON_PROXY_HOSTS="${NON_PROXY_HOSTS:-localhost|127.*|192.168.*|*.local}"
 readonly DEFAULT_DEBUG_PORT=5005
 readonly DEFAULT_LOG_CONTEXT=50
 # 成功关键字命中后继续观察的秒数，避免应用刚暴露端口后又因注册中心等异步初始化失败退出。
 readonly DEFAULT_STARTUP_STABILIZE_SECONDS=5
 # 端口排除模式（默认排除以222开头的5位端口，即22200-22299）
 PORT_EXCLUDE_PATTERN="${PORT_EXCLUDE_PATTERN:-^222[0-9]{2}$}"
-success_keywords="Started .*Application in|Tomcat started on port|Application startup completed|Started .*Application[.]kt|Netty started on port|已启动|应用已启动|服务已启动|Application running|started successfully|服务已运行"
+success_keywords="Started .* in|Tomcat started on port|Undertow started on port|Application startup completed|Started .*Application[.]kt|Netty started on port|已启动|启动完成|应用已启动|服务已启动|Application running|started successfully|服务已运行"
 error_keywords="APPLICATION FAILED TO START|Failed to start|Error starting ApplicationContext|Application startup failed|Application run failed|java[.]lang[.]OutOfMemoryError|BindException|BeanCreationException|failed to load|Injection of autowired dependencies failed|UnsatisfiedDependencyException|Started container failed|Failed to start bean|Unable to start web server|RemotingConnectException"
 # 通用日志函数
 log_message() {
@@ -158,7 +170,6 @@ log_warn() { log_message "WARN" "$@"; }
 log_error() { log_message "ERROR" "$@"; }
 
 # 在日志函数定义完成后，执行文件描述符限制提升
-ensure_file_descriptor_limit
 
 # 错误退出函数
 die() {
@@ -177,8 +188,9 @@ show_help() {
   -j, --jvm-opts <opts>        指定JVM选项，默认"$DEFAULT_JVM_OPTS"
   -t, --timeout <秒>           启动超时时间，默认为${DEFAULT_STARTUP_TIMEOUT}秒
   -p, --debug-port <端口>      调试端口，默认为$DEFAULT_DEBUG_PORT
-  --skywalking                 兼容旧参数；SkyWalking 现在按后端端口和 Agent 可用性自动探测
-  --skywalking-backend <地址>   兼容旧参数；自动探测仅检查 skywalking-server:11800、localhost:11800、127.0.0.1:11800
+  --base-dir <目录>            指定当前应用目录
+  --skywalking                 启用 SkyWalking Agent
+  --skywalking-backend <地址>   显式指定 SkyWalking 后端，优先于自动探测
   --skywalking-log-level <级别> 指定应用日志上报到 SkyWalking 的级别，默认 OFF
   --skywalking-opts <opts>     追加 SkyWalking/JVM 代理选项
   --no-startup-log             启动过程中不输出应用日志，只显示等待进度条，但启动失败时仍会输出异常日志
@@ -190,9 +202,9 @@ show_help() {
 环境变量:
   PORT_EXCLUDE_PATTERN         端口排除正则表达式，默认排除以222开头的5位端口（22200-22299）
                                例如：export PORT_EXCLUDE_PATTERN="^222[0-9]{2}$"
-  NON_PROXY_HOSTS              JVM 不走 HTTP/HTTPS 代理的主机名名单，默认包含 localhost、192.168.* 和本项目内网服务主机名
+  NON_PROXY_HOSTS              JVM 不走代理的主机名名单，项目内网服务名通过此变量追加
   SKYWALKING_AGENT_JAR         显式指定 skywalking-agent.jar 路径，优先级最高
-  SW_AGENT_COLLECTOR_BACKEND_SERVICES 启动后由脚本自动设置；自动探测仅检查 skywalking-server:11800、localhost:11800、127.0.0.1:11800
+  SW_AGENT_COLLECTOR_BACKEND_SERVICES 显式后端地址优先；未设置时探测常见本机和服务地址
   SKYWALKING_GRPC_LOG_LEVEL    是否通过 SkyWalking 上报应用日志，默认 OFF；可设 INFO/WARN/ERROR
   SKYWALKING_AGENT_HOME        Agent 下载/缓存根目录，默认 $HOME/.skywalking/agents
   SKYWALKING_AGENT_DOWNLOAD_DIR Agent tgz 下载缓存目录，默认 $HOME/Downloads
@@ -206,7 +218,7 @@ show_help() {
   SKYWALKING_APP_AGENT_DIR     当前应用独立 Agent 目录，默认 $HOME/.skywalking/agents/apps/$APP_NAME
   STARTUP_STABILIZE_SECONDS    启动成功关键字命中后的稳定观察秒数，默认 ${DEFAULT_STARTUP_STABILIZE_SECONDS}；设为 0 可跳过
   JAVA_BIN                     显式指定 java 可执行文件路径，优先级最高
-  JAVA_HOME                    显式指定 JDK 安装目录，优先使用 $JAVA_HOME/bin/java
+  JAVA_HOME                    显式指定 JDK 安装目录，优先使用 \$JAVA_HOME/bin/java
   MAX_OPEN_FILES               进程最大文件描述符数，默认 ${DEFAULT_MAX_OPEN_FILES}
                                macOS 默认 256 过低会导致连接密集型服务 FD 耗尽，脚本会自动尝试提升
                                无法提升时（硬上限受限）仅告警不中断启动
@@ -238,19 +250,25 @@ setup_directories() {
 
 # 查找JAR文件
 find_jar_file() {
-    local jar_file
-    jar_file=$(find "$BASE_DIR/lib" -maxdepth 1 -name "*${APP_NAME}*.jar" -type f | head -n 1)
-
-    if [ -z "$jar_file" ]; then
-        # 尝试查找其他可能的JAR文件
-        jar_file=$(find "$BASE_DIR/lib" -maxdepth 1 -name "*.jar" -type f | head -n 1)
-        if [ -z "$jar_file" ]; then
-            die "在 $BASE_DIR/lib 目录下未找到任何 JAR 文件"
-        fi
-        log_warn "未找到匹配应用名的JAR文件，使用: $jar_file"
+    local jar_file="" preferred="" candidate directory
+    for directory in "$BASE_DIR/lib" "$BASE_DIR/target"; do
+        for candidate in "$directory/"*.jar; do
+            [ -f "$candidate" ] || continue
+            case "$candidate" in *-sources.jar|*-javadoc.jar) continue ;; esac
+            if [ -z "$jar_file" ] || [ "$candidate" -nt "$jar_file" ]; then jar_file="$candidate"; fi
+            if [[ "$(basename "$candidate")" == *"$APP_NAME"* ]] && { [ -z "$preferred" ] || [ "$candidate" -nt "$preferred" ]; }; then preferred="$candidate"; fi
+        done
+        [ -z "$preferred" ] || jar_file="$preferred"
+        [ -z "$jar_file" ] || break
+    done
+    if [ -z "$jar_file" ] && [ "${AUTO_BUILD_ON_START:-false}" = true ] && [ -f "$BASE_DIR/package.sh" ] && [ -f "$BASE_DIR/pom.xml" ]; then
+        log_info '未找到 JAR，执行项目构建入口'
+        (cd "$BASE_DIR" && bash ./package.sh) >&2 || return 1
+        AUTO_BUILD_ON_START=false find_jar_file
+        return $?
     fi
-
-    echo "$jar_file"
+    [ -n "$jar_file" ] || { log_error "在 $BASE_DIR/lib 或 $BASE_DIR/target 中未找到可启动 JAR"; return 1; }
+    printf '%s\n' "$jar_file"
 }
 
 # 检查应用是否已在运行
@@ -259,14 +277,17 @@ check_if_running() {
     if [ -f "$PID_FILE" ]; then
         local pid
         pid=$(cat "$PID_FILE")
-        if kill -0 "$pid" 2>/dev/null; then
+        local command_line state
+        command_line=$(ps -p "$pid" -o command= 2>/dev/null || true)
+        state=$(ps -p "$pid" -o stat= 2>/dev/null || true)
+        if [[ "$pid" =~ ^[0-9]+$ && "$command_line" == *"$BASE_DIR/"* && -n "$state" && "$state" != *Z* ]]; then
             if [ "$force_restart" = true ]; then
                 log_info "应用 $APP_NAME 已在运行 (PID: $pid)，使用 -f 参数将强制停止后重启..."
                 # 调用 stop.sh -f 来停止应用
                 local stop_script="${CURRENT_DIR}/stop.sh"
                 if [ -f "$stop_script" ]; then
                     log_info "正在执行: $stop_script -f"
-                    "$stop_script" -f
+                    "$stop_script" --base-dir "$BASE_DIR" -f
                     # 等待一段时间确保应用已完全停止
                     sleep 3
                 else
@@ -621,7 +642,11 @@ build_jvm_opts() {
 
     if command -v configure_skywalking_jvm_opts >/dev/null 2>&1; then
         local sw_result=""
-        sw_result=$(configure_skywalking_jvm_opts "$jvm_opts" 2>/dev/null) || true
+        if [ -f "$BASE_DIR/pom.xml" ] || [ -d "$BASE_DIR/src" ]; then
+            sw_result=$(SKYWALKING_ENABLED="${SKYWALKING_ENABLED:-false}" configure_skywalking_jvm_opts "$jvm_opts" 2>/dev/null) || true
+        else
+            sw_result=$(configure_skywalking_jvm_opts "$jvm_opts" 2>/dev/null) || true
+        fi
         if [ -n "$sw_result" ]; then
             jvm_opts="$sw_result"
         fi
@@ -637,12 +662,14 @@ build_jvm_opts() {
     #    解决部分应用（如 xxl-job-admin）jar 内 logback.xml 硬编码不可写路径的问题
     # 2. conf/application.properties 或 conf/application.yml 存在时，
     #    通过 -Dspring.config.additional-location 注入外部配置，覆盖 jar 内默认值
-    local external_logback="${BASE_DIR}/conf/logback.xml"
+    local config_dir="${BASE_DIR}/conf"
+    [ -d "$config_dir" ] || config_dir="${BASE_DIR}/config"
+    local external_logback="${config_dir}/logback.xml"
     if [ -f "$external_logback" ]; then
         jvm_opts="$jvm_opts -Dlogging.config=${external_logback}"
     fi
-    if [ -f "${BASE_DIR}/conf/application.properties" ] || [ -f "${BASE_DIR}/conf/application.yml" ]; then
-        jvm_opts="$jvm_opts -Dspring.config.additional-location=file:${BASE_DIR}/conf/"
+    if [ -f "$config_dir/application.properties" ] || [ -f "$config_dir/application.yml" ] || [ -f "$config_dir/application.yaml" ]; then
+        jvm_opts="$jvm_opts -Dspring.config.additional-location=file:${config_dir}/"
     fi
 
     echo "$jvm_opts"
@@ -1077,11 +1104,12 @@ batch_start_all_services() {
 
     local overall_status=0
     for service_name in ${SERVICE_DEPENDENCY_ORDER[@]+"${SERVICE_DEPENDENCY_ORDER[@]}"}; do
+        [[ "$service_name" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ && "$service_name" != . && "$service_name" != .. ]] || { log_error '服务目录名称无效'; overall_status=1; continue; }
         local service_dir="${SERVICES_BASE_DIR}/${service_name}"
         
         # 使用 ps 和 grep 检查服务是否已在运行
         # 匹配类似 "java -jar /path/to/app-service/lib/app-service-1.0.jar" 的进程
-        if ps -ef | grep "[j]ava" | grep "${service_name}" > /dev/null; then
+        if ps -eo comm=,args= | awk -v directory="$service_dir/" '$1 ~ /(^|\/)java$/ && index($0, directory) {found=1} END {exit !found}'; then
             # 检查是否传递了 -f 参数
             local force_flag=false
             for arg in ${passthrough_args[@]+"${passthrough_args[@]}"}; do
@@ -1101,19 +1129,26 @@ batch_start_all_services() {
 
         if [ -d "$service_dir" ]; then
             local start_script_path="${service_dir}/bin/start.sh"
+            local candidate
+            for candidate in "$service_dir/bin/start.sh" "$service_dir/start.sh" "$service_dir/bin/startup.sh" "$service_dir/startup.sh"; do
+                if [ -f "$candidate" ]; then start_script_path="$candidate"; break; fi
+            done
             if [ -f "$start_script_path" ]; then
                 log_info "准备启动服务: $service_name"
                 # 调用该服务自己的启动脚本，并传递所有额外参数
-                if ! "$start_script_path" ${passthrough_args[@]+"${passthrough_args[@]}"}; then
+                if ! (cd "$service_dir" && bash "$start_script_path" ${passthrough_args[@]+"${passthrough_args[@]}"}); then
                     log_error "启动服务 $service_name 失败！"
                     overall_status=1
                     # 默认不使用 fail-fast，继续尝试启动其他服务
                 fi
             else
-                log_warn "在 ${service_dir}/bin 中未找到 start.sh，跳过服务 $service_name。"
+                log_error "未找到服务启动入口: $service_name"
+                overall_status=1
             fi
+        else
+            log_error "服务目录不存在: $service_name"
+            overall_status=1
         fi
-        # 如果服务目录不存在，则静默跳过
     done
 
     echo # 添加换行
@@ -1127,30 +1162,10 @@ batch_start_all_services() {
 
 # 主函数
 main() {
-	# 仅当 SERVICE_DEPENDENCY_ORDER 未定义时才加载它
-	if [[ -z ${SERVICE_DEPENDENCY_ORDER+x} ]]; then
-	    # 从位于应用根目录的共享配置文件中加载服务依赖顺序
-	    local service_order_file="${BASE_DIR}/.service-order.conf"
-	    if [ ! -f "$service_order_file" ] && [ -f "${SERVICES_BASE_DIR}/.service-order.conf" ]; then
-	        service_order_file="${SERVICES_BASE_DIR}/.service-order.conf"
-	    fi
-	    if [ -f "$service_order_file" ]; then
-	        source "$service_order_file"
-	    else
-	        log_warn "未找到依赖顺序文件: ${BASE_DIR}/.service-order.conf 或 ${SERVICES_BASE_DIR}/.service-order.conf"
-	        log_warn "将按 ${SERVICES_BASE_DIR} 下的服务目录名称排序启动。请运行 package.sh 并重新部署以生成依赖顺序文件。"
-	        SERVICE_DEPENDENCY_ORDER=()
-	        if [ -d "$SERVICES_BASE_DIR" ]; then
-	            while IFS= read -r service_dir; do
-	                SERVICE_DEPENDENCY_ORDER+=("$(basename "$service_dir")")
-	            done < <(find "$SERVICES_BASE_DIR" -maxdepth 1 -mindepth 1 -type d | sort)
-	        fi
-	    fi
-	fi
     # --- 1. 参数解析 ---
     local all_args=("$@")
     local batch_mode=false
-    
+
     # 优先检查批量模式 --all
     for arg in ${all_args[@]+"${all_args[@]}"}; do
         if [[ "$arg" == "--all" ]]; then
@@ -1161,6 +1176,18 @@ main() {
 
     # 如果是批量模式，则委托给批量启动函数
     if [ "$batch_mode" = true ]; then
+        if [[ -z ${SERVICE_DEPENDENCY_ORDER+x} ]]; then
+            local service_order_file="${BASE_DIR}/.service-order.conf"
+            [ -f "$service_order_file" ] || service_order_file="${SERVICES_BASE_DIR}/.service-order.conf"
+            SERVICE_DEPENDENCY_ORDER=()
+            if [ -f "$service_order_file" ]; then
+                source "$service_order_file"
+            elif [ -d "$SERVICES_BASE_DIR" ]; then
+                while IFS= read -r service_dir; do
+                    SERVICE_DEPENDENCY_ORDER+=("$(basename "$service_dir")")
+                done < <(find "$SERVICES_BASE_DIR" -maxdepth 1 -mindepth 1 -type d | sort)
+            fi
+        fi
         local passthrough_args=()
         for arg in ${all_args[@]+"${all_args[@]}"}; do
             # 过滤掉 --all 参数本身
@@ -1190,11 +1217,12 @@ main() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
             -f|--force) force_restart=true; shift 1 ;;
+            --base-dir) shift 2 ;;
             -j|--jvm-opts) jvm_opts="$2"; shift 2 ;;
             -t|--timeout) startup_timeout="$2"; shift 2 ;;
             -p|--debug-port) debug_port="$2"; shift 2 ;;
-            --skywalking) log_warn "--skywalking 为兼容旧参数保留；SkyWalking 现在按端口和 Agent 可用性自动探测"; shift 1 ;;
-            --skywalking-backend) log_warn "--skywalking-backend 为兼容旧参数保留，已忽略: $2"; shift 2 ;;
+            --skywalking) export SKYWALKING_ENABLED=true; shift ;;
+            --skywalking-backend) export SKYWALKING_ENABLED=true SW_AGENT_COLLECTOR_BACKEND_SERVICES="$2"; shift 2 ;;
             --skywalking-log-level) export SKYWALKING_GRPC_LOG_LEVEL="$(echo "$2" | tr '[:lower:]' '[:upper:]')"; shift 2 ;;
             --skywalking-opts) skywalking_opts="$2"; export SKYWALKING_AGENT_OPTS="$2"; shift 2 ;;
             -n|--no-startup-log) no_startup_log=true; shift 1 ;;
@@ -1207,16 +1235,19 @@ main() {
     
     export LOG_CONTEXT="$context_lines"
 
+    ensure_file_descriptor_limit
     setup_directories
     check_if_running "$force_restart"
     # 启动前轮转历史控制台日志，避免跨重启累积成巨文件
     rotate_log_file "$LOG_FILE"
     
-    local jar_file=$(find_jar_file)
+    local jar_file
+    jar_file=$(find_jar_file) || die '无法确定可启动 JAR'
     local java_bin
     java_bin=$(resolve_java_binary)
 
-    local final_jvm_opts=$(build_jvm_opts "$jvm_opts" "$java_bin")
+    local final_jvm_opts
+    final_jvm_opts=$(build_jvm_opts "$jvm_opts" "$java_bin") || die '生成 JVM 参数失败'
     local startup_log_offset
     startup_log_offset=$(get_file_size "$LOG_FILE")
 

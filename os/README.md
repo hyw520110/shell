@@ -60,7 +60,6 @@ os/
 │   ├── random-gen.sh         # 随机生成
 │   ├── kernel-clean.sh       # 内核清理
 │   ├── shengji.sh            # 系统升级
-│   ├── startAll.sh           # 批量启动
 │   ├── use.sh                # 使用说明
 │   ├── java-apps.sh          # Java 应用管理
 │   ├── java-apps.conf        # Java 应用配置

@@ -7,6 +7,7 @@
 | 目录 | 说明 | 功能 |
 |------|------|------|
 | `jenkins/` | Jenkins | 持续集成服务器 |
+| `deploy/` | 容器发布 | 单容器与 Compose 发布、健康检查 |
 | `spug/` | Spug | 轻量级自动化运维平台 |
 | `promptfoo/` | Promptfoo | LLM 评测、红队和代码扫描 |
 
@@ -16,8 +17,7 @@
 
 ```bash
 cd cicd/jenkins
-./install_jenkins.sh
-./startup.sh
+bash ./install.sh --help
 ```
 
 ### Spug
@@ -41,6 +41,8 @@ cd cicd/promptfoo
 ### 1. Jenkins - 持续集成服务器
 
 **功能**: 自动化构建、测试和部署
+
+安装器、流水线参数及数据保留规则见 [Jenkins 使用说明](jenkins/README.md)。容器发布见 [容器发布说明](deploy/README.md)。
 
 **特点**:
 - 丰富的插件生态

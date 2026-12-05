@@ -295,6 +295,14 @@ is_skywalking_backend_reachable() {
 
 resolve_skywalking_backend_service() {
     local candidate=""
+    candidate="${SW_AGENT_COLLECTOR_BACKEND_SERVICES:-${SKYWALKING_BACKEND_SERVICES:-}}"
+    if [ -n "$candidate" ]; then
+        local validated="${candidate//\[/}"
+        validated="${validated//\]/}"
+        [[ "$validated" =~ ^[A-Za-z0-9_.:,-]+$ ]] || { log_warn 'SkyWalking 后端地址格式无效'; return 1; }
+        printf '%s\n' "$candidate"
+        return 0
+    fi
     local candidates=(
         "skywalking-server:11800"
         "localhost:11800"
@@ -458,6 +466,11 @@ prepare_app_skywalking_agent() {
 
 configure_skywalking_jvm_opts() {
     local jvm_opts="$1"
+    case "${SKYWALKING_ENABLED:-auto}" in
+        false|0|off) echo "$jvm_opts"; return 0 ;;
+        true|1|on|auto) ;;
+        *) log_warn 'SKYWALKING_ENABLED 只支持 auto/true/false'; echo "$jvm_opts"; return 0 ;;
+    esac
     local skywalking_version=""
     local skywalking_agent_jar=""
     local app_skywalking_agent_jar=""

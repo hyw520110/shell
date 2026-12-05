@@ -6,6 +6,37 @@
 ###############################################################################
 
 set -euo pipefail
+JENKINS_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# 安装器可独立复制；路径保护仅根据当前文件和目标路径识别源码目录。
+jenkins_real_path() {
+    local path="$1" parent leaf
+    path="${path/#\~/$HOME}"
+    [[ "$path" == /* ]] || path="$PWD/$path"
+    if [[ -d "$path" ]]; then (cd "$path" && pwd -P); return; fi
+    parent=$(jenkins_real_path "$(dirname "$path")") || return 1
+    leaf=$(basename "$path")
+    case "$leaf" in .) printf '%s\n' "$parent" ;; ..) dirname "$parent" ;; *) printf '%s/%s\n' "${parent%/}" "$leaf" ;; esac
+}
+ops_external_dir() {
+    local target home probe
+    [[ -n "${1:-}" ]] || { echo '目录不能为空' >&2; return 1; }
+    target=$(jenkins_real_path "$1") || return 1
+    home=$(jenkins_real_path "$HOME") || return 1
+    [[ "$target" != / && "$target" != "$home" ]] || { echo '拒绝使用根目录或用户主目录' >&2; return 1; }
+    case "$JENKINS_SCRIPT_DIR/" in "$target/"*) echo '目标包含安装脚本源码，拒绝覆盖或删除' >&2; return 1 ;; esac
+    for probe in "$JENKINS_SCRIPT_DIR" "$target"; do
+        while [[ "$probe" != / ]]; do
+            if [[ -f "$probe/AGENTS.md" && -f "$probe/ai/ai-hub.sh" ]]; then
+                case "$target/" in "$probe/"*) echo '拒绝将运行数据写入运维源码目录' >&2; return 1 ;; esac
+                case "$probe/" in "$target/"*) echo '目标包含运维源码目录，拒绝操作' >&2; return 1 ;; esac
+            fi
+            probe=$(dirname "$probe")
+        done
+    done
+    [[ ! -e "$target" || -d "$target" ]] || { echo '目标不是目录' >&2; return 1; }
+    [[ ! -L "$target" ]] || { echo '目标包含无法解析的软链接' >&2; return 1; }
+    printf '%s\n' "$target"
+}
 
 # === 颜色定义 ===
 readonly RED='\033[0;31m'
@@ -45,6 +76,7 @@ HTTP_LISTEN_ADDRESS="$DEFAULT_HTTP_LISTEN_ADDRESS"
 INSTALL_MODE="auto"   # auto|docker|host
 JENKINS_USER="$DEFAULT_JENKINS_USER"
 UNINSTALL_MODE=false
+PURGE_MODE=false
 BACKUP_MODE=false
 DRY_RUN=false
 AUTO_START=false
@@ -84,6 +116,7 @@ Jenkins 安装脚本
     --upgrade                   升级 Jenkins 到新版本
     --jenkins-version VERSION   指定安装/升级版本 (默认: $JENKINS_VERSION)
     --uninstall                 卸载 Jenkins
+    --purge                     卸载时同时删除当前实例的数据目录或 Compose 数据卷
     --backup                    卸载前备份
 
 环境变量:
@@ -147,6 +180,7 @@ parse_args() {
                 shift 2 ;;
             --jenkins-version=*) JENKINS_VERSION="${1#*=}"; shift ;;
             --uninstall) UNINSTALL_MODE=true; shift ;;
+            --purge) PURGE_MODE=true; shift ;;
             --backup) BACKUP_MODE=true; shift ;;
             *) error "未知选项: $1"; show_usage; exit 1 ;;
         esac
@@ -940,7 +974,7 @@ download_file() {
     fi
     if command -v curl &>/dev/null; then
         info "使用 curl 下载"
-        curl -L -C - -o "$output" "$url"
+        curl -fL --connect-timeout 10 --max-time 300 -C - -o "$output" "$url"
         return $?
     fi
     if command -v wget &>/dev/null; then
@@ -954,23 +988,17 @@ download_file() {
 
 # === 健康检查 ===
 health_check() {
-    local url="$1"
-    local max_wait="${2:-60}"
-    local wait_interval=3
-    local elapsed=0
-
-    info "等待 Jenkins 启动..."
-    while [[ $elapsed -lt $max_wait ]]; do
-        if curl -s -f "$url/login" &>/dev/null; then
-            ok "Jenkins 已就绪"
-            return 0
+    local url="$1" max_wait="${2:-60}" deadline remaining request_timeout
+    deadline=$((SECONDS + max_wait))
+    while (( SECONDS < deadline )); do
+        remaining=$((deadline - SECONDS))
+        request_timeout=$remaining; (( request_timeout <= 3 )) || request_timeout=3
+        if curl --noproxy '*' --connect-timeout "$request_timeout" --max-time "$request_timeout" -sf "$url/login" >/dev/null 2>&1; then
+            ok 'Jenkins 已就绪'; return 0
         fi
-        sleep $wait_interval
-        elapsed=$((elapsed + wait_interval))
-        info "等待中... (${elapsed}s/${max_wait}s)"
+        (( SECONDS >= deadline )) || sleep 1
     done
-
-    warn "Jenkins 启动超时，请检查日志"
+    error 'Jenkins 启动超时，请检查当前实例日志'
     return 1
 }
 
@@ -984,46 +1012,32 @@ install_docker() {
     fi
 
     mkdir -p "$INSTALL_DIR"
+    local docker_bind="$HTTP_LISTEN_ADDRESS"
+    [[ "$docker_bind" != *:* ]] || docker_bind="[$docker_bind]"
 
-    # 注意：移除了废弃的 version 字段
-    cat > "$INSTALL_DIR/docker-compose.yml" <<EOF
-services:
-  jenkins:
-    image: jenkins/jenkins:${JENKINS_VERSION}-lts
-    container_name: jenkins
-    restart: unless-stopped
-    ports:
-      - "${HTTP_PORT}:8080"
-      - "${AGENT_PORT}:50000"
-    environment:
-      - JAVA_OPTS=-Djenkins.install.runSetupWizard=false
-    volumes:
-      - jenkins-data:/var/jenkins_home
-      - /var/run/docker.sock:/var/run/docker.sock
-    networks:
-      - jenkins-network
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "10m"
-        max-file: "3"
-
-volumes:
-  jenkins-data:
-
-networks:
-  jenkins-network:
-    driver: bridge
-EOF
+    local template="$JENKINS_SCRIPT_DIR/docker-compose.template.yml" line socket_line=""
+    [[ -f "$template" ]] || { error '缺少 Compose 模板'; return 1; }
+    if [[ "${JENKINS_MOUNT_DOCKER_SOCKET:-false}" == true ]]; then
+        socket_line="      - /var/run/docker.sock:/var/run/docker.sock"
+    fi
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line//@JENKINS_VERSION@/$JENKINS_VERSION}"
+        line="${line//@HTTP_BIND@/$docker_bind}"
+        line="${line//@HTTP_PORT@/$HTTP_PORT}"
+        line="${line//@AGENT_PORT@/$AGENT_PORT}"
+        line="${line//@DOCKER_SOCKET@/$socket_line}"
+        printf '%s\n' "$line"
+    done < "$template" > "$INSTALL_DIR/docker-compose.yml"
 
     cat > "$INSTALL_DIR/start.sh" <<EOF
 #!/bin/bash
+set -euo pipefail
 SCRIPT_DIR="\$(cd "\$(dirname "\$0")" && pwd)"
 cd "\$SCRIPT_DIR"
 
 # 端口检测
 if command -v lsof &>/dev/null; then
-    _pids=\$(lsof -iTCP:${HTTP_PORT} -sTCP:LISTEN -n -P -t 2>/dev/null | sort -u)
+    _pids=\$(lsof -iTCP:${HTTP_PORT} -sTCP:LISTEN -n -P -t 2>/dev/null | sort -u || true)
     if [ -n "\$_pids" ]; then
         echo "[WARN] 端口 ${HTTP_PORT} 已被占用:"
         while IFS= read -r _pid; do
@@ -1035,7 +1049,7 @@ if command -v lsof &>/dev/null; then
         exit 1
     fi
 elif command -v ss &>/dev/null; then
-    _pids=\$(ss -tlnp 2>/dev/null | awk -v p=":${HTTP_PORT} " '\$0 ~ p {while (match(\$0,/pid=([0-9]+)/)) {print substr(\$0,RSTART+4,RLENGTH-4); \$0=substr(\$0,RSTART+RLENGTH)}}' | sort -u)
+    _pids=\$(ss -tlnp 2>/dev/null | awk -v p=":${HTTP_PORT} " '\$0 ~ p {while (match(\$0,/pid=([0-9]+)/)) {print substr(\$0,RSTART+4,RLENGTH-4); \$0=substr(\$0,RSTART+RLENGTH)}}' | sort -u || true)
     if [ -n "\$_pids" ]; then
         echo "[WARN] 端口 ${HTTP_PORT} 已被占用:"
         while IFS= read -r _pid; do
@@ -1054,13 +1068,13 @@ else
     docker-compose up -d
 fi
 echo "Jenkins 已启动"
-echo "初始管理员密码:"
-docker exec jenkins cat /var/jenkins_home/secrets/initialAdminPassword 2>/dev/null || echo "请查看容器日志"
+echo '初始管理员密码位于容器 /var/jenkins_home/secrets/initialAdminPassword，请在本机按需读取'
 EOF
     chmod +x "$INSTALL_DIR/start.sh"
 
     cat > "$INSTALL_DIR/stop.sh" <<'EOF'
 #!/bin/bash
+set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 if docker compose version &>/dev/null; then
@@ -1074,7 +1088,11 @@ EOF
 
     cat > "$INSTALL_DIR/logs.sh" <<'EOF'
 #!/bin/bash
-docker logs -f jenkins
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$SCRIPT_DIR"
+if docker compose version &>/dev/null; then docker compose logs -f jenkins
+else docker-compose logs -f jenkins; fi
 EOF
     chmod +x "$INSTALL_DIR/logs.sh"
 
@@ -1148,18 +1166,23 @@ install_host() {
 
     cat > "$INSTALL_DIR/start.sh" <<EOF
 #!/bin/bash
-export JENKINS_HOME="${INSTALL_DIR}/home"
+set -euo pipefail
+SCRIPT_DIR="\$(cd "\$(dirname "\$0")" && pwd -P)"
+export JENKINS_HOME="\${JENKINS_HOME:-\$SCRIPT_DIR/home}"
 mkdir -p "\$JENKINS_HOME"
-cd "${INSTALL_DIR}"
+cd "\$SCRIPT_DIR"
+_java="\${JAVA_BIN:-\${JAVA_HOME:+\$JAVA_HOME/bin/java}}"
+_java="\${_java:-java}"
+command -v "\$_java" >/dev/null || { echo '[ERROR] 请设置 JAVA_HOME/JAVA_BIN 或配置 PATH'; exit 1; }
 
 # 端口检测
 _port=${HTTP_PORT}
 _bind="${HTTP_LISTEN_ADDRESS}"
 _pids=""
 if command -v lsof &>/dev/null; then
-    _pids=\$(lsof -iTCP:\$_port -sTCP:LISTEN -n -P -t 2>/dev/null | sort -u)
+    _pids=\$(lsof -iTCP:\$_port -sTCP:LISTEN -n -P -t 2>/dev/null | sort -u || true)
 elif command -v ss &>/dev/null; then
-    _pids=\$(ss -tlnp 2>/dev/null | awk -v p=":\${_port} " '\$0 ~ p {while (match(\$0,/pid=([0-9]+)/)) {print substr(\$0,RSTART+4,RLENGTH-4); \$0=substr(\$0,RSTART+RLENGTH)}}' | sort -u)
+    _pids=\$(ss -tlnp 2>/dev/null | awk -v p=":\${_port} " '\$0 ~ p {while (match(\$0,/pid=([0-9]+)/)) {print substr(\$0,RSTART+4,RLENGTH-4); \$0=substr(\$0,RSTART+RLENGTH)}}' | sort -u || true)
 fi
 if [ -n "\$_pids" ]; then
     _only_jenkins=true
@@ -1167,9 +1190,10 @@ if [ -n "\$_pids" ]; then
     while IFS= read -r _pid; do
         [ -z "\$_pid" ] && continue
         _cmd=\$(ps -p "\$_pid" -o command= 2>/dev/null || cat /proc/\$_pid/cmdline 2>/dev/null | tr '\\0' ' ' || echo "unknown")
-        _owners="\${_owners}  PID: \$_pid  进程: \$_cmd
+        _owners="\${_owners}  PID: \$_pid
 "
-        if ! echo "\$_cmd" | grep -qi "jenkins"; then
+        _cwd=\$(readlink "/proc/\$_pid/cwd" 2>/dev/null || lsof -a -p "\$_pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' || true)
+        if [[ "\$_cmd" != *jenkins.war* || "\$_cwd" != "\$SCRIPT_DIR" ]]; then
             _only_jenkins=false
         fi
     done <<< "\$_pids"
@@ -1177,11 +1201,11 @@ if [ -n "\$_pids" ]; then
     if [ "\$_only_jenkins" = true ]; then
         echo "[INFO] Jenkins 已在端口 \$_port 运行"
         printf "%s" "\$_owners"
-        echo "  停止: ${INSTALL_DIR}/stop.sh"
-        echo "  日志: ${INSTALL_DIR}/jenkins.log"
+        echo "  停止: \$SCRIPT_DIR/stop.sh"
+        echo "  日志: \$SCRIPT_DIR/jenkins.log"
         exit 0
     else
-        echo "[ERROR] 端口 \$_port 被非 Jenkins 进程占用或混合占用:"
+        echo "[ERROR] 端口 \$_port 被其他实例或进程占用:"
         printf "%s" "\$_owners"
         echo "  请先释放端口或使用其他端口启动"
         exit 1
@@ -1189,7 +1213,7 @@ if [ -n "\$_pids" ]; then
 fi
 
 # 日志轮转
-_log_file="${INSTALL_DIR}/jenkins.log"
+_log_file="\$SCRIPT_DIR/jenkins.log"
 if [ -f "\$_log_file" ]; then
     _log_size=\$(stat -f%z "\$_log_file" 2>/dev/null || stat -c%s "\$_log_file" 2>/dev/null || echo 0)
     if [ "\$_log_size" -gt 10485760 ]; then  # 10MB
@@ -1199,38 +1223,25 @@ if [ -f "\$_log_file" ]; then
     fi
 fi
 
-${run_as} nohup "${java_cmd}" -jar jenkins.war --httpListenAddress="${HTTP_LISTEN_ADDRESS}" --httpPort=${HTTP_PORT} > "\$_log_file" 2>&1 &
+${run_as} nohup "\$_java" -jar jenkins.war --httpListenAddress="${HTTP_LISTEN_ADDRESS}" --httpPort=${HTTP_PORT} > "\$_log_file" 2>&1 &
 echo "Jenkins 已启动，监听: ${HTTP_LISTEN_ADDRESS}:${HTTP_PORT}"
 echo "日志: \$_log_file"
-echo "初始管理员密码:"
-sleep 5
-cat "\$JENKINS_HOME/secrets/initialAdminPassword" 2>/dev/null || echo "等待生成中..."
+echo "初始管理员密码文件: \$JENKINS_HOME/secrets/initialAdminPassword，请在本机按需读取"
 EOF
     chmod +x "$INSTALL_DIR/start.sh"
 
-    cat > "$INSTALL_DIR/stop.sh" <<EOF
-#!/bin/bash
-pids="\$(pgrep -f "jenkins.war.*--httpPort=${HTTP_PORT}" || true)"
-if [ -n "\$pids" ]; then
-    kill \$pids 2>/dev/null || true
-    sleep 2
-    pids="\$(pgrep -f "jenkins.war.*--httpPort=${HTTP_PORT}" || true)"
-    [ -n "\$pids" ] && kill -9 \$pids 2>/dev/null || true
-fi
-echo "Jenkins 已停止"
-EOF
+    {
+        printf '%s\n' '#!/bin/bash' 'set -euo pipefail' 'INSTALL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"'
+        declare -f jenkins_instance_pids stop_jenkins_instance
+        printf 'stop_jenkins_instance\nprintf "Jenkins 已停止\\n"\n'
+    } > "$INSTALL_DIR/stop.sh"
     chmod +x "$INSTALL_DIR/stop.sh"
 
-    cat > "$INSTALL_DIR/status.sh" <<EOF
-#!/bin/bash
-if pgrep -f "jenkins.war.*--httpPort=${HTTP_PORT}" > /dev/null 2>&1; then
-    echo "Jenkins: 运行中"
-    echo "监听: ${HTTP_LISTEN_ADDRESS}:${HTTP_PORT}"
-    echo "访问: http://127.0.0.1:${HTTP_PORT}"
-else
-    echo "Jenkins: 未运行"
-fi
-EOF
+    {
+        printf '%s\n' '#!/bin/bash' 'set -euo pipefail' 'INSTALL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"'
+        declare -f jenkins_instance_pids
+        printf 'if [[ -n "$(jenkins_instance_pids)" ]]; then echo "Jenkins: 运行中"; else echo "Jenkins: 未运行"; fi\n'
+    } > "$INSTALL_DIR/status.sh"
     chmod +x "$INSTALL_DIR/status.sh"
 
     ok "Jenkins 主机模式安装完成"
@@ -1238,72 +1249,70 @@ EOF
 
 # === 备份 ===
 backup_jenkins() {
-    local backup_dir="$INSTALL_DIR.backup.$(date +%Y%m%d%H%M%S)"
-    
-    if [[ ! -d "$INSTALL_DIR" ]]; then
-        warn "安装目录不存在，无需备份"
-        return 0
+    local backup_dir="$INSTALL_DIR.backup.$(date +%Y%m%d%H%M%S).XXXXXX"
+    [[ -d "$INSTALL_DIR" ]] || { warn '安装目录不存在，无需备份'; return 0; }
+    if [[ "$DRY_RUN" == true ]]; then info "[Dry-run] 将备份到: $backup_dir"; return 0; fi
+    umask 077
+    backup_dir=$(mktemp -d "$backup_dir") || return 1
+    local host_running=false
+    if [[ ! -f "$INSTALL_DIR/docker-compose.yml" && -n "$(jenkins_instance_pids)" ]]; then
+        host_running=true
+        stop_jenkins_instance || return 1
     fi
-    
-    if [[ "$DRY_RUN" == true ]]; then
-        info "[Dry-run] 将备份到: $backup_dir"
-        return 0
+    if ! cp -R "$INSTALL_DIR/." "$backup_dir/"; then
+        [[ "$host_running" != true ]] || bash "$INSTALL_DIR/start.sh" || true
+        return 1
     fi
-    
-    info "备份 Jenkins 数据到: $backup_dir"
-    cp -r "$INSTALL_DIR" "$backup_dir"
+    if [[ -f "$INSTALL_DIR/docker-compose.yml" ]]; then
+        local container running=false temporary=false volume image project
+        container=$(jenkins_compose ps -a -q jenkins) || return 1
+        if [[ -z "$container" ]]; then
+            project=$(basename "$INSTALL_DIR")
+            volume=$(docker volume ls --filter "label=com.docker.compose.project=$project" --filter 'label=com.docker.compose.volume=jenkins-data' -q)
+            [[ -n "$volume" && "$volume" != *$'\n'* ]] || { error '无法唯一确定 Jenkins 数据卷，备份未完成'; return 1; }
+            image=$(jenkins_compose config --images | head -n 1) || return 1
+            docker image inspect "$image" >/dev/null || { error '备份需要已存在的 Jenkins 镜像，不自动下载'; return 1; }
+            container="jenkins-backup-$$"
+            docker create --name "$container" --mount "type=volume,source=$volume,target=/var/jenkins_home,readonly" "$image" >/dev/null || return 1
+            temporary=true
+        else
+            running=$(docker inspect --format '{{.State.Running}}' "$container") || return 1
+            [[ "$running" != true ]] || docker stop "$container" >/dev/null || return 1
+        fi
+        local copied=true
+        docker cp "$container:/var/jenkins_home/." - > "$backup_dir/home.tar" || copied=false
+        if [[ "$temporary" == true ]]; then docker rm "$container" >/dev/null || return 1
+        elif [[ "$running" == true ]]; then docker start "$container" >/dev/null || return 1; fi
+        [[ "$copied" == true ]] && tar -tf "$backup_dir/home.tar" >/dev/null || { error '数据卷备份失败，保留现有数据'; return 1; }
+    fi
     LAST_BACKUP_DIR="$backup_dir"
+    [[ "$host_running" != true ]] || bash "$INSTALL_DIR/start.sh" || return 1
     ok "备份完成: $backup_dir"
 }
 
 # === 卸载 ===
 uninstall_jenkins() {
-    info "卸载 Jenkins..."
-
-    if [[ "$BACKUP_MODE" == true ]]; then
-        backup_jenkins
+    info '卸载当前目录对应的 Jenkins 实例'
+    if [[ "$DRY_RUN" == true ]]; then info "[Dry-run] 卸载 $INSTALL_DIR，清除数据: $PURGE_MODE"; return 0; fi
+    if [[ "$BACKUP_MODE" == true ]]; then backup_jenkins || return 1; fi
+    if [[ -f "$INSTALL_DIR/docker-compose.yml" ]]; then
+        local args=(down)
+        [[ "$PURGE_MODE" != true ]] || args+=(--volumes)
+        jenkins_compose "${args[@]}" || return 1
+    else
+        stop_jenkins_instance || return 1
     fi
-
-    if [[ "$DRY_RUN" == true ]]; then
-        info "[Dry-run] 将卸载 Jenkins"
-        return 0
+    if [[ "$PURGE_MODE" == true ]]; then
+        ops_external_dir "$INSTALL_DIR" >/dev/null || return 1
+        rm -rf -- "$INSTALL_DIR"
+    else
+        local file
+        for file in jenkins.war start.sh stop.sh status.sh logs.sh; do
+            rm -f -- "$INSTALL_DIR/$file"
+        done
+        info "数据和配置保留在: $INSTALL_DIR"
     fi
-
-    # 停止 Homebrew 服务
-    if [[ "$(uname -s)" == "Darwin" ]] && command -v brew &>/dev/null; then
-        brew services stop jenkins-lts 2>/dev/null || true
-        brew uninstall jenkins-lts 2>/dev/null || true
-    fi
-
-    # 停止主机进程
-    local pids
-    pids="$(pgrep -f "jenkins.war" || true)"
-    if [ -n "$pids" ]; then
-        info "停止 Jenkins 进程..."
-        kill $pids 2>/dev/null || true
-        sleep 2
-        pids="$(pgrep -f "jenkins.war" || true)"
-        [ -n "$pids" ] && kill -9 $pids 2>/dev/null || true
-    fi
-
-    # 停止 Docker 容器
-    if [ -f "$INSTALL_DIR/docker-compose.yml" ]; then
-        info "停止 Docker 容器..."
-        cd "$INSTALL_DIR"
-        if docker compose version &>/dev/null; then
-            docker compose down -v 2>/dev/null || true
-        elif command -v docker-compose &>/dev/null; then
-            docker-compose down -v 2>/dev/null || true
-        fi
-    fi
-
-    # 删除安装目录
-    if [ -d "$INSTALL_DIR" ]; then
-        info "删除安装目录: $INSTALL_DIR"
-        rm -rf "$INSTALL_DIR"
-    fi
-
-    ok "Jenkins 卸载完成"
+    ok 'Jenkins 卸载完成'
 }
 
 # === 状态检查 ===
@@ -1358,33 +1367,15 @@ show_status() {
 
 # === 重启 ===
 restart_jenkins() {
-    info "重启 Jenkins..."
-    
-    if [[ -f "$INSTALL_DIR/stop.sh" ]]; then
-        bash "$INSTALL_DIR/stop.sh"
+    if [[ -f "$INSTALL_DIR/docker-compose.yml" ]]; then
+        jenkins_compose restart || return 1
+    elif [[ -f "$INSTALL_DIR/start.sh" ]]; then
+        stop_jenkins_instance || return 1
+        bash "$INSTALL_DIR/start.sh" || return 1
     else
-        warn "未找到 stop.sh，尝试直接停止进程"
-        local pids
-        pids="$(pgrep -f "jenkins.war" || true)"
-        if [ -n "$pids" ]; then
-            kill $pids 2>/dev/null || true
-            sleep 2
-        fi
+        error '当前目录没有可管理的 Jenkins 安装'; return 1
     fi
-    
-    sleep 2
-    
-    if [[ -f "$INSTALL_DIR/start.sh" ]]; then
-        bash "$INSTALL_DIR/start.sh"
-        
-        # 健康检查
-        local url
-        url=$(listen_url "$HTTP_LISTEN_ADDRESS" "$HTTP_PORT")
-        health_check "$url" 60
-    else
-        error "未找到 start.sh"
-        exit 1
-    fi
+    health_check "$(listen_url "$HTTP_LISTEN_ADDRESS" "$HTTP_PORT")" 60
 }
 
 # === 升级 ===
@@ -1394,6 +1385,23 @@ upgrade_jenkins() {
     if [[ "$DRY_RUN" == true ]]; then
         info "[Dry-run] 将升级 Jenkins"
         return 0
+    fi
+
+    if [[ -f "$INSTALL_DIR/docker-compose.yml" ]]; then
+        backup_jenkins || return 1
+        local compose_tmp
+        compose_tmp=$(mktemp "$INSTALL_DIR/.compose.XXXXXX") || return 1
+        if ! awk -v image="jenkins/jenkins:${JENKINS_VERSION}-lts" '/image:[[:space:]]*jenkins\/jenkins:/ {sub(/image:.*/, "image: " image); found=1} {print} END {if(!found) exit 1}' "$INSTALL_DIR/docker-compose.yml" > "$compose_tmp"; then
+            rm -f "$compose_tmp"; error '无法识别 Jenkins 镜像配置'; return 1
+        fi
+        mv "$compose_tmp" "$INSTALL_DIR/docker-compose.yml"
+        if jenkins_compose up -d && health_check "$(listen_url "$HTTP_LISTEN_ADDRESS" "$HTTP_PORT")" 120; then
+            ok 'Jenkins 容器升级完成'; return 0
+        fi
+        cp "$LAST_BACKUP_DIR/docker-compose.yml" "$INSTALL_DIR/docker-compose.yml"
+        jenkins_compose up -d || true
+        error '容器升级失败，已恢复镜像配置；数据备份可用于人工恢复'
+        return 1
     fi
     
     local current_version=""
@@ -1414,11 +1422,6 @@ upgrade_jenkins() {
 
     # 备份
     backup_jenkins
-    
-    # 停止
-    if [[ -f "$INSTALL_DIR/stop.sh" ]]; then
-        bash "$INSTALL_DIR/stop.sh"
-    fi
     
     # 下载新版本
     local war_name="jenkins.war"
@@ -1441,17 +1444,18 @@ upgrade_jenkins() {
     fi
     
     # 替换 war 文件
+    stop_jenkins_instance || return 1
     cp "$war_path" "$INSTALL_DIR/$war_name"
 
     # 旧安装脚本内端口是生成时固化的；升级时同步本次指定端口和监听地址。
     if [[ -f "$INSTALL_DIR/start.sh" ]]; then
-        sed -i -E "s/_port=[0-9]+/_port=${HTTP_PORT}/g; s/--httpPort=[0-9]+/--httpPort=${HTTP_PORT}/g; s/_bind=\"[^\"]*\"/_bind=\"${HTTP_LISTEN_ADDRESS}\"/g; s/--httpListenAddress=\"[^\"]*\"/--httpListenAddress=\"${HTTP_LISTEN_ADDRESS}\"/g" "$INSTALL_DIR/start.sh"
+        edit_jenkins_script "s/_port=[0-9]+/_port=${HTTP_PORT}/g; s/--httpPort=[0-9]+/--httpPort=${HTTP_PORT}/g; s/_bind=\"[^\"]*\"/_bind=\"${HTTP_LISTEN_ADDRESS}\"/g; s/--httpListenAddress=\"[^\"]*\"/--httpListenAddress=\"${HTTP_LISTEN_ADDRESS}\"/g" "$INSTALL_DIR/start.sh"
     fi
     if [[ -f "$INSTALL_DIR/stop.sh" ]]; then
-        sed -i -E "s/--httpPort=[0-9]+/--httpPort=${HTTP_PORT}/g" "$INSTALL_DIR/stop.sh"
+        edit_jenkins_script "s/--httpPort=[0-9]+/--httpPort=${HTTP_PORT}/g" "$INSTALL_DIR/stop.sh"
     fi
     if [[ -f "$INSTALL_DIR/status.sh" ]]; then
-        sed -i -E "s/--httpPort=[0-9]+/--httpPort=${HTTP_PORT}/g; s/:[0-9]+/:${HTTP_PORT}/g" "$INSTALL_DIR/status.sh"
+        edit_jenkins_script "s/--httpPort=[0-9]+/--httpPort=${HTTP_PORT}/g; s/:[0-9]+/:${HTTP_PORT}/g" "$INSTALL_DIR/status.sh"
     fi
     
     # 启动
@@ -1464,11 +1468,12 @@ upgrade_jenkins() {
         if ! health_check "$url" 120; then
             warn "Jenkins 新版本启动失败，恢复升级前版本"
             if [[ -n "$LAST_BACKUP_DIR" && -d "$LAST_BACKUP_DIR" ]]; then
-                bash "$INSTALL_DIR/stop.sh" >/dev/null 2>&1 || true
+                stop_jenkins_instance || true
                 cp "$LAST_BACKUP_DIR/jenkins.war" "$INSTALL_DIR/jenkins.war"
                 cp "$LAST_BACKUP_DIR/start.sh" "$INSTALL_DIR/start.sh" 2>/dev/null || true
                 cp "$LAST_BACKUP_DIR/stop.sh" "$INSTALL_DIR/stop.sh" 2>/dev/null || true
                 cp "$LAST_BACKUP_DIR/status.sh" "$INSTALL_DIR/status.sh" 2>/dev/null || true
+                bash "$INSTALL_DIR/start.sh" || error '原 Jenkins 版本恢复后启动失败'
             fi
             return 1
         fi
@@ -1478,8 +1483,65 @@ upgrade_jenkins() {
 }
 
 # === 主函数 ===
+jenkins_compose() {
+    if docker compose version >/dev/null 2>&1; then
+        docker compose -f "$INSTALL_DIR/docker-compose.yml" --project-directory "$INSTALL_DIR" "$@"
+    else
+        docker-compose -f "$INSTALL_DIR/docker-compose.yml" --project-directory "$INSTALL_DIR" "$@"
+    fi
+}
+
+jenkins_instance_pids() {
+    local pid cwd command_line
+    while IFS= read -r pid; do
+        [[ "$pid" =~ ^[0-9]+$ ]] || continue
+        command_line=$(ps -p "$pid" -o command= 2>/dev/null || true)
+        [[ "$command_line" == *jenkins.war* ]] || continue
+        cwd=$(readlink "/proc/$pid/cwd" 2>/dev/null || lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' || true)
+        [[ "$cwd" != "$INSTALL_DIR" ]] || printf '%s\n' "$pid"
+    done < <(pgrep -f jenkins.war 2>/dev/null || true)
+}
+
+stop_jenkins_instance() {
+    local pid attempt
+    for pid in $(jenkins_instance_pids); do kill -TERM "$pid" 2>/dev/null || true; done
+    for ((attempt=0; attempt<15; attempt++)); do
+        [[ -n "$(jenkins_instance_pids)" ]] || return 0
+        sleep 1
+    done
+    for pid in $(jenkins_instance_pids); do kill -KILL "$pid" 2>/dev/null || true; done
+    sleep 1
+    [[ -z "$(jenkins_instance_pids)" ]]
+}
+
+edit_jenkins_script() {
+    local expression="$1" target="$2" temp permissions
+    permissions=$(stat -f '%Lp' "$target" 2>/dev/null || stat -c '%a' "$target")
+    temp=$(mktemp "$INSTALL_DIR/.edit.XXXXXX") || return 1
+    if ! sed -E "$expression" "$target" > "$temp" || ! chmod "$permissions" "$temp" || ! mv "$temp" "$target"; then
+        rm -f "$temp"; return 1
+    fi
+}
+
 main() {
     parse_args "$@"
+    INSTALL_DIR=$(ops_external_dir "$INSTALL_DIR") || return 1
+    DOWNLOAD_DIR=$(ops_external_dir "$DOWNLOAD_DIR") || return 1
+    case "$INSTALL_DIR$DOWNLOAD_DIR" in
+        *'$'*|*'`'*|*'"'*|*'\'*|*[[:cntrl:]]*) error '安装和下载路径不能包含控制字符或 Shell 转义字符'; return 1 ;;
+    esac
+    ops_external_dir "$INSTALL_DIR/home" >/dev/null || return 1
+    local port
+    for port in "$HTTP_PORT" "$AGENT_PORT"; do
+        [[ "$port" =~ ^[0-9]+$ && ${#port} -le 5 ]] && ((10#$port >= 1 && 10#$port <= 65535)) || { error '端口无效'; return 1; }
+    done
+    [[ "$JENKINS_VERSION" =~ ^[0-9]+(\.[0-9]+)+$ ]] || { error 'Jenkins 版本号无效'; return 1; }
+    [[ "$HTTP_LISTEN_ADDRESS" =~ ^[A-Za-z0-9_.:*-]+$ ]] || { error '监听地址无效'; return 1; }
+    [[ "$JENKINS_USER" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]] || { error 'Jenkins 运行用户名无效'; return 1; }
+    if [[ "$DRY_RUN" == true ]]; then
+        printf '[Dry-run] Jenkins 模式: %s，目录: %s，卸载: %s，升级: %s，清除数据: %s\n' "$INSTALL_MODE" "$INSTALL_DIR" "$UNINSTALL_MODE" "$UPGRADE_MODE" "$PURGE_MODE"
+        return 0
+    fi
 
     # 管理命令
     if [[ "$STATUS_MODE" == true ]]; then
@@ -1568,4 +1630,6 @@ main() {
     fi
 }
 
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi

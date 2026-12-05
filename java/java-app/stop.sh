@@ -6,15 +6,27 @@
 set -euo pipefail
 
 # 全局变量定义
-SERVICES_BASE_DIR="$HOME/webapps"
 CURRENT_DIR="$(cd "$(dirname "$0")" && pwd)"
-BASE_DIR="${CURRENT_DIR%/*}"
+if [ "$(basename "$CURRENT_DIR")" = bin ]; then BASE_DIR="${CURRENT_DIR%/*}"; else BASE_DIR="$CURRENT_DIR"; fi
+BASE_DIR="${APP_HOME:-$BASE_DIR}"
+resolve_stop_directory() {
+    while [[ $# -gt 0 ]]; do
+        case "$1" in --base-dir) [[ $# -ge 2 ]] || { echo '--base-dir 需要目录' >&2; return 1; }; BASE_DIR="$2"; shift 2 ;; *) shift ;; esac
+    done
+}
+resolve_stop_directory "$@"
+BASE_DIR=$(cd "$BASE_DIR" && pwd -P) || { echo '应用目录不存在' >&2; exit 1; }
+if [ -d "$BASE_DIR/lib" ] || [ "$(basename "$CURRENT_DIR")" = bin ]; then
+    SERVICES_BASE_DIR="${SERVICES_BASE_DIR:-${BASE_DIR%/*}}"
+else
+    SERVICES_BASE_DIR="${SERVICES_BASE_DIR:-$HOME/webapps}"
+fi
 APP_NAME="$(basename "$BASE_DIR")"
 PID_FILE="${BASE_DIR}/${APP_NAME}.pid"
 # 优雅停止超时时间
-readonly GRACEFUL_TIMEOUT=30
+readonly GRACEFUL_TIMEOUT="${GRACEFUL_TIMEOUT:-30}"
 # 强制停止超时时间
-readonly FORCE_TIMEOUT=10
+readonly FORCE_TIMEOUT="${FORCE_TIMEOUT:-10}"
 # Nacos 流量排空等待时间（秒，Nacos 客户端刷新通常需 5-10 秒）
 readonly NACOS_OFFLINE_WAIT_TIME=${NACOS_OFFLINE_WAIT_TIME:-10}
 
@@ -32,10 +44,10 @@ if [ -f "${BASE_DIR}/.env" ]; then
 fi
 
 # Nacos 配置
-NACOS_SERVER=${NACOS_SERVER:-"nacos-server:8848"} # Nacos 服务器地址:端口
+NACOS_SERVER=${NACOS_SERVER:-} # 显式提供时执行注册中心排空；否则由应用自身完成关闭。
 NACOS_CONTEXT_PATH=${NACOS_CONTEXT_PATH:-"/nacos"} # Nacos 的 Context Path
 NACOS_NAMESPACE=${NACOS_NAMESPACE:-${NACOS_DISCOVERY_NAMESPACE:-"public"}} # Nacos 命名空间
-NACOS_GROUP=${NACOS_GROUP:-"DEFAULT_GROUP"}        # Nacos 分组
+NACOS_GROUP=${NACOS_GROUP:-${NACOS_DISCOVERY_GROUP:-"DEFAULT_GROUP"}}
 NETWORK_PREFERRED="${NETWORK_PREFERRED:-}"
 NETWORK_PREFERRED_IP="${NETWORK_PREFERRED_IP:-}"
 
@@ -406,48 +418,33 @@ check_port_listening() {
 }
 
 # 获取应用进程ID
+pid_belongs_to_app() {
+    local pid="$1" command_line state
+    [[ "$pid" =~ ^[0-9]+$ && "$pid" -gt 1 ]] || return 1
+    command_line=$(ps -p "$pid" -o command= 2>/dev/null || true)
+    state=$(ps -p "$pid" -o stat= 2>/dev/null || true)
+    local java_pattern='(^|[ /])java([[:space:]]|$)'
+    [[ -n "$state" && "$state" != *Z* && "$command_line" == *"$BASE_DIR/"* && "$command_line" =~ $java_pattern ]]
+}
+
 get_application_pid() {
     local pid=""
-    local method=""
-
-    # 策略1: pgrep 关键字
-    pid=$(pgrep -f "java.*${APP_NAME}.*.jar" 2>/dev/null | head -n 1 || echo "")
-    if [ -n "$pid" ]; then
-        method="pgrep关键字"
-        echo "$pid|$method"
-        return 0
-    fi
-
-    # 策略2: PID文件
     if [ -f "$PID_FILE" ]; then
-        local file_pid
-        file_pid=$(cat "$PID_FILE" 2>/dev/null || echo "")
-        if [ -n "$file_pid" ] && kill -0 "$file_pid" 2>/dev/null; then
-            pid=$file_pid
-            method="PID文件"
-            echo "$pid|$method"
-            return 0
-        else
-            [ -n "$file_pid" ] && log_warn "PID文件中的进程 ($file_pid) 不存在或已过期，将删除PID文件"
-            rm -f "$PID_FILE"
-        fi
+        pid=$(cat "$PID_FILE")
+        if pid_belongs_to_app "$pid"; then printf '%s|PID文件\n' "$pid"; return 0; fi
     fi
-    
-    # 策略3: ps 命令
-    pid=$(ps -ef | grep "java" | grep "$APP_NAME" | grep -v grep | awk '{print $2}' | head -n 1 || echo "")
-    if [ -n "$pid" ]; then
-        method="ps命令"
-        echo "$pid|$method"
-        return 0
-    fi
-
+    while IFS= read -r pid; do
+        if pid_belongs_to_app "$pid"; then printf '%s|应用路径\n' "$pid"; return 0; fi
+    done < <(pgrep -f java 2>/dev/null || true)
     return 1
 }
 
 # 检查进程是否存在
 is_process_running() {
     local pid=$1
-    kill -0 "$pid" 2>/dev/null
+    local state
+    state=$(ps -p "$pid" -o stat= 2>/dev/null || true)
+    [ -n "$state" ] && [[ "$state" != *Z* ]]
 }
 
 # 等待进程停止
@@ -587,11 +584,13 @@ log_check_stop() {
 # 优雅停止应用
 graceful_stop() {
     local pid=$1
+    is_process_running "$pid" || return 0
+    pid_belongs_to_app "$pid" || { log_error '进程已不属于目标应用，拒绝停止'; return 1; }
     local port
     port=$(get_application_port 2>/dev/null || echo "")
 
     log_info "进行优雅停止 (PID: $pid)"
-    
+
     # 尝试通过 Spring Boot Actuator /actuator/shutdown 发送优雅停机指令（如果开启了的话）
     if [ -n "$port" ]; then
         local actuator_url="http://127.0.0.1:${port}/actuator/shutdown"
@@ -625,6 +624,8 @@ graceful_stop() {
 # 强制停止应用
 force_stop() {
     local pid=$1
+    is_process_running "$pid" || return 0
+    pid_belongs_to_app "$pid" || { log_error '进程已不属于目标应用，拒绝强制停止'; return 1; }
 
     log_warn "发送KILL信号进行强制停止 (PID: $pid)"
     kill -KILL "$pid" || {
@@ -653,8 +654,6 @@ cleanup_resources() {
     fi
 
     # log_info "清理临时文件..."
-    find "$BASE_DIR" -maxdepth 1 -name '*.tmp' -delete 2>/dev/null || true
-    find /tmp -maxdepth 1 -name "${APP_NAME}_*" -delete 2>/dev/null || true
 
     # 释放端口资源
     release_port_resources
@@ -723,43 +722,7 @@ unregister_from_nacos() {
     local nacos_username="${NACOS_USERNAME:-}"
     local nacos_password="${NACOS_PASSWORD:-}"
 
-    # 1. 开发模式下：尝试从 pom.xml 中提取 <nacos.password>
-    if [ -z "$nacos_password" ]; then
-        local search_poms=("$CURRENT_DIR/pom.xml" "${BASE_DIR}/pom.xml" "${BASE_DIR}/../pom.xml")
-        for pom_file in "${search_poms[@]}"; do
-            if [ -f "$pom_file" ]; then
-                local pom_pwd=$(grep -E "<nacos\.password>.*</nacos\.password>" "$pom_file" 2>/dev/null | sed -n 's/.*<nacos\.password>\(.*\)<\/nacos\.password>.*/\1/p' | head -n 1)
-                if [ -n "$pom_pwd" ]; then
-                    nacos_password="$pom_pwd"
-                    break
-                fi
-            fi
-        done
-    fi
-
-    # 2. 尝试从 application.yml 中提取
-    if [ -z "$nacos_username" ] || [ -z "$nacos_password" ]; then
-        local search_files=("$config_file_yml" "$config_file_yaml" "${BASE_DIR}/src/main/resources/application.yml" "${BASE_DIR}/src/main/resources/application.yaml")
-        for f in "${search_files[@]}"; do
-            if [ -f "$f" ]; then
-                # 支持提取普通字符串或 ${ENV:default_value} 中的默认值
-                local u=$(grep -E "^\s*username:\s*" "$f" | sed -n -e 's/.*username:\s*\${.*:\(.*\)}/\1/p' -e 's/.*username:\s*\([^\$].*\)/\1/p' | tr -d ' \t"}' | head -n 1)
-                local p=$(grep -E "^\s*password:\s*" "$f" | sed -n -e 's/.*password:\s*\${.*:\(.*\)}/\1/p' -e 's/.*password:\s*\([^\$].*\)/\1/p' | tr -d ' \t"}' | head -n 1)
-                
-                # 如果 password 提取出来是未替换的 Maven 占位符 @nacos.password@，则丢弃
-                [ "$p" = "@nacos.password@" ] && p=""
-                
-                [ -n "$u" ] && [ -z "$nacos_username" ] && nacos_username="$u"
-                [ -n "$p" ] && [ -z "$nacos_password" ] && nacos_password="$p"
-                
-                [ -n "$nacos_username" ] && [ -n "$nacos_password" ] && break
-            fi
-        done
-    fi
-
-    # 3. 如果依然为空，使用 Nacos 默认凭证兜底
-    [ -z "$nacos_username" ] && nacos_username="nacos"
-    [ -z "$nacos_password" ] && nacos_password="nacos"
+    # 凭据仅从明确的 Nacos 环境变量读取，避免误用其他组件的用户名和密码。
 
     local token_param=""
     if [ -n "$nacos_username" ] && [ -n "$nacos_password" ]; then
@@ -767,14 +730,14 @@ unregister_from_nacos() {
         local auth_res=""
         local access_token=""
         # Nacos 2.x 使用 /v1/auth/login，1.x 使用 /v1/auth/users/login
-        auth_res=$(curl --noproxy "*" -s -X POST "http://${NACOS_SERVER}${NACOS_CONTEXT_PATH}/v1/auth/login" -d "username=${nacos_username}&password=${nacos_password}" 2>/dev/null || true)
+        auth_res=$(curl --noproxy "*" --connect-timeout 2 --max-time 5 -s -X POST "http://${NACOS_SERVER}${NACOS_CONTEXT_PATH}/v1/auth/login" --data-urlencode "username=$nacos_username" --data-urlencode "password=$nacos_password" 2>/dev/null || true)
         access_token=$(echo "$auth_res" | grep -o '"accessToken":"[^"]*' | sed 's/"accessToken":"//' || true)
-        
+
         if [ -z "$access_token" ]; then
-            auth_res=$(curl --noproxy "*" -s -X POST "http://${NACOS_SERVER}${NACOS_CONTEXT_PATH}/v1/auth/users/login" -d "username=${nacos_username}&password=${nacos_password}" 2>/dev/null || true)
+            auth_res=$(curl --noproxy "*" --connect-timeout 2 --max-time 5 -s -X POST "http://${NACOS_SERVER}${NACOS_CONTEXT_PATH}/v1/auth/users/login" --data-urlencode "username=$nacos_username" --data-urlencode "password=$nacos_password" 2>/dev/null || true)
             access_token=$(echo "$auth_res" | grep -o '"accessToken":"[^"]*' | sed 's/"accessToken":"//' || true)
         fi
-        
+
         if [ -n "$access_token" ]; then
             log_debug "成功获取 Nacos Access Token"
             token_param="&accessToken=${access_token}"
@@ -893,7 +856,7 @@ stop_application() {
     fi
 
     # 优雅停止模式下先从 Nacos 注销服务
-    if [ "$force_mode" = false ]; then
+    if [ "$force_mode" = false ] && [ -n "$NACOS_SERVER" ]; then
         log_info "执行 Nacos 服务优雅下线..."
         unregister_from_nacos
         # 留出流量排空（Traffic Draining）窗口期，等待上游服务和网关刷新路由列表
@@ -932,117 +895,27 @@ stop_application() {
 
 # 批量停止所有服务
 batch_stop_all_services() {
-    local force_mode=${1:-false}
-    log_info "开始批量扫描位于 ${SERVICES_BASE_DIR} 下的服务..."
-    
-    if [ ! -d "$SERVICES_BASE_DIR" ]; then
-        log_warn "服务基础目录 ${SERVICES_BASE_DIR} 不存在。"
-        return 1
-    fi
-
-    local service_dirs
-    service_dirs=$(find "$SERVICES_BASE_DIR" -maxdepth 1 -mindepth 1 -type d || true)
-    if [ -z "$service_dirs" ]; then
-        log_info "在 ${SERVICES_BASE_DIR} 目录下未找到任何服务子目录。"
-        return 0
-    fi
-
-    local services_to_stop=()
-    # 1. 收集所有正在运行的服务信息
-    for service_dir in $service_dirs; do
-        local temp_app_name
-        local temp_base_dir
-        local temp_pid_file
-        temp_app_name=$(basename "$service_dir")
-        temp_base_dir=$service_dir
-        temp_pid_file="${temp_base_dir}/${temp_app_name}.pid"
-        
-        local pid_info
-        pid_info=$(APP_NAME="$temp_app_name" BASE_DIR="$temp_base_dir" PID_FILE="$temp_pid_file" get_application_pid || true)
-        
-        if [ -n "$pid_info" ]; then
-            local pid
-            pid=$(echo "$pid_info" | cut -d'|' -f1)
-            local port
-            port=$(APP_NAME="$temp_app_name" BASE_DIR="$temp_base_dir" get_application_port || true)
-            services_to_stop+=("$temp_app_name|$pid|${port:-N/A}")
-        fi
-    done
-
-    # 2. 打印统计信息
-    local total_services=${#services_to_stop[@]}
-    if [ "$total_services" -eq 0 ]; then
-        log_info "未发现正在运行的服务。"
-        return 0
-    fi
-    
-    log_info "扫描到 ${total_services} 个正在运行的服务:"
-    printf "%-25s %-10s %-8s\n" "服务名" "PID" "端口"
-    printf "%-25s %-10s %-8s\n" "-------------------------" "----------" "--------"
-    for service_info in ${services_to_stop[@]+"${services_to_stop[@]}"}; do
-        IFS='|' read -r service_name pid port <<< "$service_info"
-        printf "%-25s %-10s %-8s\n" "$service_name" "$pid" "$port"
-    done
-
-    # 3. 根据是否为强制模式，选择不同的停止策略
-    if [ "$force_mode" = true ]; then
-        # --- 批量强制停止 ---
-        log_info "将【批量强制】停止以上所有服务..."
-        local pids_to_kill=()
-        for service_info in ${services_to_stop[@]+"${services_to_stop[@]}"}; do
-            pids_to_kill+=("$(echo "$service_info" | cut -d'|' -f2)")
-        done
-        
-        if [ ${#pids_to_kill[@]} -gt 0 ]; then
-            if kill -9 "${pids_to_kill[@]}"; then
-                log_info "批量强制停止命令已执行。"
-            else
-                log_error "批量强制停止命令执行失败。"
-            fi
-        fi
-        
-        # log_info "清理PID文件..."
-        for service_info in ${services_to_stop[@]+"${services_to_stop[@]}"}; do
-            local service_name
-            service_name=$(echo "$service_info" | cut -d'|' -f1)
-            local service_pid_file="${SERVICES_BASE_DIR}/${service_name}/${service_name}.pid"
-            [ -f "$service_pid_file" ] && rm -f "$service_pid_file"
-        done
+    local force_mode="${1:-false}" failed=0 service directory
+    local services=()
+    if [ -f "$SERVICES_BASE_DIR/.service-order.conf" ]; then
+        source "$SERVICES_BASE_DIR/.service-order.conf"
+        services=(${SERVICE_DEPENDENCY_ORDER[@]+"${SERVICE_DEPENDENCY_ORDER[@]}"})
     else
-        # --- 逐个优雅停止 ---
-        log_info "将按顺序【逐个】停止以上服务..."
-        local failed_stops=0
-        for service_info in ${services_to_stop[@]+"${services_to_stop[@]}"}; do
-            IFS='|' read -r service_name pid port <<< "$service_info"
-            
-            printf "  %-28s (PID: %-10s) ... " "停止中: ${service_name}" "$pid"
-            
-            local stop_result=1
-            if ! graceful_stop "$pid"; then
-                if force_stop "$pid"; then stop_result=0; fi
-            else
-                stop_result=0
-            fi
-
-            if [ "$stop_result" -eq 0 ]; then
-                printf "\e[32m成功\e[0m\n"
-                local service_pid_file="${SERVICES_BASE_DIR}/${service_name}/${service_name}.pid"
-                [ -f "$service_pid_file" ] && rm -f "$service_pid_file"
-            else
-                printf "\e[31m失败\e[0m\n"
-                failed_stops=$((failed_stops + 1))
-            fi
-        done
-
-        echo
-        if [ "$failed_stops" -gt 0 ]; then
-            log_error "${failed_stops} 个服务停止失败，请检查上面的日志。"
-            return 1
-        fi
+        while IFS= read -r directory; do
+            services+=("$(basename "$directory")")
+        done < <(find "$SERVICES_BASE_DIR" -mindepth 1 -maxdepth 1 -type d ! -name '.*' | sort)
     fi
-
-    log_info "所有服务均已成功停止。"
-    return 0
+    local i
+    for ((i=${#services[@]}-1; i>=0; i--)); do
+        service="${services[$i]}"
+        [[ "$service" =~ ^[A-Za-z0-9_-][A-Za-z0-9_.-]*$ && "$service" != '.' && "$service" != '..' ]] || return 1
+        directory="$SERVICES_BASE_DIR/$service"
+        [ -d "$directory" ] || continue
+        local args=(--base-dir "$directory" --app-name "$service")
+        [ "$force_mode" != true ] || args+=(-f)
+        if ! bash "$CURRENT_DIR/$(basename "${BASH_SOURCE[0]}")" "${args[@]}"; then failed=1; fi
+    done
+    return "$failed"
 }
 
 # 脚本入口

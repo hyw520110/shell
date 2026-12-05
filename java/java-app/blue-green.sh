@@ -1,164 +1,193 @@
 #!/usr/bin/env bash
-
-# 双节点 Java 应用蓝绿发布编排。
-# 192.168.1.5=blue、192.168.1.6=green；Nginx 稳定入口默认位于 blue 节点。
-
-set -Eeuo pipefail
-
-readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-readonly DEPLOY_SCRIPT="${DEPLOY_SCRIPT:-$SCRIPT_DIR/deploy.sh}"
-readonly SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ServerAliveInterval=30)
-
-BLUE_REMOTE="${BLUE_REMOTE:-dev@192.168.1.5}"
-GREEN_REMOTE="${GREEN_REMOTE:-dev@192.168.1.6}"
-BLUE_IP="${BLUE_IP:-192.168.1.5}"
-GREEN_IP="${GREEN_IP:-192.168.1.6}"
-LB_REMOTE="${LB_REMOTE:-dev@192.168.1.5}"
-NGINX_DIR="${NGINX_DIR:-/data/dev/nginx}"
-GATEWAY_PORT="${GATEWAY_PORT:-8000}"
-NACOS_GROUP_PREFIX="${NACOS_GROUP_PREFIX:-DEV}"
-SKYWALKING_BACKEND="${SKYWALKING_BACKEND:-192.168.1.5:11800}"
-
-log() { printf '%s [INFO] %s\n' "$(date '+%F %T')" "$*"; }
-warn() { printf '%s [WARN] %s\n' "$(date '+%F %T')" "$*" >&2; }
-die() { printf '%s [ERROR] %s\n' "$(date '+%F %T')" "$*" >&2; exit 1; }
-
-show_help() {
+# 双节点 Java 蓝绿发布；拓扑由项目环境提供，可独立复制。
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+DEPLOY_SCRIPT="${DEPLOY_SCRIPT:-$SCRIPT_DIR/deploy.sh}"
+DEPLOY_PROFILE="${DEPLOY_PROFILE:-dev}"
+REMOTE_DEPLOY_DIR="${REMOTE_DEPLOY_DIR:-webapps}"
+NACOS_GROUP_PREFIX="${NACOS_GROUP_PREFIX:-$DEPLOY_PROFILE}"
+GATEWAY_PORT="${GATEWAY_PORT:-8080}"
+BLUE_REMOTE="${BLUE_REMOTE:-}" GREEN_REMOTE="${GREEN_REMOTE:-}"
+BLUE_IP="${BLUE_IP:-}" GREEN_IP="${GREEN_IP:-}"
+LB_REMOTE="${LB_REMOTE:-}" NGINX_DIR="${NGINX_DIR:-}"
+SKYWALKING_BACKEND="${SKYWALKING_BACKEND:-}"
+DRY_RUN=false
+SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=30)
+[[ -z "${DEPLOY_SSH_KEY:-}" ]] || SSH+=(-i "$DEPLOY_SSH_KEY" -o IdentitiesOnly=yes)
+[[ -z "${DEPLOY_KNOWN_HOSTS:-}" ]] || SSH+=(-o "UserKnownHostsFile=$DEPLOY_KNOWN_HOSTS")
+fail() { printf '[ERROR] %s\n' "$*" >&2; exit 1; }
+help() {
     cat <<'EOF'
-双节点 Java 应用蓝绿发布工具
+用法: blue-green.sh [--dry-run] <prepare|status|deploy blue|green|switch blue|green>
+deploy 后可追加 deploy.sh 参数。
 
-用法:
-  blue-green.sh prepare
-  blue-green.sh status
-  blue-green.sh deploy blue|green [deploy.sh 参数]
-  blue-green.sh switch blue|green
+项目拓扑（必填）: BLUE_REMOTE、GREEN_REMOTE、BLUE_IP、GREEN_IP。
+SSH 目标支持别名或 user@host，沿用已有 SSH 主机指纹配置。
+切流另需: LB_REMOTE、NGINX_DIR，或 NGINX_BIN/NGINX_CONFIG/UPSTREAM_FILE/ACTIVE_COLOR_FILE。
+可选: DEPLOY_PROFILE、REMOTE_DEPLOY_DIR、GATEWAY_PORT、NACOS_GROUP_PREFIX、
+SKYWALKING_BACKEND、NGINX_USE_SUDO=true、DEPLOY_SSH_KEY、DEPLOY_KNOWN_HOSTS。
+REMOTE_DEPLOY_DIR 默认是远程用户主目录下的 webapps，支持绝对路径。
 
-流程:
-  1. prepare：写入两台节点的颜色、Nacos 服务分组、注册 IP 和 SkyWalking 地址。
-  2. deploy：仅向指定颜色部署并完成应用健康检查。
-  3. switch：检查目标 Gateway 端口，通过 Nginx 配置校验后原子切流。
-  4. 回滚只需 switch 到上一颜色，不依赖应用目录备份。
-
-默认拓扑:
-  blue  = dev@192.168.1.5，服务分组 DEV_BLUE
-  green = dev@192.168.1.6，服务分组 DEV_GREEN
-  稳定入口 Nginx = dev@192.168.1.5:/data/dev/nginx
-  Gateway = 8000，SkyWalking OAP = 192.168.1.5:11800
-
-可通过同名环境变量覆盖以上默认值。
+prepare 写入每个节点的 .env，保留其他配置并备份原文件。
+deploy 发布一个颜色；switch 检查目标端口，校验 Nginx 后切流，失败恢复配置。
+--dry-run 只显示计划，不连接远程或修改配置。
 EOF
 }
-
-validate_color() {
-    case "${1:-}" in blue|green) return 0 ;; *) die "颜色仅支持 blue 或 green" ;; esac
+remote_script() {
+    local remote="$1" command; shift
+    printf -v command '%q ' bash -s -- "$@"
+    "${SSH[@]}" "$remote" "$command"
 }
-
-color_remote() { [[ "$1" == blue ]] && printf '%s\n' "$BLUE_REMOTE" || printf '%s\n' "$GREEN_REMOTE"; }
-color_ip() { [[ "$1" == blue ]] && printf '%s\n' "$BLUE_IP" || printf '%s\n' "$GREEN_IP"; }
-color_group() {
-    local color=$1
-    printf '%s_%s\n' "$NACOS_GROUP_PREFIX" "$(printf '%s' "$color" | tr '[:lower:]' '[:upper:]')"
-}
-
-validate_value() {
-    local label=$1 value=$2 pattern=$3
-    [[ "$value" =~ $pattern ]] || die "$label 包含不安全字符: $value"
-}
-
-prepare_node() {
-    local color=$1 remote ip group
-    remote=$(color_remote "$color")
-    ip=$(color_ip "$color")
-    group=$(color_group "$color")
-    validate_value "IP" "$ip" '^[0-9.]+$'
-    validate_value "服务分组" "$group" '^[A-Za-z0-9._-]+$'
-
-    log "配置 $color 节点: $remote (group=$group, ip=$ip)"
-    ssh "${SSH_OPTS[@]}" "$remote" \
-        "mkdir -p \"\$HOME/webapps\"; touch \"\$HOME/webapps/.env\"; grep -v -E '^(DEPLOY_COLOR|NACOS_DISCOVERY_GROUP|NACOS_GROUP|SPRING_CLOUD_NACOS_DISCOVERY_GROUP|NACOS_DISCOVERY_IP|SPRING_CLOUD_NACOS_DISCOVERY_IP|SKYWALKING_ENABLED|SKYWALKING_BACKEND_SERVICES|SW_AGENT_COLLECTOR_BACKEND_SERVICES)=' \"\$HOME/webapps/.env\" > \"\$HOME/webapps/.env.next\" || true; printf '%s\n' 'DEPLOY_COLOR=$color' 'NACOS_DISCOVERY_GROUP=$group' 'NACOS_GROUP=$group' 'SPRING_CLOUD_NACOS_DISCOVERY_GROUP=$group' 'NACOS_DISCOVERY_IP=$ip' 'SPRING_CLOUD_NACOS_DISCOVERY_IP=$ip' 'SKYWALKING_ENABLED=true' 'SKYWALKING_BACKEND_SERVICES=$SKYWALKING_BACKEND' 'SW_AGENT_COLLECTOR_BACKEND_SERVICES=$SKYWALKING_BACKEND' >> \"\$HOME/webapps/.env.next\"; mv \"\$HOME/webapps/.env.next\" \"\$HOME/webapps/.env\""
-}
-
-prepare() {
-    prepare_node blue
-    prepare_node green
-    log "节点环境已准备；服务发现分组无需在 Nacos 中预创建"
-}
-
-status() {
-    local color remote ip group
-    for color in blue green; do
-        remote=$(color_remote "$color")
-        ip=$(color_ip "$color")
-        group=$(color_group "$color")
-        printf '%-6s %-24s group=%-10s gateway=' "$color" "$remote" "$group"
-        if ssh "${SSH_OPTS[@]}" "$remote" "timeout 2 bash -c '</dev/tcp/127.0.0.1/$GATEWAY_PORT'" >/dev/null 2>&1; then
-            printf 'UP (%s:%s)\n' "$ip" "$GATEWAY_PORT"
-        else
-            printf 'DOWN (%s:%s)\n' "$ip" "$GATEWAY_PORT"
-        fi
+validate() {
+    local remote ip
+    for remote in "$BLUE_REMOTE" "$GREEN_REMOTE"; do
+        [[ "$remote" =~ ^([A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || fail '请显式配置有效的 BLUE_REMOTE 和 GREEN_REMOTE'
     done
-    printf 'active='
-    ssh "${SSH_OPTS[@]}" "$LB_REMOTE" "cat '$NGINX_DIR/conf/conf.d/.active-color' 2>/dev/null || printf 'not-initialized\\n'"
+    for ip in "$BLUE_IP" "$GREEN_IP"; do
+        [[ "$ip" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]*$ ]] || fail '请显式配置有效的 BLUE_IP 和 GREEN_IP'
+    done
+    [[ "$GATEWAY_PORT" =~ ^[0-9]+$ && ${#GATEWAY_PORT} -le 5 ]] && (( 10#$GATEWAY_PORT >= 1 && 10#$GATEWAY_PORT <= 65535 )) || fail 'Gateway 端口无效'
+    [[ "$NACOS_GROUP_PREFIX" =~ ^[A-Za-z0-9_.-]+$ ]] || fail 'Nacos 分组前缀无效'
+    [[ -z "$SKYWALKING_BACKEND" || "$SKYWALKING_BACKEND" =~ ^[A-Za-z0-9_.:,-]+$ ]] || fail 'SkyWalking 地址无效'
+    [[ -n "$REMOTE_DEPLOY_DIR" && "$REMOTE_DEPLOY_DIR" != / && "$REMOTE_DEPLOY_DIR" != . && "$REMOTE_DEPLOY_DIR" != .. ]] || fail '远程部署目录无效'
+    case "/$REMOTE_DEPLOY_DIR/" in */../*|*/./*) fail '远程部署目录不能包含点路径段' ;; esac
 }
-
-deploy_color() {
-    local color=$1
-    shift
-    validate_color "$color"
-    [[ -x "$DEPLOY_SCRIPT" ]] || die "部署脚本不可执行: $DEPLOY_SCRIPT"
-
-    local remote ip group
-    remote=$(color_remote "$color")
-    ip=$(color_ip "$color")
-    group=$(color_group "$color")
-    log "仅部署 $color 节点: $remote"
-    "$DEPLOY_SCRIPT" --remotes "$remote" --profile dev \
-        --nacos-group "$group" --nacos-ip "$ip" --deploy-color "$color" \
-        --skywalking --skywalking-backend "$SKYWALKING_BACKEND" --fail-fast "$@"
+node_values() {
+    case "$1" in
+        blue) REMOTE="$BLUE_REMOTE"; IP="$BLUE_IP" ;;
+        green) REMOTE="$GREEN_REMOTE"; IP="$GREEN_IP" ;;
+        *) fail '颜色仅支持 blue 或 green' ;;
+    esac
+    GROUP="${NACOS_GROUP_PREFIX}_$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
 }
-
+check_gateway() {
+    remote_script "$REMOTE" "$GATEWAY_PORT" <<'BASH'
+set -euo pipefail
+bash -c 'exec 3<>/dev/tcp/127.0.0.1/$1' fixture "$1" &
+worker=$!
+(sleep 3; kill -TERM "$worker" 2>/dev/null || true) &
+timer=$!
+result=0; wait "$worker" || result=$?
+kill "$timer" 2>/dev/null || true
+wait "$timer" 2>/dev/null || true
+exit "$result"
+BASH
+}
+prepare_node() {
+    local color="$1"
+    node_values "$color"
+    remote_script "$REMOTE" "$REMOTE_DEPLOY_DIR" "$color" "$GROUP" "$IP" "$SKYWALKING_BACKEND" <<'BASH'
+set -euo pipefail
+directory="$1"
+[[ "$directory" == /* ]] || directory="$HOME/$directory"
+mkdir -p "$directory"
+directory=$(cd "$directory" && pwd -P)
+[[ "$directory" != / && "$directory" != "$HOME" ]] || exit 1
+probe="$directory"
+while [[ "$probe" != / ]]; do
+    [[ ! -f "$probe/AGENTS.md" || ! -f "$probe/ai/ai-hub.sh" ]] || { echo '拒绝修改运维源码目录' >&2; exit 1; }
+    probe=$(dirname "$probe")
+done
+file="$directory/.env"
+umask 077
+temporary=$(mktemp "$directory/.env.XXXXXX")
+trap 'rm -f "$temporary"' EXIT
+if [[ -f "$file" ]]; then
+    cp -p "$file" "$file.previous"
+    managed='DEPLOY_COLOR|NACOS_DISCOVERY_GROUP|NACOS_GROUP|SPRING_CLOUD_NACOS_DISCOVERY_GROUP|NACOS_DISCOVERY_IP|SPRING_CLOUD_NACOS_DISCOVERY_IP'
+    [[ -z "$5" ]] || managed="$managed|SKYWALKING_ENABLED|SKYWALKING_BACKEND_SERVICES|SW_AGENT_COLLECTOR_BACKEND_SERVICES"
+    grep -v -E "^($managed)=" "$file" > "$temporary" || [[ $? == 1 ]]
+fi
+printf '%s\n' "DEPLOY_COLOR=$2" "NACOS_DISCOVERY_GROUP=$3" "NACOS_GROUP=$3" "SPRING_CLOUD_NACOS_DISCOVERY_GROUP=$3" "NACOS_DISCOVERY_IP=$4" "SPRING_CLOUD_NACOS_DISCOVERY_IP=$4" >> "$temporary"
+if [[ -n "$5" ]]; then
+    printf '%s\n' 'SKYWALKING_ENABLED=true' "SKYWALKING_BACKEND_SERVICES=$5" "SW_AGENT_COLLECTOR_BACKEND_SERVICES=$5" >> "$temporary"
+fi
+mv "$temporary" "$file"
+BASH
+}
 switch_color() {
-    local color=$1
-    validate_color "$color"
-    local remote ip config_tmp remote_tmp
-    remote=$(color_remote "$color")
-    ip=$(color_ip "$color")
-
-    log "检查目标 Gateway: $remote -> $ip:$GATEWAY_PORT"
-    ssh "${SSH_OPTS[@]}" "$remote" "timeout 3 bash -c '</dev/tcp/127.0.0.1/$GATEWAY_PORT'" \
-        || die "$color Gateway 未监听 $GATEWAY_PORT，拒绝切流"
-
+    local color="$1" nginx_bin nginx_config target marker config_tmp remote_tmp transport
+    node_values "$color"
+    [[ "$LB_REMOTE" =~ ^([A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || fail '切流需要显式配置 LB_REMOTE'
+    nginx_bin="${NGINX_BIN:-${NGINX_DIR:+$NGINX_DIR/sbin/nginx}}"
+    nginx_config="${NGINX_CONFIG:-${NGINX_DIR:+$NGINX_DIR/conf/nginx.conf}}"
+    target="${UPSTREAM_FILE:-${NGINX_DIR:+$NGINX_DIR/conf/conf.d/gateway.app}}"
+    marker="${ACTIVE_COLOR_FILE:-${NGINX_DIR:+$NGINX_DIR/conf/conf.d/.active-color}}"
+    [[ -n "$nginx_bin" && -n "$nginx_config" && -n "$target" && -n "$marker" ]] || fail '请配置 NGINX_DIR 或全部 Nginx 路径变量'
+    [[ "$DRY_RUN" != true ]] || { printf '切流计划: %s -> %s:%s，配置 %s:%s\n' "$color" "$IP" "$GATEWAY_PORT" "$LB_REMOTE" "$target"; return; }
+    check_gateway || fail '目标 Gateway 端口未就绪，拒绝切流'
     config_tmp=$(mktemp)
-    remote_tmp="/tmp/gateway.app.next.$$"
     trap 'rm -f "$config_tmp"' EXIT
-    printf '%s\n' \
-        '# 由 blue-green.sh 管理，请勿手工修改' \
-        'upstream gateway {' \
-        '    zone gateway_blue_green 64k;' \
-        "    server $ip:$GATEWAY_PORT max_fails=2 fail_timeout=10s;" \
-        '    keepalive 64;' \
-        '}' > "$config_tmp"
-
-    rsync -a -e "ssh ${SSH_OPTS[*]}" "$config_tmp" "$LB_REMOTE:$remote_tmp"
-    log "测试 Nginx 配置并切换稳定入口到 $color"
-    ssh "${SSH_OPTS[@]}" "$LB_REMOTE" \
-        "set -e; target='$NGINX_DIR/conf/conf.d/gateway.app'; previous='/tmp/gateway.app.previous.$$'; cp \"\$target\" \"\$previous\"; mv '$remote_tmp' \"\$target\"; if sudo -n '$NGINX_DIR/sbin/nginx' -c '$NGINX_DIR/conf/nginx.conf' -t && sudo -n '$NGINX_DIR/sbin/nginx' -c '$NGINX_DIR/conf/nginx.conf' -s reload; then printf '%s\\n' '$color' > '$NGINX_DIR/conf/conf.d/.active-color'; rm -f \"\$previous\"; else cp \"\$previous\" \"\$target\"; sudo -n '$NGINX_DIR/sbin/nginx' -c '$NGINX_DIR/conf/nginx.conf' -s reload || true; rm -f \"\$previous\"; exit 1; fi"
-    rm -f "$config_tmp"
-    trap - EXIT
-    log "切流完成，稳定入口当前指向 $color ($ip:$GATEWAY_PORT)"
+    remote_tmp=$("${SSH[@]}" "$LB_REMOTE" 'mktemp /tmp/gateway-next.XXXXXX')
+    [[ "$remote_tmp" =~ ^/tmp/gateway-next\.[A-Za-z0-9]+$ ]] || fail '远程临时路径无效'
+    local address="$IP"; [[ "$address" != *:* ]] || address="[$address]"
+    printf '%s\n' 'upstream gateway {' '    zone gateway_blue_green 64k;' "    server $address:$GATEWAY_PORT max_fails=2 fail_timeout=10s;" '    keepalive 64;' '}' > "$config_tmp"
+    printf -v transport '%q ' "${SSH[@]}"
+    rsync -a -e "$transport" "$config_tmp" "$LB_REMOTE:$remote_tmp"
+    remote_script "$LB_REMOTE" "$target" "$remote_tmp" "$nginx_bin" "$nginx_config" "$marker" "$color" "${NGINX_USE_SUDO:-false}" <<'BASH'
+set -euo pipefail
+target="$1" uploaded="$2" binary="$3" config="$4" marker="$5" color="$6"
+[[ "$target" == /* && "$binary" == /* && "$config" == /* && "$marker" == /* ]] || { echo 'Nginx 路径需要远程绝对路径' >&2; exit 1; }
+previous=$(mktemp "${target}.previous.XXXXXX")
+next=$(mktemp "${target}.next.XXXXXX")
+marker_next=$(mktemp "${marker}.next.XXXXXX")
+trap 'rm -f "$uploaded" "$previous" "$next" "$marker_next"' EXIT
+printf '%s\n' "$color" > "$marker_next"
+cp -p "$target" "$previous"
+cp -p "$target" "$next"
+cat "$uploaded" > "$next"
+mv "$next" "$target"
+NGINX=("$binary" -c "$config")
+[[ "$7" != true ]] || NGINX=(sudo -n "${NGINX[@]}")
+if "${NGINX[@]}" -t && "${NGINX[@]}" -s reload && mv "$marker_next" "$marker"; then
+    :
+else
+    cp -p "$previous" "$target"
+    "${NGINX[@]}" -s reload || true
+    exit 1
+fi
+BASH
+    rm -f "$config_tmp"; trap - EXIT
+    printf '切流完成: %s\n' "$color"
 }
-
 main() {
-    local command=${1:-}
-    shift || true
+    if [[ "${1:-}" == --dry-run ]]; then DRY_RUN=true; shift; fi
+    local command="${1:-help}"; [[ $# -eq 0 ]] || shift
+    case "$command" in help|-h|--help) help; return ;; esac
+    validate
     case "$command" in
-        prepare) [[ $# -eq 0 ]] || die "prepare 不接受额外参数"; prepare ;;
-        status) [[ $# -eq 0 ]] || die "status 不接受额外参数"; status ;;
-        deploy) [[ $# -ge 1 ]] || die "deploy 需要颜色"; local color=$1; shift; deploy_color "$color" "$@" ;;
-        switch) [[ $# -eq 1 ]] || die "switch 需要且仅需要颜色"; switch_color "$1" ;;
-        -h|--help|help|'') show_help ;;
-        *) die "未知命令: $command" ;;
+        prepare)
+            [[ $# -eq 0 ]] || fail 'prepare 不接受额外参数'
+            if [[ "$DRY_RUN" == true ]]; then printf '配置计划: %s、%s，远程目录 %s\n' "$BLUE_REMOTE" "$GREEN_REMOTE" "$REMOTE_DEPLOY_DIR"
+            else prepare_node blue; prepare_node green; fi ;;
+        status)
+            [[ $# -eq 0 ]] || fail 'status 不接受额外参数'
+            for color in blue green; do
+                node_values "$color"
+                if [[ "$DRY_RUN" == true ]]; then printf '状态检查计划: %s %s:%s\n' "$REMOTE" "$IP" "$GATEWAY_PORT"
+                elif check_gateway; then printf '%s UP\n' "$color"; else printf '%s DOWN\n' "$color"; fi
+            done
+            local marker="${ACTIVE_COLOR_FILE:-${NGINX_DIR:+$NGINX_DIR/conf/conf.d/.active-color}}"
+            if [[ -n "$LB_REMOTE" && -n "$marker" ]]; then
+                [[ "$LB_REMOTE" =~ ^([A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || fail 'LB_REMOTE 无效'
+                if [[ "$DRY_RUN" == true ]]; then printf '当前颜色检查计划: %s:%s\n' "$LB_REMOTE" "$marker"
+                else
+                    remote_script "$LB_REMOTE" "$marker" <<'BASH'
+color=$(cat "$1" 2>/dev/null || true)
+case "$color" in blue|green) printf 'active=%s\n' "$color" ;; *) printf 'active=unknown\n' ;; esac
+BASH
+                fi
+            fi ;;
+        deploy)
+            [[ $# -ge 1 ]] || fail 'deploy 需要颜色'
+            local color="$1" directory="$REMOTE_DEPLOY_DIR"; shift; node_values "$color"
+            [[ "$directory" == /* ]] || directory="$HOME/$directory"
+            local args=(--remotes "$REMOTE" --profile "$DEPLOY_PROFILE" --deploy-dir "$directory" --nacos-group "$GROUP" --nacos-ip "$IP" --deploy-color "$color" --fail-fast)
+            [[ -z "$SKYWALKING_BACKEND" ]] || args+=(--skywalking --skywalking-backend "$SKYWALKING_BACKEND")
+            [[ "$DRY_RUN" != true ]] || args+=(--dry-run)
+            bash "$DEPLOY_SCRIPT" "${args[@]}" "$@" ;;
+        switch) [[ $# -eq 1 ]] || fail 'switch 需要一个颜色'; switch_color "$1" ;;
+        *) fail "未知命令: $command" ;;
     esac
 }
-
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi
