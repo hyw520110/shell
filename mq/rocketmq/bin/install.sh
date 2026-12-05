@@ -6,6 +6,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../../../lib/ops-paths.sh"
 SOURCE_CONF_DIR="$(cd "$SCRIPT_DIR/.." && pwd)/conf"
 
 ROCKETMQ_VERSION="${ROCKETMQ_VERSION:-5.3.3}"
@@ -189,8 +190,8 @@ parse_args() {
         esac
     done
 
-    INSTALL_DIR="$(abs_path "$INSTALL_DIR")"
-    DOWNLOAD_DIR="$(abs_path "$DOWNLOAD_DIR")"
+    INSTALL_DIR="$(ops_external_dir "$INSTALL_DIR")"
+    DOWNLOAD_DIR="$(ops_external_dir "$DOWNLOAD_DIR")"
 
     case "$MEMORY_PROFILE" in
         dev)

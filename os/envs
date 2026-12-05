@@ -28,6 +28,17 @@ success(){ printf "${GREEN}[OK]${NC} %s\n" "$*"; }
 # 默认 shell rc 文件
 DEFAULT_RC="$HOME/.zshrc"
 
+# 系统级模式：写入 /etc/profile.d/custom_env.sh（需要 root）
+SYSTEM=false
+
+resolve_rc() {
+    if $SYSTEM; then
+        echo "/etc/profile.d/custom_env.sh"
+    else
+        echo "$DEFAULT_RC"
+    fi
+}
+
 count_path_exports() {
     local rc="$1"
     grep -c "^export PATH=" "$rc" 2>/dev/null || true
@@ -55,6 +66,7 @@ ${YELLOW}用法:${NC}
   $(basename "$0") init                        # 初始化（添加到 shell rc 文件）
   $(basename "$0") backup [rc_file]           # 备份 rc 文件
   $(basename "$0") restore FILE                # 从备份恢复
+  $(basename "$0") --system                   # 系统级模式：写入 /etc/profile.d/custom_env.sh（需 root）
 
 ${YELLOW}示例:${NC}
   $(basename "$0") add OPENAI_API_KEY="none"
@@ -78,7 +90,7 @@ EOF
 
 # ── 备份 ──────────────────────────────────────────────────────────────────
 backup_rc() {
-    local rc="${1:-$DEFAULT_RC}"
+    local rc="${1:-$(resolve_rc)}"
     local backup="${rc}.backup.$(date +%Y%m%d_%H%M%S)"
     if [[ -f "$rc" ]]; then
         cp "$rc" "$backup"
@@ -97,14 +109,15 @@ restore_rc() {
     fi
     
     # 尝试恢复到默认位置
-    local rc="$DEFAULT_RC"
+    local rc
+    rc=$(resolve_rc)
     cp "$backup" "$rc"
     success "已恢复: $backup → $rc"
 }
 
 # ── 列出所有变量 ───────────────────────────────────────────────────────────
 list_vars() {
-    local rc="${1:-$DEFAULT_RC}"
+    local rc="${1:-$(resolve_rc)}"
     info "环境变量 ($rc):"
     echo ""
     
@@ -176,7 +189,7 @@ extract_line_value() {
 add_var() {
     local key value rc
     local kv="$1"
-    rc="${2:-$DEFAULT_RC}"
+    rc="${2:-$(resolve_rc)}"
     
     # 解析 KEY=VALUE
     if [[ ! "$kv" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*) ]]; then
@@ -433,7 +446,7 @@ auto_fix_path() {
 # ── 移除变量 ───────────────────────────────────────────────────────────────
 remove_var() {
     local key="$1"
-    local rc="${2:-$DEFAULT_RC}"
+    local rc="${2:-$(resolve_rc)}"
     
     if [[ ! -f "$rc" ]]; then
         warn "文件不存在: $rc"
@@ -624,7 +637,7 @@ merge_path() {
 
 # ── 去重所有 PATH 类变量 ──────────────────────────────────────────────────
 dedup_all() {
-    local rc="${1:-$DEFAULT_RC}"
+    local rc="${1:-$(resolve_rc)}"
     
     if [[ ! -f "$rc" ]]; then
         warn "文件不存在: $rc"
@@ -812,7 +825,7 @@ init_manager() {
 
 # ── 修复单个 PATH 定义中的 $PATH 位置问题 ─────────────────────────────────
 repair_path() {
-    local rc="${1:-$DEFAULT_RC}"
+    local rc="${1:-$(resolve_rc)}"
     
     if [[ ! -f "$rc" ]]; then
         warn "文件不存在: $rc"
@@ -919,7 +932,16 @@ check_and_prompt_fix() {
 main() {
     local action="${1:-}"
     shift || true
-    
+
+    # 全局标志 --system：需在参数分发前处理（可能触发 sudo 重新执行）
+    local arg
+    for arg in "$@"; do
+        [[ "$arg" == "--system" ]] && SYSTEM=true
+    done
+    if $SYSTEM && [[ "$(id -u)" -ne 0 ]]; then
+        exec sudo -- "$0" "$@"
+    fi
+
     case "$action" in
         add|set)
             [[ -z "${1:-}" ]] && { error "缺少参数: KEY=VALUE"; exit 1; }
@@ -937,7 +959,7 @@ main() {
             ;;
         fix)
             # fix 命令：检测并修复 PATH 问题
-            local rc="${1:-$DEFAULT_RC}"
+            local rc="${1:-$(resolve_rc)}"
             local path_count
             path_count=$(count_path_exports "$rc")
             

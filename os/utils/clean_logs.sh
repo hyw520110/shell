@@ -1,148 +1,74 @@
-#!/bin/bash
-
-# 显示帮助信息
-show_help() {
-    cat << EOF
-日志清理脚本
-
-自动清理指定目录下的旧日志文件，支持定时任务配置。
-
-用法: ./clean_logs.sh [选项]
-
-选项:
-    -d <目录>         指定日志目录（默认: ./logs）
-    -r <天数>         日志保留天数（默认: 10）
-    -h, --help        显示此帮助信息
-    -v, --version     显示版本信息
-
-说明:
-    - 自动清理指定天数前的日志文件
-    - 支持定时任务配置（首次运行自动添加）
-    - 支持多个日志目录
-    - 显示清理统计信息
-    - 生成清理日志
-
-清理规则:
-    - 只删除日志文件（*.log, *.txt）
-    - 保留指定天数内的日志
-    - 跳过正在使用的文件
-    - 递归清理子目录
-
-示例:
-    ./clean_logs.sh                           # 使用默认配置
-    ./clean_logs.sh -d /var/log              # 指定日志目录
-    ./clean_logs.sh -d /var/log -r 7         # 保留7天日志
-
-定时任务:
-    脚本会自动添加 cron 定时任务，每天凌晨执行清理
-    可通过 crontab -l 查看已配置的任务
-
-注意事项:
-    - 需要root权限清理系统日志
-    - 删除操作不可逆，请谨慎使用
-    - 建议先使用 -r 参数指定较短的保留期测试
-    - 清理前建议先查看日志大小和数量
-
-查看定时任务:
-    crontab -l | grep clean_logs
-
-删除定时任务:
-    crontab -e  # 删除相关行
-
-EOF
-}
-
-# 参数解析
-while getopts "d:r:hv" opt; do
-    case $opt in
-        h)
-            show_help
-            exit 0
-            ;;
-        v)
-            echo "日志清理脚本版本: 1.0"
-            exit 0
-            ;;
-        d)
-            LOG_DIR="$OPTARG"
-            ;;
-        r)
-            retention_days="$OPTARG"
-            ;;
-        \?)
-            show_help
-            exit 1
-            ;;
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+source "$SCRIPT_DIR/../../lib/ops-paths.sh"
+LOG_DIR="$HOME/logs"
+RETENTION_DAYS=10
+DRY_RUN=0
+SCHEDULE=0
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -d|--dir) [[ $# -gt 1 ]] || { echo '--dir 需要目录' >&2; exit 1; }; LOG_DIR="$2"; shift 2 ;;
+        -r|--retention) [[ $# -gt 1 ]] || { echo '--retention 需要天数' >&2; exit 1; }; RETENTION_DAYS="$2"; shift 2 ;;
+        --dry-run) DRY_RUN=1; shift ;;
+        --schedule) SCHEDULE=1; shift ;;
+        -v|--version) echo 'clean_logs 2.0'; exit 0 ;;
+        -h|--help)
+            echo "用法: $0 [-d DIR] [-r DAYS] [--dry-run] [--schedule]"
+            echo '默认 ~/logs，保留 10 天；只清理 .log/.log.gz，跳过打开的文件。'
+            echo '--schedule 仅登记每天 01:00 的任务，不立即清理；--dry-run 不写文件或 cron。'
+            exit 0 ;;
+        -*) echo "未知参数: $1" >&2; exit 1 ;;
+        *) LOG_DIR="$1"; shift ;; # 兼容旧 cron 中的位置参数
     esac
 done
-
-# 清理模型训练日志文件，首次运行自动添加定时任务定时执行
-
-# 日志保留天数
-retention_days=${retention_days:-10}
-
-# 检查当前用户是否有sudo权限
-if ! sudo -n true 2>/dev/null; then
-    echo "警告：当前用户没有sudo权限，可能无法删除部分文件。"
-    echo "建议使用具有sudo权限的用户运行此脚本。"
-    read -p "是否继续？(y/n): " CONTINUE
-    if [ "$CONTINUE" != "y" ]; then
-        echo "脚本已取消。"
-        exit 1
-    fi
-fi
-# 如果没有提供命令行参数，则提示用户输入日志目录
-if [ -z "$LOG_DIR" ]; then
-    read -t 8 -p "请输入日志目录路径（默认为$DEFAULT_LOG_DIR）: " USER_INPUT
-    LOG_DIR=${USER_INPUT:-$DEFAULT_LOG_DIR}
-fi
-
-# 检查日志目录是否存在
-if [ ! -d "$LOG_DIR" ]; then
-    echo "指定的日志目录 '$LOG_DIR' 不存在。自动查找根目录下的所有日志文件"
-    LOG_DIR="/"
-else
-    echo "日志目录：$LOG_DIR"
-fi
-
-
-# 清理日志的逻辑
-function clean_logs {
-    dir="$1"
-    echo "清理目录：$dir"
-
-    # 使用sudo来提升权限
-    find "$dir" -type f \( -name "*.log" -o -name "*.log.gz" \) -mtime +$retention_days -print0 |
-    while IFS= read -r -d '' file; do
-        if [ -w "$file" ]; then
-            if sudo rm -f "$file"; then
-                echo "$file 已删除"
-            else
-                echo "$file 删除出错"
-            fi
-        else
-            echo "$file 文件无写权限，跳过"
-        fi
-    done
+[[ "$RETENTION_DAYS" =~ ^[0-9]{1,4}$ ]] || { echo '保留天数必须为 0-9999 的整数' >&2; exit 1; }
+RETENTION_DAYS=$((10#$RETENTION_DAYS))
+LOG_DIR=$(ops_external_dir "$LOG_DIR")
+[[ -d "$LOG_DIR" ]] || { echo "日志目录不存在，未执行任何清理: $LOG_DIR" >&2; exit 1; }
+shell_quote() {
+    local value="$1"
+    value=${value//\'/\'\\\'\'}
+    printf "'%s'" "$value"
 }
-
-# 执行清理逻辑
-clean_logs "$LOG_DIR"
-
-# 检查是否已有定时任务
-cron_job=$(crontab -l 2>/dev/null | grep -F "$CURRENT_SCRIPT $LOG_DIR")
-
-# 如果没有定时任务，则添加定时任务
-if [ -z "$cron_job" ]; then
-    # 添加定时任务
-    (crontab -l 2>/dev/null; echo "0 1 * * * $CURRENT_SCRIPT $LOG_DIR") | crontab -
-    if [ $? -eq 0 ]; then
-        echo "自动添加清理日志的定时任务成功，频率为每天凌晨1点。"
-    else
-        echo "自动添加定时任务失败，请手动添加： (crontab -l 2>/dev/null; echo "0 1 * * * $CURRENT_SCRIPT $LOG_DIR") | crontab -"
-    fi
-else
-    echo "已存在的清理日志定时任务: $cron_job"
+if [[ "$SCHEDULE" == 1 ]]; then
+    case "$LOG_DIR$SCRIPT_DIR" in *$'\n'*|*$'\r'*|*%*) echo '定时任务路径不能包含换行或 %' >&2; exit 1 ;; esac
+    marker="# ops-clean-logs:$LOG_DIR"
+    command_line="0 1 * * * /bin/bash $(shell_quote "$SCRIPT_DIR/clean_logs.sh") -d $(shell_quote "$LOG_DIR") -r $RETENTION_DAYS $marker"
+    if [[ "$DRY_RUN" == 1 ]]; then printf '%s\n' "$command_line"; exit 0; fi
+    command -v crontab >/dev/null || { echo '需要 crontab' >&2; exit 1; }
+    temp=$(mktemp)
+    trap 'rm -f -- "$temp" "$temp.new"' EXIT
+    crontab -l > "$temp" 2>/dev/null || :
+    if grep -Fqx -- "$command_line" "$temp"; then echo '定时任务未变化'; exit 0; fi
+    backup_dir=$(ops_external_dir "$HOME/.local/state/ops/cron")
+    mkdir -p "$backup_dir"
+    backup=$(mktemp "$backup_dir/crontab.backup.XXXXXX")
+    cp "$temp" "$backup"; chmod 600 "$backup"
+    # 同一路径只更新本工具自己的任务，保留其他 cron。
+    awk -v marker="$marker" 'length($0)<length(marker) || substr($0,length($0)-length(marker)+1)!=marker' "$temp" > "$temp.new"
+    printf '%s\n' "$command_line" >> "$temp.new"
+    crontab "$temp.new"; rm -f "$temp.new"
+    echo "定时任务已更新，原配置备份: $backup"
+    exit 0
 fi
-echo "如果需要删除定时任务，请执行以下命令："
-echo "crontab -l | grep -v '$CURRENT_SCRIPT $LOG_DIR' | crontab -"
+if ! command -v lsof >/dev/null && ! command -v fuser >/dev/null && [[ "$DRY_RUN" != 1 ]]; then
+    echo '清理前需要 lsof 或 fuser 检测文件是否使用中；可先 --dry-run' >&2; exit 1
+fi
+list=$(mktemp)
+trap 'rm -f -- "$list"' EXIT
+find "$LOG_DIR" -type f \( -name '*.log' -o -name '*.log.gz' \) -mtime "+$RETENTION_DAYS" -print0 > "$list"
+while IFS= read -r -d '' file; do
+    if command -v lsof >/dev/null; then
+        if lsof -t -- "$file" >/dev/null 2>&1; then echo "使用中，跳过: $file"; continue; fi
+    elif command -v fuser >/dev/null; then
+        if fuser "$file" >/dev/null 2>&1; then echo "使用中，跳过: $file"; continue; fi
+    fi
+    if [[ "$DRY_RUN" == 1 ]]; then
+        echo "将清理: $file"
+    else
+        rm -- "$file"
+        echo "已清理: $file"
+    fi
+done < "$list"

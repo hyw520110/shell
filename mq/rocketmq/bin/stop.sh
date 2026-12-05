@@ -116,6 +116,7 @@ stop_rocketmq_processes() {
 main() {
     # 解析命令行参数
     parse_arguments "$@"
+    INSTALL_DIR=$(ops_external_dir "$INSTALL_DIR")
     
     log_info "开始停止 RocketMQ 服务"
     log_info "安装目录: $INSTALL_DIR"

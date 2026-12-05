@@ -22,6 +22,7 @@ err()   { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 
 # === 配置 ===
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../../lib/ops-paths.sh"
 DEFAULT_INSTALL_DIR="$HOME/freellmapi"
 INSTALL_DIR="${INSTALL_DIR:-$DEFAULT_INSTALL_DIR}"
 DEFAULT_PORT=3001
@@ -93,6 +94,7 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+INSTALL_DIR=$(ops_external_dir "$INSTALL_DIR")
 
 # === 前置检查 ===
 check_prerequisites() {

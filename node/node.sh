@@ -2,6 +2,8 @@
 
 # 设置严格模式，但允许某些命令失败
 set -e -o pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+source "$SCRIPT_DIR/../lib/ops-paths.sh"
 
 # 默认值
 NODE_VERSION="22.17.0"
@@ -423,18 +425,17 @@ curl_with_timeout() {
 # 从多个镜像源下载文件
 download_from_mirrors() {
     local filename="$1"
-    # filename 可含远端版本目录（例如 v1.39.0/fnm-linux.zip），
-    # 本地调用方按 basename 读取下载文件，不能将远端目录用作保存路径。
-    local destination
-    destination=$(basename "$filename")
-    shift
+    # 显式目标路径，禁止将下载中间产物放到调用者 cwd。
+    local destination="$2"
+    local cached_name="${NODE_DOWNLOAD_CACHE_NAME:-$(basename "$filename")}"
+    shift 2
     local mirrors=("$@")
     
     # 优先检查用户下载目录
     local user_download_dir="$HOME/Downloads"
-    if [ -f "$user_download_dir/$(basename "$filename")" ]; then
-        echo_info "在下载目录中找到已有文件: $user_download_dir/$(basename "$filename")"
-        cp "$user_download_dir/$(basename "$filename")" "$destination"
+    if [ -f "$user_download_dir/$cached_name" ]; then
+        echo_info "在下载目录中找到已有文件: $user_download_dir/$cached_name"
+        cp "$user_download_dir/$cached_name" "$destination"
         return 0
     fi
     
@@ -451,7 +452,7 @@ download_from_mirrors() {
             echo_info "下载成功！"
             # 同时备份到下载目录
             mkdir -p "$user_download_dir"
-            cp "$temp_file" "$user_download_dir/$(basename "$filename")" 2>/dev/null || true
+            cp "$temp_file" "$user_download_dir/$cached_name" 2>/dev/null || true
             
             mv "$temp_file" "$destination" 2>/dev/null || {
                 echo_error "移动文件失败"
@@ -487,9 +488,8 @@ install_nvm() {
     # 尝试从多个镜像源下载安装脚本
     echo_info "正在获取 nvm 安装脚本..."
     # 为 nvm 脚本特殊处理，防止重名为 install.sh 混淆，使用带版本的名字
-    local nvm_filename="nvm-install-${NVM_VERSION}.sh"
-    if download_from_mirrors "$nvm_filename" "${nvm_script_mirrors[@]}"; then
-        mv "$nvm_filename" "$install_script"
+    local NODE_DOWNLOAD_CACHE_NAME="nvm-install-${NVM_VERSION}.sh"
+    if download_from_mirrors install.sh "$install_script" "${nvm_script_mirrors[@]}"; then
         
         echo_info "正在执行 nvm 安装脚本..."
         bash "$install_script"
@@ -587,8 +587,8 @@ install_fnm() {
         echo_info "正在使用本地缓存文件: $user_download_dir/$fnm_filename"
         cp "$user_download_dir/$fnm_filename" "$fnm_zip"
     else
-        if download_from_mirrors "$download_target" "${FNM_MIRRORS[@]}"; then
-            mv "$(basename "$download_target")" "$fnm_zip"
+        if download_from_mirrors "$download_target" "$fnm_zip" "${FNM_MIRRORS[@]}"; then
+            :
         else
             rm -rf "$temp_dir"
             echo_error "fnm 安装失败"
@@ -1011,6 +1011,11 @@ perform_uninstall() {
 
 # 主函数
 main() {
+    # 包括已有目录的符号链接，拒绝将运行环境或下载包落到运维仓库。
+    local node_target
+    for node_target in "$HOME/.fnm" "$HOME/Downloads" "${FNM_DIR:-$HOME/.local/share/fnm}" "$(find_nvm_dir)"; do
+        ops_external_dir "$node_target" >/dev/null || return 1
+    done
     if [ "$ACTION" != "install" ]; then
         perform_uninstall
         return $?

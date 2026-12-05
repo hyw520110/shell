@@ -2,6 +2,7 @@
 # common.sh - RocketMQ 脚本公共函数库
 
 # === 公共配置参数 ===
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd -P)/lib/ops-paths.sh"
 readonly DEFAULT_INSTALL_DIR="$HOME/rocketmq"
 readonly DEFAULT_VERSION="5.3.3"
 readonly DEFAULT_DOWNLOAD_URL="https://dist.apache.org/repos/dist/release/rocketmq/${DEFAULT_VERSION}/rocketmq-all-${DEFAULT_VERSION}-bin-release.zip"

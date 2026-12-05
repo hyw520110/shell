@@ -452,6 +452,7 @@ health_check() {
 # === 主函数 ===
 main() {
     parse_arguments "$@"
+    INSTALL_DIR=$(ops_external_dir "$INSTALL_DIR")
 
     log_info "开始启动 RocketMQ"
 
