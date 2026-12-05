@@ -25,17 +25,25 @@ warn()  { printf "${YELLOW}[WARN]${NC} %s\n" "$*"; }
 error() { printf "${RED}[ERROR]${NC} %s\n" "$*" >&2; }
 success(){ printf "${GREEN}[OK]${NC} %s\n" "$*"; }
 
-# 默认 shell rc 文件
-DEFAULT_RC="$HOME/.zshrc"
-
 # 系统级模式：写入 /etc/profile.d/custom_env.sh（需要 root）
 SYSTEM=false
+
+# 按 $SHELL 自动选择默认 rc 文件（等价旧 env.sh 的行为）
+default_rc() {
+    local shell_name
+    shell_name=$(basename "${SHELL:-}")
+    case "$shell_name" in
+        zsh)  echo "$HOME/.zshrc" ;;
+        bash) echo "$HOME/.bashrc" ;;
+        *)    echo "$HOME/.bashrc" ;;
+    esac
+}
 
 resolve_rc() {
     if $SYSTEM; then
         echo "/etc/profile.d/custom_env.sh"
     else
-        echo "$DEFAULT_RC"
+        default_rc
     fi
 }
 
@@ -78,7 +86,7 @@ ${YELLOW}示例:${NC}
   $(basename "$0") init
 
 ${YELLOW}说明:${NC}
-  - 默认操作 ~/.zshrc
+  - 默认按 $SHELL 自动选择 rc（zsh→~/.zshrc，bash→~/.bashrc），可用 --system 写系统级
   - PATH, MANPATH, CDPATH 等路径变量会自动去重（保留前一个）
   - 普通目录变量会自动判断是否需要加入 PATH（如 \$JAVA_HOME/bin）
   - 支持引号或不加引号的值
@@ -423,7 +431,7 @@ ensure_path_for_env_var() {
 }
 
 auto_fix_path() {
-    local rc="${1:-$DEFAULT_RC}"
+    local rc="${1:-$(resolve_rc)}"
     [[ -f "$rc" ]] || return 0
 
     local path_count
@@ -887,7 +895,8 @@ repair_path() {
 
 # ── 检查是否需要修复 ───────────────────────────────────────────────────────
 check_and_prompt_fix() {
-    local rc="$DEFAULT_RC"
+    local rc
+    rc=$(resolve_rc)
     local path_count
     path_count=$(count_path_exports "$rc")
     
@@ -1003,7 +1012,7 @@ main() {
             init_manager
             ;;
         backup|bak)
-            backup_rc "${1:-$DEFAULT_RC}"
+            backup_rc "${1:-$(resolve_rc)}"
             ;;
         restore)
             [[ -z "${1:-}" ]] && { error "缺少参数: 备份文件路径"; exit 1; }
