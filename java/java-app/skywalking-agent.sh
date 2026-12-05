@@ -1,5 +1,12 @@
 #!/bin/bash
 
+# 独立运行时提示（正常由 start.sh source 调用）
+if [ -z "${CURRENT_DIR:-}" ] || [ -z "${APP_NAME:-}" ]; then
+    echo "skywalking-agent.sh 是库脚本，由 start.sh source 调用，不应独立执行" >&2
+    echo "用法: 在 start.sh 中 source 本文件，或直接运行 start.sh" >&2
+    exit 1
+fi
+
 # SkyWalking Java Agent discovery, download, and per-application preparation.
 # This file is sourced by start.sh and relies on start.sh variables/log helpers.
 

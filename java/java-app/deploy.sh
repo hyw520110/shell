@@ -1103,7 +1103,14 @@ main() {
     fi
     apply_deploy_failure_policy
     if [ "$DRY_RUN" = true ]; then
-        printf '项目: %s\nProfile: %s\n制品目录: %s\n部署目录: %s\n服务: %s\n目标: %s\n手动回滚: %s\n' "$CURRENT_DIR" "$MAVEN_PROFILE" "$GZ_FILE_DIR" "$DEPLOY_BASE_DIR" "${SERVICE_NAMES:-自动发现}" "${REMOTES_STR:-本机}" "$ROLLBACK_ONLY"
+        # dry-run 不构建，但尝试轻量发现服务列表
+        if [ -z "$ORDERED_SERVICE_LIST" ] && [ -f "$BUILD_FILE" ] && [ -f "$CURRENT_DIR/pom.xml" ]; then
+            local _rows _svc
+            _rows=$(bash "$BUILD_FILE" --list-modules --format=tsv 2>/dev/null) || true
+            _svc=$(while IFS=$'\t' read -r _o _m _s _h; do [ -n "$_s" ] && printf '%s,' "$_s"; done <<< "$_rows")
+            ORDERED_SERVICE_LIST=${_svc%,}
+        fi
+        printf '项目: %s\nProfile: %s\n制品目录: %s\n部署目录: %s\n服务: %s\n目标: %s\n手动回滚: %s\n' "$CURRENT_DIR" "$MAVEN_PROFILE" "$GZ_FILE_DIR" "$DEPLOY_BASE_DIR" "${ORDERED_SERVICE_LIST:-自动发现}" "${REMOTES_STR:-本机}" "$ROLLBACK_ONLY"
         return 0
     fi
     if [ "$ROLLBACK_ONLY" = true ]; then

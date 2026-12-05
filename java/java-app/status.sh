@@ -163,7 +163,7 @@ get_service_list() {
                     service_array+=("$service_name")
                 fi
             fi
-        done < <(ps -eo pid,lstart,cmd | grep java | grep "$SERVICES_BASE_DIR" | grep -v grep | sort -k2,3 -k4,5n -k6,6n -k7,7n -k8,8n)
+        done < <(ps -eo pid,lstart,command | grep java | grep "$SERVICES_BASE_DIR" | grep -v grep | sort -k2,3 -k4,5n -k6,6n -k7,7n -k8,8n)
 
         # 如果没有从进程获取到服务，尝试更通用的Java进程识别
         if [ ${#service_array[@]} -eq 0 ]; then
@@ -186,7 +186,7 @@ get_service_list() {
                     fi
                 elif [[ "$command" =~ .*Application ]]; then
                     # 如果没有jar文件名，尝试从其他方式提取服务名
-                    local service_name="java_app_$(echo "$command" | md5sum | cut -c1-8)"
+                    local service_name="java_app_$(echo "$command" | { md5sum 2>/dev/null || md5 -r; } | cut -c1-8)"
                     local exists=false
                     for existing_service in "${service_array[@]}"; do
                         if [[ "$existing_service" == "$service_name" ]]; then
@@ -198,7 +198,7 @@ get_service_list() {
                         service_array+=("$service_name")
                     fi
                 fi
-            done < <(ps -eo pid,lstart,cmd | grep java | grep -v grep | sort -k2,3 -k4,5n -k6,6n -k7,7n -k8,8n)
+            done < <(ps -eo pid,lstart,command | grep java | grep -v grep | sort -k2,3 -k4,5n -k6,6n -k7,7n -k8,8n)
         fi
     else
         # 服务基础目录存在，列出目录中的所有服务

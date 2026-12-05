@@ -524,7 +524,7 @@ log_check_stop() {
 
     # 记录初始日志大小和时间
     local initial_size
-    initial_size=$(stat -c%s "$log_file" 2>/dev/null || echo "0")
+    initial_size=$({ stat -f%z "$log_file" 2>/dev/null || stat -c%s "$log_file" 2>/dev/null || echo "0"; })
     local unchanged_count=0
     local elapsed=0
     local start_time
@@ -544,7 +544,7 @@ log_check_stop() {
         fi
 
         local current_size
-        current_size=$(stat -c%s "$log_file" 2>/dev/null || echo "0")
+        current_size=$({ stat -f%z "$log_file" 2>/dev/null || stat -c%s "$log_file" 2>/dev/null || echo "0"; })
         local current_content
         current_content=$(tail -n 20 "$log_file" 2>/dev/null || echo "")
 
