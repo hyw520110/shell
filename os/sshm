@@ -16,6 +16,7 @@ CHECK_REACHABLE=false
 NO_REACHABLE_CHECK=false
 VERBOSE_PERMISSIONS=false
 SHOW_KNOWN_HOSTS=false
+SERVER_CHOICES=()
 INSTALL_DIR="$HOME/.local/bin"
 REACHABLE_TIMEOUT=1
 CONFIG_RESOLVE_TIMEOUT=1
@@ -590,6 +591,7 @@ connect_target() {
 # 显示服务器列表
 show_servers() {
     local configured_hosts discovered_hosts
+    SERVER_CHOICES=()
     configured_hosts=$(get_configured_hosts)
     if $SHOW_KNOWN_HOSTS; then
         discovered_hosts=$(get_discovered_hosts)
@@ -607,6 +609,7 @@ show_servers() {
         local i=1
         printf "%-3s %-20s %-12s %s\n" "#" "HOST" "USER" "TARGET"
         for host in $configured_hosts; do
+            SERVER_CHOICES+=("$host")
             local hostname port user status
             hostname=$(get_resolved_host_field "$host" "HostName")
             port=$(get_resolved_host_field "$host" "Port")
@@ -641,6 +644,124 @@ show_servers() {
         done
     fi
     return 0
+}
+
+resolve_server_choice() {
+    local choice="$1" index
+    if [[ "$choice" =~ ^[0-9]+$ ]]; then
+        # 在交互列表中，纯数字始终代表编号；命令行参数仍按 Host 原名解释。
+        [[ ${#choice} -le 9 ]] || { error '服务器编号超出范围'; return 1; }
+        index=$((10#$choice))
+        if (( index < 1 || index > ${#SERVER_CHOICES[@]} )); then
+            error "无效的服务器编号: $choice"
+            return 1
+        fi
+        printf '%s\n' "${SERVER_CHOICES[$((index - 1))]}"
+    else
+        printf '%s\n' "$choice"
+    fi
+}
+
+# 显式迁移旧 sshs 配置；不用 eval/source，也不导入明文密码。
+import_ini() {
+    local source_file="${1:-$SSH_DIR/servers.ini}"
+    command -v python3 >/dev/null 2>&1 || { error '导入 INI 需要 python3'; return 1; }
+    python3 - "$source_file" "$SSH_CONFIG_FILE" <<'PY'
+import configparser
+import datetime
+import os
+import re
+import shlex
+import sys
+import tempfile
+
+def migrate(source, destination):
+    parser = configparser.ConfigParser(interpolation=None)
+    with open(source, encoding="utf-8-sig") as stream:
+        parser.read_file(stream)
+    if parser.defaults():
+        raise ValueError("不支持 DEFAULT 节，请在每个服务器节中明确配置")
+    target = os.path.realpath(destination)
+    with open(target, encoding="utf-8") as stream:
+        original = stream.read()
+    existing = set()
+    lines = original.splitlines(keepends=True)
+    insert_at = len(lines)
+    for index, line in enumerate(lines):
+        # 与 OpenSSH 的关键字大小写和 Keyword=value 形式保持一致。
+        words = shlex.split(re.sub(r"^(\s*\w+)\s*=\s*", r"\1 ", line), comments=True)
+        if not words:
+            continue
+        if words[0].lower() in ("host", "match"):
+            insert_at = min(insert_at, index)
+        if words[0].lower() == "host":
+            existing.update(word.lower() for word in words[1:])
+    blocks, skipped, passwords = [], 0, 0
+    for alias in parser.sections():
+        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", alias):
+            raise ValueError("服务器节名必须是合法的 SSH 别名")
+        values = parser[alias]
+        passwords += bool(values.get("key_password", "").strip())
+        if alias.lower() in existing:
+            skipped += 1
+            continue
+        hostname = values.get("hostname", "").strip()
+        username = values.get("username", "").strip() or "root"
+        port = values.get("port", "").strip() or "22"
+        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.:%-]*", hostname):
+            raise ValueError("hostname 为空或包含不支持的字符")
+        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.@-]*", username):
+            raise ValueError("username 包含不支持的字符")
+        if not port.isascii() or not port.isdigit() or not 1 <= int(port) <= 65535:
+            raise ValueError("port 必须介于 1 和 65535")
+        block = f"Host {alias}\n    HostName {hostname}\n    User {username}\n    Port {int(port)}\n"
+        key = values.get("key_file", "").strip()
+        if key:
+            if any(ord(char) < 32 or ord(char) == 127 for char in key):
+                raise ValueError("key_file 包含控制字符")
+            # sshs 会把 id_rsa.pub 当作 IdentityFile 保存；迁移时改为私钥。
+            if key.endswith(".pub"):
+                key = key[:-4]
+                if not os.path.isfile(os.path.expanduser(key)):
+                    raise ValueError("公钥对应的私钥不存在，未写入任何配置")
+            key = key.replace("\\", "\\\\").replace('"', '\\"')
+            block += f'    IdentityFile "{key}"\n'
+        blocks.append(block + "\n")
+        existing.add(alias.lower())
+    if not blocks:
+        print(f"配置未变化；跳过已有 Host: {skipped}")
+        if passwords:
+            print("旧配置包含密码字段；未导入明文密码，原 INI 保持不变")
+        return
+    before = "".join(lines[:insert_at])
+    updated = before + ("\n" if before and not before.endswith("\n") else "")
+    updated += "# Imported from legacy sshs INI\n" + "".join(blocks) + "".join(lines[insert_at:])
+    parent = os.path.dirname(target)
+    stamp = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+    backup_fd, backup = tempfile.mkstemp(prefix=os.path.basename(target) + ".bak." + stamp + ".", dir=parent)
+    with os.fdopen(backup_fd, "w", encoding="utf-8") as stream:
+        stream.write(original)
+    print(f"已备份 SSH 配置: {backup}")
+    pending = None
+    try:
+        fd, pending = tempfile.mkstemp(prefix=".sshm-import-", dir=parent)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(updated)
+        os.replace(pending, target)
+    finally:
+        if pending and os.path.exists(pending):
+            os.unlink(pending)
+    print(f"已导入 {len(blocks)} 个服务器；跳过已有 Host: {skipped}")
+    if passwords:
+        print("旧配置包含密码字段；未导入明文密码，原 INI 保持不变")
+
+try:
+    migrate(*sys.argv[1:])
+except (OSError, ValueError, configparser.Error):
+    # 配置解析异常可能携带原文（包括密码），只输出安全提示。
+    print("导入失败：请检查 INI 格式、主机字段、端口、密钥路径及文件权限；未写入导入内容", file=sys.stderr)
+    sys.exit(1)
+PY
 }
 
 install_command() {
@@ -1200,6 +1321,7 @@ ${C_YELLOW}选项:${C_RESET}
   doctor                检查重复 Host、孤立 Match、缺失密钥、不可达直连 IP
   clean                 交互清理当前网络不可达的直连 IP Host
   test NAME             测试指定 Host 的解析、TCP 可达性和免密登录
+  --import-ini [FILE]    导入旧 sshs INI，默认 ~/.ssh/servers.ini；同名跳过
   --known               列表中附带 known_hosts 发现项
   -r, --reachable       启用可达性检测
   -R, --fix-perm        仅修复 SSH 文件权限
@@ -1209,7 +1331,8 @@ ${C_YELLOW}选项:${C_RESET}
   -h, --help            显示帮助信息
 
 ${C_YELLOW}示例:${C_RESET}
-  sshm                  # 列出服务器并选择连接
+  sshm                  # 列出服务器，输入编号或名称连接
+  sshm --import-ini      # 迁移旧配置；不导入密码，不删除原文件
   sshm my-server        # 直接连接 my-server
   sshm sky@192.168.0.105 # 直连 IPv4，自动探测 22/2222 端口
   sshm 192.168.0.105    # 使用 SSH 配置中的 User，自动探测 22/2222
@@ -1264,7 +1387,7 @@ main() {
     if [[ $# -eq 0 ]]; then
         show_servers || true
         echo ""
-        printf "请输入服务器名称进行连接 (或 a=添加, e=编辑, d=删除, q=退出): "
+        printf "请输入服务器编号或名称进行连接 (或 a=添加, e=编辑, d=删除, q=退出): "
         read -r choice
         case "$choice" in
             a|A) add_server ;;
@@ -1280,6 +1403,7 @@ main() {
                 ;;
             q|Q|"") msg "再见!"; exit 0 ;;
             *)
+                choice=$(resolve_server_choice "$choice") || return 1
                 # 检查是否是未配置的主机
                 if get_discovered_hosts | grep -q -w "$choice"; then
                     add_server "$choice"
@@ -1300,6 +1424,10 @@ main() {
     case "$1" in
         -a|--add)
             add_server
+            ;;
+        --import-ini)
+            [[ $# -le 2 ]] || { error '用法: sshm --import-ini [FILE]'; return 1; }
+            import_ini "${2:-$SSH_DIR/servers.ini}"
             ;;
         -d|--delete)
             [[ -z "${2:-}" ]] && { error "请指定服务器名称: sshm -d NAME"; exit 1; }

@@ -98,6 +98,10 @@ bash init/init_kernel.sh
 # 添加新服务器
 ./sshm -a
 
+# 导入旧 sshs 的服务器配置（默认 ~/.ssh/servers.ini）
+./sshm --import-ini
+./sshm --import-ini /path/to/servers.ini
+
 # 修复 SSH 文件权限
 ./sshm -R
 
@@ -108,6 +112,8 @@ bash init/init_kernel.sh
 ./sshm sky@0.105
 SSHM_IP_PREFIX=192.168 ./sshm 0.105
 ```
+
+SSH 管理统一使用 `sshm`，旧 `sshs` 脚本已移除。交互列表支持输入编号或 Host 名称，直接执行 `sshm NAME` 仍按名称连接。旧 INI 导入需要 Python 3，仅迁移主机、用户、端口和密钥路径；同名 Host（忽略大小写）跳过，重复导入不重复写入。新增条目放在已有 Host/Match 块前、全局选项后，避免排在通配 Host 之后而丢失优先级。导入前自动备份 SSH config，原 INI 保留，密码字段不会导入或输出。旧 `.pub` 路径仅在对应私钥存在时转换为私钥路径。Include 文件中的同名 Host 需自行核对。
 
 ### 网络脚本（已整合到顶层 network/ 目录）
 
