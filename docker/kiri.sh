@@ -396,25 +396,28 @@ MINIMAL_IMAGES=(
     "alpine:3.20|Alpine Linux 纯最小镜像（~7MB）"
 )
 
-offer_minimal_images() {
-    echo ""
-    print_info "常用镜像列表（回车跳过，不下载任何镜像）:"
-    local i
-    for i in "${!MINIMAL_IMAGES[@]}"; do
-        local img="${MINIMAL_IMAGES[$i]%%|*}"
-        local desc="${MINIMAL_IMAGES[$i]#*|}"
-        printf "  %d) %s — %s\n" "$((i+1))" "$img" "$desc"
-    done
-    echo ""
-    local choice=""
-    read -r -p "  输入编号下载（回车跳过）: " choice || true
-    [[ -z "$choice" ]] && { print_info "已跳过镜像下载"; return 0; }
-    [[ "$choice" =~ ^[0-9]+$ ]] || { print_error "无效编号: $choice"; return 0; }
-    local idx=$((choice-1))
-    (( idx >= 0 && idx < ${#MINIMAL_IMAGES[@]} )) || { print_error "编号超出范围（1-${#MINIMAL_IMAGES[@]}）"; return 0; }
+# 检查镜像是否已下载（镜像前缀 docker.m.daocloud.io/library/xxx:tag 或裸名 xxx:tag 都算）
+is_image_downloaded() {
+    local img="$1"
+    local name="${img%%:*}" tag="${img##*:}"
+    local docker_bin="docker"
+    command -v docker >/dev/null 2>&1 || docker_bin="$INSTALL_DIR/bin/docker"
+    local images
+    images=$("$docker_bin" images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null || true)
+    [[ -n "$images" ]] || return 1
+    # 匹配 /name:tag 结尾（镜像前缀拉取）或裸 name:tag（直连拉取）
+    echo "$images" | grep -qE "(^|/)${name}:${tag}$"
+}
 
+# 下载指定编号（0-based）的镜像；已下载则跳过
+download_minimal_image() {
+    local idx="$1"
     local img="${MINIMAL_IMAGES[$idx]%%|*}"
     local name="${img%%:*}" tag="${img##*:}"
+    if is_image_downloaded "$img"; then
+        print_info "$img 已下载，跳过"
+        return 0
+    fi
     # 国内 Docker Hub 不可达，走镜像前缀
     # 官方镜像（单段名）走 library/ 路径；第三方镜像（owner/name）直接镜像前缀
     local pull_target
@@ -435,6 +438,43 @@ offer_minimal_images() {
         print_warn "下载失败，可稍后手动执行: docker pull $pull_target"
         echo "$pull_out" >&2
     fi
+}
+
+# 镜像列表菜单：显示已下载状态，选择编号下载
+offer_minimal_images() {
+    echo ""
+    print_info "常用镜像列表（输入编号下载，回车跳过）:"
+    local i
+    for i in "${!MINIMAL_IMAGES[@]}"; do
+        local img="${MINIMAL_IMAGES[$i]%%|*}"
+        local desc="${MINIMAL_IMAGES[$i]#*|}"
+        local mark=""
+        if is_image_downloaded "$img"; then
+            mark="${GREEN}[已下载]${NC}"
+        fi
+        printf "  %d) %s — %s %s\n" "$((i+1))" "$img" "$desc" "$mark"
+    done
+    echo ""
+    local choice=""
+    read -r -p "  输入编号下载（回车跳过）: " choice || true
+    [[ -z "$choice" ]] && { print_info "已跳过镜像下载"; return 0; }
+    [[ "$choice" =~ ^[0-9]+$ ]] || { print_error "无效编号: $choice"; return 0; }
+    local idx=$((choice-1))
+    (( idx >= 0 && idx < ${#MINIMAL_IMAGES[@]} )) || { print_error "编号超出范围（1-${#MINIMAL_IMAGES[@]}）"; return 0; }
+    download_minimal_image "$idx"
+}
+
+# === 镜像管理 ===
+action_images() {
+    # 支持 ./kiri.sh images 3 直接下载指定编号
+    if [[ -n "${1:-}" ]]; then
+        [[ "$1" =~ ^[0-9]+$ ]] || { print_error "无效编号: $1"; return 1; }
+        local idx=$((10#$1-1))
+        (( idx >= 0 && idx < ${#MINIMAL_IMAGES[@]} )) || { print_error "编号超出范围（1-${#MINIMAL_IMAGES[@]}）"; return 1; }
+        download_minimal_image "$idx"
+        return 0
+    fi
+    offer_minimal_images
 }
 
 # === 动作 ===
@@ -610,6 +650,7 @@ Kiri 管理脚本 — 轻量容器运行时（Docker Desktop 替代）
     update      升级到最新版本（自动检测，staging 验证后安全替换）
     uninstall   卸载（kiri setup --uninstall 清理 + 删除 app/数据）
     status      显示版本与运行状态
+    images      显示镜像列表（已下载标记），选编号下载；images 3 直接下载第 3 个
 
 选项:
     -h, --help         显示此帮助
@@ -629,12 +670,19 @@ EOF
 # === 主流程 ===
 ACTION=""
 ver=""
+IMAGE_ARGS=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         install)   ACTION="install" ; shift ;;
         update)    ACTION="update" ; shift ;;
         uninstall) ACTION="uninstall" ; shift ;;
         status)    ACTION="status" ; shift ;;
+        images|--images)
+            ACTION="images"
+            shift
+            IMAGE_ARGS=("$@")
+            shift $#
+            ;;
         --print-url)
             print_info "最新版本探测中..."
             ver=$(get_latest_version 2>/dev/null || echo "0.2.2")
@@ -664,4 +712,5 @@ case "$ACTION" in
     update)    action_update ;;
     uninstall) action_uninstall ;;
     status)    action_status ;;
+    images)    action_images "${IMAGE_ARGS[@]}" ;;
 esac
