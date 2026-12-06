@@ -55,7 +55,7 @@ def extractJacocoCoverageMetrics(def build) {
 def configureBuildParameters(Map defaults, List moduleChoices = []) {
     def literal = { values -> '[' + values.collect { "'" + it.toString().replace('\\', '\\\\').replace("'", "\\'") + "'" }.join(',') + ']' }
     def moduleScript = 'return ' + literal(moduleChoices)
-    def targetScript = 'if (deploy_action != "deploy") return []; return ' + literal(defaults.deployTargets ?: ['localhost'])
+    def targetScript = 'if (deploy_action != "deploy") return [];\ndef targets = [];\ntry {\ntargets = jenkins.model.Jenkins.instance.getNodes().findAll { node -> (node.getLabelString() ?: "").split(/\s+/).contains("deploy-app") }.collect { it.name };\n} catch (ignored) {}\nreturn targets ?: ' + literal(defaults.deployTargets ?: ['localhost'])
     return [
     (defaults.sourceDirectory ? choice(name: 'branch', choices: defaults.branches, description: 'WORKTREE 使用当前修改；其他选项构建指定分支提交') : gitParameter(name: 'branch', type: 'PT_BRANCH', defaultValue: scm.branches[0].name.replaceFirst(/^\*\//, '').replaceFirst(/^origin\//, ''), branchFilter: 'origin/(.*)', sortMode: 'ASCENDING_SMART', selectedValue: 'DEFAULT', quickFilterEnabled: true, description: '从任务 SCM 选择构建分支')),
     choice(name: 'profile', choices: ['dev', 'test', 'staging', 'prod'], description: '构建 Profile / 部署环境'),
@@ -336,6 +336,7 @@ PY
                         def requestedTargets = buildOptions.deploy_remotes?.tokenize(',')?.collect { it.trim() }?.findAll { it } ?: []
                         if (!requestedTargets) error '主机部署必须勾选目标服务器'
                         def knownTargets = pipelineDefaults.deployTargets ?: ['localhost']
+                        try { knownTargets += jenkins.model.Jenkins.instance.getNodes().findAll { node -> (node.getLabelString() ?: "").split(/\s+/).contains("deploy-app") }.collect { it.name } } catch (ignored) {}
                         if (requestedTargets.any { !knownTargets.contains(it) }) error '部署目标不在本任务候选清单中，请刷新参数页'
                     }
                     if (buildOptions.deploy_action in ['k8s_deploy', 'rollback']) {
