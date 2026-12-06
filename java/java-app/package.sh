@@ -850,6 +850,10 @@ is_mvnd_usable() {
     done
     if kill -0 "$probe_pid" 2>/dev/null; then
         kill -TERM "$probe_pid" 2>/dev/null || true
+        sleep 0.2
+        kill -KILL "$probe_pid" 2>/dev/null || true
+        wait "$probe_pid" 2>/dev/null || true
+        probe_status=124
         log_warn "mvnd 版本检测超过 5 秒，停止等待并回退"
     else
         if wait "$probe_pid"; then probe_status=0; else probe_status=$?; fi
@@ -871,26 +875,22 @@ setup_maven_daemon() {
         [ -n "$BUILD_COMMAND" ] && [ -x "$BUILD_COMMAND" ] || die "MAVEN_COMMAND 不可执行"
         return 0
     fi
-    if [ "${USE_MVND:-false}" != true ] && command -v mvn >/dev/null 2>&1; then
-        BUILD_COMMAND=$(command -v mvn)
-        return 0
-    fi
-
-    # 检查项目本地 mvnd
-    if [ -f "$MVND_DIR/bin/mvnd" ] && is_mvnd_usable "$MVND_DIR/bin/mvnd"; then
-        BUILD_COMMAND="$MVND_DIR/bin/mvnd"
-        log_debug "使用项目本地 mvnd: $BUILD_COMMAND"
-        return 0
-    fi
-
-    # 检查全局 mvnd
-    if command -v mvnd >/dev/null 2>&1 && is_mvnd_usable "mvnd"; then
-        BUILD_COMMAND="mvnd"
-        log_debug "使用全局 mvnd: $(which mvnd)"
-        return 0
-    elif command -v mvnd >/dev/null 2>&1; then
-        log_warn "检测到 mvnd 但当前环境不可用，回退到 Maven"
-    fi
+    # 优先探测已安装的 mvnd；显式 Maven 选择已在上方处理。
+    local candidate global_mvnd seen='|'
+    local candidates=("$MVND_DIR/bin/mvnd")
+    global_mvnd=$(command -v mvnd 2>/dev/null || true)
+    [ -z "$global_mvnd" ] || candidates+=("$global_mvnd")
+    [ -z "${MVND_HOME:-}" ] || candidates+=("$MVND_HOME/bin/mvnd")
+    for candidate in "${candidates[@]}"; do
+        [ -x "$candidate" ] || continue
+        [[ "$seen" != *"|$candidate|"* ]] || continue
+        seen="$seen$candidate|"
+        if is_mvnd_usable "$candidate"; then
+            BUILD_COMMAND="$candidate"
+            log_debug "使用 mvnd: $BUILD_COMMAND"
+            return 0
+        fi
+    done
 
     # Maven 可用时不自动安装 mvnd，避免默认打包触发额外下载；显式 USE_MVND=true 时才尝试安装。
     if [[ "${USE_MVND:-false}" == "true" && "$PREVIEW_MODE" != true ]] && [ -f "$MVND_INSTALL_SCRIPT" ]; then
@@ -915,12 +915,7 @@ setup_maven_daemon() {
         return 0
     fi
 
-    # 终端 PATH 可能只导出了 MAVEN_HOME/MVND_HOME 而未把 bin 加入 PATH。
-    if [ -n "${MVND_HOME:-}" ] && [ -x "$MVND_HOME/bin/mvnd" ] && is_mvnd_usable "$MVND_HOME/bin/mvnd"; then
-        BUILD_COMMAND="$MVND_HOME/bin/mvnd"
-        log_debug "使用 MVND_HOME mvnd: $BUILD_COMMAND"
-        return 0
-    fi
+    # 终端 PATH 可能只导出了 MAVEN_HOME 而未把 bin 加入 PATH。
     if [ -n "${MAVEN_HOME:-}" ] && [ -x "$MAVEN_HOME/bin/mvn" ]; then
         BUILD_COMMAND="$MAVEN_HOME/bin/mvn"
         log_debug "使用 MAVEN_HOME Maven: $BUILD_COMMAND"

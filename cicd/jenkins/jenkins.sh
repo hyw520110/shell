@@ -1113,34 +1113,20 @@ install_host() {
     fi
 
     local war_name="jenkins.war"
-    local war_path="$DOWNLOAD_DIR/$war_name"
+    local war_path="$INSTALL_DIR/$war_name"
     local java_cmd="java"
 
-    # 检测或下载 jenkins.war
-    local existing_war=""
-    existing_war="$(find_existing_jenkins_war)"
-    
-    if [[ -n "$existing_war" ]]; then
-        info "复用已安装 Jenkins WAR: $existing_war"
-        mkdir -p "$INSTALL_DIR/home"
-        cp "$existing_war" "$INSTALL_DIR/$war_name"
-    elif [[ -f "$war_path" ]] && [[ -s "$war_path" ]]; then
-        info "检测到已存在 jenkins.war: $war_path"
-        mkdir -p "$INSTALL_DIR/home"
-        cp "$war_path" "$INSTALL_DIR/"
+    # WAR 即运行包，直接下载到安装目录（不经 Downloads，避免遗留需手动清理）
+    if [[ -f "$war_path" ]] && [[ -s "$war_path" ]]; then
+        info "已存在 Jenkins WAR: $war_path"
     else
-        # 自动下载
         local url="https://get.jenkins.io/war-stable/${JENKINS_VERSION}/${war_name}"
         info "下载 Jenkins WAR: $url"
-        
-        mkdir -p "$DOWNLOAD_DIR"
+        mkdir -p "$INSTALL_DIR/home"
         if ! download_file "$url" "$war_path"; then
             error "下载失败"
             exit 1
         fi
-        
-        mkdir -p "$INSTALL_DIR/home"
-        cp "$war_path" "$INSTALL_DIR/"
     fi
 
     # 检测 Java
@@ -1411,6 +1397,7 @@ upgrade_jenkins() {
     fi
 
     if [[ -f "$INSTALL_DIR/docker-compose.yml" ]]; then
+        docker_available || { error 'Docker 不可用（未安装或未启动），无法执行容器升级'; return 1; }
         backup_jenkins || return 1
         local compose_tmp
         compose_tmp=$(mktemp "$INSTALL_DIR/.compose.XXXXXX") || return 1
@@ -1447,10 +1434,9 @@ upgrade_jenkins() {
     [[ -f "$INSTALL_DIR/start.sh" ]] || { error '缺少当前实例启动入口，拒绝升级'; return 1; }
     backup_jenkins || return 1
     
-    # 下载新版本
+    # 下载新版本（临时文件放在安装目录内，避免在 Downloads 遗留）
     local war_path url="https://get.jenkins.io/war-stable/${JENKINS_VERSION}/jenkins.war"
-    mkdir -p "$DOWNLOAD_DIR" || return 1
-    war_path=$(mktemp "$DOWNLOAD_DIR/jenkins-upgrade.XXXXXX") || return 1
+    war_path=$(mktemp "$INSTALL_DIR/jenkins-upgrade.XXXXXX") || return 1
     
     info "下载新版本: $url"
     if ! download_file "$url" "$war_path"; then
@@ -1592,6 +1578,14 @@ main() {
     fi
 
     print_jenkins_status || true
+
+    # 已安装则更新（按安装形态自动分支：compose→容器升级，war→主机升级）
+    # 必须在端口冲突检测之前：Jenkins 自身占用端口时冲突检测会直接跳过安装
+    if [[ -f "$INSTALL_DIR/docker-compose.yml" ]] || [[ -f "$INSTALL_DIR/jenkins.war" ]]; then
+        info "检测到已安装 Jenkins，执行更新"
+        upgrade_jenkins
+        exit $?
+    fi
 
     # 端口占用检测（可能修改 HTTP_PORT / AGENT_PORT）
     handle_port_conflict "$HTTP_PORT" "HTTP 端口" || exit 0

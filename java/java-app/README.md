@@ -20,7 +20,9 @@ bash ./package.sh --settings /path/to/settings.xml
 bash ./package.sh --list-modules --format=tsv
 ```
 
-默认使用已安装的 Maven；通过 `MAVEN_COMMAND=mvn`、`MAVEN_COMMAND=mvnd` 或工具绝对路径选择构建器。仅显式设置 `USE_MVND=true` 且存在安装入口时才尝试安装。无需为普通构建自动下载工具。
+`MAVEN_COMMAND=mvn`、`MAVEN_COMMAND=mvnd` 或工具绝对路径可显式选择构建器。未指定或设为 `auto` 时，依次探测项目本地、PATH、`MVND_HOME` 中已安装的 mvnd，可用则优先使用；探测失败或超过 5 秒时使用其他可用候选，最终回退到 Maven。实际构建失败会显示错误并返回失败码，不自动换工具重试。仅显式设置 `USE_MVND=true` 且存在安装入口时才尝试安装，无需为普通构建自动下载工具。
+
+构建失败时显示退出码、Maven 错误摘要和完整日志路径；没有标准错误行时显示日志末尾。默认进度输出不会隐藏失败详情。完整日志位于项目 `logs/`，可用 `LOG_HOME` 指定位置。
 
 有 Python 3 时，构建计划比较源文件、POM、工具链及构建参数，并展开公共库的下游依赖。缺失产物会触发重建；失败不更新成功快照。成功快照位于 `~/.cache/ops/java-build/`，不在源码仓库中。没有 Python 3 时保守地执行全量构建。显式模块构建不更新全量成功快照。`--change-base COMMIT` 可额外检查本地 Git 变更；不自动拉取远程引用。
 

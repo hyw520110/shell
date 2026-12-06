@@ -52,6 +52,12 @@ download_with_adl() {
     fi
 }
 
+# 检测本地代理是否可达（curl 5 秒超时）
+_proxy_reachable() {
+    local proxy="$1"
+    curl -s --max-time 5 -x "$proxy" -o /dev/null -w '%{http_code}' https://www.google.com 2>/dev/null | grep -qE '^(200|301|302|403|404)$'
+}
+
 # 检查文件完整性（基本大小检查）
 check_file_valid() {
     local file="$1"
@@ -105,7 +111,9 @@ normalize_install_dir() {
     local input="${1:-$MVND_DIR}"
     input="${input/#\~/$HOME}"
     input="${input%/}"
-    if [ "$(basename "$input")" = "mvnd" ]; then
+    local base
+    base=$(basename "$input")
+    if [[ "$base" == "mvnd" || "$base" == ".mvnd" ]]; then
         echo "$input"
     else
         echo "$input/mvnd"
@@ -955,18 +963,26 @@ do_upgrade() {
         mv "$INSTALL_DIR" "$backup"
     fi
     mv "$staging" "$INSTALL_DIR"
-    rm -rf "$backup"
-
-    # 清理下载文件（装后删包约定）
-    rm -f "$download_file"
 
     # 更新 shell 配置（MVND_HOME 指向新目录）和镜像
     configure_shell
     configure_maven_mirror
-    verify_installation
 
-    print_success "mvnd 已升级到 $latest_version"
-    return 0
+    # 验证安装（验证通过后才删除旧版备份）
+    if verify_installation; then
+        rm -rf "$backup"
+        # 清理下载文件（装后删包约定）
+        rm -f "$download_file"
+        print_success "mvnd 已升级到 $latest_version"
+        return 0
+    fi
+
+    # 升级后验证失败，回退旧版
+    print_error "升级后验证失败，回退旧版本"
+    rm -rf "$INSTALL_DIR"
+    mv "$backup" "$INSTALL_DIR"
+    rm -f "$download_file"
+    return 1
 }
 
 # === 主函数 ===
