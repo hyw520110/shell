@@ -58,7 +58,7 @@ confirm_action() {
 }
 
 # === 常量 ===
-JENKINS_VERSION="${JENKINS_VERSION:-2.555.3}"
+JENKINS_VERSION="${JENKINS_VERSION:-}"
 DEFAULT_INSTALL_DIR="$HOME/jenkins"
 DEFAULT_DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads}"
 DEFAULT_HTTP_PORT=8080
@@ -86,6 +86,10 @@ RESTART_MODE=false
 UPGRADE_MODE=false
 FIX_PERMISSIONS=false
 CREATE_USER=false
+RESET_PASSWORD_MODE=false
+RESET_PASSWORD_VALUE=""
+START_MODE=false
+STOP_MODE=false
 LAST_BACKUP_DIR=""
 
 # === 帮助 ===
@@ -105,6 +109,7 @@ Jenkins 安装脚本
     -m, --mode MODE             安装模式: auto|docker|host (默认: auto)
     -u, --user USER             Jenkins 运行用户 (默认: $JENKINS_USER)
     --create-user               创建 Jenkins 用户（如果不存在）
+    --reset-password [PASSWORD] 重置管理员密码（可指定密码，回车随机生成）
     --fix-permissions           修复安装目录权限
     --auto-start                安装完成后自动启动
     --auto                      非交互模式（自动解决端口冲突）
@@ -113,8 +118,10 @@ Jenkins 安装脚本
 管理命令:
     --status                    显示 Jenkins 状态
     --restart                   重启 Jenkins
+    --start                     启动 Jenkins
+    --stop                      停止 Jenkins
     --upgrade                   升级 Jenkins 到新版本
-    --jenkins-version VERSION   指定安装/升级版本 (默认: $JENKINS_VERSION)
+    --version VERSION   指定安装/升级版本 (默认: $JENKINS_VERSION)
     --uninstall                 卸载 Jenkins
     --purge                     卸载时同时删除当前实例的数据目录或 Compose 数据卷
     --backup                    卸载前备份
@@ -135,12 +142,31 @@ Jenkins 安装脚本
     $0 --status                # 查看状态
     $0 --restart               # 重启
     $0 --upgrade               # 升级
-    $0 --upgrade --jenkins-version 2.555.3 --port 8081
+    $0 --upgrade --version 2.555.3 --port 8081
     $0 --uninstall --backup    # 卸载并备份
 EOF
 }
 
 # === 参数解析 ===
+# 检测最新 LTS 版本（从 get.jenkins.io latest 重定向提取版本号）
+get_latest_version() {
+    local location
+    location=$(curl -sI --max-time 15 "https://get.jenkins.io/war-stable/latest/jenkins.war" 2>/dev/null \
+        | grep -i '^Location:' | sed 's/[Ll]ocation: //' | tr -d '\r' || true)
+    if [[ -n "$location" ]]; then
+        # 从 URL 提取版本号：https://.../war-stable/2.580.3/jenkins.war
+        local version
+        version=$(echo "$location" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)
+        if [[ -n "$version" ]]; then
+            echo "$version"
+            return 0
+        fi
+    fi
+    # 回退：已知最新稳定版
+    echo "2.580.3"
+    return 0
+}
+
 parse_args() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -167,18 +193,28 @@ parse_args() {
                 JENKINS_USER="$2"
                 shift 2 ;;
             --create-user) CREATE_USER=true; shift ;;
+            --reset-password)
+                RESET_PASSWORD_MODE=true
+                if [[ -n "${2:-}" && "$2" != -* ]]; then
+                    RESET_PASSWORD_VALUE="$2"
+                    shift
+                fi
+                shift ;;
+            --reset-password=*) RESET_PASSWORD_MODE=true; RESET_PASSWORD_VALUE="${1#*=}"; shift ;;
             --fix-permissions) FIX_PERMISSIONS=true; shift ;;
             --auto-start) AUTO_START=true; shift ;;
             --auto) AUTO_INSTALL=true; shift ;;
             --dry-run) DRY_RUN=true; shift ;;
             --status) STATUS_MODE=true; shift ;;
             --restart) RESTART_MODE=true; shift ;;
+            --start) START_MODE=true; shift ;;
+            --stop) STOP_MODE=true; shift ;;
             --upgrade) UPGRADE_MODE=true; shift ;;
-            --jenkins-version)
-                [[ -n "${2:-}" ]] || { error "--jenkins-version 需要版本号"; exit 1; }
+            --version)
+                [[ -n "${2:-}" ]] || { error "--version 需要版本号"; exit 1; }
                 JENKINS_VERSION="$2"
                 shift 2 ;;
-            --jenkins-version=*) JENKINS_VERSION="${1#*=}"; shift ;;
+            --version=*) JENKINS_VERSION="${1#*=}"; shift ;;
             --uninstall) UNINSTALL_MODE=true; shift ;;
             --purge) PURGE_MODE=true; shift ;;
             --backup) BACKUP_MODE=true; shift ;;
@@ -1518,8 +1554,169 @@ edit_jenkins_script() {
     fi
 }
 
+# === 密码重置 ===
+# 生成 bcrypt 哈希（尝试多种方式）
+gen_bcrypt_hash() {
+    local password="$1"
+    # 方式1：Python bcrypt
+    if python3 -c "import bcrypt" 2>/dev/null; then
+        python3 -c "import bcrypt; print('#jbcrypt:' + bcrypt.hashpw(b'$password', bcrypt.gensalt(rounds=10, prefix=b'2a')).decode())" 2>/dev/null && return 0
+    fi
+    # 方式2：pip 安装 bcrypt 后重试
+    if pip3 install --quiet --target /tmp/pylibs bcrypt 2>/dev/null; then
+        PYTHONPATH=/tmp/pylibs python3 -c "import bcrypt; print('#jbcrypt:' + bcrypt.hashpw(b'$password', bcrypt.gensalt(rounds=10, prefix=b'2a')).decode())" 2>/dev/null && return 0
+    fi
+    # 方式3：htpasswd（macOS 自带）
+    if command -v htpasswd &>/dev/null; then
+        # htpasswd -B 生成 bcrypt，但格式是 $2y$ 前缀，Jenkins 兼容 $2a$
+        local hash
+        hash=$(htpasswd -nbBC 10 "" "$password" 2>/dev/null | cut -d: -f2)
+        [[ -n "$hash" ]] && { echo "#jbcrypt:${hash/\$2y\$/\$2a\$}"; return 0; }
+    fi
+    return 1
+}
+
+reset_password() {
+    # 确定 JENKINS_HOME
+    local jenkins_home
+    if [[ -d "$INSTALL_DIR/home" ]]; then
+        jenkins_home="$INSTALL_DIR/home"
+    elif [[ -d "$HOME/.jenkins" ]]; then
+        jenkins_home="$HOME/.jenkins"
+    else
+        error "找不到 Jenkins home 目录（尝试: $INSTALL_DIR/home 和 ~/.jenkins）"
+        return 1
+    fi
+
+    local users_dir="$jenkins_home/users"
+    if [[ ! -d "$users_dir" ]]; then
+        error "Jenkins 用户目录不存在: $users_dir"
+        return 1
+    fi
+
+    # 列出已有用户
+    local user_ids=()
+    while IFS= read -r d; do
+        local config="$d/config.xml"
+        if [[ -f "$config" ]]; then
+            local uid
+            uid=$(sed -n 's/.*<id>\([^<]*\)<\/id>.*/\1/p' "$config" 2>/dev/null || true)
+            [[ -n "$uid" ]] && user_ids+=("$uid")
+        fi
+    done < <(find "$users_dir" -mindepth 1 -maxdepth 1 -type d 2>/dev/null)
+
+    if [[ ${#user_ids[@]} -eq 0 ]]; then
+        error "未找到任何 Jenkins 用户"
+        return 1
+    fi
+
+    info "已发现的 Jenkins 用户: ${user_ids[*]}"
+
+    # 提示输入用户名
+    local default_user="${user_ids[0]}"
+    read -r -p "  重置哪个用户？[$default_user]: " input_user
+    local target_user="${input_user:-$default_user}"
+    if [[ ! " ${user_ids[*]} " =~ " $target_user " ]]; then
+        error "用户 '$target_user' 不存在，可用用户: ${user_ids[*]}"
+        return 1
+    fi
+
+    # 找到用户目录
+    local user_dir=""
+    while IFS= read -r d; do
+        if grep -q "<id>$target_user</id>" "$d/config.xml" 2>/dev/null; then
+            user_dir="$d"
+            break
+        fi
+    done < <(find "$users_dir" -mindepth 1 -maxdepth 1 -type d 2>/dev/null)
+
+    if [[ -z "$user_dir" ]]; then
+        error "找不到用户 $target_user 的目录"
+        return 1
+    fi
+
+    # 密码来源：参数指定 > 交互输入 > 随机生成
+    local new_password="$RESET_PASSWORD_VALUE"
+    if [[ -z "$new_password" ]]; then
+        if [[ -t 0 ]]; then
+            read -r -s -p "  输入新密码（回车随机生成）: " new_password
+        else
+            read -r -p "  输入新密码（回车随机生成）: " new_password
+        fi
+        echo ""
+    fi
+    if [[ -z "$new_password" ]]; then
+        # 随机生成 6-8 位强密码
+        local plen=$(( RANDOM % 3 + 6 ))  # 6, 7, or 8
+        new_password=$(LC_ALL=C tr -dc 'A-Za-z0-9!@#$%^&*' < /dev/urandom | head -c "$plen" || true)
+        info "随机生成密码: $new_password"
+    fi
+
+    # 生成 bcrypt 哈希
+    info "生成密码哈希..."
+    local hash
+    hash=$(gen_bcrypt_hash "$new_password")
+    if [[ -z "$hash" ]]; then
+        error "无法生成 bcrypt 哈希，请安装 Python bcrypt 或 htpasswd"
+        return 1
+    fi
+
+    # 更新 config.xml
+    info "更新用户 $target_user 的密码..."
+    python3 -c "
+import re
+with open('$user_dir/config.xml', 'r') as f:
+    content = f.read()
+content = re.sub(r'<passwordHash>[^<]+</passwordHash>', '<passwordHash>$hash</passwordHash>', content)
+with open('$user_dir/config.xml', 'w') as f:
+    f.write(content)
+" || { error "更新 config.xml 失败"; return 1; }
+
+    ok "密码已更新"
+
+    # Jenkins 缓存用户对象，需重启使密码生效；未运行则无需重启
+    if pgrep -f 'jenkins.war' &>/dev/null || [[ -f "$INSTALL_DIR/docker-compose.yml" ]]; then
+        info "重启 Jenkins 使密码生效..."
+        restart_jenkins
+    fi
+
+    info "用户名: $target_user"
+    info "新密码: $new_password"
+    info "访问地址: $(listen_url "$HTTP_LISTEN_ADDRESS" "$HTTP_PORT")"
+}
+
+# === 启动 ===
+start_jenkins() {
+    if [[ -f "$INSTALL_DIR/docker-compose.yml" ]]; then
+        jenkins_compose up -d || return 1
+    elif [[ -f "$INSTALL_DIR/start.sh" ]]; then
+        bash "$INSTALL_DIR/start.sh" || return 1
+    else
+        error '当前目录没有可管理的 Jenkins 安装'; return 1
+    fi
+    health_check "$(listen_url "$HTTP_LISTEN_ADDRESS" "$HTTP_PORT")" 60
+}
+
+# === 停止 ===
+stop_jenkins() {
+    if [[ -f "$INSTALL_DIR/docker-compose.yml" ]]; then
+        jenkins_compose down || return 1
+    elif [[ -f "$INSTALL_DIR/stop.sh" ]]; then
+        bash "$INSTALL_DIR/stop.sh" || return 1
+    else
+        error '当前目录没有可管理的 Jenkins 安装'; return 1
+    fi
+    ok "Jenkins 已停止"
+}
+
 main() {
     parse_args "$@"
+    # 未指定版本时自动检测最新 LTS
+    if [[ -z "$JENKINS_VERSION" ]]; then
+        info "检测最新 Jenkins LTS 版本..."
+        JENKINS_VERSION=$(get_latest_version)
+        info "最新版本: $JENKINS_VERSION"
+    fi
     INSTALL_DIR=$(ops_external_dir "$INSTALL_DIR") || return 1
     DOWNLOAD_DIR=$(ops_external_dir "$DOWNLOAD_DIR") || return 1
     case "$INSTALL_DIR$DOWNLOAD_DIR" in
@@ -1534,7 +1731,7 @@ main() {
     [[ "$HTTP_LISTEN_ADDRESS" =~ ^[A-Za-z0-9_.:*-]+$ ]] || { error '监听地址无效'; return 1; }
     [[ "$JENKINS_USER" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]] || { error 'Jenkins 运行用户名无效'; return 1; }
     if [[ "$DRY_RUN" == true ]]; then
-        printf '[Dry-run] Jenkins 模式: %s，目录: %s，卸载: %s，升级: %s，清除数据: %s\n' "$INSTALL_MODE" "$INSTALL_DIR" "$UNINSTALL_MODE" "$UPGRADE_MODE" "$PURGE_MODE"
+        printf '[Dry-run] Jenkins 模式: %s，目录: %s，卸载: %s，升级: %s，清除数据: %s，重置密码: %s，启动: %s，停止: %s\n' "$INSTALL_MODE" "$INSTALL_DIR" "$UNINSTALL_MODE" "$UPGRADE_MODE" "$PURGE_MODE" "$RESET_PASSWORD_MODE" "$START_MODE" "$STOP_MODE"
         return 0
     fi
 
@@ -1544,8 +1741,23 @@ main() {
         exit 0
     fi
 
+    if [[ "$START_MODE" == true ]]; then
+        start_jenkins
+        exit 0
+    fi
+
+    if [[ "$STOP_MODE" == true ]]; then
+        stop_jenkins
+        exit 0
+    fi
+
     if [[ "$RESTART_MODE" == true ]]; then
         restart_jenkins
+        exit 0
+    fi
+
+    if [[ "$RESET_PASSWORD_MODE" == true ]]; then
+        reset_password
         exit 0
     fi
 
