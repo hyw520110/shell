@@ -37,6 +37,7 @@ BUILD_FILE="$CURRENT_DIR/package.sh"
 DEPENDENCY_FILE="${CURRENT_DIR}/.service-order.conf"
 # SSH 参数始终以数组传递；主机指纹按 OpenSSH 配置校验。
 SSH_ARGS=(ssh -o ConnectTimeout=10 -o ServerAliveInterval=30)
+if [ -n "${DEPLOY_SSH_PORT:-}" ]; then SSH_ARGS+=(-p "$DEPLOY_SSH_PORT"); fi
 if [ -n "${DEPLOY_SSH_KEY:-}" ]; then SSH_ARGS+=(-i "$DEPLOY_SSH_KEY" -o IdentitiesOnly=yes); fi
 if [ -n "${DEPLOY_KNOWN_HOSTS:-}" ]; then SSH_ARGS+=(-o "UserKnownHostsFile=$DEPLOY_KNOWN_HOSTS"); fi
 if [ -n "${DEPLOY_SSH_PASSWORD:-}" ]; then
@@ -263,20 +264,34 @@ normalize_remotes() {
         remote="${remote//[[:space:]]/}"
         remote="${remote//&amp;#64;/@}"
         remote="${remote//&#64;/@}"
+        remote="${remote//#/@}"
+        # 兼容 Jenkins 节点名 user_host 格式（_ 替代 @）
+        local was_node_name=false
+        if [[ "$remote" != *@* ]] && [[ "$remote" == *"_"* ]]; then
+            local user="${remote%%_*}"
+            local host="${remote#*_}"
+            if [[ "$user" =~ ^[A-Za-z0-9_.-]+$ ]] && [[ "$host" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+                remote="${user}@${host}"
+                was_node_name=true
+            fi
+        fi
         remote="${remote%:selected}"
         [[ "$remote" == *":disabled" ]] && continue
         [ -z "$remote" ] && continue
-        if is_local_remote "$remote"; then
-            log_info "远程目标 $remote 指向当前执行机，按本机部署处理。"
-            LOCAL_DEPLOY_REQUESTED=true
-            continue
+        # Jenkins 节点名格式（user_host）的目标始终走远程 SSH，不做本机检查
+        if [ "$was_node_name" = false ]; then
+            if is_local_remote "$remote"; then
+                log_info "远程目标 $remote 指向当前执行机，按本机部署处理。"
+                LOCAL_DEPLOY_REQUESTED=true
+                continue
+            fi
         fi
         case "$remote" in
             app-*)
                 if [ -n "${DEPLOY_APP_REMOTE_USER:-}" ]; then remote="$DEPLOY_APP_REMOTE_USER@${remote#app-}"; fi
                 ;;
         esac
-        if is_local_remote "$remote"; then
+        if [ "$was_node_name" = false ] && is_local_remote "$remote"; then
             log_info "远程目标 $remote 指向当前执行机，按本机部署处理。"
             LOCAL_DEPLOY_REQUESTED=true
             continue
