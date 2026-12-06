@@ -23,12 +23,6 @@ else
 fi
 APP_NAME="$(basename "$BASE_DIR")"
 PID_FILE="${BASE_DIR}/${APP_NAME}.pid"
-# 优雅停止超时时间
-readonly GRACEFUL_TIMEOUT="${GRACEFUL_TIMEOUT:-30}"
-# 强制停止超时时间
-readonly FORCE_TIMEOUT="${FORCE_TIMEOUT:-10}"
-# Nacos 流量排空等待时间（秒，Nacos 客户端刷新通常需 5-10 秒）
-readonly NACOS_OFFLINE_WAIT_TIME=${NACOS_OFFLINE_WAIT_TIME:-10}
 
 # 加载全局级和应用级自定义环境变量，确保停止服务时使用与启动一致的 Nacos 命名空间。
 if [ -f "${SERVICES_BASE_DIR}/.env" ]; then
@@ -42,6 +36,11 @@ if [ -f "${BASE_DIR}/.env" ]; then
     source "${BASE_DIR}/.env"
     set +a
 fi
+
+# 应用与全局环境加载后再固定超时，允许通过 .env 配置。
+readonly GRACEFUL_TIMEOUT="${GRACEFUL_TIMEOUT:-30}"
+readonly FORCE_TIMEOUT="${FORCE_TIMEOUT:-10}"
+readonly NACOS_OFFLINE_WAIT_TIME=${NACOS_OFFLINE_WAIT_TIME:-10}
 
 # Nacos 配置
 NACOS_SERVER=${NACOS_SERVER:-"nacos-server:8848"}

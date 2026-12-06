@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 双节点 Java 蓝绿发布；拓扑由项目环境提供，可独立复制。
+# 双节点 Java 蓝绿发布；拓扑由项目环境提供，在运维仓库维护和执行。
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 DEPLOY_SCRIPT="${DEPLOY_SCRIPT:-$SCRIPT_DIR/deploy.sh}"

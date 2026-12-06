@@ -1,0 +1,710 @@
+import com.cloudbees.groovy.cps.NonCPS
+
+final String FEISHU_NOTIFY_POLICY_FAILURE_ONLY = 'failure_only'
+final String FEISHU_NOTIFY_POLICY_FAILURE_OR_UNSTABLE = 'failure_or_unstable'
+final String FEISHU_NOTIFY_POLICY_ALWAYS = 'always'
+final String FEISHU_NOTIFY_POLICY_DISABLED = 'disabled'
+
+def helpers = null
+def publishJacocoChineseSummary = null
+def sendFeishuNotification = null
+
+//  CI/CD 流水线：Java 21 + Docker + Helm
+//
+// 【前置条件 - Jenkins 插件安装清单】
+// 在运行本流水线之前，必须在 Jenkins 中安装以下插件：
+//   系统管理 → 插件管理 → 可安装插件 中搜索并安装
+//
+// ┌─────────────────────────────────┬──────────────────────────────────────────┬────────────────────────────────────────────────────────┐
+// │ 插件名称                         │ 插件 ID                                 │ 用途说明                                                          │
+// ├─────────────────────────────────┼──────────────────────────────────────────┼────────────────────────────────────────────────────────┤
+// │ Git Parameter                   │ git-parameter                            │ gitParameter() 步骤：构建参数化选择 Git 分支/标签                  │
+// │ Active Choices                  │ uno-choice                               │ ChoiceParameter / CascadeChoiceParameter：动态级联选择参数        │
+// │ AnsiColor                       │ ansicolor                                │ ansiColor('xterm')：控制台彩色输出                                  │
+// │ Build User Vars                 │ build-user-vars                          │ wrap([$class:'BuildUser'])：注入构建触发者变量                      │
+// │ SonarQube Scanner               │ sonar                                    │ withSonarQubeEnv() / waitForQualityGate：代码质量扫描与门禁         │
+// │ HTML Publisher                  │ htmlpublisher                            │ publishHTML()：发布 OWASP 等 HTML 报告                              │
+// │ Workspace Cleanup               │ ws-cleanup                               │ cleanWs()：构建前后清理工作空间                                     │
+// │ Credentials Binding             │ credentials-binding                      │ withCredentials()：绑定 Jenkins 凭证到环境变量（通常随 Pipeline 预装）│
+// │ Pipeline Utility Steps          │ pipeline-utility-steps                   │ readFile / writeFile / fileExists 等文件操作步骤（通常随 Pipeline 预装）│
+// │ Allure Jenkins Plugin           │ allure-jenkins-plugin                    │ allure()：生成详细的 Allure 自动化测试可视化报告                    │
+// │ JaCoCo Plugin                   │ jacoco                                   │ jacoco()：记录代码覆盖率趋势图表并显示在 Job 面板                    │
+// │ Prometheus metrics              │ prometheus                               │ 暴露 /prometheus 端点，对接 Grafana CI/CD 监控大盘（无需修改脚本）  │
+// │ Build Monitor View              │ build-monitor-plugin                     │ 提供用于电视大屏投屏的 CI 实时状态聚合看板（无需修改脚本）          │
+// └─────────────────────────────────┴──────────────────────────────────────────┴────────────────────────────────────────────────────────┘
+//
+// 【前置条件 - JDK 工具配置】
+// 在 Jenkins 全局工具配置中注册 JDK 21，工具名称必须为 'jdk21'：
+//   系统管理 → 全局工具配置 → JDK → 新增
+//   - 名称：jdk21
+//   - 安装方式：选择 "Install automatically" 并选择对应版本，
+//     或手动指定 JAVA_HOME 路径（如 /usr/lib/jvm/java-21-openjdk）
+//
+// 【前置条件 - 全局凭证配置】
+// 需在 Jenkins 凭证管理中预先配置以下 Secret Text / Username-Password 凭证：
+//   - harbor-credentials：Harbor 镜像仓库用户名密码（Username-Password 类型）
+//   - feishu-jenkins-webhook：飞书机器人 Webhook URL（Secret Text 类型）
+//   - feishu-jenkins-signing-secret：飞书机器人签名密钥（Secret Text 类型）
+//   - kubeconfig-<clusterName>：各 K8s 集群的 Kubeconfig 文件（Secret File 类型）
+//
+// 【参数页注意事项】
+//   - modules 参数由 Active Choices 调用工作空间内的
+//     ./package.sh --list-modules --format=tsv 动态生成，服务名来源于打包脚本，
+//     不在 Jenkinsfile 中硬编码。
+//   - 新建流水线首次打开“Build with Parameters”时，Jenkins 可能尚未创建工作空间，
+//     此时 modules 只显示 ALL 和初始化提示；先运行一次流水线完成代码拉取后，再次进入
+//     参数页即可看到 user-service、wallet-service、sense-service 等可部署服务。
+//   - Jenkins 如启用 Script Security，Active Choices 脚本中的 ProcessBuilder / File /
+//     workspace 读取可能需要在 “In-process Script Approval” 中审批后才会显示完整服务列表。
+//   - deploy_action=deploy 表示调用 deploy.sh 的主机部署；deploy_remotes 留空或选择
+//     localhost 时部署到 Jenkins 部署编排节点本机；额外远程部署目标从带 deploy-app 标签的 Jenkins 节点配置读取。
+//   - 节点角色标签约定：deploy-controller 由 Jenkins 主机承担编排、编译、测试、打包及部署调度，
+//     deploy-app 仅用于提供应用主机远程部署目标（在 Jenkins Master 节点配置上添加该标签，
+//     可让 Master 本机也作为部署目标，显示为 Master 的实际 host）；deploy-default 与 deploy-app
+//     配合使用，标记在参数页默认勾选的远程目标。一旦任意 deploy-app 节点配置了 deploy-default 标签，
+//     仅带该标签的节点默认勾选，其余 deploy-app 节点显示但不勾选；若所有 deploy-app 节点
+//     均未配置 deploy-default，则保持全部默认勾选的向后兼容行为。
+//   - deploy_action=k8s_deploy 才表示 Docker 镜像推送 + Helm/K8s 发布；K8S_CLUSTER 仅在
+//     k8s_deploy 或 rollback 时可选。默认 deploy 主机部署时，dev-k8s-cluster 会联动禁用且不勾选。
+//
+@NonCPS
+def extractJacocoCoverageMetrics(def build) {
+    def action = build.rawBuild.getActions().find { it.getClass().getName() == 'hudson.plugins.jacoco.JacocoBuildAction' }
+    if (!action) {
+        return null
+    }
+    def report = action.getResult()
+    if (!report) {
+        return null
+    }
+
+    def toMap = { counter ->
+        if (!counter) {
+            return [covered: 0, missed: 0, total: 0, percentage: 0.0]
+        }
+        def percentage = 0.0
+        try {
+            percentage = counter.getPercentageFloat()
+        } catch (ignored) {
+            percentage = counter.getPercentage()
+        }
+        return [
+            covered: counter.getCovered() ?: 0,
+            missed: counter.getMissed() ?: 0,
+            total: counter.getTotal() ?: 0,
+            percentage: (percentage ?: 0) as BigDecimal
+        ]
+    }
+
+    return [
+        instruction: toMap(report.getInstructionCoverage()),
+        branch: toMap(report.getBranchCoverage()),
+        line: toMap(report.getLineCoverage()),
+        method: toMap(report.getMethodCoverage()),
+        class: toMap(report.getClassCoverage()),
+        complexity: toMap(report.getComplexityScore())
+    ]
+}
+
+properties([parameters([
+    string(name: 'git_url', defaultValue: '', description: '留空使用任务 SCM；填写时使用 branch 与 git_credentials_id'),
+    string(name: 'git_credentials_id', defaultValue: '', description: 'Git 凭据 ID'),
+    string(name: 'branch', defaultValue: '', description: '留空沿用任务 SCM 分支'),
+    string(name: 'jenkins_dir', defaultValue: 'jenkins', description: '项目内 Jenkins 配套目录'),
+    string(name: 'profile', defaultValue: 'dev', description: '构建 Profile / 部署环境'),
+    string(name: 'modules', defaultValue: 'ALL', description: 'ALL 或逗号分隔模块/服务；清单由 package.sh --list-modules 提供'),
+    choice(name: 'builder', choices: ['auto', 'mvn', 'mvnd'], description: 'auto 优先使用可用 mvnd'),
+    text(name: 'build_extra_args', defaultValue: '', description: '额外构建参数，一行一个；如 --tool-runtime=boot3。每行作为一个参数，不执行 Shell 表达式'),
+    string(name: 'jdk_tool', defaultValue: '', description: '可选 Jenkins JDK 工具名；留空使用 Agent 环境'),
+    string(name: 'maven_tool', defaultValue: '', description: '可选 Jenkins Maven 工具名'),
+    choice(name: 'deploy_action', choices: ['build_only', 'deploy', 'docker_push', 'k8s_deploy', 'rollback'], description: '默认仅构建；主机发布要求项目 deploy.sh 支持通用 Java 发布接口'),
+    string(name: 'deploy_remotes', defaultValue: '', description: 'SSH 别名或 user@host，逗号分隔；非生产可留空部署本机'),
+    string(name: 'ssh_credentials_id', defaultValue: '', description: '可选 SSH 私钥凭据 ID'),
+    string(name: 'prod_allowed_remotes', defaultValue: '', description: '生产主机目标白名单，逗号分隔'),
+    string(name: 'deploy_base_dir', defaultValue: '', description: '目标部署目录；留空使用部署入口默认值'),
+    string(name: 'deploy_jvm_opts', defaultValue: '', description: '可选 JVM 参数'),
+    string(name: 'deploy_startup_timeout', defaultValue: '60', description: '启动等待秒数'),
+    booleanParam(name: 'force_host_deploy', defaultValue: false, description: '强制主机发布'),
+    booleanParam(name: 'rolling_host_deploy', defaultValue: true, description: '主机发布失败时停止后续目标'),
+    string(name: 'rolling_gateway_port', defaultValue: '', description: '可选逐节点健康检查端口，按项目填写'),
+    string(name: 'rolling_health_path', defaultValue: '', description: '可选 HTTP 健康路径'),
+    string(name: 'docker_registry', defaultValue: '', description: '镜像仓库及可选项目路径，不含协议'),
+    string(name: 'docker_credentials_id', defaultValue: '', description: '可选仓库用户名密码凭据；留空使用 Agent 登录状态'),
+    string(name: 'dockerfile_path', defaultValue: 'docker/Dockerfile', description: '项目 Dockerfile'),
+    string(name: 'helm_chart_dir', defaultValue: 'docker/helm', description: '项目 Helm Chart'),
+    string(name: 'helm_release_prefix', defaultValue: '', description: '可选 Helm release 前缀'),
+    string(name: 'K8S_CLUSTER', defaultValue: '', description: '集群标识，逗号分隔；各自使用 kubeconfig-<标识> 凭据'),
+    booleanParam(name: 'rollback_on_failure', defaultValue: true, description: '主机发布失败回滚；Helm 失败自动恢复已完成的 release'),
+    string(name: 'smoke_test_url', defaultValue: '', description: '可选部署后 HTTP/HTTPS 冒烟地址'),
+    booleanParam(name: 'fast_mode', defaultValue: false, description: '跳过测试与可选质量检查；staging/prod 禁止'),
+    booleanParam(name: 'run_sonar', defaultValue: false, description: '执行 SonarQube 及质量门禁'),
+    string(name: 'sonar_server', defaultValue: 'SonarQube', description: 'Jenkins SonarQube 服务配置名'),
+    string(name: 'project_key', defaultValue: '', description: '启用 SonarQube 时必填的项目标识'),
+    booleanParam(name: 'run_sql_review', defaultValue: false, description: '执行轻量 SQL 规则检查'),
+    string(name: 'sql_dir', defaultValue: 'sql', description: '项目 SQL 目录'),
+    booleanParam(name: 'run_secret_check', defaultValue: true, description: '执行本地配置检查，命中内容不输出'),
+    booleanParam(name: 'run_skill_evals', defaultValue: false, description: '执行项目已有的 skill-up 评测，失败返回失败'),
+    string(name: 'skill_eval_file', defaultValue: '.agents/skills/code-review/evals/eval.yaml', description: '可选 Skill 评测文件'),
+    booleanParam(name: 'clean_workspace', defaultValue: false, description: '检出前清理本 Job 工作区'),
+    booleanParam(name: 'auto_build_enabled', defaultValue: true, description: '允许自动触发；关闭时仅手动触发继续'),
+    string(name: 'webhook_credentials_id', defaultValue: 'generic-webhook-token', description: 'Generic Webhook Trigger 使用的 Secret Text 凭据 ID'),
+    string(name: 'webhook_ref_regex', defaultValue: '^refs/heads/.*$', description: 'Webhook Git ref 过滤规则'),
+    choice(name: 'feishu_notify_policy', choices: ['failure_only', 'failure_or_unstable', 'always', 'disabled'], description: '可选通知策略'),
+    string(name: 'feishu_webhook_credentials_id', defaultValue: '', description: '可选飞书 Webhook Secret Text 凭据 ID'),
+    string(name: 'feishu_secret_credentials_id', defaultValue: '', description: '可选飞书签名 Secret Text 凭据 ID')
+])])
+
+pipeline {
+    agent any
+    options {
+        skipDefaultCheckout(true)
+        // 需要安装 AnsiColor 插件：https://plugins.jenkins.io/ansicolor/
+        ansiColor('xterm')
+        timestamps()
+        disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '15', artifactNumToKeepStr: '15', daysToKeepStr: '15'))
+        timeout(time: 45, unit: 'MINUTES') // 构建+扫描+镜像+部署，放宽超时限制
+    }
+    environment {
+        // 统一控制台输出编码，防止 Maven 或 Javac 输出中文乱码
+        LANG = "zh_CN.UTF-8"
+        MAVEN_OPTS = "-Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8"
+        JAVA_TOOL_OPTIONS = "-Dfile.encoding=UTF-8"
+        
+        // 目标镜像仓库 (Harbor 等)，请根据实际修改
+        DOCKER_REGISTRY = "${params.docker_registry}"
+        DOCKERFILE_PATH = "${params.dockerfile_path}"
+        HELM_CHART_DIR = "${params.helm_chart_dir}"
+        // 从 Jenkins 的全局凭证配置提取用户名密码，或者直接依赖宿主机 .docker/config.json
+        DOCKER_CREDENTIALS_ID = "${params.docker_credentials_id}"
+        // Jenkins Secret Text: webhook URL 与飞书机器人签名密钥
+        // 凭证 ID 对应 Jenkins 全局凭证：feishu-webhook-url（机器人地址）、feishu-token（签名校验）
+        FEISHU_WEBHOOK_CREDENTIALS_ID = "${params.feishu_webhook_credentials_id}"
+        FEISHU_SECRET_CREDENTIALS_ID = "${params.feishu_secret_credentials_id}"
+        SONAR_SCAN_RAN = "false"
+        MAVEN_COMMAND = "${params.builder}"
+        JENKINS_HELPER_DIR = "${params.jenkins_dir}"
+        CI_SQL_DIR = "${params.sql_dir}"
+    }
+    triggers {
+        GenericTrigger(
+            genericVariables: [[key: 'ref', value: '$.ref']],
+            tokenCredentialId: params.webhook_credentials_id ?: 'generic-webhook-token',
+            printContributedVariables: false,
+            printPostContent: false,
+            regexpFilterText: '$ref',
+            regexpFilterExpression: params.webhook_ref_regex ?: '^refs/heads/.*$'
+        )
+    }
+    stages {
+        stage('自动构建检查') {
+            when {
+                expression { !params.auto_build_enabled }
+            }
+            steps {
+                script {
+                    // 判断构建触发者：手动触发包含 UserIdCause，SCM 轮询触发不包含
+                    def causes = currentBuild.getBuildCauses()
+                    def isManual = causes.any { cause ->
+                        cause._class != null && cause._class.contains('UserIdCause')
+                    }
+                    if (!isManual) {
+                        echo "⚠️ 自动构建已禁用（auto_build_enabled=false），中止本次 SCM 轮询触发的构建。如需手动构建，请在构建参数页设置 auto_build_enabled=true 或直接触发。"
+                        currentBuild.result = 'NOT_BUILT'
+                        currentBuild.description = "自动构建已禁用，跳过 SCM 触发的构建"
+                        error("自动构建已禁用，中止 SCM 触发的构建")
+                    }
+                    echo "auto_build_enabled=false，但当前为手动触发，继续执行构建"
+                }
+            }
+        }
+        stage('环境清理') {
+            when { expression { params.clean_workspace } }
+            steps {
+                cleanWs(cleanWhenAborted: true, cleanWhenFailure: true, cleanWhenNotBuilt: true, cleanWhenSuccess: true, cleanWhenUnstable: true, deleteDirs: true)
+            }
+        }
+        stage('代码拉取') {
+            steps {
+                wrap([$class: 'BuildUser']) {
+                    script {
+                        if (params.jdk_tool?.trim()) {
+                            env.JAVA_HOME = tool(params.jdk_tool.trim())
+                            env.PATH = "${env.JAVA_HOME}/bin:${env.PATH}"
+                        }
+                        if (params.maven_tool?.trim()) {
+                            env.MAVEN_HOME = tool(params.maven_tool.trim())
+                            env.PATH = "${env.MAVEN_HOME}/bin:${env.PATH}"
+                        }
+                        def rawBranch = (params.branch ?: '').replaceFirst(/^origin\//, '')
+                        if (rawBranch && (!(rawBranch ==~ /[A-Za-z0-9_][A-Za-z0-9_.\/-]*/) || rawBranch.contains('..'))) error 'Git 分支格式无效'
+                        def helperDir = params.jenkins_dir ?: 'jenkins'
+                        if (!(helperDir ==~ /[A-Za-z0-9_.\/-]+/) || helperDir.startsWith('/') || helperDir.tokenize('/').contains('..')) error 'Jenkins 配套目录无效' 
+                        // 强制拉取对应分支名的最新远程指针，防止 GitSCM 复用已有的过期本地分支
+                        if (params.git_url?.trim()) {
+                            if (!rawBranch) error '填写 git_url 时必须明确指定 branch'
+                            checkout([$class: 'GitSCM', branches: [[name: rawBranch]], userRemoteConfigs: [[url: params.git_url.trim(), credentialsId: params.git_credentials_id ?: '']]])
+                        } else {
+                            checkout scm
+                        }
+                        env.COMMIT_ID = sh(returnStdout: true, script: 'git rev-parse HEAD').trim()
+                        // 为了镜像 TAG 使用，我们截取短 commit hash
+                        env.SHORT_COMMIT_ID = sh(returnStdout: true, script: 'git rev-parse --short HEAD').trim()
+                        env.GIT_COMMIT_AUTHOR = sh(returnStdout: true, script: "git log -1 --pretty=format:'%an'").trim()
+                        env.GIT_COMMIT_SUMMARY = sh(returnStdout: true, script: "git log -1 --pretty=format:'%h %s'").trim()
+                        def actualBranch = rawBranch ?: sh(returnStdout: true, script: 'git rev-parse --abbrev-ref HEAD').trim()
+                        def safeBranch = actualBranch.replaceAll(/[^A-Za-z0-9_.-]/, '-').take(80)
+                        env.SAFE_BRANCH = safeBranch
+                        env.IMAGE_TAG = "${safeBranch}-${env.SHORT_COMMIT_ID}-${BUILD_NUMBER}"
+                        env.GIT_LOG = sh(returnStdout: true, script: "git log -n 5 --pretty=format:'%Cred%h%Creset %s %Cgreen(%cr)%Creset' --abbrev-commit")
+                        echo "================================"
+                        echo "构建环境: ${params.profile}"
+                        echo "发布动作: ${params.deploy_action}"
+                        echo "当前提交: ${env.COMMIT_ID}"
+                        echo "镜像版本: ${env.IMAGE_TAG}"
+                        echo "================================"
+
+                        // 加载外部辅助脚本（避免 Groovy CPS Method too large 错误）
+                        helpers = load "${helperDir}/helpers.groovy"
+                        publishJacocoChineseSummary = load("${helperDir}/jacoco-cn.groovy").call(env, currentBuild)
+                        sendFeishuNotification = load("${helperDir}/feishu.groovy").call(env, params)
+
+                        currentBuild.displayName = "#${BUILD_NUMBER} ${params.profile}-${safeBranch}"
+                        env.BUILD_TRIGGER_NAME = helpers.resolveBuildTriggerName()
+                        helpers.updateBuildDescription()
+                    }
+                }
+            }
+        }
+        stage('参数校验与目标服务解析') {
+            steps {
+                script {
+                    if ((params.profile == 'staging' || params.profile == 'prod') && params.fast_mode) {
+                        error "staging/prod 环境禁止启用 fast_mode，请开启完整测试、质量扫描与安全检查。"
+                    }
+                    if ((params.deploy_action == 'k8s_deploy' || params.deploy_action == 'rollback') && !params.K8S_CLUSTER?.tokenize(',')?.find { !it.contains(':disabled') }) {
+                        error "k8s_deploy/rollback 必须选择至少一个可用 K8s 集群。"
+                    }
+                    if (params.deploy_action in ['k8s_deploy', 'rollback']) {
+                        if (!(params.profile ==~ /[a-z0-9]([-a-z0-9]*[a-z0-9])?/) || params.profile.size() > 63) error 'K8s namespace 无效'
+                        def clusters = params.K8S_CLUSTER.tokenize(',').findAll { !it.contains(':disabled') }.collect { it.replaceAll(/:selected$/, '').trim() }
+                        if (clusters.any { !(it ==~ /[A-Za-z0-9_.-]+/) }) error '集群标识无效'
+                    }
+                    if (params.profile == 'prod' && params.deploy_action == 'deploy') {
+                        if (!params.deploy_remotes?.trim()) {
+                            error "生产主机部署必须显式填写 deploy_remotes，禁止默认部署到 Jenkins 执行机本机。"
+                        }
+                        def allowedRemotes = params.prod_allowed_remotes?.tokenize(',')?.collect { it.trim() }?.findAll { it } ?: []
+                        def requestedRemotes = params.deploy_remotes.tokenize(',').collect { it.trim() }.findAll { it }
+                        if (allowedRemotes.isEmpty()) {
+                            error "生产主机部署必须配置 prod_allowed_remotes 白名单。"
+                        }
+                        def illegalRemotes = requestedRemotes.findAll { !allowedRemotes.contains(it) }
+                        if (!illegalRemotes.isEmpty()) {
+                            error "生产主机部署目标不在白名单内: ${illegalRemotes.join(',')}"
+                        }
+                    }
+
+                    if (!(params.profile ==~ /[A-Za-z0-9_][A-Za-z0-9_.-]*/)) error 'Profile 无效'
+                    if (params.deploy_action in ['docker_push', 'k8s_deploy']) {
+                        if (!(env.DOCKER_REGISTRY ==~ /[A-Za-z0-9][A-Za-z0-9_.:\/-]*/) || env.DOCKER_REGISTRY.contains('://')) error '必须配置有效的镜像仓库'
+                    }
+                    if (params.run_sonar && !(params.project_key ==~ /[A-Za-z0-9_.:-]+/)) error '启用 SonarQube 时必须配置项目标识'
+                    def discovery = sh(returnStatus: true, script: 'bash ./package.sh --list-modules --format=tsv > .jenkins-deployable-services.tsv 2> .jenkins-discovery.log')
+                    def deployableRows = []
+                    if (discovery == 0) {
+                        try { deployableRows = helpers.parseDeployableRows(readFile('.jenkins-deployable-services.tsv')) }
+                        catch (Exception ignored) { if (params.deploy_action != 'build_only') throw ignored }
+                    }
+                    if (!deployableRows && params.deploy_action != 'build_only') error '发布要求项目构建入口支持可部署模块 TSV 接口；请先适配项目入口'
+                    def selectedRows = deployableRows ? helpers.selectDeployableRows(deployableRows, params.modules?.toString()) : []
+                    if (!deployableRows) echo '项目未提供可部署 TSV 清单；只构建模式使用显式模块参数，禁止据此自动发布'
+                    writeFile file: '.jenkins-deployable-services.tsv', text: helpers.rowsToTsv(deployableRows) + '\n'
+                    writeFile file: '.jenkins-selected-services.tsv', text: helpers.rowsToTsv(selectedRows) + '\n'
+                    env.TARGET_MODULES = selectedRows ? selectedRows.collect { it.modulePath }.join(',') : ((params.modules?.trim() && params.modules.trim() != 'ALL') ? params.modules.trim() : '')
+                    env.TARGET_SERVICES = selectedRows.collect { it.serviceName }.join(',')
+                    writeFile file: '.jenkins-helm-completed.tsv', text: ''
+
+                    echo "目标服务: ${env.TARGET_SERVICES}"
+                    echo "目标模块: ${env.TARGET_MODULES}"
+                    helpers.updateBuildDescription(env.TARGET_SERVICES)
+                }
+            }
+        }
+        stage('编译构建与扫描') {
+            when {
+                expression { params.deploy_action != 'rollback' }
+            }
+            stages {
+                stage('编译打包 (JAR产物)') {
+                    steps {
+                        script {
+                            def packageArgs = "-P ${helpers.shellQuote(params.profile ?: 'dev')} "
+                            (params.build_extra_args ?: '').readLines().findAll { it.trim() }.each { packageArgs += helpers.shellQuote(it.trim()) + ' ' }
+                            if (env.TARGET_MODULES) {
+                                packageArgs += "-m ${helpers.shellQuote(env.TARGET_MODULES)} "
+                            }
+                            if (params.fast_mode) {
+                                echo "执行快速构建模式 (忽略测试)"
+                                sh "bash ./package.sh ${packageArgs}"
+                            } else {
+                                echo "执行严格构建模式 (包含单元测试)"
+                                sh "bash ./package.sh --with-tests ${packageArgs}"
+                            }
+                        }
+                    }
+                }
+                stage('SQL 审查') {
+                    when {
+                        expression { params.run_sql_review }
+                    }
+                    steps {
+                        sh '''#!/usr/bin/env bash
+                            set -euo pipefail
+                            export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+                            python3 "$JENKINS_HELPER_DIR/ci/check_sql_ci.py" --sql-dir "$CI_SQL_DIR"
+                            if command -v sqlfluff >/dev/null 2>&1; then
+                                sqlfluff --version
+                                sqlfluff lint "$CI_SQL_DIR/"
+                            else
+                                echo "sqlfluff 未安装，已执行内置 SQL 静态审查"
+                            fi
+                        '''
+                    }
+                }
+                stage('配置与密钥扫描') {
+                    when { expression { params.run_secret_check } }
+                    steps {
+                        sh 'bash "$JENKINS_HELPER_DIR/ci/check_sensitive_leaks.sh"'
+                    }
+                }
+                stage('Agent Skill 评测') {
+                    when {
+                        expression { !params.fast_mode && params.run_skill_evals }
+                    }
+                    steps {
+                        script {
+                            echo "运行 alibaba/skill-up Agent Skill 核心评测..."
+                            // 实际执行时依赖 npm 和 skill-up 全局安装
+                            // 由于是本地测试 demo，我们仅作执行容错
+                            withEnv(["CI_SKILL_EVAL_FILE=${params.skill_eval_file}"]) {
+                                sh 'skill-up run "$CI_SKILL_EVAL_FILE" --format junit --output-dir reports'
+                            }
+                        }
+                    }
+                    post {
+                        always {
+                            script {
+                                junit testResults: 'reports/**/*.xml', allowEmptyResults: true
+                            }
+                        }
+                    }
+                }
+                stage('代码规范与质量检查') {
+                    when {
+                        expression { !params.fast_mode && params.run_sonar }
+                    }
+                    steps {
+                        script {
+                            env.SONAR_SCAN_RAN = "false"
+                            try {
+                                echo "执行 SonarQube 代码审查..."
+                                timeout(time: 30, unit: 'MINUTES') {
+                                    withSonarQubeEnv(params.sonar_server ?: 'SonarQube') {
+                                        // 注意：SonarQube 社区版不支持 sonar.branch.name 参数（需 Developer Edition 及以上）。
+                                        // 当前部署为社区版，故移除分支参数；如后续升级到 Developer Edition，
+                                        // 可恢复为：-Dsonar.branch.name=${env.SAFE_BRANCH}
+                                        // 根据编译阶段的目标模块进行对齐扫描，避免未编译模块导致 Sonar 找不到 class 文件报错
+                                        def sonarArgs = ""
+                                        if (env.TARGET_MODULES) {
+                                            sonarArgs = "-pl ${helpers.shellQuote(env.TARGET_MODULES)} -am"
+                                        }
+                                        sh "mvn -B -ntp sonar:sonar -Dsonar.projectKey=${helpers.shellQuote(params.project_key)} -Dsonar.projectName=${helpers.shellQuote(params.project_key)} ${sonarArgs}"
+                                    }
+                                }
+                                env.SONAR_SCAN_RAN = "true"
+                            } catch (Exception e) {
+                                if (params.profile == 'test' || params.profile == 'staging' || params.profile == 'prod') {
+                                    error "SonarQube 代码审查失败，${params.profile} 环境禁止跳过质量门禁: ${e.message}"
+                                }
+                                echo "SonarQube 未配置或不可用，dev 环境降级跳过代码审查: ${e.message}"
+                            }
+                        }
+                    }
+                }
+
+            }
+        }
+        stage('等待质量门禁') {
+            when {
+                expression { !params.fast_mode && params.run_sonar && env.SONAR_SCAN_RAN == 'true' }
+            }
+            steps {
+                timeout(time: 5, unit: 'MINUTES') {
+                    waitForQualityGate abortPipeline: true
+                }
+            }
+        }
+        stage('归档构建制品') {
+            when { expression { params.deploy_action != 'rollback' } }
+            steps {
+                archiveArtifacts artifacts: '**/target/*.jar,**/target/*-bin.tar.gz', excludes: '**/*-sources.jar,**/*-javadoc.jar,**/*-tests.jar', fingerprint: true, allowEmptyArchive: false
+            }
+        }
+        stage('构建 Docker 镜像并推送') {
+            when {
+                expression { params.deploy_action == 'docker_push' || params.deploy_action == 'k8s_deploy' }
+            }
+            steps {
+                script {
+                    echo "开始 Docker 镜像构建流程..."
+                    if (!env.TARGET_MODULES) {
+                        error "未选择任何需要构建的模块"
+                    }
+
+                    if (env.DOCKER_CREDENTIALS_ID?.trim()) {
+                        withCredentials([usernamePassword(credentialsId: env.DOCKER_CREDENTIALS_ID, passwordVariable: 'HARBOR_PASSWORD', usernameVariable: 'HARBOR_USER')]) {
+                            sh '''#!/usr/bin/env bash
+set +x
+set -euo pipefail
+printf '%s' "$HARBOR_PASSWORD" | docker login -u "$HARBOR_USER" --password-stdin "${DOCKER_REGISTRY%%/*}"
+'''
+                        }
+                    }
+
+                    def selectedRows = helpers.parseDeployableRows(readFile('.jenkins-selected-services.tsv'))
+                    for (row in selectedRows) {
+                        def fullImageName = "${env.DOCKER_REGISTRY}/${row.serviceName}:${env.IMAGE_TAG}"
+
+                        echo ">> 正在为 [${row.serviceName}] 构建镜像: ${fullImageName}"
+
+                        sh """#!/usr/bin/env bash
+set -euo pipefail
+                            docker build \\
+                                -f ${helpers.shellQuote(env.DOCKERFILE_PATH)} \\
+                                --build-arg MODULE=${helpers.shellQuote(row.modulePath)} \\
+                                -t ${helpers.shellQuote(fullImageName)} .
+                        """
+
+                        echo ">> 正在推送镜像至仓库..."
+                        sh "docker push ${helpers.shellQuote(fullImageName)}"
+                        // 可选：同时打上 latest 标签
+                        // sh "docker tag ${fullImageName} ${env.DOCKER_REGISTRY}/${moduleName}:latest"
+                        // sh "docker push ${env.DOCKER_REGISTRY}/${moduleName}:latest"
+                    }
+                }
+            }
+        }
+        stage('K8s (Helm) 回滚') {
+            when {
+                expression { params.deploy_action == 'rollback' }
+            }
+            steps {
+                script {
+                    helpers.executeK8sRollback(params.profile, params.K8S_CLUSTER)
+                }
+            }
+        }
+        stage('生产发布审批') {
+            agent none
+            when {
+                expression { (params.deploy_action == 'deploy' || params.deploy_action == 'k8s_deploy') && params.profile == 'prod' }
+            }
+            steps {
+                timeout(time: 30, unit: 'MINUTES') {
+                    input message: "确认发布 ${env.IMAGE_TAG} 到生产环境？", ok: '确认发布'
+                }
+            }
+        }
+        stage('主机部署') {
+            when {
+                expression { params.deploy_action == 'deploy' }
+            }
+            steps {
+                script {
+                    sh '''#!/usr/bin/env bash
+set -euo pipefail
+python3 "$JENKINS_HELPER_DIR/ci/archive_services.py" --workspace "$WORKSPACE" --services .jenkins-selected-services.tsv --output ".ci-artifacts/$BUILD_NUMBER"
+'''
+                    archiveArtifacts artifacts: ".ci-artifacts/${env.BUILD_NUMBER}/**", fingerprint: true, allowEmptyArchive: false
+                    def hostDeployFailFastArg = (params.rolling_host_deploy || params.profile != 'dev') ? '--fail-fast' : ''
+                    def hostDeployFailurePolicyText = params.rolling_host_deploy
+                        ? '主机部署策略: 逐台滚动发布；当前节点部署及 Gateway 健康检查通过后才继续下一台，失败立即停止'
+                        : (params.profile == 'dev'
+                            ? '主机部署失败策略: dev 环境单服务启动失败不中断后续服务部署'
+                            : "主机部署失败策略: ${params.profile} 环境单服务启动失败将中断部署")
+                    echo hostDeployFailurePolicyText
+                    def startupStabilizeEnv = (params.profile == 'dev' && !params.rolling_host_deploy) ? 'STARTUP_STABILIZE_SECONDS=0' : ''
+                    def remoteHealthPort = params.rolling_host_deploy ? (params.rolling_gateway_port?.trim() ?: '') : ''
+                    def remoteHealthPath = params.rolling_host_deploy ? (params.rolling_health_path?.trim() ?: '') : ''
+                    def publishHost = {
+                        sh """#!/usr/bin/env bash
+set -euo pipefail
+                        TARGET_SERVICES=${helpers.shellQuote(env.TARGET_SERVICES ?: '')} \\
+                        SERVICE_NAMES=${helpers.shellQuote(env.TARGET_SERVICES ?: '')} \\
+                        REMOTES_STR=${helpers.shellQuote(params.deploy_remotes?.trim() ?: '')} \\
+                        DEPLOY_BASE_DIR=${helpers.shellQuote(params.deploy_base_dir?.trim() ?: '')} \\
+                        CUSTOM_JVM_OPTS=${helpers.shellQuote(params.deploy_jvm_opts?.trim() ?: '')} \\
+                        STARTUP_TIMEOUT=${helpers.shellQuote(params.deploy_startup_timeout?.trim() ?: '')} \\
+                        MAVEN_PROFILE=${helpers.shellQuote(params.profile ?: 'dev')} \\
+                        FORCE_DEPLOYMENT=${params.force_host_deploy ? 'true' : 'false'} \\
+                        PERFORM_ROLLBACK=${params.rollback_on_failure ? 'true' : 'false'} \\
+                        REMOTE_HEALTH_PORT=${helpers.shellQuote(remoteHealthPort)} \\
+                        REMOTE_HEALTH_PATH=${helpers.shellQuote(remoteHealthPath)} \\
+                        ${startupStabilizeEnv} \\
+                        ./deploy.sh -P ${helpers.shellQuote(params.profile ?: 'dev')} --skip-build --src-dir "\$WORKSPACE/.ci-artifacts/\${BUILD_NUMBER}" ${hostDeployFailFastArg}
+                    """
+                    }
+                    if (params.ssh_credentials_id?.trim()) {
+                        withCredentials([sshUserPrivateKey(credentialsId: params.ssh_credentials_id, keyFileVariable: 'DEPLOY_SSH_KEY')]) { publishHost() }
+                    } else { publishHost() }
+                }
+            }
+        }
+        stage('K8s (Helm) 集群部署') {
+            when {
+                expression { params.deploy_action == 'k8s_deploy' }
+            }
+            steps {
+                script {
+                    echo "正在向目标 K8s 集群进行灰度与全量部署..."
+                    // 解析目标命名空间
+                    def k8sNamespace = params.profile
+
+                    def deployableRows = helpers.parseDeployableRows(readFile('.jenkins-deployable-services.tsv'))
+                    def selectedRows = helpers.parseDeployableRows(readFile('.jenkins-selected-services.tsv'))
+                    def helmValuesArgs = "-f ${helpers.shellQuote(env.HELM_CHART_DIR + '/values.yaml')}"
+                    def profileValuesFile = "${env.HELM_CHART_DIR}/values-${params.profile}.yaml"
+                    if (fileExists(profileValuesFile)) {
+                        helmValuesArgs = "${helmValuesArgs} -f ${helpers.shellQuote(profileValuesFile)}"
+                    } else {
+                        echo "未发现环境 Helm values 文件: ${profileValuesFile}，仅使用默认 values.yaml"
+                    }
+
+                    for (cluster in params.K8S_CLUSTER.tokenize(',').findAll { !it.contains(':disabled') }) {
+                        def clusterName = cluster.replaceAll(/:selected$/, '').trim()
+                        echo "================================"
+                        echo "操作集群: ${clusterName} | 命名空间: ${k8sNamespace}"
+                        echo "================================"
+
+                        // 如使用 Kubeconfig 认证 (配合 Jenkins 凭证插件)
+                        withCredentials([file(credentialsId: "kubeconfig-${clusterName}", variable: 'KUBECONFIG')]) {
+                            for (row in selectedRows) {
+                                def disableArgs = helpers.disabledHelmServiceArgs(deployableRows)
+
+                                echo ">> 开始通过 Helm 部署/升级微服务: ${row.serviceName}"
+                                sh """#!/usr/bin/env bash
+set -euo pipefail
+                                    helm upgrade --install ${helpers.shellQuote(helpers.releaseName(row))} ${helpers.shellQuote(env.HELM_CHART_DIR)} \\
+                                        ${helmValuesArgs} \\
+                                        --namespace ${helpers.shellQuote(k8sNamespace)} \\
+                                        --create-namespace \\
+                                        --set-string ${helpers.shellQuote("global.env=" + params.profile)} \\
+                                        --set-string ${helpers.shellQuote("global.imageRegistry=" + env.DOCKER_REGISTRY)} \\
+                                        --set-string ${helpers.shellQuote("global.releaseBatch=" + env.IMAGE_TAG)} \\
+                                        ${disableArgs} \\
+                                        --set services.${row.helmKey}.enabled=true \\
+                                        --set-string ${helpers.shellQuote("services." + row.helmKey + ".image=" + row.serviceName)} \\
+                                        --set-string ${helpers.shellQuote("services." + row.helmKey + ".tag=" + env.IMAGE_TAG)} \\
+                                        --wait --timeout 5m ${params.rollback_on_failure ? '--atomic' : ''}
+                                """
+                                writeFile file: '.jenkins-helm-completed.tsv', text: readFile('.jenkins-helm-completed.tsv') + "${clusterName}\t${row.serviceName}\n"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        stage('部署后冒烟验证') {
+            when {
+                expression { (params.deploy_action == 'deploy' || params.deploy_action == 'k8s_deploy') && params.smoke_test_url?.trim() }
+            }
+            steps {
+                sh """#!/usr/bin/env bash
+set -euo pipefail
+                    set -euo pipefail
+                    curl -fsS --connect-timeout 5 --max-time 15 --retry 2 --retry-delay 2 ${helpers.shellQuote(params.smoke_test_url)}
+                """
+            }
+        }
+    }
+    post {
+        always {
+            script {
+                dir(env.WORKSPACE) {
+                    // 清理工作空间过期的构建缓存，防暴涨
+                    // sh "docker system prune -f"
+                    if (fileExists("./target/dependency-check-report.html")) {
+                        publishHTML([allowMissing: true, alwaysLinkToLastBuild: true, keepAll: true, reportDir: './target', reportFiles: 'dependency-check-report.html', reportName: 'Dependency Check 漏洞报告', reportTitles: '安全报告'])
+                    }
+                    if (!params.fast_mode) {
+                        // 原生 JUnit 报告（轻量级）
+                        junit allowEmptyResults: true, keepLongStdio: true, testResults: "**/target/surefire-reports/*.xml"
+
+                        // Allure 报告（富看板展示）
+                        // 需在 Jenkins 全局工具中配置 Allure Commandline，并确保 Maven 测试产物兼容（通常依赖 allure-junit5）
+                        try {
+                            allure([
+                                includeProperties: false,
+                                jdk: '',
+                                properties: [],
+                                reportBuildPolicy: 'ALWAYS',
+                                results: [[path: '**/target/allure-results'], [path: '**/target/surefire-reports']]
+                            ])
+                        } catch (Exception e) {
+                            echo "Allure 报告生成跳过 (未安装插件或暂无产物): ${e.getMessage()}"
+                        }
+
+                        // JaCoCo 趋势看板
+                        try {
+                            jacoco(
+                                execPattern: '**/target/jacoco.exec',
+                                classPattern: '**/target/classes',
+                                sourcePattern: '**/src/main/java',
+                                inclusionPattern: '**/*.class',
+                                exclusionPattern: '**/*Test.class,**/dto/**,**/entity/**,**/config/**'
+                            )
+                            if (publishJacocoChineseSummary != null) {
+                                publishJacocoChineseSummary(extractJacocoCoverageMetrics(currentBuild))
+                            } else {
+                                echo "JaCoCo 中文摘要发布跳过：辅助脚本未加载"
+                            }
+                        } catch (Exception e) {
+                            echo "JaCoCo 趋势生成跳过: ${e.getMessage()}"
+                            // 降级回退到发布 HTML 报告
+                            if (fileExists("./target/site/jacoco/index.html")) {
+                                publishHTML([allowMissing: true, alwaysLinkToLastBuild: true, keepAll: true, reportDir: './target/site/jacoco/', reportFiles: 'index.html', reportName: 'JaCoCo 覆盖率报告', reportTitles: '覆盖率报告'])
+                            }
+                        }
+                    }
+                    try {
+                        if (sendFeishuNotification != null) {
+                            sendFeishuNotification(currentBuild.currentResult ?: 'SUCCESS')
+                        } else {
+                            echo "飞书通知跳过：辅助脚本未加载"
+                        }
+                    } catch (err) {
+                        echo "飞书通知发送失败: ${err.getMessage()}"
+                    }
+                }
+            }
+        }
+        success {
+            echo "CI/CD Pipeline 执行成功！部署产物版本为: ${env.IMAGE_TAG}"
+        }
+        failure {
+            script {
+                dir(env.WORKSPACE) {
+                    if (helpers != null && params.deploy_action == 'k8s_deploy' && params.rollback_on_failure && fileExists('.jenkins-selected-services.tsv')) {
+                        try {
+                            helpers.executeK8sRollback(params.profile, params.K8S_CLUSTER, "部署失败自动回滚", true)
+                        } catch (rollbackErr) {
+                            echo "自动回滚失败: ${rollbackErr.getMessage()}"
+                        }
+                    }
+                }
+            }
+            echo "CI/CD Pipeline 执行失败，请检查构建或集群日志！"
+        }
+    }
+}

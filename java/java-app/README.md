@@ -6,7 +6,7 @@
 
 ## 构建与打包
 
-构建与部署配套包含 `package.sh`、`deploy.sh`、`start.sh`、`stop.sh`、`status.sh`、`skywalking-agent.sh`。普通 Java 服务项目建议整套放在项目根目录，蓝绿发布入口按需同目录复制；已有专用启停入口的项目保留业务入口，将通用运行配套放在 `scripts/java-app/`，避免同名覆盖。打包后采用 `bin/`、`lib/`、`conf/` 布局；`conf/` 支持 properties、yml、yaml，已有 `config/` 运行目录仍可读取。
+构建与部署配套包含 `package.sh`、`deploy.sh`、`start.sh`、`stop.sh`、`status.sh`、`skywalking-agent.sh`。普通 Java 服务项目建议整套放在项目根目录；已有专用启停入口的项目保留业务入口，将通用运行配套放在 `scripts/java-app/`，避免同名覆盖。蓝绿编排仅保留在运维仓库。打包后采用 `bin/`、`lib/`、`conf/` 布局；`conf/` 支持 properties、yml、yaml，已有 `config/` 运行目录仍可读取。
 
 所有项目路径从入口位置或显式参数解析；部署目录、服务根目录、工具、SSH 用户和后端地址由参数、环境变量或 SSH 配置提供。配套复制后不查找运维仓库，也不写入其绝对路径。标准用户缓存和默认部署目录可以覆盖，不作为项目绑定。
 
@@ -49,6 +49,8 @@ JAR 文件名支持字母、数字、下划线、点和连字符，必须指定�
 
 远程发布支持 SSH 别名或 `user@host`，使用 SSH 配置和主机指纹验证；`DEPLOY_SSH_KEY` 指定私钥，`DEPLOY_KNOWN_HOSTS` 指定主机指纹文件。临时分发目录按项目和本次任务隔离。CI 制品目录中的 `SHA256SUMS` 在发布前检查，远程分发另行生成校验清单并在停止服务前校验。
 
+远端部署目录和备份目录由目标机解析、校验，保留 `/home/...` 等目标系统路径；客户端用户主目录前缀按远端 `$HOME` 解释。目录校验通过后才写入环境配置。发布前检查压缩包是否可读取；停止命令及强制停止均失败时中止替换，保留当前服务。`GRACEFUL_TIMEOUT`、`FORCE_TIMEOUT` 等停止参数可通过应用或全局 `.env` 配置。
+
 运行脚本支持应用根目录和 `bin/` 两种位置，`--base-dir` 可明确应用目录。停止前核对 PID 对应的 Java 命令和目录；批量停止使用反向依赖顺序。优雅停止默认使用 `nacos-server:8848` 预摘流；可通过 `NACOS_SERVER` 覆盖地址，`NACOS_DRAIN_ENABLED=false` 关闭预摘流，登录凭据只从 `NACOS_USERNAME`、`NACOS_PASSWORD` 读取。`SKYWALKING_ENABLED=false` 明确关闭 Agent；启用时优先使用显式后端地址。
 
 部署与备份目标拒绝根目录、用户主目录、运维仓库及其祖先目录；目录解析包含已有软链接，脚本独立分发后也会识别位于目标路径中的运维仓库。
@@ -56,6 +58,8 @@ JAR 文件名支持字母、数字、下划线、点和连字符，必须指定�
 每个部署目录的服务使用 `.deploy-locks/<服务名>/` 原子目录锁。正常退出会释放本次锁；已有锁会阻止并发发布。异常中断留下锁时，先确认对应发布任务已经结束，再清理该服务的锁目录。
 
 成功发布后才按服务写入部署目录中的 `.deploy.manifest`，同时记录制品和部署配置摘要；失败的包下次仍会重试。制品、配套和配置均未变化且服务健康时才跳过更新；进程未运行时使用现有目录启动。JVM 参数、Nacos 分组、注册 IP、部署颜色、Agent 设置或环境文件变化会触发重新部署。旧格式缺少配置摘要时会重新校验并部署一次。容错模式继续处理后续服务，最终仍以非零状态报告失败。手动回滚后清除对应服务的成功快照。
+
+发布时指定的 JVM 参数与 Agent 选项会安全引用后写入服务 `.env`，供独立启动及 `status.sh restart` 复用。未指定新的 JVM 参数时保留已有应用配置；`.env` 权限为 600。
 
 ## 配套与同步
 
@@ -66,19 +70,21 @@ JAR 文件名支持字母、数字、下划线、点和连字符，必须指定�
 | 项目类型 | 配套位置与保留逻辑 |
 |---|---|
 | lhp、cmp-platform、moonJava | 根目录完整配套；Jenkinsfile 调用项目入口 |
-| javaAppTest | 根目录构建入口，通用运行配套位于 `scripts/java-app/`；测试启动由项目入口编排 |
+| javaAppTest | 根目录构建入口，部署薄入口调用 `scripts/java-app/` 配套；测试启动由项目入口编排 |
 | generator 生成的 Java 项目 | `assets/` 提供完整配套；前端子模块保留资源构建流程 |
 | generator 工具本身 | 保留 Boot2/Boot3 运行包构建；容器发布支持 Compose |
 | pip、echobot-engine | 根目录薄入口调用项目内构建脚本，仅构建；pip 保留自定义 Maven settings |
 
-`blue-green.sh` 可选复制到需要双节点发布的项目。配置、状态、部署和切流命令必须显式提供 `BLUE_REMOTE`、`GREEN_REMOTE`、`BLUE_IP`、`GREEN_IP`；切流还需 `LB_REMOTE` 和 Nginx 路径配置。可用 `REMOTE_DEPLOY_DIR`、`DEPLOY_PROFILE`、`GATEWAY_PORT` 覆盖环境。先执行 `--dry-run prepare` 或 `--dry-run switch blue` 检查计划，不预设项目 IP、账号或 Nginx 安装目录。
+容器发布的通用副本位于 `docker/container.sh`，与 generator 根目录容器发布入口保持一致，支持单容器及 Compose、健康检查、失败恢复旧容器；普通停止保留卷，`--purge` 才删除当前 Compose 项目的卷。可用 `bash docker/container.sh run --image example.invalid/app:ci --dry-run` 检查参数；实际发布需要可用 Docker 引擎。
+
+`blue-green.sh` 仅在运维仓库维护和执行，不复制到项目。配置、状态、部署和切流命令必须显式提供 `BLUE_REMOTE`、`GREEN_REMOTE`、`BLUE_IP`、`GREEN_IP`；切流还需 `LB_REMOTE` 和 Nginx 路径配置。可用 `REMOTE_DEPLOY_DIR`、`DEPLOY_PROFILE`、`GATEWAY_PORT` 覆盖环境。先执行 `--dry-run prepare` 或 `--dry-run switch blue` 检查计划，不预设项目 IP、账号或 Nginx 安装目录。
 
 构建使用项目 `package.sh`，蓝绿入口只编排节点配置、状态、部署和切流。分发、依赖顺序和批量启停分别复用现有配套；部署成功后显式执行切流，构建或发布失败不会自动切流。
 
 ```bash
 bash ./package.sh --dry-run --change-base HEAD~1
 bash ./package.sh --module user-service --with-tests
-bash ./blue-green.sh --dry-run deploy green --skip-build --src-dir /path/to/artifacts --services user-service
+bash /path/to/shell/java/java-app/blue-green.sh --dry-run deploy green --skip-build --src-dir /path/to/artifacts --services user-service
 ```
 
 ## 验证

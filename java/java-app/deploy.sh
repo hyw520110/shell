@@ -80,6 +80,8 @@ SKYWALKING_AGENT_JAR="${SKYWALKING_AGENT_JAR:-}"
 REMOTE_HEALTH_PORT="${REMOTE_HEALTH_PORT:-}"
 REMOTE_HEALTH_PATH="${REMOTE_HEALTH_PATH:-}"
 REMOTE_HEALTH_TIMEOUT="${REMOTE_HEALTH_TIMEOUT:-60}"
+REMOTE_DEPLOY_BASE_DIR=""
+REMOTE_CUSTOM_BACKUP_DIR=""
 JAR_FILE="${JAR_FILE:-}"
 HEALTH_URL="${HEALTH_URL:-}"
 HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-60}"
@@ -115,13 +117,13 @@ show_help() {
   --src-dir <目录>         服务包(.tar.gz)源目录。默认: ~/tmp。
   --project-dir <目录>     指定项目根目录，读取该项目的构建脚本与服务顺序。
   --jar <文件>            发布单个 JAR，必须用 --services 指定一个服务名。
-  -d, --deploy-dir <目录>  基础部署目录。默认: ~/webapps。
+  -d, --deploy-dir <目录>  基础部署目录，远程路径由目标机解析。默认: ~/webapps。
   -P, --profile <环境>     Maven 部署环境/Profile (dev, test, prod)。默认: dev。
   -j, --jvm <参数>         指定JVM参数。
   --fail-fast             首个服务部署失败时立即终止；默认 dev 关闭，test/staging/prod 开启。
   --rollback              部署失败时自动回滚到上一个版本。
   --rollback-only         手动恢复一个服务的最新备份，必须指定 --services。
-  --backup-dir <目录>      指定备份目录。
+  --backup-dir <目录>      指定备份目录，远程部署时传递给目标机。
   --keep-backups <数量>    保留的备份数量 (默认: 5)。
   --dry-run-cleanup       仅显示备份清理信息而不实际删除。
   --dry-run               只显示部署目标和操作，不构建、不传输、不修改目录。
@@ -324,6 +326,37 @@ validate_deploy_directory() {
         done
     done
     printf '%s\n' "$target"
+}
+
+validate_remote_directory_input() {
+    local path="$1"
+    [[ -n "$path" && "$path" != / && "$path" != "$HOME" ]] || { log_error '远程目录不能是根目录或用户主目录'; return 1; }
+    case "/$path/" in */./*|*/../*) log_error '远程目录不能包含点路径段'; return 1 ;; esac
+    printf '%s\n' "$path"
+}
+
+remote_directory_expression() {
+    local path="$1" quoted
+    if [[ "$path" == "$HOME/"* ]]; then
+        printf -v quoted '%q' "${path#$HOME/}"
+        printf '"$HOME"/%s' "$quoted"
+    else
+        printf '%q' "$path"
+    fi
+}
+
+update_remote_branch_namespace() {
+    [ "$IS_REMOTE_EXECUTION" = true ] && [ "$MAVEN_PROFILE" = dev ] && [ -n "${DEPLOY_BRANCH_NAMESPACE:-}" ] || return 0
+    [[ "$DEPLOY_BRANCH_NAMESPACE" != HEAD && "$DEPLOY_BRANCH_NAMESPACE" =~ ^[A-Za-z0-9_./-]+$ ]] || return 1
+    mkdir -p "$DEPLOY_BASE_DIR" || return 1
+    local temporary
+    temporary=$(mktemp "$DEPLOY_BASE_DIR/.env.XXXXXX") || return 1
+    if [ -f "$DEPLOY_BASE_DIR/.env" ]; then
+        awk '!/^NACOS_DISCOVERY_NAMESPACE=/' "$DEPLOY_BASE_DIR/.env" > "$temporary" || { rm -f "$temporary"; return 1; }
+    fi
+    if ! printf 'NACOS_DISCOVERY_NAMESPACE=%q\n' "$DEPLOY_BRANCH_NAMESPACE" >> "$temporary" || ! chmod 600 "$temporary" || ! mv "$temporary" "$DEPLOY_BASE_DIR/.env"; then
+        rm -f "$temporary"; return 1
+    fi
 }
 
 find_support_file() {
@@ -585,6 +618,13 @@ rollback_to_backup() {
 update_application_env() {
     local directory="$1" key value temp
     local entries=()
+    # 保留发布时指定的运行参数，独立 start/status restart 才能使用相同配置。
+    [ -z "$CUSTOM_JVM_OPTS" ] || entries+=("CUSTOM_JVM_OPTS=$CUSTOM_JVM_OPTS")
+    entries+=("SKYWALKING_ENABLED=$SKYWALKING_ENABLED")
+    [ -z "$SW_AGENT_COLLECTOR_BACKEND_SERVICES" ] || entries+=("SW_AGENT_COLLECTOR_BACKEND_SERVICES=$SW_AGENT_COLLECTOR_BACKEND_SERVICES")
+    [ -z "$SKYWALKING_AGENT_VERSION" ] || entries+=("SKYWALKING_AGENT_VERSION=$SKYWALKING_AGENT_VERSION")
+    [ -z "$SKYWALKING_AGENT_JAR" ] || entries+=("SKYWALKING_AGENT_JAR=$SKYWALKING_AGENT_JAR")
+    entries+=("SKYWALKING_GRPC_LOG_LEVEL=$SKYWALKING_GRPC_LOG_LEVEL")
     if [ -n "$NACOS_DISCOVERY_GROUP" ]; then entries+=("NACOS_DISCOVERY_GROUP=$NACOS_DISCOVERY_GROUP" "NACOS_GROUP=$NACOS_DISCOVERY_GROUP" "SPRING_CLOUD_NACOS_DISCOVERY_GROUP=$NACOS_DISCOVERY_GROUP"); fi
     if [ -n "$NACOS_DISCOVERY_IP" ]; then entries+=("NACOS_DISCOVERY_IP=$NACOS_DISCOVERY_IP" "SPRING_CLOUD_NACOS_DISCOVERY_IP=$NACOS_DISCOVERY_IP"); fi
     [ -z "$DEPLOY_COLOR" ] || entries+=("DEPLOY_COLOR=$DEPLOY_COLOR")
@@ -617,6 +657,10 @@ deploy_service() (
     printf '%s\n' "$$" > "$lock/pid" || return 1
     local pkg=$(find_package_path "$name" "$GZ_FILE_DIR")
     [ -z "$pkg" ] && { log_error "未找到服务包: $name"; return 1; }
+    if [ -z "$JAR_FILE" ] && ! tar -tzf "$pkg" >/dev/null; then
+        log_error "服务压缩包无效，保持 $name 当前版本运行: $pkg"
+        return 1
+    fi
     log_info ">>> 正在部署: $name"
     local start=$(get_now_ms); local bk_root="${DEPLOY_BASE_DIR%/*}/backup/${name}"
     [ -n "$CUSTOM_BACKUP_DIR" ] && bk_root="$CUSTOM_BACKUP_DIR/${name}"
@@ -625,7 +669,10 @@ deploy_service() (
         log_debug "正在尝试优雅停止 $name..."
         if ! "${dir}/bin/stop.sh" --app-name "$name" --base-dir "$dir" >/dev/null 2>&1; then
             log_warn "停止超时，正在强制停止..."
-            "${dir}/bin/stop.sh" --app-name "$name" --base-dir "$dir" -f >/dev/null 2>&1 || true
+            if ! "${dir}/bin/stop.sh" --app-name "$name" --base-dir "$dir" -f >/dev/null 2>&1; then
+                log_error "无法停止 $name，拒绝替换正在使用的服务目录"
+                return 1
+            fi
         fi
     fi
     if [ -d "$dir" ]; then
@@ -959,26 +1006,20 @@ distribute_to_remote() {
         [ ${#sync_files[@]} -gt 5 ] && log_info "实际同步文件: ${sync_files[*]:0:5} ...等 ${#sync_files[@]} 个" || log_info "实际同步文件: ${sync_files[*]}"
     fi
     rm -f "$r_log"
-    local root_expr='"$HOME/webapps"' quoted
+    local root_expr='"$HOME/webapps"' backup_expr="''" quoted
     if [ "$DEPLOY_DIR_EXPLICIT" = true ]; then
-        if [[ "$DEPLOY_BASE_DIR" == "$HOME/"* ]]; then
-            printf -v quoted '%q' "${DEPLOY_BASE_DIR#$HOME/}"
-            root_expr='"$HOME"/'"$quoted"
-        else
-            printf -v root_expr '%q' "$DEPLOY_BASE_DIR"
-        fi
+        root_expr=$(remote_directory_expression "$REMOTE_DEPLOY_BASE_DIR") || return 1
     fi
-    local cmd="mkdir -p $root_expr && "
+    if [ -n "$REMOTE_CUSTOM_BACKUP_DIR" ]; then
+        backup_expr=$(remote_directory_expression "$REMOTE_CUSTOM_BACKUP_DIR") || return 1
+    fi
+    local git_branch=""
     if [ "$MAVEN_PROFILE" = dev ]; then
-        local git_branch=""
         git_branch=$(git -C "$CURRENT_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
-        if [[ "$git_branch" != HEAD && "$git_branch" =~ ^[A-Za-z0-9_./-]+$ ]]; then
-            printf -v quoted '%q' "NACOS_DISCOVERY_NAMESPACE=$git_branch"
-            cmd+="touch $root_expr/.env && (grep -v '^NACOS_DISCOVERY_NAMESPACE=' $root_expr/.env || true) > $root_expr/.env.next && "
-            cmd+="printf '%s\\n' $quoted >> $root_expr/.env.next && chmod 600 $root_expr/.env.next && mv $root_expr/.env.next $root_expr/.env && "
-        fi
+        [[ "$git_branch" != HEAD && "$git_branch" =~ ^[A-Za-z0-9_./-]+$ ]] || git_branch=""
     fi
-    cmd+="export GZ_FILE_DIR=\"\$HOME/$r_tmp\" DEPLOY_BASE_DIR=$root_expr "
+    # 路径的真实解析和目录写入由远端入口校验后执行。
+    local cmd="export GZ_FILE_DIR=\"\$HOME/$r_tmp\" DEPLOY_BASE_DIR=$root_expr CUSTOM_BACKUP_DIR=$backup_expr "
     local assignments=(
         "MAVEN_PROFILE=$MAVEN_PROFILE" "ORDERED_SERVICE_LIST=$ORDERED_SERVICE_LIST" "SERVICE_NAMES=$ORDERED_SERVICE_LIST"
         "FORCE_DEPLOYMENT=$FORCE_DEPLOYMENT" "CUSTOM_JVM_OPTS=$CUSTOM_JVM_OPTS" "LOG_LEVEL=$LOG_LEVEL" "STARTUP_TIMEOUT=$STARTUP_TIMEOUT"
@@ -989,6 +1030,7 @@ distribute_to_remote() {
         "NO_STARTUP_LOG=$NO_STARTUP_LOG" "DRY_RUN_CLEANUP=$DRY_RUN_CLEANUP" "HEALTH_URL=$HEALTH_URL" "HEALTH_TIMEOUT=$HEALTH_TIMEOUT"
         "NACOS_DISCOVERY_GROUP=$NACOS_DISCOVERY_GROUP" "NACOS_DISCOVERY_IP=$NACOS_DISCOVERY_IP" "DEPLOY_COLOR=$DEPLOY_COLOR"
         "DEPLOY_CHECKSUM_FILE=$checksum_name"
+        "DEPLOY_BRANCH_NAMESPACE=$git_branch"
     )
     local assignment
     for assignment in "${assignments[@]}"; do
@@ -1124,10 +1166,19 @@ main() {
     GZ_FILE_DIR="${GZ_FILE_DIR:-$HOME/tmp/${PROJECT_NAME//[^A-Za-z0-9_.-]/_}/deploy-$(date +%Y%m%d%H%M%S)-$$}"
     BUILD_FILE="$CURRENT_DIR/package.sh"
     DEPENDENCY_FILE="$CURRENT_DIR/.service-order.conf"
-    DEPLOY_BASE_DIR=$(validate_deploy_directory "$DEPLOY_BASE_DIR") || return 1
+    if [ "$IS_REMOTE_EXECUTION" != true ] && [ -n "$REMOTES_STR" ]; then
+        normalize_remotes "$REMOTES_STR"
+    fi
+    if [ -n "$REMOTES_STR" ]; then
+        REMOTE_DEPLOY_BASE_DIR=$(validate_remote_directory_input "$DEPLOY_BASE_DIR") || return 1
+        if [ -n "$CUSTOM_BACKUP_DIR" ]; then REMOTE_CUSTOM_BACKUP_DIR=$(validate_remote_directory_input "$CUSTOM_BACKUP_DIR") || return 1; fi
+    fi
+    if [ "$IS_REMOTE_EXECUTION" = true ] || [ "$LOCAL_DEPLOY_REQUESTED" = true ] || [ -z "$REMOTES_STR" ]; then
+        DEPLOY_BASE_DIR=$(validate_deploy_directory "$DEPLOY_BASE_DIR") || return 1
+        if [ -n "$CUSTOM_BACKUP_DIR" ]; then CUSTOM_BACKUP_DIR=$(validate_deploy_directory "$CUSTOM_BACKUP_DIR") || return 1; fi
+    fi
     GZ_FILE_DIR=$(validate_deploy_directory "$GZ_FILE_DIR") || return 1
     REMOTE_MANIFEST_PATH="${DEPLOY_BASE_DIR}/.deploy.manifest"
-    if [ -n "$CUSTOM_BACKUP_DIR" ]; then CUSTOM_BACKUP_DIR=$(validate_deploy_directory "$CUSTOM_BACKUP_DIR") || return 1; fi
     [[ "$HEALTH_TIMEOUT" =~ ^[1-9][0-9]*$ && ${#HEALTH_TIMEOUT} -le 6 ]] || die '--health-timeout 必须为正整数（最多六位）'
     if [ -n "$HEALTH_URL" ]; then
         [[ "$HEALTH_URL" =~ ^https?://[^[:space:]]+$ ]] || die '--health-url 必须为 HTTP/HTTPS URL'
@@ -1165,6 +1216,7 @@ main() {
         return 0
     fi
     check_command tar ssh rsync grep awk sed "${HASH_CMD%% *}"
+    update_remote_branch_namespace || return 1
     mkdir -p "$GZ_FILE_DIR"
     local overall_status=0
     if [ "$IS_REMOTE_EXECUTION" = true ]; then
@@ -1177,9 +1229,6 @@ main() {
         execute_deployment_plan "$ORDERED_SERVICE_LIST"
     else prepare_packages || return $?
         verify_package_checksums || return 1
-        if [ -n "$REMOTES_STR" ]; then
-            normalize_remotes "$REMOTES_STR"
-        fi
         if [ "$LOCAL_DEPLOY_REQUESTED" = true ] || [ -z "$REMOTES_STR" ]; then
             log_info "=== 本机(localhost)部署开始 ==="
             if ! execute_deployment_plan "$ORDERED_SERVICE_LIST"; then
