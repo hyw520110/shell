@@ -486,12 +486,12 @@ list_available_modules() {
         case "$output_format" in
             table)
                 printf '%-5s %-45s %-25s %-25s\n' "序号" "模块路径" "服务名" "Helm Key"
-                collect_deployable_module_rows | while IFS=$'\t' read -r order module_path service_name helm_key; do
+                collect_selected_deployable_module_rows | while IFS=$'\t' read -r order module_path service_name helm_key; do
                     printf '%-5s %-45s %-25s %-25s\n' "$order" "$module_path" "$service_name" "$helm_key"
                 done
                 ;;
             tsv)
-                collect_deployable_module_rows
+                collect_selected_deployable_module_rows
                 ;;
             *)
                 die "不支持的输出格式: ${output_format}。支持 table、tsv"
@@ -1147,6 +1147,19 @@ match_module_fuzzy() {
 }
 
 # 查找匹配的模块（支持模糊匹配模块名）
+expand_selected_module_path() {
+    local relative="$1" visited="${2:-}" absolute child children
+    absolute=$(cd "$PROJECT_ROOT_DIR/$relative" && pwd -P) || return 1
+    [[ "$visited" != *"|$absolute|"* ]] || { log_error '模块声明存在循环'; return 1; }
+    printf '%s\n' "$relative"
+    children=$(extract_modules_from_pom "$absolute/pom.xml" /dev/stdout) || return 1
+    while IFS= read -r child; do
+        [ -n "$child" ] || continue
+        [ -f "$absolute/$child/pom.xml" ] || { log_error "模块 POM 不存在: $relative/$child"; return 1; }
+        expand_selected_module_path "$relative/$child" "$visited|$absolute|" || return 1
+    done <<< "$children"
+}
+
 find_matching_modules() {
     local target_modules="$1"
     log_debug "进入 find_matching_modules 函数，目标模块: $target_modules"
@@ -1189,8 +1202,11 @@ find_matching_modules() {
         fi
     done
 
-    # 6. 去重并输出匹配结果（逗号分隔）
-    local joined_modules=$(printf ',%s' "${matched_modules[@]}" | sed 's/^,//' | sort -u)
+    # -pl 仅选聚合 POM 不会构建其子模块，必须显式展开声明的 reactor。
+    local expanded module
+    expanded=$(for module in "${matched_modules[@]}"; do expand_selected_module_path "$module" || exit 1; done) || return 1
+    local joined_modules
+    joined_modules=$(printf '%s\n' "$expanded" | awk 'NF && !seen[$0]++' | paste -sd ',' -)
     log_debug "最终匹配到的去重模块列表: '$joined_modules'"
 
     # 7. 输出结果（可用于 mvn -pl 参数）
@@ -1204,7 +1220,8 @@ build_maven_command() {
     # 模块选择需要先于 goal 判定：公共库模块参与构建时只能用 install 刷新本地仓库。
     local modules_to_build=""
     if [ -n "$TARGET_MODULE" ]; then
-        modules_to_build=$(find_matching_modules "$TARGET_MODULE" | tr '\n' ',' | sed 's/,$//')
+        modules_to_build=$(find_matching_modules "$TARGET_MODULE") || return 1
+        [ -n "$modules_to_build" ] || { log_error '所选模块为空'; return 1; }
     else
         # 动态变更模块检测：仅当未显式指定模块时启用。
         # detect_changed_modules 幂等，可安全调用；结果为全局 DYNAMIC_CHANGED_MODULES。
@@ -1602,13 +1619,13 @@ execute_build() {
     local build_duration=$((build_end_time - build_start_time))
 
     if [ $maven_exit_code -ne 0 ] || grep -q "Exception in thread" "$BUILD_LOG_FILE"; then
-        log_error "构建失败（耗时: ${build_duration}s）"
+        if [ "$maven_exit_code" -eq 0 ]; then maven_exit_code=1; fi
+        log_error "构建失败（退出码: ${maven_exit_code}，耗时: ${build_duration}s）"
         if [[ "$VERBOSE_MODE" != true ]]; then
             print_build_failure_excerpt "$BUILD_LOG_FILE"
         fi
         log_error "完整构建日志: $BUILD_LOG_FILE"
         FAILURE_REPORTED=true
-        if [ "$maven_exit_code" -eq 0 ]; then return 1; fi
         return "$maven_exit_code"
     fi
 
@@ -1682,16 +1699,73 @@ find_module_dir_by_artifact() {
     return 1
 }
 
+collect_selected_deployable_module_rows() {
+    if [ -z "$TARGET_MODULE" ]; then collect_deployable_module_rows; return; fi
+    local selected module_path row prefix _order _service _helm
+    selected=$(find_matching_modules "$TARGET_MODULE") || return 1
+    [ -n "$selected" ] || { log_error "未匹配到模块: $TARGET_MODULE"; return 1; }
+    selected="${selected//,/$'\n'}"
+    while IFS= read -r row; do
+        IFS=$'\t' read -r _order module_path _service _helm <<< "$row"
+        while IFS= read -r prefix; do
+            if [[ "$prefix" = . || "$module_path" = "$prefix" || "$module_path" = "$prefix/"* ]]; then
+                printf '%s\n' "$row"
+                break
+            fi
+        done <<< "$selected"
+    done < <(collect_deployable_module_rows)
+}
+
 find_boot_jar_for_module() {
     local module_dir=$1
     local artifact_id=$2
 
-    find "$module_dir/target" -maxdepth 1 -type f \
-        -name "${artifact_id}-*.jar" \
-        ! -name "original-*" \
-        ! -name "*-sources.jar" \
-        ! -name "*-javadoc.jar" \
-        -print 2>/dev/null | sort | tail -n 1
+    local properties="$module_dir/target/maven-archiver/pom.properties" version="" candidate
+    if [ -f "$properties" ]; then
+        version=$(sed -n 's/^version=//p' "$properties" | tr -d '\r' | head -n 1)
+        if [ -n "$version" ] && [ -f "$module_dir/target/$artifact_id-$version.jar" ]; then
+            printf '%s\n' "$module_dir/target/$artifact_id-$version.jar"
+            return 0
+        fi
+    fi
+    local candidates=()
+    for candidate in "$module_dir/target/"*.jar; do
+        [ -f "$candidate" ] || continue
+        case "$(basename "$candidate")" in original-*|*-sources.jar|*-javadoc.jar|*-tests.jar) continue ;; esac
+        candidates+=("$candidate")
+    done
+    if [ -n "$version" ] && command -v python3 >/dev/null 2>&1; then
+        local confirmed
+        confirmed=$(python3 - "$artifact_id" "$version" "${candidates[@]+"${candidates[@]}"}" <<'PY'
+import sys, zipfile
+matches = []
+for path in sys.argv[3:]:
+    try:
+        with zipfile.ZipFile(path) as archive:
+            for entry in archive.infolist():
+                if not entry.filename.endswith('/pom.properties') or entry.file_size > 65536:
+                    continue
+                values = dict(line.split('=', 1) for line in archive.read(entry).decode('utf-8').splitlines() if '=' in line and not line.startswith('#'))
+                if values.get('artifactId') == sys.argv[1] and values.get('version') == sys.argv[2]:
+                    matches.append(path)
+                    break
+    except (OSError, ValueError, UnicodeError, zipfile.BadZipFile):
+        pass
+if len(matches) == 1:
+    print(matches[0])
+PY
+) || return 1
+        if [ -n "$confirmed" ]; then printf '%s\n' "$confirmed"; return 0; fi
+    fi
+    # 不猜版本或使用文件时间选择旧包；标准构建优先采用 Maven 写出的坐标。
+    if [ ${#candidates[@]} -eq 1 ]; then
+        if [ -z "$version" ]; then
+            printf '%s\n' "${candidates[0]}"
+            return 0
+        fi
+    fi
+    log_error "无法唯一确认 $artifact_id 的当前 JAR，请检查 Maven 产物或执行干净构建"
+    return 1
 }
 
 copy_if_exists() {
@@ -1719,6 +1793,11 @@ create_boot_deploy_package() {
 
     jar_base=$(basename "$jar_file" .jar)
     version="${jar_base#${service_name}-}"
+    if [ -f "$module_dir/target/maven-archiver/pom.properties" ]; then
+        local maven_version
+        maven_version=$(sed -n 's/^version=//p' "$module_dir/target/maven-archiver/pom.properties" | tr -d '\r' | head -n 1)
+        [ -z "$maven_version" ] || version="$maven_version"
+    fi
     package_name="${service_name}-${version}-bin"
     package_file="${module_dir}/target/${package_name}.tar.gz"
     local input_signature="" receipt="${package_file}.inputs.sha256" runtime_inputs=() script_name runtime_script
@@ -1826,11 +1905,13 @@ generate_dependency_file() {
 }
 
 create_missing_boot_deploy_packages() {
-    # 通用性：不依赖依赖顺序文件，直接动态扫描全部可部署模块并生成部署包。
+    # 不依赖依赖顺序文件；显式选择模块时只生成所选模块的部署包。
     # 单服务时无 .service-order.conf，此函数仍需能发现服务并打包；
     # 多服务时文件仅用于部署/启动脚本编排顺序，不影响这里打包。
     local service_name
     local module_path
+    local selected_rows
+    selected_rows=$(collect_selected_deployable_module_rows) || return 1
     while IFS=$'\t' read -r _order module_path service_name _helm_key; do
         [ -z "$service_name" ] && continue
         local module_dir="$PROJECT_ROOT_DIR/$module_path"
@@ -1844,14 +1925,14 @@ create_missing_boot_deploy_packages() {
         fi
 
         local jar_file
-        jar_file=$(find_boot_jar_for_module "$module_dir" "$service_name")
+        jar_file=$(find_boot_jar_for_module "$module_dir" "$service_name") || return 1
         if [ -z "$jar_file" ]; then
             log_error "未找到 $service_name 的可执行 jar，无法生成部署包"
             return 1
         fi
 
         create_boot_deploy_package "$service_name" "$module_dir" "$jar_file" || return $?
-    done < <(collect_deployable_module_rows)
+    done <<< "$selected_rows"
 }
 # 提取构建顺序
 extract_build_order_from_log() {

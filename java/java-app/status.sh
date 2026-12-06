@@ -1050,18 +1050,42 @@ parse_service_list() {
     echo "${resolved_services[@]}"
 }
 
-# 批量启动服务
+service_command_descendants() {
+    local parent="$1" child
+    while IFS= read -r child; do
+        [[ "$child" =~ ^[0-9]+$ ]] || continue
+        service_command_descendants "$child"
+        printf '%s\n' "$child"
+    done < <(pgrep -P "$parent" 2>/dev/null || true)
+}
+
+# 限制本次启停命令；超时只清理该命令创建的进程树。
 run_service_with_timeout() {
     local seconds="$1"; shift
-    if command -v timeout >/dev/null 2>&1; then timeout "$seconds" "$@"; return $?; fi
     "$@" &
-    local worker=$! timer result
-    (sleep "$seconds"; kill -TERM "$worker" 2>/dev/null || true) &
-    timer=$!
-    if wait "$worker"; then result=0; else result=$?; fi
-    kill "$timer" 2>/dev/null || true
-    wait "$timer" 2>/dev/null || true
-    return "$result"
+    local worker=$! deadline=$((SECONDS + seconds)) child index worker_started
+    worker_started=$(ps -p "$worker" -o lstart= 2>/dev/null || true)
+    local children=() child_started=()
+    while kill -0 "$worker" 2>/dev/null; do
+        if (( SECONDS >= deadline )); then
+            while IFS= read -r child; do
+                children+=("$child")
+                child_started+=("$(ps -p "$child" -o lstart= 2>/dev/null || true)")
+            done < <(service_command_descendants "$worker")
+            kill -TERM "$worker" ${children[@]+"${children[@]}"} 2>/dev/null || true
+            sleep 1
+            for ((index=0; index<${#children[@]}; index++)); do
+                child="${children[$index]}"
+                # 同时核对启动时间，避免给已经复用的 PID 发信号。
+                if [[ -n "${child_started[$index]}" && "$(ps -p "$child" -o lstart= 2>/dev/null || true)" == "${child_started[$index]}" ]]; then kill -KILL "$child" 2>/dev/null || true; fi
+            done
+            if [[ -n "$worker_started" && "$(ps -p "$worker" -o lstart= 2>/dev/null || true)" == "$worker_started" ]]; then kill -KILL "$worker" 2>/dev/null || true; fi
+            wait "$worker" 2>/dev/null || true
+            return 124
+        fi
+        sleep 0.2
+    done
+    if wait "$worker"; then return 0; else return $?; fi
 }
 
 start_services() {

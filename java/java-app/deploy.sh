@@ -435,15 +435,19 @@ find_package_path() {
         [ -f "$JAR_FILE" ] && printf '%s\n' "$JAR_FILE"
         return 0
     fi
-    local p="" f
+    local p="" f count=0 version="" properties="$dir/maven-archiver/pom.properties"
+    if [ -f "$properties" ]; then version=$(sed -n 's/^version=//p' "$properties" | tr -d '\r' | head -n 1); fi
     for f in "${dir}/${name}-"*.tar.gz "${dir}/${name}.tar.gz"; do
-        if [ -f "$f" ] && { [ -z "$p" ] || [ "$f" -nt "$p" ]; }; then p="$f"; fi
+        [ -f "$f" ] || continue
+        if [ -n "$version" ] && [[ "$(basename "$f")" != "$name-$version.tar.gz" && "$(basename "$f")" != "$name-$version-"*.tar.gz ]]; then continue; fi
+        p="$f"; count=$((count + 1))
     done
-    if [ -z "$p" ] && [ -d "$dir" ]; then
+    if [ "$count" -eq 0 ] && [ -z "$version" ] && [ -d "$dir" ]; then
         while IFS= read -r f; do
-            if [ -z "$p" ] || [ "$f" -nt "$p" ]; then p="$f"; fi
+            p="$f"; count=$((count + 1))
         done < <(find "$dir" -type f \( -name "${name}-*.tar.gz" -o -name "${name}.tar.gz" \) -print | sort)
     fi
+    if [ "$count" -gt 1 ]; then log_error "服务 $name 存在多个候选发布包，请使用只包含目标版本的制品目录"; return 1; fi
     echo "$p"
 }
 
@@ -598,16 +602,19 @@ update_application_env() {
     mv "$temp" "$directory/.env"
 }
 
-deploy_service() {
-    local name=$1; local dir="${DEPLOY_BASE_DIR}/${name}"; local lock="/tmp/${name}.deploy.lock"
+deploy_service() (
+    local name=$1; local dir="${DEPLOY_BASE_DIR}/${name}"
+    local lock="$DEPLOY_BASE_DIR/.deploy-locks/$name"
     validate_deploy_directory "$dir" >/dev/null || return 1
     local prod_backup_dir=""
     local staging_dir="${DEPLOY_BASE_DIR}/.deploy-staging/${name}.$$"
-    if [ -f "$lock" ]; then
-        local pid=$(cat "$lock" 2>/dev/null || echo "")
-        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then log_error "$name 正在部署中，跳过"; return 1; fi
+    mkdir -p "$DEPLOY_BASE_DIR/.deploy-locks" || return 1
+    if ! mkdir "$lock" 2>/dev/null; then
+        log_error "$name 有发布任务或遗留锁，请确认后清理: $lock"
+        return 1
     fi
-    echo "$$ " > "$lock"; trap "rm -f '$lock'" RETURN
+    trap 'rm -f -- "$lock/pid"; rmdir -- "$lock" 2>/dev/null || true' EXIT
+    printf '%s\n' "$$" > "$lock/pid" || return 1
     local pkg=$(find_package_path "$name" "$GZ_FILE_DIR")
     [ -z "$pkg" ] && { log_error "未找到服务包: $name"; return 1; }
     log_info ">>> 正在部署: $name"
@@ -728,6 +735,23 @@ deploy_service() {
     safe_remove_tree "$staging_dir" || true
     log_info "$name 部署成功，耗时 $(format_duration_ms $(($(get_now_ms) - start)))"
     return 0
+)
+
+deployment_context_hash() {
+    local service="$1" item support
+    {
+        printf '%s\0' "$MAVEN_PROFILE" "$CUSTOM_JVM_OPTS" "$NACOS_DISCOVERY_GROUP" "$NACOS_DISCOVERY_IP" "$DEPLOY_COLOR" \
+            "$SKYWALKING_ENABLED" "$SKYWALKING_BACKEND_SERVICES" "$SW_AGENT_COLLECTOR_BACKEND_SERVICES" \
+            "$SKYWALKING_GRPC_LOG_LEVEL" "$SKYWALKING_AGENT_VERSION" "$SKYWALKING_AGENT_JAR"
+        for item in "${SCRIPTS_AND_CONFIGS[@]}"; do
+            support=$(find_support_file "$item")
+            printf '%s\0' "$item"
+            if [ -n "$support" ]; then calculate_file_hash "$support"; fi
+        done
+        for item in "$DEPLOY_BASE_DIR/.env" "$DEPLOY_BASE_DIR/$service/.env"; do
+            if [ -f "$item" ]; then calculate_file_hash "$item"; else printf 'missing\n'; fi
+        done
+    } | $HASH_CMD | awk '{print $1}'
 }
 
 execute_deployment_plan() {
@@ -735,11 +759,11 @@ execute_deployment_plan() {
     install_deploy_root_helpers
     local failed_services=()
     local skipped_services=()
-    local input=() s p pn ph old_h unchanged ok
+    local input=() s p pn ph old_h old_context context unchanged ok
     IFS=',' read -r -a input <<< "$list"
     local new_m
     new_m=$(mktemp "${DEPLOY_BASE_DIR}/.deploy-manifest.XXXXXX") || return 1
-    if [ -f "$REMOTE_MANIFEST_PATH" ]; then cp "$REMOTE_MANIFEST_PATH" "$new_m"; fi
+    if [ -f "$REMOTE_MANIFEST_PATH" ]; then cp "$REMOTE_MANIFEST_PATH" "$new_m" || { rm -f "$new_m"; return 1; }; fi
     log_info "按依赖顺序处理服务: $list"
     for s in "${input[@]}"; do
         if [[ ! "$s" =~ ^[A-Za-z0-9_-][A-Za-z0-9_.-]*$ || "$s" = '.' || "$s" = '..' ]]; then
@@ -763,8 +787,10 @@ execute_deployment_plan() {
             continue
         fi
         old_h=$(awk -v name="$pn" -v service="$s" '$2 == name && ($3 == service || $3 == "") {print $1; exit}' "$new_m")
+        old_context=$(awk -v name="$pn" -v service="$s" '$2 == name && $3 == service {print $4; exit}' "$new_m")
+        context=$(deployment_context_hash "$s") || return 1
         unchanged=false; ok=false
-        if [ "$FORCE_DEPLOYMENT" != true ] && [ "$ph" = "$old_h" ] && [ -x "$DEPLOY_BASE_DIR/$s/bin/start.sh" ]; then
+        if [ "$FORCE_DEPLOYMENT" != true ] && [ "$ph" = "$old_h" ] && [ "$context" = "$old_context" ] && [ -x "$DEPLOY_BASE_DIR/$s/bin/start.sh" ]; then
             unchanged=true
             if service_is_running "$s"; then
                 if check_service_health; then ok=true; fi
@@ -780,16 +806,17 @@ execute_deployment_plan() {
                 ((skip+=1)); skipped_services+=("$s")
             else
                 ((succ+=1))
-                awk -v name="$pn" -v service="$s" '!($2 == name && ($3 == service || $3 == ""))' "$new_m" > "$new_m.next"
-                printf '%s %s %s\n' "$ph" "$pn" "$s" >> "$new_m.next"
-                mv "$new_m.next" "$new_m"
+                context=$(deployment_context_hash "$s") || return 1
+                awk -v name="$pn" -v service="$s" '!($2 == name && ($3 == service || $3 == ""))' "$new_m" > "$new_m.next" || return 1
+                printf '%s %s %s %s\n' "$ph" "$pn" "$s" "$context" >> "$new_m.next" || return 1
+                mv "$new_m.next" "$new_m" || return 1
             fi
         else
             ((fail+=1)); failed_services+=("$s")
             [ "$FAIL_FAST" != true ] || break
         fi
     done
-    if [ -s "$new_m" ]; then mv "$new_m" "$REMOTE_MANIFEST_PATH"; else rm -f "$new_m"; fi
+    if [ -s "$new_m" ]; then mv "$new_m" "$REMOTE_MANIFEST_PATH" || return 1; else rm -f "$new_m"; fi
     log_info "任务结束: 成功 $succ, 失败 $fail, 跳过 $skip (总耗时 $(format_duration_ms $(($(get_now_ms) - start))))"
     [ ${#failed_services[@]} -gt 0 ] && log_warn "失败服务: ${failed_services[*]}"
     [ ${#skipped_services[@]} -gt 0 ] && log_info "跳过服务: ${skipped_services[*]}"
@@ -798,24 +825,19 @@ execute_deployment_plan() {
 }
 
 # 编排逻辑
-prepare_packages() {
-    if [ -n "$JAR_FILE" ]; then export ORDERED_SERVICE_LIST="$SERVICE_NAMES"; return 0; fi
-    local rows="" order module service helm package target
-    local available=() selected=() requested=()
+discover_service_rows() {
     if [ -f "$BUILD_FILE" ] && [ -f "$CURRENT_DIR/pom.xml" ]; then
-        if [ "$SKIP_BUILD" != true ]; then
-            local build_args=(-P "$MAVEN_PROFILE")
-            [ "$FORCE_BUILD" != true ] || build_args+=(--force-build)
-            [ -z "$SERVICE_NAMES" ] || build_args+=("--module=$SERVICE_NAMES")
-            bash "$BUILD_FILE" "${build_args[@]}" || return $?
-        fi
-        rows=$(bash "$BUILD_FILE" --list-modules --format=tsv) || return $?
-        while IFS=$'\t' read -r order module service helm; do
-            [ -z "$service" ] || available+=("$service")
-        done <<< "$rows"
-    elif [ "$SKIP_BUILD" != true ]; then
-        die '构建需要项目 package.sh 和 pom.xml；可用 --project-dir 指定项目，或 --skip-build 发布已有制品'
+        bash "$BUILD_FILE" --list-modules --format=tsv
     fi
+}
+
+select_deployment_services() {
+    if [ -n "$JAR_FILE" ]; then ORDERED_SERVICE_LIST="$SERVICE_NAMES"; return 0; fi
+    local rows="$1" order module service helm target
+    local available=() selected=() requested=()
+    while IFS=$'\t' read -r order module service helm; do
+        [ -z "$service" ] || available+=("$service")
+    done <<< "$rows"
     if [ ${#available[@]} -eq 0 ] && [ -f "$DEPENDENCY_FILE" ]; then
         source "$DEPENDENCY_FILE"
         available=(${SERVICE_DEPENDENCY_ORDER[@]+"${SERVICE_DEPENDENCY_ORDER[@]}"})
@@ -837,17 +859,34 @@ prepare_packages() {
         selected=(${available[@]+"${available[@]}"})
     fi
     [ ${#selected[@]} -gt 0 ] || die '未识别到服务；请用 --services 指定服务名'
+    ORDERED_SERVICE_LIST=$(join_array_comma "${selected[@]}")
+}
+
+prepare_packages() {
+    if [ -n "$JAR_FILE" ]; then export ORDERED_SERVICE_LIST="$SERVICE_NAMES"; return 0; fi
+    local rows order module service helm package target
+    if [ "$SKIP_BUILD" != true ]; then
+        [ -f "$BUILD_FILE" ] && [ -f "$CURRENT_DIR/pom.xml" ] || die '构建需要项目 package.sh 和 pom.xml；可用 --project-dir 指定项目，或 --skip-build 发布已有制品'
+        local build_args=(-P "$MAVEN_PROFILE")
+        [ "$FORCE_BUILD" != true ] || build_args+=(--force-build)
+        [ -z "$SERVICE_NAMES" ] || build_args+=("--module=$SERVICE_NAMES")
+        bash "$BUILD_FILE" "${build_args[@]}" || return $?
+    fi
+    rows=$(discover_service_rows) || return 1
+    select_deployment_services "$rows" || return 1
+    local selected=()
+    IFS=',' read -r -a selected <<< "$ORDERED_SERVICE_LIST"
     if [ "$SKIP_BUILD" != true ]; then
         while IFS=$'\t' read -r order module service helm; do
             for target in "${selected[@]}"; do
                 [ "$service" = "$target" ] || continue
-                package=$(find_package_path "$service" "$CURRENT_DIR/$module/target")
+                package=$(find_package_path "$service" "$CURRENT_DIR/$module/target") || return 1
                 [ -n "$package" ] || die "未找到构建产物: $service"
                 rsync -a "$package" "$GZ_FILE_DIR/" || return 1
             done
         done <<< "$rows"
     fi
-    export ORDERED_SERVICE_LIST=$(join_array_comma "${selected[@]}")
+    export ORDERED_SERVICE_LIST
 }
 
 verify_package_checksums() {
@@ -1103,13 +1142,9 @@ main() {
     fi
     apply_deploy_failure_policy
     if [ "$DRY_RUN" = true ]; then
-        # dry-run 不构建，但尝试轻量发现服务列表
-        if [ -z "$ORDERED_SERVICE_LIST" ] && [ -f "$BUILD_FILE" ] && [ -f "$CURRENT_DIR/pom.xml" ]; then
-            local _rows _svc
-            _rows=$(bash "$BUILD_FILE" --list-modules --format=tsv 2>/dev/null) || true
-            _svc=$(while IFS=$'\t' read -r _o _m _s _h; do [ -n "$_s" ] && printf '%s,' "$_s"; done <<< "$_rows")
-            ORDERED_SERVICE_LIST=${_svc%,}
-        fi
+        local preview_rows
+        preview_rows=$(discover_service_rows) || return 1
+        select_deployment_services "$preview_rows" || return 1
         printf '项目: %s\nProfile: %s\n制品目录: %s\n部署目录: %s\n服务: %s\n目标: %s\n手动回滚: %s\n' "$CURRENT_DIR" "$MAVEN_PROFILE" "$GZ_FILE_DIR" "$DEPLOY_BASE_DIR" "${ORDERED_SERVICE_LIST:-自动发现}" "${REMOTES_STR:-本机}" "$ROLLBACK_ONLY"
         return 0
     fi

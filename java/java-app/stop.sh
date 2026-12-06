@@ -44,7 +44,8 @@ if [ -f "${BASE_DIR}/.env" ]; then
 fi
 
 # Nacos 配置
-NACOS_SERVER=${NACOS_SERVER:-} # 显式提供时执行注册中心排空；否则由应用自身完成关闭。
+NACOS_SERVER=${NACOS_SERVER:-"nacos-server:8848"}
+NACOS_DRAIN_ENABLED=${NACOS_DRAIN_ENABLED:-true}
 NACOS_CONTEXT_PATH=${NACOS_CONTEXT_PATH:-"/nacos"} # Nacos 的 Context Path
 NACOS_NAMESPACE=${NACOS_NAMESPACE:-${NACOS_DISCOVERY_NAMESPACE:-"public"}} # Nacos 命名空间
 NACOS_GROUP=${NACOS_GROUP:-${NACOS_DISCOVERY_GROUP:-"DEFAULT_GROUP"}}
@@ -856,7 +857,7 @@ stop_application() {
     fi
 
     # 优雅停止模式下先从 Nacos 注销服务
-    if [ "$force_mode" = false ] && [ -n "$NACOS_SERVER" ]; then
+    if [ "$force_mode" = false ] && [ "$NACOS_DRAIN_ENABLED" = true ] && [ -n "$NACOS_SERVER" ]; then
         log_info "执行 Nacos 服务优雅下线..."
         unregister_from_nacos
         # 留出流量排空（Traffic Draining）窗口期，等待上游服务和网关刷新路由列表

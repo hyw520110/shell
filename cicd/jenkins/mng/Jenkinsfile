@@ -64,15 +64,23 @@ set -euo pipefail
 mkdir -p "$ARTIFACT_DIRECTORY"
 entry=package.sh
 [[ -f "$entry" ]] || entry=scripts/java-app/package.sh
-bash "$entry" --list-modules --format=tsv > "$ARTIFACT_DIRECTORY/services.tsv"
+list_args=(--list-modules --format=tsv)
+[[ -z "$BUILD_SERVICES" ]] || list_args+=(--module "$BUILD_SERVICES")
+bash "$entry" "${list_args[@]}" > "$ARTIFACT_DIRECTORY/services.tsv"
 while IFS=$'\t' read -r order module service helm; do
     [[ -n "$service" ]] || continue
     newest=''
+    version=''
+    properties="$WORKSPACE/$module/target/maven-archiver/pom.properties"
+    [[ ! -f "$properties" ]] || version=$(sed -n 's/^version=//p' "$properties" | tr -d '\r' | head -n 1)
+    candidates=0
     for file in "$WORKSPACE/$module/target/$service"*-bin.tar.gz; do
         [[ -f "$file" ]] || continue
-        if [[ -z "$newest" || "$file" -nt "$newest" ]]; then newest="$file"; fi
+        if [[ -n "$version" && "$(basename "$file")" != "$service-$version-bin.tar.gz" ]]; then continue; fi
+        newest="$file"; candidates=$((candidates + 1))
     done
-    [[ -n "$newest" ]] || continue
+    (( candidates <= 1 )) || { echo "服务 $service 存在多个候选包，拒绝猜测版本"; exit 1; }
+    [[ -n "$newest" ]] || { echo "缺少服务 $service 的当前发布包"; exit 1; }
     destination="$ARTIFACT_DIRECTORY/$(basename "$newest")"
     [[ ! -f "$destination" ]] || { echo "制品名称重复: $(basename "$newest")"; exit 1; }
     cp "$newest" "$destination"

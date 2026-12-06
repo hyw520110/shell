@@ -19,7 +19,7 @@ fail() { printf '[ERROR] %s\n' "$*" >&2; exit 1; }
 help() {
     cat <<'EOF'
 用法: blue-green.sh [--dry-run] <prepare|status|deploy blue|green|switch blue|green>
-deploy 后可追加 deploy.sh 参数。
+deploy 后可追加 deploy.sh 参数；构建使用项目 package.sh，部署和切流分开执行。
 
 项目拓扑（必填）: BLUE_REMOTE、GREEN_REMOTE、BLUE_IP、GREEN_IP。
 SSH 目标支持别名或 user@host，沿用已有 SSH 主机指纹配置。
@@ -27,6 +27,7 @@ SSH 目标支持别名或 user@host，沿用已有 SSH 主机指纹配置。
 可选: DEPLOY_PROFILE、REMOTE_DEPLOY_DIR、GATEWAY_PORT、NACOS_GROUP_PREFIX、
 SKYWALKING_BACKEND、NGINX_USE_SUDO=true、DEPLOY_SSH_KEY、DEPLOY_KNOWN_HOSTS。
 REMOTE_DEPLOY_DIR 默认是远程用户主目录下的 webapps，支持绝对路径。
+DEPLOY_SCRIPT 可覆盖同目录的部署入口。
 
 prepare 写入每个节点的 .env，保留其他配置并备份原文件。
 deploy 发布一个颜色；switch 检查目标端口，校验 Nginx 后切流，失败恢复配置。

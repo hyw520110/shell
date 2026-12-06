@@ -401,9 +401,11 @@ get_port_owner() {
 }
 
 port_has_jenkins_docker_binding() {
-    local port="$1"
+    local port="$1" container
     docker_available || return 1
-    docker inspect jenkins --format='{{range $p,$c := .NetworkSettings.Ports}}{{$p}} {{end}}' 2>/dev/null | grep -q "$port"
+    container=$(jenkins_container_id) || return 1
+    [ -n "$container" ] || return 1
+    docker inspect "$container" --format='{{range .NetworkSettings.Ports}}{{range .}}{{println .HostPort}}{{end}}{{end}}' 2>/dev/null | grep -Fxq "$port"
 }
 
 owner_is_jenkins() {
@@ -1319,6 +1321,16 @@ uninstall_jenkins() {
 show_status() {
     info "Jenkins 状态检查"
     echo ""
+    if [[ -f "$INSTALL_DIR/docker-compose.yml" ]]; then
+        local container running
+        docker_available || { warn 'Docker 不可用，无法查询该实例'; return 1; }
+        container=$(jenkins_container_id) || return 1
+        if [[ -z "$container" ]]; then warn '该 Compose 项目尚未创建 Jenkins 容器'; return 0; fi
+        ok "当前 Compose 服务容器: $container"
+        running=$(docker inspect "$container" --format '{{.State.Running}}') || return 1
+        if [[ "$running" == true ]]; then ok 'Docker 容器运行中'; else warn 'Docker 容器未运行'; fi
+        return 0
+    fi
     
     # 检查进程
     print_jenkins_status || true
@@ -1354,15 +1366,6 @@ show_status() {
     fi
     echo ""
     
-    # 检查 Docker 容器
-    if docker_available && docker ps -a --format '{{.Names}}' | grep -q "^jenkins$"; then
-        ok "Docker 容器存在: jenkins"
-        if docker ps --format '{{.Names}}' | grep -q "^jenkins$"; then
-            ok "Docker 容器运行中"
-        else
-            warn "Docker 容器未运行"
-        fi
-    fi
 }
 
 # === 重启 ===
@@ -1376,6 +1379,26 @@ restart_jenkins() {
         error '当前目录没有可管理的 Jenkins 安装'; return 1
     fi
     health_check "$(listen_url "$HTTP_LISTEN_ADDRESS" "$HTTP_PORT")" 60
+}
+
+# 主机升级的每个失败阶段都由调用方统一回滚。
+apply_host_jenkins_upgrade() {
+    local war_path="$1"
+    cp "$war_path" "$INSTALL_DIR/jenkins.war" || return 1
+    edit_jenkins_script "s/_port=[0-9]+/_port=${HTTP_PORT}/g; s/--httpPort=[0-9]+/--httpPort=${HTTP_PORT}/g; s/_bind=\"[^\"]*\"/_bind=\"${HTTP_LISTEN_ADDRESS}\"/g; s/--httpListenAddress=\"[^\"]*\"/--httpListenAddress=\"${HTTP_LISTEN_ADDRESS}\"/g" "$INSTALL_DIR/start.sh" || return 1
+    bash "$INSTALL_DIR/start.sh" || return 1
+    health_check "$(listen_url "$HTTP_LISTEN_ADDRESS" "$HTTP_PORT")" 120 || return 1
+}
+
+restore_host_jenkins_upgrade() {
+    local file
+    [[ -n "$LAST_BACKUP_DIR" && -f "$LAST_BACKUP_DIR/jenkins.war" && -f "$LAST_BACKUP_DIR/start.sh" ]] || { error '升级备份不完整，无法自动恢复'; return 1; }
+    stop_jenkins_instance || return 1
+    for file in jenkins.war start.sh stop.sh status.sh logs.sh; do
+        if [[ -f "$LAST_BACKUP_DIR/$file" ]]; then cp -p "$LAST_BACKUP_DIR/$file" "$INSTALL_DIR/$file" || return 1; fi
+    done
+    bash "$INSTALL_DIR/start.sh" || { error '旧版本文件已恢复，启动命令失败，请检查实例日志'; return 1; }
+    info '旧版本文件已恢复，启动命令已执行'
 }
 
 # === 升级 ===
@@ -1421,63 +1444,41 @@ upgrade_jenkins() {
     fi
 
     # 备份
-    backup_jenkins
+    [[ -f "$INSTALL_DIR/start.sh" ]] || { error '缺少当前实例启动入口，拒绝升级'; return 1; }
+    backup_jenkins || return 1
     
     # 下载新版本
-    local war_name="jenkins.war"
-    local war_path="$DOWNLOAD_DIR/$war_name"
-    local url="https://get.jenkins.io/war-stable/${JENKINS_VERSION}/${war_name}"
+    local war_path url="https://get.jenkins.io/war-stable/${JENKINS_VERSION}/jenkins.war"
+    mkdir -p "$DOWNLOAD_DIR" || return 1
+    war_path=$(mktemp "$DOWNLOAD_DIR/jenkins-upgrade.XXXXXX") || return 1
     
     info "下载新版本: $url"
-    rm -f "$war_path"
     if ! download_file "$url" "$war_path"; then
         error "下载失败"
-        exit 1
+        rm -f "$war_path"
+        return 1
     fi
 
     local downloaded_version
-    downloaded_version=$(unzip -p "$war_path" META-INF/MANIFEST.MF 2>/dev/null \
-        | awk -F': ' '/^Jenkins-Version:/{gsub(/\r/,"",$2); version=$2} END{print version}')
+    if ! downloaded_version=$(unzip -p "$war_path" META-INF/MANIFEST.MF 2>/dev/null \
+        | awk -F': ' '/^Jenkins-Version:/{gsub(/\r/,"",$2); version=$2} END{print version}'); then
+        rm -f "$war_path"; error '无法读取下载的 WAR'; return 1
+    fi
     if [[ "$downloaded_version" != "$JENKINS_VERSION" ]]; then
         error "Jenkins WAR 版本校验失败: 期望 $JENKINS_VERSION，实际 ${downloaded_version:-未知}"
-        exit 1
+        rm -f "$war_path"
+        return 1
     fi
     
     # 替换 war 文件
-    stop_jenkins_instance || return 1
-    cp "$war_path" "$INSTALL_DIR/$war_name"
-
-    # 旧安装脚本内端口是生成时固化的；升级时同步本次指定端口和监听地址。
-    if [[ -f "$INSTALL_DIR/start.sh" ]]; then
-        edit_jenkins_script "s/_port=[0-9]+/_port=${HTTP_PORT}/g; s/--httpPort=[0-9]+/--httpPort=${HTTP_PORT}/g; s/_bind=\"[^\"]*\"/_bind=\"${HTTP_LISTEN_ADDRESS}\"/g; s/--httpListenAddress=\"[^\"]*\"/--httpListenAddress=\"${HTTP_LISTEN_ADDRESS}\"/g" "$INSTALL_DIR/start.sh"
+    if ! stop_jenkins_instance; then rm -f "$war_path"; return 1; fi
+    if ! apply_host_jenkins_upgrade "$war_path"; then
+        warn '升级替换、启动或健康检查失败，恢复旧版本'
+        restore_host_jenkins_upgrade || error '自动恢复未全部完成，请使用备份人工处理'
+        rm -f "$war_path"
+        return 1
     fi
-    if [[ -f "$INSTALL_DIR/stop.sh" ]]; then
-        edit_jenkins_script "s/--httpPort=[0-9]+/--httpPort=${HTTP_PORT}/g" "$INSTALL_DIR/stop.sh"
-    fi
-    if [[ -f "$INSTALL_DIR/status.sh" ]]; then
-        edit_jenkins_script "s/--httpPort=[0-9]+/--httpPort=${HTTP_PORT}/g; s/:[0-9]+/:${HTTP_PORT}/g" "$INSTALL_DIR/status.sh"
-    fi
-    
-    # 启动
-    if [[ -f "$INSTALL_DIR/start.sh" ]]; then
-        bash "$INSTALL_DIR/start.sh"
-        
-        # 健康检查
-        local url
-        url=$(listen_url "$HTTP_LISTEN_ADDRESS" "$HTTP_PORT")
-        if ! health_check "$url" 120; then
-            warn "Jenkins 新版本启动失败，恢复升级前版本"
-            if [[ -n "$LAST_BACKUP_DIR" && -d "$LAST_BACKUP_DIR" ]]; then
-                stop_jenkins_instance || true
-                cp "$LAST_BACKUP_DIR/jenkins.war" "$INSTALL_DIR/jenkins.war"
-                cp "$LAST_BACKUP_DIR/start.sh" "$INSTALL_DIR/start.sh" 2>/dev/null || true
-                cp "$LAST_BACKUP_DIR/stop.sh" "$INSTALL_DIR/stop.sh" 2>/dev/null || true
-                cp "$LAST_BACKUP_DIR/status.sh" "$INSTALL_DIR/status.sh" 2>/dev/null || true
-                bash "$INSTALL_DIR/start.sh" || error '原 Jenkins 版本恢复后启动失败'
-            fi
-            return 1
-        fi
-    fi
+    rm -f "$war_path"
     
     ok "升级完成"
 }
@@ -1489,6 +1490,14 @@ jenkins_compose() {
     else
         docker-compose -f "$INSTALL_DIR/docker-compose.yml" --project-directory "$INSTALL_DIR" "$@"
     fi
+}
+
+jenkins_container_id() {
+    [[ -f "$INSTALL_DIR/docker-compose.yml" ]] || return 1
+    local container
+    container=$(jenkins_compose ps -a -q jenkins) || return 1
+    [[ "$container" != *$'\n'* ]] || { error '当前 Compose 项目返回多个 Jenkins 容器，拒绝猜测'; return 1; }
+    printf '%s\n' "$container"
 }
 
 jenkins_instance_pids() {
