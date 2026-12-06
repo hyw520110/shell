@@ -1743,6 +1743,185 @@ cleanup_git_repos() {
     echo -e "  ${GREEN}✓${NC} 已清理 $git_count 个 Git 仓库"
 }
 
+# ============================================
+# Python 版本管理 (检测多版本 → 升级项目引用 → 删除旧版本)
+#   目标版本: 环境变量 PYTHON_TARGET_VERSION (默认 3.12)
+#   工作区:   环境变量 PYTHON_WORKSPACE_ROOT (默认 $HOME/workspace)
+#   仅删除"无项目引用"的旧版本; 删除前逐项确认 (不受 BATCH_MODE 影响)
+#   CommandLineTools 系统级 Python (3.8/3.9) 不属于管理范围
+# ============================================
+
+# 辅助: 检测所有非目标 Python 版本, 结果写入全局数组 PY_OLD_VERSIONS (格式: 类型|版本|路径)
+python_detect_old_versions() {
+    local target="${PYTHON_TARGET_VERSION:-3.12}"
+    PY_OLD_VERSIONS=()
+    local v=""
+    # pyenv 已装版本
+    if command -v pyenv >/dev/null 2>&1; then
+        while read -r v; do
+            [[ -n "$v" && "$v" != "system" && "$v" != "$target" ]] && \
+                PY_OLD_VERSIONS+=("pyenv|$v|$HOME/.pyenv/versions/$v")
+        done < <(pyenv versions --bare 2>/dev/null)
+    fi
+    # brew 已装版本 (macOS)
+    if [[ "$OS_TYPE" == "macOS" ]] && command -v brew >/dev/null 2>&1; then
+        while read -r v; do
+            [[ -n "$v" && "$v" != "$target" ]] && PY_OLD_VERSIONS+=("brew|$v|/usr/local/opt/python@$v")
+        done < <(brew list --formula 2>/dev/null | grep -E '^python@[0-9]+\.[0-9]+$' | sed 's/^python@//' || true)
+    fi
+    # 用户包目录 ~/Library/Python/<版本>
+    local d=""
+    shopt -s nullglob
+    for d in "$HOME"/Library/Python/[0-9]*; do
+        local dv="${d##*/}"
+        [[ "$dv" != "$target" ]] && PY_OLD_VERSIONS+=("site|$dv|$d")
+    done
+    shopt -u nullglob
+}
+
+# 辅助: 汇总旧版本总大小 (供扫描阶段报告)
+python_versions_total_size() {
+    python_detect_old_versions
+    local total_kb=0 size_kb="" p="" path=""
+    for p in "${PY_OLD_VERSIONS[@]}"; do
+        path="${p##*|}"
+        if [[ -e "$path" ]]; then
+            size_kb=$(du -sk "$path" 2>/dev/null | cut -f1)
+            [[ "$size_kb" =~ ^[0-9]+$ ]] && total_kb=$((total_kb + size_kb))
+        fi
+    done
+    if [[ $total_kb -ge 1048576 ]]; then
+        awk -v k="$total_kb" 'BEGIN { printf "%.1fGB", k/1048576 }'
+    elif [[ $total_kb -ge 1024 ]]; then
+        awk -v k="$total_kb" 'BEGIN { printf "%.0fMB", k/1024 }'
+    else
+        echo "${total_kb}KB"
+    fi
+}
+
+cleanup_python_versions() {
+    local target="${PYTHON_TARGET_VERSION:-3.12}"
+    local ws_root="${PYTHON_WORKSPACE_ROOT:-$HOME/workspace}"
+    echo -e "\n${YELLOW}Python 版本管理${NC}"
+    echo -e "  - 目标版本: ${YELLOW}${target}${NC}  工作区: ${ws_root}"
+
+    # ---------- 阶段1: 检测已安装的旧版本 ----------
+    python_detect_old_versions
+    if [[ ${#PY_OLD_VERSIONS[@]} -eq 0 ]]; then
+        echo -e "  ${GREEN}✓${NC} 未检测到需要移除的 Python 旧版本 (已统一为 ${target})"
+        return 0
+    fi
+    echo -e "  - 检测到旧版本:"
+    local p="" ptype="" pver="" ppath="" rest=""
+    for p in "${PY_OLD_VERSIONS[@]}"; do
+        ptype="${p%%|*}"; rest="${p#*|}"; pver="${rest%%|*}"; ppath="${rest#*|}"
+        printf "    %-6s %s  (%s)\n" "$ptype" "$pver" "$ppath"
+    done
+
+    # ---------- 阶段2: 扫描项目 .python-version 引用 ----------
+    local -a upgrade_files=()   # 格式: 文件|旧版本
+    local -a ref_versions=()    # 被项目引用的旧版本 (删除时保留判断用)
+    if [[ -d "$ws_root" ]]; then
+        local f="" line="" old_ver="" dup="" rv=""
+        while IFS= read -r -d '' f; do
+            old_ver=""
+            while IFS= read -r line; do
+                line="${line%%#*}"                # 去注释
+                line="${line//[[:space:]]/}"       # 去空白
+                [[ "$line" =~ ^3\.[0-9]+(\.[0-9]+)?$ ]] && { old_ver="$line"; break; }
+            done < "$f"
+            if [[ -n "$old_ver" && "$old_ver" != "$target" ]]; then
+                upgrade_files+=("$f|$old_ver")
+                dup=1
+                for rv in "${ref_versions[@]}"; do
+                    [[ "$rv" == "$old_ver" ]] && { dup=0; break; }
+                done
+                [[ "$dup" -eq 1 ]] && ref_versions+=("$old_ver")
+            fi
+        done < <(find "$ws_root" -maxdepth 4 -name '.python-version' \
+            -not -path '*/node_modules/*' -not -path '*/.git/*' -print0 2>/dev/null)
+    fi
+
+    echo -e "  - 项目引用: ${#upgrade_files[@]} 个待升级"
+    local u="" uf=""
+    for u in "${upgrade_files[@]}"; do
+        echo -e "    ${YELLOW}升级${NC}: ${u%%|*} (${u##*|} → ${target})"
+    done
+
+    # ---------- 阶段3: 升级项目引用 (整组确认) ----------
+    if [[ ${#upgrade_files[@]} -gt 0 ]]; then
+        if confirm_action_always "将 ${#upgrade_files[@]} 个项目 .python-version 升级到 ${target}?"; then
+            local upgraded=0
+            for u in "${upgrade_files[@]}"; do
+                uf="${u%%|*}"
+                if echo "${target}" > "$uf" 2>/dev/null; then
+                    upgraded=$((upgraded + 1))
+                else
+                    echo -e "    ${RED}✗${NC} 写入失败: $uf"
+                fi
+            done
+            echo -e "  ${GREEN}✓${NC} 已升级 ${upgraded} 个项目到 ${target}"
+        else
+            echo -e "  ${YELLOW}-${NC} 已跳过项目升级 (对应旧版本将保留)"
+        fi
+    fi
+
+    # ---------- 阶段3.5: 同步 pyenv 全局版本 ----------
+    local pyenv_global="$HOME/.pyenv/version"
+    if [[ -f "$pyenv_global" ]]; then
+        local gv=""
+        gv=$(cat "$pyenv_global" 2>/dev/null | tr -d '[:space:]')
+        if [[ -n "$gv" && "$gv" != "$target" && "$gv" != "system" ]]; then
+            if confirm_action_always "将 pyenv 全局版本 ${gv} 改为 ${target}?"; then
+                echo "${target}" > "$pyenv_global" && \
+                    echo -e "  ${GREEN}✓${NC} pyenv 全局版本已改为 ${target}"
+            fi
+        fi
+    fi
+
+    # ---------- 阶段4: 删除无引用旧版本 (逐项确认, 安全优先) ----------
+    local del_count=0
+    for p in "${PY_OLD_VERSIONS[@]}"; do
+        ptype="${p%%|*}"; rest="${p#*|}"; pver="${rest%%|*}"; ppath="${rest#*|}"
+        # 仍为项目引用 (用户跳过升级) 的版本保留
+        local still_ref=0 rv2=""
+        for rv2 in "${ref_versions[@]}"; do
+            [[ "$rv2" == "$pver" ]] && { still_ref=1; break; }
+        done
+        if [[ $still_ref -eq 1 ]]; then
+            echo -e "    ${YELLOW}保留${NC}: ${pver} (仍有项目引用)"
+            continue
+        fi
+        local size_str=""
+        size_str=$(du -sh "$ppath" 2>/dev/null | cut -f1)
+        [[ -z "$size_str" || "$size_str" == "N/A" ]] && size_str="大小未知"
+        if confirm_action_always "删除 ${ptype} Python ${pver} (${size_str})?"; then
+            case "$ptype" in
+                pyenv|site)
+                    if rm -rf "$ppath" 2>/dev/null; then
+                        echo -e "    ${GREEN}✓${NC} 已删除: ${pver}"
+                        del_count=$((del_count + 1))
+                    else
+                        echo -e "    ${RED}✗${NC} 删除失败: ${pver}"
+                    fi
+                    ;;
+                brew)
+                    # --ignore-dependencies: 版本间依赖不阻塞卸载
+                    if brew uninstall --ignore-dependencies "python@${pver}" >/dev/null 2>&1; then
+                        echo -e "    ${GREEN}✓${NC} 已删除: ${pver}"
+                        del_count=$((del_count + 1))
+                    else
+                        echo -e "    ${RED}✗${NC} 删除失败: ${pver} (可手动 brew uninstall --ignore-dependencies python@${pver})"
+                    fi
+                    ;;
+            esac
+        else
+            echo -e "    ${YELLOW}-${NC} 已跳过: ${pver}"
+        fi
+    done
+    echo -e "  ${GREEN}✓${NC} Python 版本管理完成 (删除 ${del_count} 个旧版本)"
+}
+
 # 清理 NPM 缓存
 cleanup_npm() {
     if command -v npm &> /dev/null; then
@@ -2009,6 +2188,8 @@ if [[ "$OS_TYPE" == "macOS" ]]; then
         # ========== 四、分析工具 (不删除, 仅扫描) ==========
         "19|扫描大文件 (>100MB)|false|both|scan_large_files"
         "20|检测重复文件|false|both|detect_duplicate_files"
+        # ========== 五、版本管理 ==========
+        "22|管理 Python 版本 (升级项目引用 + 删除旧版本)|false|macos|cleanup_python_versions"
         # ========== 组合操作 ==========
         "21|清理所有 (执行所有清理项目)|false|both|cleanup_all_macos"
         "0|退出|false|both|exit_script"
@@ -5882,6 +6063,9 @@ scan_item() {
         "scan_large_files"|"detect_duplicate_files"|"cleanup_empty_dirs"|"cleanup_git_repos")
             SCAN_RESULT_SIZES[$idx]="执行时扫描"
             ;;
+        "cleanup_python_versions")
+            SCAN_RESULT_SIZES[$idx]=$(python_versions_total_size)
+            ;;
         *)
             SCAN_RESULT_SIZES[$idx]="未估算"
             ;;
@@ -6010,6 +6194,9 @@ scan_item_and_get_size() {
             else
                 echo "0KB"
             fi
+            ;;
+        "cleanup_python_versions")
+            python_versions_total_size
             ;;
         *)
             echo "0KB"
