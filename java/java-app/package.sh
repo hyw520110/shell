@@ -838,34 +838,6 @@ get_os_type() {
     esac
 }
 
-is_mvnd_usable() {
-    local mvnd_bin=$1
-    local probe_log probe_pid probe_status=1
-    probe_log=$(mktemp)
-    "$mvnd_bin" --version >"$probe_log" 2>&1 &
-    probe_pid=$!
-    for _probe_wait in {1..5}; do
-        kill -0 "$probe_pid" 2>/dev/null || break
-        sleep 1
-    done
-    if kill -0 "$probe_pid" 2>/dev/null; then
-        kill -TERM "$probe_pid" 2>/dev/null || true
-        sleep 0.2
-        kill -KILL "$probe_pid" 2>/dev/null || true
-        wait "$probe_pid" 2>/dev/null || true
-        probe_status=124
-        log_warn "mvnd 版本检测超过 5 秒，停止等待并回退"
-    else
-        if wait "$probe_pid"; then probe_status=0; else probe_status=$?; fi
-    fi
-    if [ "$probe_status" -ne 0 ]; then
-        log_warn "mvnd 不可用（退出码: $probe_status 或检测超时），诊断日志: $probe_log"
-    else
-        rm -f "$probe_log"
-    fi
-    return "$probe_status"
-}
-
 # 检查和安装 mvnd
 setup_maven_daemon() {
     log_debug "配置 Maven 构建工具..."
@@ -885,11 +857,9 @@ setup_maven_daemon() {
         [ -x "$candidate" ] || continue
         [[ "$seen" != *"|$candidate|"* ]] || continue
         seen="$seen$candidate|"
-        if is_mvnd_usable "$candidate"; then
-            BUILD_COMMAND="$candidate"
-            log_debug "使用 mvnd: $BUILD_COMMAND"
-            return 0
-        fi
+        BUILD_COMMAND="$candidate"
+        log_debug "使用 mvnd: $BUILD_COMMAND"
+        return 0
     done
 
     # Maven 可用时不自动安装 mvnd，避免默认打包触发额外下载；显式 USE_MVND=true 时才尝试安装。
@@ -897,10 +867,10 @@ setup_maven_daemon() {
         log_info "尝试安装 mvnd..."
         if bash "$MVND_INSTALL_SCRIPT" --dir "$MVND_DIR" --skip-shell-config --non-interactive; then
             # 重新检查
-            if [ -x "$MVND_DIR/bin/mvnd" ] && is_mvnd_usable "$MVND_DIR/bin/mvnd"; then
+            if [ -x "$MVND_DIR/bin/mvnd" ]; then
                 BUILD_COMMAND="$MVND_DIR/bin/mvnd"
                 return 0
-            elif command -v mvnd >/dev/null 2>&1 && is_mvnd_usable "mvnd"; then
+            elif command -v mvnd >/dev/null 2>&1; then
                 BUILD_COMMAND="mvnd"
                 log_info "mvnd 安装成功"
                 return 0

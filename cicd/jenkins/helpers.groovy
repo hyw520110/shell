@@ -89,7 +89,7 @@ def updateBuildDescription = { String services = '' ->
 }
 
 def releaseName = { row ->
-    def release = (params.helm_release_prefix?.trim() ?: '') + row.serviceName
+    def release = (env.CI_HELM_RELEASE_PREFIX?.trim() ?: '') + row.serviceName
     if (release.length() > 53 || !(release ==~ /[a-z0-9]([-a-z0-9]*[a-z0-9])?/)) error 'Helm release 名称无效'
     return release
 }

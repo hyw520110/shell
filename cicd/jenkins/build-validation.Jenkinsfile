@@ -102,6 +102,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import xml.etree.ElementTree as ET
 import zipfile
 
 project = Path('project').resolve()
@@ -112,9 +113,16 @@ target = (project / module / 'target').resolve()
 if project not in target.parents:
     raise SystemExit('制品模块越界')
 properties = target / 'maven-archiver/pom.properties'
-if not properties.is_file():
-    raise SystemExit('缺少 Maven 制品元数据，拒绝猜测制品')
-coordinates = dict(line.split('=', 1) for line in properties.read_text().splitlines() if line and not line.startswith('#') and '=' in line)
+if properties.is_file():
+    coordinates = dict(line.split('=', 1) for line in properties.read_text().splitlines() if line and not line.startswith('#') and '=' in line)
+else:
+    # 有些项目关闭 Maven 描述文件；只接受模块 POM 中明确的坐标及父坐标。
+    # 属性替换和 Profile 计算留给 Maven，不根据文件名猜测版本。
+    pom = ET.parse(project / module / 'pom.xml').getroot()
+    ns = {'m': 'http://maven.apache.org/POM/4.0.0'}
+    coordinates = {key: (pom.findtext('m:' + key, namespaces=ns) or (pom.findtext('m:parent/m:' + key, namespaces=ns) if key != 'artifactId' else '') or '').strip() for key in ('groupId', 'artifactId', 'version')}
+    if any(not value or '${' in value for value in coordinates.values()):
+        raise SystemExit('缺少 Maven 元数据且 POM 坐标含未解析属性，拒绝猜测制品')
 name = os.environ['VALIDATION_ARTIFACT'].replace('{artifactId}', coordinates.get('artifactId', '')).replace('{version}', coordinates.get('version', ''))
 if not coordinates.get('artifactId') or not coordinates.get('version') or not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*[.]jar', name):
     raise SystemExit('制品名称或 Maven 坐标无效')

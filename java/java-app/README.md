@@ -20,7 +20,7 @@ bash ./package.sh --settings /path/to/settings.xml
 bash ./package.sh --list-modules --format=tsv
 ```
 
-`MAVEN_COMMAND=mvn`、`MAVEN_COMMAND=mvnd` 或工具绝对路径可显式选择构建器。未指定或设为 `auto` 时，依次探测项目本地、PATH、`MVND_HOME` 中已安装的 mvnd，可用则优先使用；探测失败或超过 5 秒时使用其他可用候选，最终回退到 Maven。实际构建失败会显示错误并返回失败码，不自动换工具重试。仅显式设置 `USE_MVND=true` 且存在安装入口时才尝试安装，无需为普通构建自动下载工具。
+`MAVEN_COMMAND=mvn`、`MAVEN_COMMAND=mvnd` 或工具绝对路径可显式选择构建器。未指定或设为 `auto` 时，依次查找项目本地、PATH、`MVND_HOME` 中可执行的 mvnd，找到即使用，不执行版本探测；没有 mvnd 时使用 Maven。实际构建失败返回原失败码，不换工具重试。仅显式设置 `USE_MVND=true` 且存在安装入口时才尝试安装。
 
 构建失败时显示退出码、Maven 错误摘要和完整日志路径；没有标准错误行时显示日志末尾。默认进度输出不会隐藏失败详情。完整日志位于项目 `logs/`，可用 `LOG_HOME` 指定位置。
 
