@@ -1612,9 +1612,14 @@ reset_password() {
 
     info "已发现的 Jenkins 用户: ${user_ids[*]}"
 
-    # 提示输入用户名
+    # 提示输入用户名（单用户时 5 秒超时自动确认）
     local default_user="${user_ids[0]}"
-    read -r -p "  重置哪个用户？[$default_user]: " input_user
+    local input_user=""
+    if [[ ${#user_ids[@]} -eq 1 ]]; then
+        read -r -t 5 -p "  重置用户 [$default_user]，回车确认（5 秒自动确认）: " input_user || true
+    else
+        read -r -p "  重置哪个用户？[$default_user]: " input_user
+    fi
     local target_user="${input_user:-$default_user}"
     if [[ ! " ${user_ids[*]} " =~ " $target_user " ]]; then
         error "用户 '$target_user' 不存在，可用用户: ${user_ids[*]}"
@@ -1639,9 +1644,9 @@ reset_password() {
     local new_password="$RESET_PASSWORD_VALUE"
     if [[ -z "$new_password" ]]; then
         if [[ -t 0 ]]; then
-            read -r -s -p "  输入新密码（回车随机生成）: " new_password
+            read -r -s -p "  输入新密码（回车随机生成）: " new_password || true
         else
-            read -r -p "  输入新密码（回车随机生成）: " new_password
+            read -r -p "  输入新密码（回车随机生成）: " new_password || true
         fi
         echo ""
     fi
@@ -1711,8 +1716,8 @@ stop_jenkins() {
 
 main() {
     parse_args "$@"
-    # 未指定版本时自动检测最新 LTS
-    if [[ -z "$JENKINS_VERSION" ]]; then
+    # 未指定版本时自动检测最新 LTS（重置密码等管理命令不需要）
+    if [[ -z "$JENKINS_VERSION" && "$RESET_PASSWORD_MODE" != true ]]; then
         info "检测最新 Jenkins LTS 版本..."
         JENKINS_VERSION=$(get_latest_version)
         info "最新版本: $JENKINS_VERSION"
@@ -1727,7 +1732,7 @@ main() {
     for port in "$HTTP_PORT" "$AGENT_PORT"; do
         [[ "$port" =~ ^[0-9]+$ && ${#port} -le 5 ]] && ((10#$port >= 1 && 10#$port <= 65535)) || { error '端口无效'; return 1; }
     done
-    [[ "$JENKINS_VERSION" =~ ^[0-9]+(\.[0-9]+)+$ ]] || { error 'Jenkins 版本号无效'; return 1; }
+    [[ "$RESET_PASSWORD_MODE" == true || "$JENKINS_VERSION" =~ ^[0-9]+(\.[0-9]+)+$ ]] || { error 'Jenkins 版本号无效'; return 1; }
     [[ "$HTTP_LISTEN_ADDRESS" =~ ^[A-Za-z0-9_.:*-]+$ ]] || { error '监听地址无效'; return 1; }
     [[ "$JENKINS_USER" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]] || { error 'Jenkins 运行用户名无效'; return 1; }
     if [[ "$DRY_RUN" == true ]]; then
