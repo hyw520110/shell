@@ -96,6 +96,18 @@ ensure_path() {
     return 0
 }
 
+# 当前终端会话是否已加载 kiri 的 docker CLI（未加载时给出明确提示）
+hint_docker_path() {
+    if command -v docker >/dev/null 2>&1; then
+        return 0
+    fi
+    print_warn "当前终端未加载 kiri 的 docker CLI 路径"
+    print_info "请执行以下任一操作:"
+    print_info "  source ~/.zshrc          # 在当前终端加载 PATH"
+    print_info "  或直接使用: ~/.kiri/bin/docker ps"
+    return 0
+}
+
 # === 工具函数 ===
 detect_os() {
     case "$(uname -s)" in
@@ -424,6 +436,8 @@ action_install() {
             start_daemon
             print_success "Kiri $current 已安装"
             print_mirror_hint
+            offer_minimal_images
+            hint_docker_path
             return 0
         fi
         print_info "Kiri 已安装（${current}），有新版 ${latest}，执行更新"
@@ -481,6 +495,7 @@ action_install() {
     print_success "Kiri $latest 安装完成"
     print_mirror_hint
     offer_minimal_images
+    hint_docker_path
     print_info "使用: docker --context kiri ps  (或直接 docker ps，若已设为默认)"
 }
 
