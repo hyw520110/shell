@@ -390,6 +390,9 @@ MINIMAL_IMAGES=(
     "postgres:16-alpine|PostgreSQL 数据库（~80MB）"
     "maven:3.9-eclipse-temurin-21-alpine|Maven + JDK21 构建（~250MB）"
     "node:20-alpine|Node.js 运行时（~50MB）"
+    "neo4j:5-community|Neo4j 图数据库（~350MB，官方最小版）"
+    "qdrant/qdrant:latest|Qdrant 向量数据库（~75MB，Rust 单二进制）"
+    "pgvector/pgvector:pg16|PostgreSQL + pgvector 向量扩展（~150MB）"
     "alpine:3.20|Alpine Linux 纯最小镜像（~7MB）"
 )
 
@@ -412,8 +415,14 @@ offer_minimal_images() {
 
     local img="${MINIMAL_IMAGES[$idx]%%|*}"
     local name="${img%%:*}" tag="${img##*:}"
-    # 国内 Docker Hub 不可达，走镜像前缀（均为 Docker 官方镜像，library/ 路径）
-    local pull_target="${REGISTRY_MIRROR}/library/${name}:${tag}"
+    # 国内 Docker Hub 不可达，走镜像前缀
+    # 官方镜像（单段名）走 library/ 路径；第三方镜像（owner/name）直接镜像前缀
+    local pull_target
+    if [[ "$name" == */* ]]; then
+        pull_target="${REGISTRY_MIRROR}/${name}:${tag}"
+    else
+        pull_target="${REGISTRY_MIRROR}/library/${name}:${tag}"
+    fi
     local docker_bin="docker"
     command -v docker >/dev/null 2>&1 || docker_bin="$INSTALL_DIR/bin/docker"
 
