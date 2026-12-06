@@ -712,5 +712,5 @@ case "$ACTION" in
     update)    action_update ;;
     uninstall) action_uninstall ;;
     status)    action_status ;;
-    images)    action_images "${IMAGE_ARGS[@]}" ;;
+    images)    action_images ${IMAGE_ARGS[@]+"${IMAGE_ARGS[@]}"} ;;
 esac
