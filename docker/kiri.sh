@@ -415,7 +415,7 @@ offer_minimal_images() {
     print_info "镜像源: $pull_target"
     local pull_out
     if pull_out=$("$docker_bin" pull "$pull_target" 2>&1); then
-        print_success "已下载 $img，使用: docker run -it $img bash"
+        print_success "已下载 ${img}，使用: docker run -it ${pull_target} bash"
     else
         print_warn "下载失败，可稍后手动执行: docker pull $pull_target"
         echo "$pull_out" >&2
