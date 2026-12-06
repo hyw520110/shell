@@ -383,13 +383,19 @@ print_mirror_hint() {
 MINIMAL_IMAGES=(
     "eclipse-temurin:21-jre|Java 21 JRE（推荐，~200MB，Jenkins 兼容）"
     "eclipse-temurin:17-jre|Java 17 JRE（~200MB，Jenkins 兼容）"
-    "eclipse-temurin:21-jre-alpine|Java 21 JRE Alpine 版（~90MB）"
+    "eclipse-temurin:21-jre-alpine|Java 21 JRE Alpine 版（~77MB）"
+    "nginx:alpine|Nginx Web 服务器（~40MB）"
+    "redis:alpine|Redis 缓存（~30MB）"
+    "mariadb:alpine|MySQL 兼容数据库（~30MB，比 mysql 小一个数量级）"
+    "postgres:16-alpine|PostgreSQL 数据库（~80MB）"
+    "maven:3.9-eclipse-temurin-21-alpine|Maven + JDK21 构建（~250MB）"
+    "node:20-alpine|Node.js 运行时（~50MB）"
     "alpine:3.20|Alpine Linux 纯最小镜像（~7MB）"
 )
 
 offer_minimal_images() {
     echo ""
-    print_info "最小化测试镜像列表（回车跳过，不下载任何镜像）:"
+    print_info "常用镜像列表（回车跳过，不下载任何镜像）:"
     local i
     for i in "${!MINIMAL_IMAGES[@]}"; do
         local img="${MINIMAL_IMAGES[$i]%%|*}"
