@@ -4521,7 +4521,29 @@ clone_socks_connector() {
     return 1
 }
 
-# 校验 SOCKS 代理能否抵达目标主机端口（默认 SSH 22）
+# 读取 SSH 配置最终生效的主机和端口，不发起 SSH 登录。
+clone_ssh_destination() {
+    local repo="$1" host authority port="" config target_host target_port
+    host="$(clone_repo_host "$repo")" || return 1
+    local -a options=(-G)
+    if [[ "$repo" == ssh://* ]]; then
+        authority="${repo#ssh://}"
+        authority="${authority%%/*}"
+        authority="${authority#*@}"
+        if [[ "$authority" == *:* ]]; then
+            port="${authority##*:}"
+            [[ "$port" =~ ^[0-9]+$ ]] && [[ "$port" -gt 0 && "$port" -le 65535 ]] || return 1
+            options+=(-p "$port")
+        fi
+    fi
+    config="$(ssh "${options[@]}" "$host" 2>/dev/null)" || return 1
+    target_host="$(printf '%s\n' "$config" | awk '$1 == "hostname" {print $2; exit}')"
+    target_port="$(printf '%s\n' "$config" | awk '$1 == "port" {print $2; exit}')"
+    [[ "$target_host" =~ ^[A-Za-z0-9._:-]+$ && "$target_port" =~ ^[0-9]+$ ]] || return 1
+    printf '%s\t%s\n' "$target_host" "$target_port"
+}
+
+# 校验 SOCKS 代理能否抵达 SSH 配置实际使用的目标。
 clone_socks_reachable() {
     local endpoint="$1" target_host="$2" target_port="$3"
     local timeout="${GITER_CLONE_PROXY_TIMEOUT:-5}"
@@ -4596,9 +4618,14 @@ giter_clone() {
         esac
 
         if [[ "$want_socks" -eq 1 && -n "$proxy_endpoint" ]]; then
-            local connector=""
+            local connector="" destination="" target_host="" target_port=""
+            destination="$(clone_ssh_destination "$repo")" || destination=""
+            if [[ -n "$destination" ]]; then
+                IFS=$'\t' read -r target_host target_port <<< "$destination"
+            fi
             if connector="$(clone_socks_connector "$proxy_endpoint")" \
-                && clone_socks_reachable "$proxy_endpoint" "$repo_host" 22; then
+                && [[ -n "$target_host" && -n "$target_port" ]] \
+                && clone_socks_reachable "$proxy_endpoint" "$target_host" "$target_port"; then
                 export GIT_SSH_COMMAND="ssh -o ProxyCommand='${connector}' -o ConnectTimeout=${GITER_SSH_CONNECT_TIMEOUT} -o ServerAliveInterval=5 -o ServerAliveCountMax=1"
                 ssh_proxy_used=1
                 log_debug "SOCKS 连接器: $connector"
