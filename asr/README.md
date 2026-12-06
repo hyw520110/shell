@@ -6,8 +6,8 @@
 
 | 脚本文件 | 说明 | 版本检测 | 帮助函数 |
 |---------|------|---------|---------|
-| `install-funasr.sh` | FunASR 安装脚本 | ❌ | ❌ |
-| `install-paddlespeech.sh` | PaddleSpeech 安装脚本 | ❌ | ❌ |
+| `funasr.sh` | FunASR 安装脚本 | ❌ | ❌ |
+| `paddlespeech.sh` | PaddleSpeech 安装脚本 | ❌ | ❌ |
 
 ## 🚀 快速开始
 
@@ -15,14 +15,14 @@
 
 ```bash
 cd asr
-./install-funasr.sh
+./funasr.sh
 ```
 
 ### 安装 PaddleSpeech
 
 ```bash
 cd asr
-./install-paddlespeech.sh
+./paddlespeech.sh
 ```
 
 ## 🔧 详细说明

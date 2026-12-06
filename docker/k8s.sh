@@ -9,7 +9,9 @@ Kubernetes一键安装脚本
 
 支持Linux和macOS系统的Kubernetes集群一键安装，使用国内镜像源加速。
 
-用法: ./install-k8s.sh [选项]
+SCRIPT_NAME="$(basename "$0")"
+
+用法: ./$SCRIPT_NAME [选项]
 
 选项:
     -h, --help            显示此帮助信息
@@ -30,9 +32,9 @@ Kubernetes一键安装脚本
     - macOS: 10.15+ (支持Intel和Apple Silicon芯片)
 
 示例:
-    sudo ./install-k8s.sh                          # 完整安装
-    sudo ./install-k8s.sh --skip-cluster           # 仅安装工具
-    sudo ./install-k8s.sh --driver virtualbox      # 使用VirtualBox驱动
+    sudo ./$SCRIPT_NAME                            # 完整安装
+    sudo ./$SCRIPT_NAME --skip-cluster             # 仅安装工具
+    sudo ./$SCRIPT_NAME --driver virtualbox        # 使用VirtualBox驱动
 
 注意事项:
     - 建议使用 sudo 运行以获得完整权限

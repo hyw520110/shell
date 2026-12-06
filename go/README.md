@@ -152,7 +152,7 @@ source ~/.bashrc
 | | Mage | ❌ | - |
 | | Task | ❌ | - |
 | **部署工具** | Docker | ⚠️ | ../docker/ |
-| | Kubernetes | ⚠️ | ../docker/install-k8s.sh |
+| | Kubernetes | ⚠️ | ../docker/k8s.sh |
 | | systemd | ⚠️ | 系统工具 |
 
 ## 🔗 相关链接

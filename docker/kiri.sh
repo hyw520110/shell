@@ -12,11 +12,11 @@
 #   --version     打印版本
 #
 # 用法：
-#   ./install-kiri.sh install
-#   ./install-kiri.sh update
-#   ./install-kiri.sh uninstall
-#   ./install-kiri.sh status
-#   ./install-kiri.sh --print-url
+#   ./kiri.sh install
+#   ./kiri.sh update
+#   ./kiri.sh uninstall
+#   ./kiri.sh status
+#   ./kiri.sh --print-url
 #
 # 官网：https://github.com/libracoder/kiri  |  https://runkiri.com
 
@@ -89,7 +89,7 @@ ensure_path() {
     fi
     {
         echo ""
-        echo "# Added by install-kiri.sh: kiri docker/kiri CLI"
+        echo "# Added by kiri.sh: kiri docker/kiri CLI"
         echo 'case ":$PATH:" in *":$HOME/.kiri/bin:"*) ;; *) export PATH="$PATH:$HOME/.kiri/bin" ;; esac'
     } >> "$target"
     print_success "已写入 PATH 到 $target"

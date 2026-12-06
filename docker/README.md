@@ -8,7 +8,7 @@
 |---------|------|---------|---------|
 | `colima-manager.sh` | Colima 安装/卸载管理脚本 | ✅ | ✅ |
 | `install-docker-compose.sh` | Docker Compose 安装脚本 | ✅ | ✅ |
-| `install-k8s.sh` | Kubernetes 安装脚本 | ✅ | ✅ |
+| `k8s.sh` | Kubernetes 安装脚本 | ✅ | ✅ |
 | `backup.sh` | Docker Compose 备份脚本 | ✅ | ✅ |
 | `load.sh` | Docker 镜像加载脚本 | ✅ | ✅ |
 | `save-compose-images.sh` | Docker Compose 镜像保存脚本 | ✅ | ✅ |
@@ -37,7 +37,7 @@ cd docker
 
 ```bash
 cd docker
-./install-k8s.sh
+./k8s.sh
 ```
 
 ### 备份 Docker Compose
@@ -71,7 +71,7 @@ cd docker
 - 配置 Docker context
 - 支持卸载组件和可选清理 `~/.colima`
 
-#### install-k8s.sh - Kubernetes 安装
+#### k8s.sh - Kubernetes 安装
 
 **功能**: 安装 Kubernetes 集群
 
