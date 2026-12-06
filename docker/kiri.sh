@@ -367,6 +367,49 @@ print_mirror_hint() {
     print_info "  或用 KIRI_REGISTRY_MIRROR 环境变量指定其他镜像源"
 }
 
+# === 最小化镜像列表（回车跳过） ===
+MINIMAL_IMAGES=(
+    "eclipse-temurin:21-jre|Java 21 JRE（推荐，~200MB，Jenkins 兼容）"
+    "eclipse-temurin:17-jre|Java 17 JRE（~200MB，Jenkins 兼容）"
+    "eclipse-temurin:21-jre-alpine|Java 21 JRE Alpine 版（~90MB）"
+    "alpine:3.20|Alpine Linux 纯最小镜像（~7MB）"
+)
+
+offer_minimal_images() {
+    echo ""
+    print_info "最小化测试镜像列表（回车跳过，不下载任何镜像）:"
+    local i
+    for i in "${!MINIMAL_IMAGES[@]}"; do
+        local img="${MINIMAL_IMAGES[$i]%%|*}"
+        local desc="${MINIMAL_IMAGES[$i]#*|}"
+        printf "  %d) %s — %s\n" "$((i+1))" "$img" "$desc"
+    done
+    echo ""
+    local choice=""
+    read -r -p "  输入编号下载（回车跳过）: " choice || true
+    [[ -z "$choice" ]] && { print_info "已跳过镜像下载"; return 0; }
+    [[ "$choice" =~ ^[0-9]+$ ]] || { print_error "无效编号: $choice"; return 0; }
+    local idx=$((choice-1))
+    (( idx >= 0 && idx < ${#MINIMAL_IMAGES[@]} )) || { print_error "编号超出范围（1-${#MINIMAL_IMAGES[@]}）"; return 0; }
+
+    local img="${MINIMAL_IMAGES[$idx]%%|*}"
+    local name="${img%%:*}" tag="${img##*:}"
+    # 国内 Docker Hub 不可达，走镜像前缀（均为 Docker 官方镜像，library/ 路径）
+    local pull_target="${REGISTRY_MIRROR}/library/${name}:${tag}"
+    local docker_bin="docker"
+    command -v docker >/dev/null 2>&1 || docker_bin="$INSTALL_DIR/bin/docker"
+
+    print_info "下载 $img ..."
+    print_info "镜像源: $pull_target"
+    local pull_out
+    if pull_out=$("$docker_bin" pull "$pull_target" 2>&1); then
+        print_success "已下载 $img，使用: docker run -it $img bash"
+    else
+        print_warn "下载失败，可稍后手动执行: docker pull $pull_target"
+        echo "$pull_out" >&2
+    fi
+}
+
 # === 动作 ===
 action_install() {
     check_os || return 1
@@ -397,6 +440,7 @@ action_install() {
         print_info "配置 kiri（docker context / LaunchAgent / PATH）..."
         "$KIRI_BIN" setup --use >/dev/null 2>&1 &
         local setup_pid=$!
+        disown "$setup_pid" 2>/dev/null || true
         # 轮询配置完成标志（最多 60s）：docker context 含 kiri 且 LaunchAgent 存在
         # 用 Kiri 自带 docker CLI（系统 PATH 可能无 docker）
         local kiri_docker="$INSTALL_DIR/bin/docker"
@@ -436,6 +480,7 @@ action_install() {
     start_daemon
     print_success "Kiri $latest 安装完成"
     print_mirror_hint
+    offer_minimal_images
     print_info "使用: docker --context kiri ps  (或直接 docker ps，若已设为默认)"
 }
 
