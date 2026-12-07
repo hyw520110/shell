@@ -6,7 +6,11 @@
 
 ## 构建与打包
 
-构建与部署配套包含 `package.sh`、`deploy.sh`、`start.sh`、`stop.sh`、`status.sh`、`skywalking-agent.sh`。普通 Java 服务项目建议整套放在项目根目录；已有专用启停入口的项目保留业务入口，将通用运行配套放在 `scripts/java-app/`，避免同名覆盖。蓝绿编排仅保留在运维仓库。打包后采用 `bin/`、`lib/`、`conf/` 布局；`conf/` 支持 properties、yml、yaml，已有 `config/` 运行目录仍可读取。
+构建入口随项目分发 `package.sh` 与 `build-metadata.py`。Bash 负责参数、外部命令、进度及清理；独立 Python 配套负责 XML、依赖图和成功快照，不在 Bash 中内嵌 Python。缺少元数据配套（无 `python3` 或 `build-metadata.py`）时保守地执行全量构建，服务顺序降级为 Bash 按 `*-api` 直接依赖排序并告警一次；该兜底不识别传递闭包与 scope，能力弱于 Python 版。格式选择需要该配套。
+
+公共 POM 和公共库保留 Maven `install`；部署应用模块可在 POM 设置 `maven.install.skip=true`，分发归档的 Assembly 设置 `attach=false`，避免把应用包和大型 ZIP/tar.gz 重复安装进本地仓库。
+
+构建与部署配套包含 `package.sh`、`build-metadata.py`、`deploy.sh`、`start.sh`、`stop.sh`、`status.sh`、`skywalking-agent.sh`。普通 Java 服务项目建议整套放在项目根目录；已有专用启停入口的项目保留业务入口，将通用运行配套放在 `scripts/java-app/`，避免同名覆盖。蓝绿编排仅保留在运维仓库。打包后采用 `bin/`、`lib/`、`conf/` 布局；`conf/` 支持 properties、yml、yaml，已有 `config/` 运行目录仍可读取。
 
 所有项目路径从入口位置或显式参数解析；部署目录、服务根目录、工具、SSH 用户和后端地址由参数、环境变量或 SSH 配置提供。配套复制后不查找运维仓库，也不写入其绝对路径。标准用户缓存和默认部署目录可以覆盖，不作为项目绑定。
 
@@ -18,13 +22,21 @@ bash ./package.sh --module user-service --force-build
 bash ./package.sh --local-run --install
 bash ./package.sh --settings /path/to/settings.xml
 bash ./package.sh --list-modules --format=tsv
+bash ./package.sh --update-snapshots
+bash ./package.sh --package-format=all
 ```
 
 `MAVEN_COMMAND=mvn`、`MAVEN_COMMAND=mvnd` 或工具绝对路径可显式选择构建器。未指定或设为 `auto` 时，依次查找项目本地、PATH、`MVND_HOME` 中可执行的 mvnd，找到即使用，不执行版本探测；没有 mvnd 时使用 Maven。实际构建失败返回原失败码，不换工具重试。仅显式设置 `USE_MVND=true` 且存在安装入口时才尝试安装。
 
-构建失败时显示退出码、Maven 错误摘要和完整日志路径；没有标准错误行时显示日志末尾。默认进度输出不会隐藏失败详情。完整日志位于项目 `logs/`，可用 `LOG_HOME` 指定位置。
+构建失败时保留原退出码并显示完整输出，Maven 使用 `-e` 显示异常原因链。`--verbose` 实时输出；安静模式定期显示进度，失败时完整回放。临时输出在退出时删除，不在项目 `logs/` 中累积构建日志。
 
-有 Python 3 时，构建计划比较源文件、POM、工具链及构建参数，并展开公共库的下游依赖。缺失产物会触发重建；失败不更新成功快照。成功快照位于 `~/.cache/ops/java-build/`，不在源码仓库中。没有 Python 3 时保守地执行全量构建。显式模块构建不更新全量成功快照。`--change-base COMMIT` 可额外检查本地 Git 变更；不自动拉取远程引用。
+默认不强制 Maven 更新远程依赖；需要刷新依赖时显式使用 `--update-snapshots`，该选项会执行 Maven 而不会复用无变更快照，不能与 `--offline` 同用。Spring Boot 及编译版本由项目 POM 决定；有 Python 3 时检查本地 POM、显式 profile 和属性中可解析的最低 JDK 要求，复杂动态激活及远程父 POM 仍由 Maven 最终校验。
+
+`--package-format` 可选 `default`、`fatjar`、`zip`、`tar.gz`、`all`。默认沿用项目构建配置；显式选择分别激活项目根 POM 的 `package-fatjar`、`package-zip`、`package-tar-gz`、`package-all` profile，未声明时明确失败。fat JAR 由项目的 Spring Boot repackage 或其他对应插件生成；分发包使用项目 Assembly 配置，保留其依赖、静态资源和目录布局。
+
+有 Python 3 时，构建计划比较源文件、POM、工具链及构建参数，并展开公共库的下游依赖。成功快照同时记录 JAR、WAR、ZIP、tar.gz 制品的大小和修改时间；缺失或被替换会触发所属模块重建。失败不更新成功快照。成功快照位于 `~/.cache/ops/java-build/`，不在源码仓库中。没有 Python 3 时保守地执行全量构建。显式模块构建不更新全量成功快照。`--change-base COMMIT` 可额外检查本地 Git 变更；不自动拉取远程引用。
+
+构建模块顺序交给 Maven reactor。服务启停顺序由 POM 中的实际 compile/runtime 依赖及公共模块传递关系生成，保留已有的 `*-api` 服务映射约定，不把 dependencyManagement 或测试依赖当成运行时依赖；检测到环时明确失败，不使用日志摘要猜顺序。
 
 显式选择模块时展开聚合模块的声明子模块，只打包所选范围内的服务。JAR 优先使用 Maven 生成的 `target/maven-archiver/pom.properties` 坐标确定；自定义文件名可通过 JAR 内的坐标元数据确认，多候选无法确认时返回失败。发布包同样按构建坐标筛选，不根据版本字符串或修改时间猜测。运行脚本、配置或 JAR 变化会重新打包；输入相同时复用压缩包，每个压缩包有 `.inputs.sha256` 回执。发布固定版本时使用只含目标制品的 `--src-dir`。
 

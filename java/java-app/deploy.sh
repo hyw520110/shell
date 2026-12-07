@@ -237,6 +237,10 @@ resolve_host_addresses() {
 
 is_local_remote() {
     local remote="$1"
+    # 回环地址上的独立 SSH 端口（如容器映射）仍是远程目标。
+    if [ -n "${DEPLOY_SSH_PORT:-}" ] && [ "$DEPLOY_SSH_PORT" != 22 ]; then
+        return 1
+    fi
     local host="${remote#*@}"
     local alias address
     while IFS= read -r alias; do
@@ -1213,6 +1217,12 @@ main() {
         select_deployment_services "$preview_rows" || return 1
         printf '项目: %s\nProfile: %s\n制品目录: %s\n部署目录: %s\n服务: %s\n目标: %s\n手动回滚: %s\n' "$CURRENT_DIR" "$MAVEN_PROFILE" "$GZ_FILE_DIR" "$DEPLOY_BASE_DIR" "${ORDERED_SERVICE_LIST:-自动发现}" "${REMOTES_STR:-本机}" "$ROLLBACK_ONLY"
         return 0
+    fi
+    if [ "$IS_REMOTE_EXECUTION" = true ] || [ "$LOCAL_DEPLOY_REQUESTED" = true ] || [ -z "$REMOTES_STR" ]; then
+        check_command ps
+        if ! ps -axo command= >/dev/null 2>&1 || ! ps -p "$$" -o command= -o stat= >/dev/null 2>&1; then
+            die 'ps 不支持所需的进程查询参数；Linux 极简镜像请先安装 procps（Alpine: procps-ng）'
+        fi
     fi
     if [ "$ROLLBACK_ONLY" = true ]; then
         check_command rsync awk
