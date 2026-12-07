@@ -38,7 +38,7 @@ bash ./package.sh --package-format=all
 
 有 Python 3 时，构建计划比较源文件、POM、工具链及构建参数，并展开公共库的下游依赖。成功快照同时记录 JAR、WAR、ZIP、tar.gz 制品的大小和修改时间；缺失或被替换会触发所属模块重建。失败不更新成功快照。成功快照位于 `~/.cache/ops/java-build/`，不在源码仓库中。没有 Python 3 时保守地执行全量构建。显式模块构建不更新全量成功快照。`--change-base COMMIT` 可额外检查本地 Git 变更；不自动拉取远程引用。
 
-构建模块顺序交给 Maven reactor。服务启停顺序由 POM 中的实际 compile/runtime 依赖及公共模块传递关系生成，保留已有的 `*-api` 服务映射约定，不把 dependencyManagement 或测试依赖当成运行时依赖；检测到环时明确失败，不使用日志摘要猜顺序。
+构建模块顺序交给 Maven reactor。服务启停顺序由 POM 中的实际 compile/runtime 依赖及公共模块传递关系生成，保留已有的 `*-api` 服务映射约定，不把 dependencyManagement 或测试依赖当成运行时依赖。缺少 Python 或元数据脚本时使用 Bash 静态排序；元数据工具可用时，依赖环、坐标冲突和解析错误会中止构建，不降级掩盖错误，也不更新成功快照。
 
 ### 服务启动顺序文件
 
@@ -92,17 +92,9 @@ JAR 文件名支持字母、数字、下划线、点和连字符，必须指定�
 
 分发部署入口时同时分发 `start.sh`、`stop.sh`、`status.sh` 和需要的 Agent 辅助脚本，保持同一项目版本的参数约定。CI 使用已构建产物和 `--skip-build`，应用顺序通过 `.service-order.conf` 提供，不在通用脚本中固化项目名称。
 
-后续从项目同步时，先对比已集成能力和配套调用，再更新副本及相应文档。生成器自身 Boot 运行包、前端资源打包及移动端测试启动属于项目专有流程，需保留对应入口。
+同步前逐项比较已有功能、参数与配套调用，只合并需要的改动，保留独立业务入口和本地修改。构建与运行配套建议放在源码根目录；已有专用入口时，可放在独立子目录，通过相对路径调用。
 
-| 项目类型 | 配套位置与保留逻辑 |
-|---|---|
-| lhp、cmp-platform、moonJava | 根目录完整配套；Jenkinsfile 调用项目入口 |
-| javaAppTest | 根目录构建入口，部署薄入口调用 `scripts/java-app/` 配套；测试启动由项目入口编排 |
-| generator 生成的 Java 项目 | `assets/` 提供完整配套（含 `build-metadata.py`）；前端子模块保留资源构建流程 |
-| generator 工具本身 | 保留 Boot2/Boot3 运行包构建；容器发布支持 Compose |
-| pip、echobot-engine | 根目录薄入口调用项目内构建脚本，仅构建；pip 保留自定义 Maven settings |
-
-容器发布的通用副本位于 `docker/container.sh`，与 generator 根目录容器发布入口保持一致，支持单容器及 Compose、健康检查、失败恢复旧容器；普通停止保留卷，`--purge` 才删除当前 Compose 项目的卷。可用 `bash docker/container.sh run --image example.invalid/app:ci --dry-run` 检查参数；实际发布需要可用 Docker 引擎。
+容器发布单独使用 `container.sh`，通用副本位于 `docker/container.sh`；Java 主机发布使用 `deploy.sh`。两者不互相推断参数。`container.sh` 支持单容器及 Compose、健康检查、失败恢复旧容器；普通停止保留卷，`--purge` 才删除当前 Compose 项目的卷。可用 `bash docker/container.sh run --image example.invalid/app:ci --dry-run` 检查参数；实际发布需要可用 Docker 引擎。
 
 `blue-green.sh` 仅在运维仓库维护和执行，不复制到项目。配置、状态、部署和切流命令必须显式提供 `BLUE_REMOTE`、`GREEN_REMOTE`、`BLUE_IP`、`GREEN_IP`；切流还需 `LB_REMOTE` 和 Nginx 路径配置。可用 `REMOTE_DEPLOY_DIR`、`DEPLOY_PROFILE`、`GATEWAY_PORT` 覆盖环境。先执行 `--dry-run prepare` 或 `--dry-run switch blue` 检查计划，不预设项目 IP、账号或 Nginx 安装目录。
 

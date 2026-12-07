@@ -31,13 +31,15 @@ Agent 需要项目适配的 JDK、Maven/mvnd、Python 3、Git、rsync。Jenkins 
 
 项目路径、工具路径、构建附加参数、凭据 ID、部署目录和生产白名单属于任务配置，不显示在构建页面。通过 Jenkinsfile 的 `pipelineDefaults` 及其 `settings` 设置；密钥内容仍保存在 Jenkins 凭据库中。迁移前遗留的技术参数不会覆盖这些设置。
 
-SCM 模式保持 `sourceDirectory` 为空，使用任务 SCM 或 `settings.git_url` 与凭据 ID。本地项目模式通过任务配置的 `sourceDirectory` 指定项目；`WORKTREE` 复制当前修改，其他分支选项使用已提交内容。构建及制品清理在任务工作区执行；Jenkins 配套取当前项目版本。此模式需要 Python 3.12+，不会切换或修改原项目分支。
+SCM 模式保持 `sourceDirectory` 为空，使用任意可用 Agent，在代码拉取阶段显式检出所选分支；可沿用任务 SCM 或配置 `settings.git_url` 与凭据 ID。`ci/find_build_root.sh` 自动定位包含 `pom.xml` 和 `package.sh` 的唯一构建入口，兼容源码根目录及子目录布局；没有入口或存在多个独立入口时明确失败。构建、扫描、制品和报告使用同一目录，不需要额外的项目路径参数。
+
+本地源码模式可通过任务配置的 `sourceDirectory` 指定目录；`WORKTREE` 复制当前修改，其他分支选项使用已提交内容。构建及制品清理在任务工作区执行；Jenkins 配套取当前源码版本。本地源码复制需要 Python 3.12+，不会切换或修改原项目分支。独立运行 `package.sh` 时，缺少 Python 或元数据脚本仍可通过 Bash 降级构建；Jenkins 的其他 Python 配套需按任务依赖安装。
 
 任务配置中的 `buildArgs` 一行一个参数，不执行 Shell 表达式。显式模块构建不更新项目全量增量快照；源码变化、依赖展开、制品复用仍由项目 `package.sh` 负责。构建失败保留原退出码和错误日志。
 
-构建实时输出到 Jenkins 控制台，Maven 使用 `-e` 显示异常原因链；脚本仅使用退出即删除的临时输出，不累积项目构建日志。当前制品在发布和报告完成后清理，控制台及归档按任务保留策略管理。
+构建实时输出到 Jenkins 控制台，Maven 使用 `-e` 显示异常原因链；脚本仅使用退出即删除的临时输出，不累积项目构建日志。控制台及 Jenkins 归档按任务保留策略管理；工作区的 target 是否清理由本次构建选项决定。
 
-主机发布要求项目 `deploy.sh` 支持通用 Java 发布接口及四列模块 TSV。生成器工具自身等特殊入口可仅构建，未适配接口时拒绝发布。主机发布归档当前服务包及 SHA256 后调用 `--skip-build`；SSH 主机指纹、私钥凭据和目标目录需事先配置。Docker、Helm 发布需项目自身 Dockerfile、Chart、仓库与集群凭据。蓝绿编排留在运维仓库维护。
+主机发布要求 `deploy.sh` 支持通用 Java 发布接口，`package.sh` 支持四列模块 TSV；未适配接口时仅使用构建流程。主机发布归档当前服务包及 SHA256 后调用 `--skip-build`；SSH 主机指纹、私钥凭据和目标目录需事先配置。Docker、Helm 发布需对应的 Dockerfile、Chart、仓库与集群凭据。蓝绿编排留在运维仓库维护。
 
 设置 `pipelineDefaults.settings.ssh_credentials_id` 时，从 Jenkins 凭据库临时绑定 SSH 私钥供 `deploy.sh` 使用；未设置则使用执行节点已有的 SSH 配置。两种认证方式共用相同的 rsync、校验和回滚流程，无需额外的文件传输插件。
 
