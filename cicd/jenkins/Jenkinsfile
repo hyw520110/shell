@@ -401,8 +401,8 @@ PY
                 stage('编译打包 (JAR产物)') {
                     steps {
                         script {
-                            // 构建前清理旧 target 目录释放磁盘空间
-                            sh 'find . -name target -type d -exec rm -rf {} + 2>/dev/null || true'
+                            // 清理 Maven 失败缓存标记，防止一次性下载失败导致后续构建永久跳过依赖
+                            sh 'find ~/.m2/repository -name "*.lastUpdated" -delete 2>/dev/null || true'
                             echo "构建工具: ${buildOptions.builder}"
                             def packageArgs = "--builder=${helpers.shellQuote(buildOptions.builder)} -P ${helpers.shellQuote(buildOptions.profile ?: 'dev')} "
                             (buildOptions.build_extra_args ?: '').readLines().findAll { it.trim() }.each { packageArgs += helpers.shellQuote(it.trim()) + ' ' }
@@ -774,10 +774,7 @@ set -euo pipefail
         }
         cleanup {
             script {
-                // 发布、质量报告等步骤完成后再清理，避免删除仍需使用的当前制品。
-                if (fileExists('pom.xml') && fileExists('package.sh')) {
-                    sh 'find . -type d -name target -prune -exec rm -rf -- {} +'
-                }
+                // target 目录由 Maven clean 阶段在构建时清理，此处无需额外操作
             }
         }
     }

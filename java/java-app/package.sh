@@ -7,6 +7,8 @@ set -euo pipefail  # 严格错误处理模式
 
 # --- 全局变量定义 ---
 readonly SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
+# 脚本自身的绝对路径，用于把排序算法版本纳入结构指纹。
+readonly SCRIPT_SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")"
 # 支持项目根目录及 scripts/java-app 等嵌套入口。
 project_root_candidate="$SCRIPT_DIR"
 while [ ! -f "$project_root_candidate/pom.xml" ] && [ "$project_root_candidate" != / ]; do
@@ -23,6 +25,10 @@ readonly DEP_FILE="$PROJECT_ROOT_DIR/.service-order.conf"
 readonly DEP_FILE_OVERRIDE="$PROJECT_ROOT_DIR/.service-order.override"
 readonly DEP_FILE_IGNORE_ENTRY=".service-order.conf"
 readonly DEP_FILE_OVERRIDE_ENTRY=".service-order.override"
+# 服务顺序文件的格式/算法版本，纳入结构指纹；调整排序逻辑时递增。
+readonly SERVICE_ORDER_FORMAT_VERSION="2"
+# 读取人工顺序文件时区分两个数组的标记行；artifactId 不可能包含 '#'，不会与真实服务名冲突。
+readonly OVERRIDE_PATHS_MARKER="#--module-paths--#"
 # 全局变量
 MAVEN_PROFILE="${DEFAULT_MAVEN_PROFILE}"
 TARGET_MODULE=""
@@ -53,6 +59,10 @@ PREVIEW_MODE=false
 BUILD_STATE_FILE=""
 BUILD_PENDING_SNAPSHOT=""
 BUILD_JAVA_VERSION=""
+# 部署包生成统计，用于在无实际产出时给出明确提示
+DEPLOY_PACKAGE_CREATED=0
+DEPLOY_PACKAGE_REUSED=0
+DEPLOY_ASSEMBLY_SKIPPED=0
 CHANGE_BASE="${GIT_PREVIOUS_SUCCESSFUL_COMMIT:-}"
 MAVEN_SETTINGS="${MAVEN_SETTINGS:-}"
 MAVEN_EXTRA_PROFILES="${MAVEN_EXTRA_PROFILES:-}"
@@ -401,9 +411,8 @@ parse_arguments() {
 }
 
 # 从 pom.xml 中提取模块列表到临时文件
-extract_modules_from_pom() {
-    local pom_file=$1
-    local temp_file=$2
+# 去掉 XML 注释，避免注释中的 <module>/<dependency> 被误判为真实配置。
+strip_xml_comments() {
     awk '
     BEGIN { in_comment = 0 }
     {
@@ -430,7 +439,13 @@ extract_modules_from_pom() {
                 }
             }
         }
-    }' "$pom_file" 2>/dev/null | grep -oE "<module>[^<]*</module>" | sed -E "s/<module>([^<]+)<\/module>/\1/" > "$temp_file" || true
+    }' "$1" 2>/dev/null
+}
+
+extract_modules_from_pom() {
+    local pom_file=$1
+    local temp_file=$2
+    strip_xml_comments "$pom_file" | grep -oE "<module>[^<]*</module>" | sed -E "s/<module>([^<]+)<\/module>/\1/" > "$temp_file" || true
 }
 
 collect_reactor_pom_files() {
@@ -643,11 +658,15 @@ collect_deployable_module_rows_unsorted() {
 }
 
 row_service_name() {
-    echo "$1" | awk -F '\t' '{print $3}'
+    local row=$1
+    row=${row#*$'\t'}; row=${row#*$'\t'}
+    printf '%s' "${row%%$'\t'*}"
 }
 
 row_module_path() {
-    echo "$1" | awk -F '\t' '{print $2}'
+    local row=$1
+    row=${row#*$'\t'}
+    printf '%s' "${row%%$'\t'*}"
 }
 
 service_api_artifact() {
@@ -671,7 +690,8 @@ pom_dependencies() {
     local pom_file=$1
     [ -f "$pom_file" ] || return 0
     # 以 "<" 为记录分隔符，单行/多行 POM 都能正确切出 dependency 块。
-    awk '
+    # 先剥离 XML 注释，避免注释掉的依赖参与排序。
+    strip_xml_comments "$pom_file" | awk '
         BEGIN { RS="<"; FS=">"; in_dm=0; in_plugin=0; in_dep=0; g=""; a=""; s="" }
         {
             tag=$1
@@ -691,7 +711,7 @@ pom_dependencies() {
             else if (tag == "artifactId") a=val
             else if (tag == "scope") s=val
         }
-    ' "$pom_file"
+    '
 }
 
 row_runtime_dependencies() {
@@ -747,13 +767,22 @@ sort_deployable_module_rows_bash() {
     while IFS= read -r row; do
         [ -n "$row" ] && raw_rows+=("$row")
     done
+    [ ${#raw_rows[@]} -gt 0 ] || return 0
 
     local all_services=" "
     for row in "${raw_rows[@]}"; do
         all_services+="$(row_service_name "$row") "
     done
 
-    local remaining=("${raw_rows[@]}")
+    # 每个服务的 POM 只解析一次，避免每轮拓扑迭代重复启动 awk/grep。
+    local dep_cache=()
+    for row in "${raw_rows[@]}"; do
+        dep_cache+=("$(row_runtime_dependencies "$row" "${raw_rows[@]}" | tr '\n' ' ')")
+    done
+
+    local remaining=()
+    local idx
+    for idx in "${!raw_rows[@]}"; do remaining+=("$idx"); done
     local emitted_rows=()
     local emitted_services=" "
 
@@ -761,30 +790,30 @@ sort_deployable_module_rows_bash() {
         local next_remaining=()
         local progressed=false
 
-        for row in "${remaining[@]}"; do
+        for idx in "${remaining[@]}"; do
+            row="${raw_rows[$idx]}"
             local ready=true
             local dep
-            while IFS= read -r dep; do
-                [ -z "$dep" ] && continue
+            for dep in ${dep_cache[$idx]}; do
                 if [[ "$all_services" == *" $dep "* ]] && [[ "$emitted_services" != *" $dep "* ]]; then
                     ready=false
                     break
                 fi
-            done < <(row_runtime_dependencies "$row" "${raw_rows[@]}")
+            done
 
             if [ "$ready" = true ]; then
                 emitted_rows+=("$row")
                 emitted_services+="$(row_service_name "$row") "
                 progressed=true
             else
-                next_remaining+=("$row")
+                next_remaining+=("$idx")
             fi
         done
 
         if [ "$progressed" = false ]; then
             local cycle_services=""
-            for row in "${next_remaining[@]}"; do
-                cycle_services+="$(row_service_name "$row") "
+            for idx in "${next_remaining[@]}"; do
+                cycle_services+="$(row_service_name "${raw_rows[$idx]}") "
             done
             log_error "服务依赖存在环（涉及: ${cycle_services% }），无法生成安全的启动顺序"
             return 1
@@ -800,7 +829,7 @@ sort_deployable_module_rows_bash() {
     local order=0
     for row in "${emitted_rows[@]}"; do
         order=$((order + 1))
-        printf '%s\t%s\t%s\t%s\n' "$order" "$(row_module_path "$row")" "$(row_service_name "$row")" "$(echo "$row" | awk -F '\t' '{print $4}')"
+        printf '%s\t%s\t%s\t%s\n' "$order" "$(row_module_path "$row")" "$(row_service_name "$row")" "${row##*$'\t'}"
     done
 }
 
@@ -816,7 +845,7 @@ collect_deployable_module_rows() {
         fi
         # Python 的 traceback 对用户没有价值，只保留最后一条错误信息用于排查。
         local sort_reason
-        sort_reason=$(grep -v '^[[:space:]]*$' "$sort_err" | tail -n 1)
+        sort_reason=$(grep -v '^[[:space:]]*$' "$sort_err" | tail -n 1 || true)
         rm -f "$sort_err"
         # 排序失败（依赖环/坐标冲突/POM 解析问题）时不让结果伪装成"0 个服务"，
         # 改用能力较弱的 Bash 排序并明确告警。
@@ -1570,6 +1599,7 @@ execute_build() {
     local maven_exit_code
 
     CMD_ARRAY=("$BUILD_COMMAND" "${MAVEN_BUILD_ARGS[@]}")
+    log_info "执行构建命令: ${CMD_ARRAY[*]}"
     set +e
     if [[ "$VERBOSE_MODE" == true ]]; then
         "${CMD_ARRAY[@]}" 2>&1 | tee -a "$BUILD_LOG_FILE"
@@ -1754,7 +1784,11 @@ create_boot_deploy_package() {
     done
     if metadata_available; then
         input_signature=$(python3 -B "$BUILD_METADATA_SCRIPT" signature "$jar_file" "$module_dir" "${runtime_inputs[@]+"${runtime_inputs[@]}"}") || return 1
-        if [ -f "$package_file" ] && [ -f "$receipt" ] && [ "$(cat "$receipt")" = "$input_signature" ]; then return 0; fi
+        if [ -f "$package_file" ] && [ -f "$receipt" ] && [ "$(cat "$receipt")" = "$input_signature" ]; then
+            DEPLOY_PACKAGE_REUSED=$((DEPLOY_PACKAGE_REUSED + 1))
+            log_debug "部署包输入未变化，复用现有产物: ${package_file#"$PROJECT_ROOT_DIR"/}"
+            return 0
+        fi
     fi
 
     stage_dir=$(mktemp -d)
@@ -1802,6 +1836,7 @@ create_boot_deploy_package() {
     fi
     rm -rf "$stage_dir"
     if [ -n "$input_signature" ]; then printf '%s\n' "$input_signature" > "$receipt" || return 1; fi
+    DEPLOY_PACKAGE_CREATED=$((DEPLOY_PACKAGE_CREATED + 1))
     local rel_package_file="${package_file#$PROJECT_ROOT_DIR/}"; log_info "已生成部署包: ./$rel_package_file"
 }
 
@@ -1816,20 +1851,31 @@ remove_dependency_file() {
     fi
 }
 
-# 项目结构指纹：全部 POM 内容 + 模块目录清单。不依赖 Python，
-# 缺 build-metadata.py 时同样能判断顺序文件是否已过期。
+# 项目结构指纹：全部 POM 内容 + 模块目录清单 + 排序算法/脚本内容。不依赖 Python，
+# 缺 build-metadata.py 时同样能判断顺序文件是否已过期。脚本或算法更新后旧文件自动失效。
 structure_fingerprint() {
+    if [ -n "${STRUCTURE_FINGERPRINT_CACHE:-}" ]; then
+        printf '%s\n' "$STRUCTURE_FINGERPRINT_CACHE"
+        return 0
+    fi
     local hash_cmd=() f
     if command -v shasum >/dev/null 2>&1; then hash_cmd=(shasum -a 256)
     elif command -v sha256sum >/dev/null 2>&1; then hash_cmd=(sha256sum)
     else hash_cmd=(cksum); fi
-    {
+    STRUCTURE_FINGERPRINT_CACHE=$({
+        printf '\n--- order-format: %s ---\n' "$SERVICE_ORDER_FORMAT_VERSION"
+        for f in "$SCRIPT_SELF" "$BUILD_METADATA_SCRIPT"; do
+            [ -f "$f" ] || continue
+            printf '\n--- algorithm: %s ---\n' "$(basename "$f")"
+            cat "$f" 2>/dev/null
+        done
         find "$PROJECT_ROOT_DIR" -type f -name pom.xml ! -path '*/target/*' -print 2>/dev/null | sort | while IFS= read -r f; do
             printf '\n--- %s ---\n' "${f#"$PROJECT_ROOT_DIR"/}"
             cat "$f" 2>/dev/null
         done
         find "$PROJECT_ROOT_DIR" -mindepth 1 -maxdepth 3 -type d ! -path '*/target*' ! -path '*/.git*' -print 2>/dev/null | sort
-    } | "${hash_cmd[@]}" | awk '{print $1}'
+    } | "${hash_cmd[@]}" | awk '{print $1}')
+    printf '%s\n' "$STRUCTURE_FINGERPRINT_CACHE"
 }
 
 dependency_file_is_current() {
@@ -1841,37 +1887,154 @@ dependency_file_is_current() {
     [ "$recorded" = "$current" ]
 }
 
+# 在子 shell 中加载人工顺序文件，避免污染当前 shell。
+# 输出两段文本：先每行一个服务名，遇到标记行后每行一个模块路径。
+read_override_arrays() {
+    (
+        # shellcheck disable=SC1090
+        . "$DEP_FILE_OVERRIDE" >/dev/null 2>&1 || exit 1
+        printf '%s\n' "${SERVICE_DEPENDENCY_ORDER[@]+"${SERVICE_DEPENDENCY_ORDER[@]}"}"
+        printf '%s\n' "$OVERRIDE_PATHS_MARKER"
+        printf '%s\n' "${SERVICE_MODULE_PATHS[@]+"${SERVICE_MODULE_PATHS[@]}"}"
+    )
+}
+
+# 数组是否包含指定元素（bash 3.2 无关联数组，线性查找足够）。
+array_contains() {
+    local needle=$1
+    shift
+    local item
+    for item in "$@"; do
+        [ "$item" = "$needle" ] && return 0
+    done
+    return 1
+}
+
 # 人工覆盖：存在 .service-order.override 时优先采用，用于静态分析
 # 无法识别的运行时依赖（HTTP / 网关 / 注册中心调用）。
+# 采用前会校验服务名合法性、重复项和模块路径，避免 start.sh --all 运行期才报错。
 apply_service_order_override() {
     [ -f "$DEP_FILE_OVERRIDE" ] || return 1
+    local rel_override="${DEP_FILE_OVERRIDE#"$PROJECT_ROOT_DIR"/}"
     if ! grep -q 'SERVICE_DEPENDENCY_ORDER' "$DEP_FILE_OVERRIDE"; then
-        log_error "人工顺序文件未定义 SERVICE_DEPENDENCY_ORDER: ${DEP_FILE_OVERRIDE#"$PROJECT_ROOT_DIR"/}"
+        log_error "人工顺序文件未定义 SERVICE_DEPENDENCY_ORDER: $rel_override"
         return 1
     fi
     if ! bash -n "$DEP_FILE_OVERRIDE" 2>/dev/null; then
-        log_error "人工顺序文件存在语法错误: ${DEP_FILE_OVERRIDE#"$PROJECT_ROOT_DIR"/}"
+        log_error "人工顺序文件存在语法错误: $rel_override"
         return 1
     fi
+
+    local loaded
+    if ! loaded=$(read_override_arrays); then
+        log_error "人工顺序文件无法加载（请确认使用 bash 数组语法）: $rel_override"
+        return 1
+    fi
+
+    local override_services=() override_paths=()
+    local state=order line
+    while IFS= read -r line; do
+        if [ "$line" = "$OVERRIDE_PATHS_MARKER" ]; then
+            state=paths
+            continue
+        fi
+        [ -n "$line" ] || continue
+        if [ "$state" = order ]; then
+            override_services+=("$line")
+        else
+            override_paths+=("$line")
+        fi
+    done <<< "$loaded"
+
+    if [ ${#override_services[@]} -eq 0 ]; then
+        log_error "人工顺序文件的 SERVICE_DEPENDENCY_ORDER 为空: $rel_override"
+        return 1
+    fi
+
+    # 对照实际可部署模块校验服务名；使用未排序版本，避免 POM 存在环时无法校验。
+    local known_rows _order known_path known_service _helm
+    if ! known_rows=$(collect_deployable_module_rows_unsorted); then
+        log_error "无法枚举可部署服务，暂不能校验人工顺序文件: $rel_override"
+        return 1
+    fi
+    local known_services=()
+    while IFS=$'\t' read -r _order known_path known_service _helm; do
+        [ -n "$known_service" ] || continue
+        known_services+=("$known_service")
+    done <<< "$known_rows"
+
+    local svc
+    local checked=()
+    for svc in "${override_services[@]}"; do
+        if array_contains "$svc" "${checked[@]+"${checked[@]}"}"; then
+            log_error "人工顺序文件存在重复服务: $svc ($rel_override)"
+            return 1
+        fi
+        checked+=("$svc")
+        if ! array_contains "$svc" "${known_services[@]+"${known_services[@]}"}"; then
+            log_error "人工顺序文件包含未知服务: ${svc}（不在可部署模块中）: $rel_override"
+            return 1
+        fi
+    done
+
+    local known
+    for known in "${known_services[@]+"${known_services[@]}"}"; do
+        if ! array_contains "$known" "${override_services[@]}"; then
+            log_warn "人工顺序文件未包含服务 ${known}，start.sh --all 将不会启动它: $rel_override"
+        fi
+    done
+
+    if [ ${#override_paths[@]} -eq 0 ]; then
+        log_warn "人工顺序文件未定义 SERVICE_MODULE_PATHS（仅影响可读性，不影响启停）: $rel_override"
+    else
+        if [ ${#override_paths[@]} -ne ${#override_services[@]} ]; then
+            log_warn "人工顺序文件的 SERVICE_MODULE_PATHS 数量(${#override_paths[@]})与服务数量(${#override_services[@]})不一致: $rel_override"
+        fi
+        local p
+        for p in "${override_paths[@]}"; do
+            [ -d "$PROJECT_ROOT_DIR/$p" ] || log_warn "人工顺序文件的模块路径不存在: $p ($rel_override)"
+        done
+    fi
+
+    ensure_dependency_file_ignored
+    local temp_file
+    temp_file=$(mktemp)
     {
-        echo "# 由 package.sh 依据人工覆盖文件生成于 $(date)，请勿手动编辑此文件"
-        echo "# 来源: ${DEP_FILE_OVERRIDE#"$PROJECT_ROOT_DIR"/}"
+        echo "# 由 package.sh 依据人工覆盖文件生成，请勿手动编辑此文件"
+        echo "# 来源: $rel_override"
         cat "$DEP_FILE_OVERRIDE"
-    } > "$DEP_FILE"
-    log_info "已采用人工服务启动顺序: ${DEP_FILE_OVERRIDE#"$PROJECT_ROOT_DIR"/}"
+    } > "$temp_file"
+
+    # 内容未变化时不重写，避免每次构建都刷新 mtime。
+    if [ -f "$DEP_FILE" ] && cmp -s "$temp_file" "$DEP_FILE"; then
+        rm -f "$temp_file"
+        log_debug "人工服务启动顺序未变化，跳过写入: ${DEP_FILE#"$PROJECT_ROOT_DIR"/}"
+        return 0
+    fi
+    if ! mv "$temp_file" "$DEP_FILE"; then
+        rm -f "$temp_file"
+        log_error "写入服务依赖顺序文件失败: $DEP_FILE"
+        return 1
+    fi
+    log_info "已采用人工服务启动顺序: $rel_override"
 }
 
 # 独立生成服务依赖顺序文件（不依赖构建日志，通过扫描全部可部署模块）
 # 供 --gen-deps 命令和构建后的结构校验复用
 generate_dependency_file() {
     local force="${1:-false}"
-    if [ "$force" != "true" ] && dependency_file_is_current; then
-        log_debug "服务依赖顺序文件与当前项目结构一致，跳过生成: ${DEP_FILE#"$PROJECT_ROOT_DIR"/}"
+    # 每次生成流程重新计算结构指纹（同一次运行内复用，避免重复遍历 POM）
+    STRUCTURE_FINGERPRINT_CACHE=""
+
+    # 人工覆盖优先于自动指纹判断：即使 .service-order.conf 已是“当前结构”，
+    # 新增/更新的 override 也必须生效；否则用户只有 --gen-deps(force) 才会采纳。
+    if [ -f "$DEP_FILE_OVERRIDE" ]; then
+        apply_service_order_override || return 1
         return 0
     fi
 
-    if [ -f "$DEP_FILE_OVERRIDE" ]; then
-        apply_service_order_override || return 1
+    if [ "$force" != "true" ] && dependency_file_is_current; then
+        log_debug "服务依赖顺序文件与当前项目结构一致，跳过生成: ${DEP_FILE#"$PROJECT_ROOT_DIR"/}"
         return 0
     fi
 
@@ -1906,12 +2069,17 @@ create_missing_boot_deploy_packages() {
     local service_name
     local module_path
     local selected_rows
+    local boot_candidates=0
+    DEPLOY_PACKAGE_CREATED=0
+    DEPLOY_PACKAGE_REUSED=0
+    DEPLOY_ASSEMBLY_SKIPPED=0
     selected_rows=$(collect_selected_deployable_module_rows) || return 1
     while IFS=$'\t' read -r _order module_path service_name _helm_key; do
         [ -z "$service_name" ] && continue
         local module_dir="$PROJECT_ROOT_DIR/$module_path"
 
         if has_assembly_plugin "${module_dir}/pom.xml"; then
+            DEPLOY_ASSEMBLY_SKIPPED=$((DEPLOY_ASSEMBLY_SKIPPED + 1))
             continue
         fi
 
@@ -1919,6 +2087,7 @@ create_missing_boot_deploy_packages() {
             continue
         fi
 
+        boot_candidates=$((boot_candidates + 1))
         local jar_file
         jar_file=$(find_boot_jar_for_module "$module_dir" "$service_name") || return 1
         if [ -z "$jar_file" ]; then
@@ -1928,6 +2097,17 @@ create_missing_boot_deploy_packages() {
 
         create_boot_deploy_package "$service_name" "$module_dir" "$jar_file" || return $?
     done <<< "$selected_rows"
+
+    # 没有任何实际产出时给出明确原因，避免“跳过 Maven 后无输出”被误认为卡住或失败。
+    if [ "$DEPLOY_PACKAGE_CREATED" -eq 0 ]; then
+        if [ "$boot_candidates" -eq 0 ] && [ "$DEPLOY_ASSEMBLY_SKIPPED" -gt 0 ]; then
+            log_info "可部署模块均由 Maven assembly 打包，无需额外生成部署包"
+        elif [ "$boot_candidates" -gt 0 ]; then
+            log_info "部署包输入未变化，复用现有产物，无需重新打包"
+        else
+            log_debug "未发现需要生成部署包的可部署模块，跳过"
+        fi
+    fi
 }
 ensure_dependency_file_ignored() {
     local gitignore_file="$PROJECT_ROOT_DIR/.gitignore"
