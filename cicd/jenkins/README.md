@@ -18,7 +18,7 @@ bash cicd/jenkins/jenkins.sh --status
 
 将 `Jenkinsfile`、`helpers.groovy`、`feishu.groovy`、`jacoco-cn.groovy`、`ci/` 复制到项目 `jenkins/`。质量独立任务按需分发 `sonarqube/`、`owasp/`。OWASP 默认豁免文件为空，业务豁免由项目复核。项目已有文件先比较合并，保留业务入口。
 
-Agent 需要项目适配的 JDK、Maven/mvnd、Python 3、Git、rsync。Jenkins 需要 Pipeline、Git、Git Parameter、Active Choices、AnsiColor、Build User Vars、Pipeline Utility Steps；扫描、报告和通知按需配置对应插件及凭据。
+构建 Agent 需要项目适配的 JDK、Maven/mvnd、Python 3、Git、rsync。部署节点标记 `deploy-app`，只需运行环境及部署脚本要求的 Bash、SSH、rsync、tar 等命令，无需 Git 或 Maven。Jenkins 需要 Pipeline、Git、Git Parameter、Active Choices、AnsiColor、Build User Vars、Pipeline Utility Steps；扫描、报告和通知按需配置对应插件及凭据。
 
 默认仅手动触发，发布动作为 `deploy`；必须主动勾选目标服务器。只验证构建时选择 `build_only`。参数页支持：
 
@@ -31,7 +31,7 @@ Agent 需要项目适配的 JDK、Maven/mvnd、Python 3、Git、rsync。Jenkins 
 
 项目路径、工具路径、构建附加参数、凭据 ID、部署目录和生产白名单属于任务配置，不显示在构建页面。通过 Jenkinsfile 的 `pipelineDefaults` 及其 `settings` 设置；密钥内容仍保存在 Jenkins 凭据库中。迁移前遗留的技术参数不会覆盖这些设置。
 
-SCM 模式保持 `sourceDirectory` 为空，使用任意可用 Agent，在代码拉取阶段显式检出所选分支；可沿用任务 SCM 或配置 `settings.git_url` 与凭据 ID。`ci/find_build_root.sh` 自动定位包含 `pom.xml` 和 `package.sh` 的唯一构建入口，兼容源码根目录及子目录布局；没有入口或存在多个独立入口时明确失败。构建、扫描、制品和报告使用同一目录，不需要额外的项目路径参数。
+SCM 模式保持 `sourceDirectory` 为空，默认在不带 `deploy-app` 标签的 Agent 构建，可通过 `settings.build_node_label` 指定构建节点标签表达式。在代码拉取阶段显式检出所选分支；可沿用任务 SCM 或配置 `settings.git_url` 与凭据 ID。`ci/find_build_root.sh` 自动定位包含 `pom.xml` 和 `package.sh` 的唯一构建入口，兼容源码根目录及子目录布局；没有入口或存在多个独立入口时明确失败。构建、扫描、制品和报告使用同一目录，不需要额外的项目路径参数。
 
 本地源码模式可通过任务配置的 `sourceDirectory` 指定目录；`WORKTREE` 复制当前修改，其他分支选项使用已提交内容。构建及制品清理在任务工作区执行；Jenkins 配套取当前源码版本。本地源码复制需要 Python 3.12+，不会切换或修改原项目分支。独立运行 `package.sh` 时，缺少 Python 或元数据脚本仍可通过 Bash 降级构建；Jenkins 的其他 Python 配套需按任务依赖安装。
 
@@ -39,9 +39,9 @@ SCM 模式保持 `sourceDirectory` 为空，使用任意可用 Agent，在代码
 
 构建实时输出到 Jenkins 控制台，Maven 使用 `-e` 显示异常原因链；脚本仅使用退出即删除的临时输出，不累积项目构建日志。控制台及 Jenkins 归档按任务保留策略管理；工作区的 target 是否清理由本次构建选项决定。
 
-主机发布要求 `deploy.sh` 支持通用 Java 发布接口，`package.sh` 支持四列模块 TSV；未适配接口时仅使用构建流程。主机发布归档当前服务包及 SHA256 后调用 `--skip-build`；SSH 主机指纹、私钥凭据和目标目录需事先配置。Docker、Helm 发布需对应的 Dockerfile、Chart、仓库与集群凭据。蓝绿编排留在运维仓库维护。
+主机发布要求 `deploy.sh` 支持通用 Java 发布接口，`package.sh` 支持四列模块 TSV；未适配接口时仅使用构建流程。构建节点归档当前服务包及 SHA256，通过 Jenkins 的 `stash/unstash` 将制品和配套脚本传送到所选部署节点，在独立工作区调用 `deploy.sh --skip-build` 执行该节点的本机部署。逐台完成后继续下一台，失败停止；临时工作区自动清理，运行目录独立保留。Docker、Helm 发布需对应的 Dockerfile、Chart、仓库与集群凭据。蓝绿编排留在运维仓库维护。
 
-设置 `pipelineDefaults.settings.ssh_credentials_id` 时，从 Jenkins 凭据库临时绑定 SSH 私钥供 `deploy.sh` 使用；未设置则使用执行节点已有的 SSH 配置。两种认证方式共用相同的 rsync、校验和回滚流程，无需额外的文件传输插件。
+Jenkins 复用部署节点已有的连接方式、SSH 端口与凭据，流水线无需再次配置免密 SSH。独立执行 `deploy.sh` 仍支持直接 SSH/rsync 分发及私钥参数；与 Jenkins 节点部署共用相同的校验和回滚流程。
 
 `build-validation.Jenkinsfile` 是单独的最小验收模板，仅复制本地工作树、构建和核对指定 JAR，支持 SHA256 比较，不提供完整发布参数。
 
