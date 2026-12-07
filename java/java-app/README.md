@@ -6,7 +6,9 @@
 
 ## 构建与打包
 
-构建入口随项目分发 `package.sh` 与 `build-metadata.py`。Bash 负责参数、外部命令、进度及清理；独立 Python 配套负责 XML、依赖图和成功快照，不在 Bash 中内嵌 Python。缺少元数据配套（无 `python3` 或 `build-metadata.py`）时保守地执行全量构建，服务顺序降级为 Bash 按 `*-api` 直接依赖排序并告警一次；该兜底不识别传递闭包与 scope，能力弱于 Python 版。格式选择需要该配套。
+CI 使用 `--list-modules --format=tsv` 时，stdout 只输出四列模块数据；INFO、WARN、DEBUG 和 ERROR 诊断统一写入 stderr。调用方应检查退出码并严格校验清单，不从日志中筛选模块行。
+
+构建入口随项目分发 `package.sh` 与 `build-metadata.py`。Bash 负责参数、外部命令、进度及清理；独立 Python 配套负责 XML、依赖图和成功快照，不在 Bash 中内嵌 Python。**缺少元数据配套（无 `python3` 或 `build-metadata.py`）时脚本仍可完整执行**：保守地执行全量构建，服务顺序降级为 Bash 静态排序并告警一次；回退会排除 `dependencyManagement`、插件依赖与 `test`/`provided` scope，识别 `${service}-api` 和同坐标服务 jar，但不计算传递闭包、不解析动态 profile 与属性，能力弱于 Python 版。`--package-format` 在缺少配套时告警并回退默认格式，不再中断。
 
 公共 POM 和公共库保留 Maven `install`；部署应用模块可在 POM 设置 `maven.install.skip=true`，分发归档的 Assembly 设置 `attach=false`，避免把应用包和大型 ZIP/tar.gz 重复安装进本地仓库。
 
@@ -37,6 +39,19 @@ bash ./package.sh --package-format=all
 有 Python 3 时，构建计划比较源文件、POM、工具链及构建参数，并展开公共库的下游依赖。成功快照同时记录 JAR、WAR、ZIP、tar.gz 制品的大小和修改时间；缺失或被替换会触发所属模块重建。失败不更新成功快照。成功快照位于 `~/.cache/ops/java-build/`，不在源码仓库中。没有 Python 3 时保守地执行全量构建。显式模块构建不更新全量成功快照。`--change-base COMMIT` 可额外检查本地 Git 变更；不自动拉取远程引用。
 
 构建模块顺序交给 Maven reactor。服务启停顺序由 POM 中的实际 compile/runtime 依赖及公共模块传递关系生成，保留已有的 `*-api` 服务映射约定，不把 dependencyManagement 或测试依赖当成运行时依赖；检测到环时明确失败，不使用日志摘要猜顺序。
+
+### 服务启动顺序文件
+
+`package.sh` 把顺序写入项目根目录 `.service-order.conf`（`start.sh` 正序启动、`stop.sh` 反序停止）。顺序只由 POM 决定，与 Maven 是否并行（`-T`/mvnd）、是否增量（`-m`/`-pl`）以及构建日志行序无关；命中成功快照或复用 `target/` 而跳过 Maven 时也会校验并刷新。文件头记录项目结构指纹（全部 POM 内容、模块目录清单，以及排序算法版本和 `package.sh`/`build-metadata.py` 内容），结构或脚本未变则跳过重写，文件被删、模块增删或升级脚本后会重新生成。可部署服务收敛到 0/1 个时会删除旧文件，避免 `start.sh --all` 遍历到已不存在的服务名。排序失败（依赖环、POM 无法解析）会明确报错并保留现有文件，不会静默当作「0 个服务」。
+
+静态分析的边界：只能识别 POM 里声明的编译/运行依赖。服务间通过 HTTP、网关或注册中心发生的运行时调用不会出现在 POM 中，此时顺序会退回模块声明顺序。需要人工固定时，在项目根目录创建 `.service-order.override`，格式与生成文件一致：
+
+```bash
+readonly SERVICE_DEPENDENCY_ORDER=("base-service" "order-service" "api-gateway")
+readonly SERVICE_MODULE_PATHS=("base" "order" "gateway")
+```
+
+存在覆盖文件时优先采用（优先于结构指纹判断，新增或修改后无需 `--gen-deps` 也会生效），并在生成的 `.service-order.conf` 头部注明来源；`.service-order.conf` 本身由脚本生成，请勿手动编辑。采用前会校验：服务名必须是当前可部署服务、不能重复、`SERVICE_MODULE_PATHS` 数量需与服务数一致且目录存在；未知服务或重复项直接报错并保留原文件，漏写服务或路径异常只告警。覆盖内容未变化时不会重写文件。两个文件名都会被自动加入 `.gitignore`。
 
 显式选择模块时展开聚合模块的声明子模块，只打包所选范围内的服务。JAR 优先使用 Maven 生成的 `target/maven-archiver/pom.properties` 坐标确定；自定义文件名可通过 JAR 内的坐标元数据确认，多候选无法确认时返回失败。发布包同样按构建坐标筛选，不根据版本字符串或修改时间猜测。运行脚本、配置或 JAR 变化会重新打包；输入相同时复用压缩包，每个压缩包有 `.inputs.sha256` 回执。发布固定版本时使用只含目标制品的 `--src-dir`。
 
@@ -83,7 +98,7 @@ JAR 文件名支持字母、数字、下划线、点和连字符，必须指定�
 |---|---|
 | lhp、cmp-platform、moonJava | 根目录完整配套；Jenkinsfile 调用项目入口 |
 | javaAppTest | 根目录构建入口，部署薄入口调用 `scripts/java-app/` 配套；测试启动由项目入口编排 |
-| generator 生成的 Java 项目 | `assets/` 提供完整配套；前端子模块保留资源构建流程 |
+| generator 生成的 Java 项目 | `assets/` 提供完整配套（含 `build-metadata.py`）；前端子模块保留资源构建流程 |
 | generator 工具本身 | 保留 Boot2/Boot3 运行包构建；容器发布支持 Compose |
 | pip、echobot-engine | 根目录薄入口调用项目内构建脚本，仅构建；pip 保留自定义 Maven settings |
 
