@@ -26,6 +26,7 @@ bash cicd/jenkins/jenkins.sh --status
 - 构建工具选择：默认 `mvnd`，可切换 `mvn`；通过项目 `package.sh --builder=...` 执行。工具缺失时明确失败，不运行版本探测或静默切换工具。
 - 动态模块复选框：不勾选时由项目 `package.sh` 自动检测变更；勾选时构建所选模块及依赖。模块清单取当前任务检出的项目，每次检出后刷新，首次初始化前可能为空。
 - 部署目标复选框：动态列出带 `deploy-app` 标签的在线节点，只有主机部署动作生效，不默认勾选；没有符合条件的节点时保持为空。节点发现脚本需管理员批准对应完整脚本，不放宽全局方法权限。构建开始时通过 `nodesByLabel` 再次校验节点状态，生产环境还需白名单及审批。
+- 失败处理沿用 `rollback_on_failure` 参数：`continue` 默认失败继续，继续处理其余服务和节点，最后汇总并将任务标记为失败；`abort` 在首个失败时中止；`rollback` 按部署脚本的环境策略尝试回滚并中止，Helm 自动恢复已完成的 release。交互式程序和启动失败均如实计为部署失败。
 - 测试、质量检查和通知策略。通知默认仅失败时发送，未配置凭据则跳过。
 - 自动触发开关：默认关闭，开启后使用 Generic Webhook Trigger；令牌来自 Secret Text 凭据，不写入源码。
 
@@ -39,7 +40,7 @@ SCM 模式保持 `sourceDirectory` 为空，默认在不带 `deploy-app` 标签�
 
 构建实时输出到 Jenkins 控制台，Maven 使用 `-e` 显示异常原因链；脚本仅使用退出即删除的临时输出，不累积项目构建日志。控制台及 Jenkins 归档按任务保留策略管理；工作区的 target 是否清理由本次构建选项决定。
 
-主机发布要求 `deploy.sh` 支持通用 Java 发布接口，`package.sh` 支持四列模块 TSV；未适配接口时仅使用构建流程。构建节点归档当前服务包及 SHA256，通过 Jenkins 的 `stash/unstash` 将制品和配套脚本传送到所选部署节点，在独立工作区调用 `deploy.sh --skip-build` 执行该节点的本机部署。逐台完成后继续下一台，失败停止；临时工作区自动清理，运行目录独立保留。Docker、Helm 发布需对应的 Dockerfile、Chart、仓库与集群凭据。蓝绿编排留在运维仓库维护。
+主机发布要求 `deploy.sh` 支持通用 Java 发布接口，`package.sh` 支持四列模块 TSV；未适配接口时仅使用构建流程。构建节点归档当前服务包及 SHA256，通过 Jenkins 的 `stash/unstash` 将制品和配套脚本传送到所选部署节点，在独立工作区调用 `deploy.sh --skip-build` 执行该节点的本机部署。逐台执行，失败按所选策略继续或中止；临时工作区自动清理，运行目录独立保留。Docker、Helm 发布需对应的 Dockerfile、Chart、仓库与集群凭据。蓝绿编排留在运维仓库维护。
 
 Jenkins 复用部署节点已有的连接方式、SSH 端口与凭据，流水线无需再次配置免密 SSH。独立执行 `deploy.sh` 仍支持直接 SSH/rsync 分发及私钥参数；与 Jenkins 节点部署共用相同的校验和回滚流程。
 
