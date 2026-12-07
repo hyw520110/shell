@@ -78,7 +78,7 @@ def buildOptions = [
     source_directory: defaults.sourceDirectory ?: '', git_url: '', git_credentials_id: '',
     jenkins_dir: 'jenkins', builder: 'mvnd', build_extra_args: defaults.buildArgs ?: '',
     java_home: defaults.javaHome ?: '', jdk_tool: '', maven_tool: '',
-    ssh_credentials_id: '', prod_allowed_remotes: '', deploy_base_dir: '', deploy_jvm_opts: '', deploy_ssh_port: '2222',
+    ssh_credentials_id: '', prod_allowed_remotes: '', deploy_base_dir: '', deploy_jvm_opts: '', deploy_ssh_port: '',
     deploy_startup_timeout: '60', force_host_deploy: false, rolling_host_deploy: true,
     rolling_gateway_port: '', rolling_health_path: '', docker_registry: '', docker_credentials_id: '',
     dockerfile_path: 'docker/Dockerfile', helm_chart_dir: 'docker/helm', helm_release_prefix: '',
@@ -101,49 +101,7 @@ def buildOptions = resolveBuildOptions(pipelineDefaults, params)
 def webhookTriggers = buildOptions.auto_build_enabled ? [[$class: 'GenericTrigger', genericVariables: [[key: 'ref', value: '$.ref']], tokenCredentialId: buildOptions.webhook_credentials_id ?: 'generic-webhook-token', printContributedVariables: false, printPostContent: false, regexpFilterText: '$ref', regexpFilterExpression: buildOptions.webhook_ref_regex ?: '^refs/heads/.*$']] : []
 properties([parameters(configureBuildParameters(pipelineDefaults, pipelineDefaults.moduleChoices)), pipelineTriggers(webhookTriggers)])
 
-def prepareCheckout(Map buildOptions) {
-def checkoutWorkspace = "${env.JOB_NAME}/source"
-def checkoutNode = ''
-if (!buildOptions.source_directory?.trim()) {
-    node('built-in') {
-        def branch = (buildOptions.branch ?: '').replaceFirst(/^origin\//, '')
-        if (branch && (!(branch ==~ /[A-Za-z0-9_][A-Za-z0-9_.\/-]*/) || branch.contains('..'))) error 'Git 分支格式无效'
-        if (buildOptions.git_url?.trim()) {
-            if (!branch) error '填写 git_url 时必须明确指定 branch'
-            checkout([$class: 'GitSCM', branches: [[name: branch]], userRemoteConfigs: [[url: buildOptions.git_url.trim(), credentialsId: buildOptions.git_credentials_id ?: '']]])
-        } else if (branch) {
-            checkout([$class: 'GitSCM', branches: [[name: branch]], userRemoteConfigs: scm.userRemoteConfigs])
-        } else { checkout scm }
-        checkoutNode = env.NODE_NAME
-        checkoutWorkspace = sh(returnStdout: true, script: '''#!/usr/bin/env bash
-set -euo pipefail
-python3 - <<'PY'
-import os
-from pathlib import Path
-
-root = Path.cwd().resolve()
-if (root / 'pom.xml').is_file() and (root / 'package.sh').is_file():
-    print(root)
-else:
-    candidates = []
-    ignored = {'.git', 'target', 'node_modules', '.venv', 'venv', '__pycache__', 'logs'}
-    for folder, dirs, files in os.walk(root, followlinks=False):
-        dirs[:] = [name for name in dirs if name not in ignored]
-        if 'pom.xml' in files and 'package.sh' in files:
-            candidates.append(Path(folder).resolve())
-            dirs[:] = []
-    if len(candidates) != 1:
-        raise SystemExit('无法唯一确定 Java 构建入口，候选: ' + ', '.join(str(path.relative_to(root)) for path in candidates))
-    print(candidates[0])
-PY
-''').trim()
-    }
-}
-
-return [workspace: checkoutWorkspace, node: checkoutNode]
-}
-def preparedCheckout = prepareCheckout(buildOptions)
-
+// 标准 SCM checkout；项目如需自定义检出逻辑，在项目 Jenkinsfile 中覆盖此段。
 pipeline {
     agent {
         node {
@@ -771,11 +729,6 @@ set -euo pipefail
                 }
             }
             echo "CI/CD Pipeline 执行失败，请检查构建或集群日志！"
-        }
-        cleanup {
-            script {
-                // target 目录由 Maven clean 阶段在构建时清理，此处无需额外操作
-            }
         }
     }
 }
