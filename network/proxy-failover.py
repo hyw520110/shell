@@ -12,8 +12,8 @@ LISTEN_PORT = 7890
 
 # 后端列表（优先级从高到低）
 BACKENDS = [
-    ("127.0.0.1", 7891, "Clash Verge Rev"),
     ("127.0.0.1", 7892, "Clash Meta"),
+    ("127.0.0.1", 7891, "Clash Verge Rev"),
 ]
 
 HEALTH_INTERVAL = 15   # 健康检查间隔（秒）

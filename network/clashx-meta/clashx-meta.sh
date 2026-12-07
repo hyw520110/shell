@@ -58,6 +58,7 @@ ClashX Meta 一键安装/更新/卸载脚本
                        内核能力判定(如 anytls 支持) + 远程最新版本 + 升级建议
   uninstall            卸载软件（默认）：删除 App 和 helper，保留用户数据
   purge                完全卸载：删除 App、helper、缓存、日志和用户配置
+  port [PORT]          查看当前端口；不带参数查看，指定端口则修改并重启生效
 
 选项:
   --download-dir DIR   下载目录，默认: ~/Downloads
@@ -78,6 +79,8 @@ ClashX Meta 一键安装/更新/卸载脚本
   $0 --version v1.3.18             # 安装指定版本
   $0 uninstall                     # 卸载软件，保留配置
   $0 purge                         # 完全卸载
+  $0 port                          # 查看当前代理端口
+  $0 port 7893                     # 修改端口为 7893 并重启生效
 
 注意:
   切换配置文件报 "unsupport proxy type: anytls" 时, 先跑
@@ -949,17 +952,96 @@ purge_app() {
 }
 
 # ---------------------------------------------------------------------------
+# 端口查看/修改
+# ---------------------------------------------------------------------------
+# ClashX Meta 的端口存在 plist 偏好设置 (proxyPort), 不是 YAML 的 mixed-port。
+# UI 里端口输入框是灰色的, 只能命令行改。
+# 改 plist 后需重启 App 才生效 (App 启动时用 proxyPort 重新生成运行时缓存)。
+
+show_port() {
+    local plist_port yaml_port listen_check
+    plist_port=$(defaults read "${BUNDLE_ID}" proxyPort 2>/dev/null || echo "")
+
+    echo -e "${CYAN}========== ClashX Meta 端口 ==========${NC}"
+    if [[ -z "$plist_port" ]]; then
+        log_warn "偏好设置中无 proxyPort (从未改过, 默认 7890)"
+        plist_port=7890
+    else
+        log_detail "偏好设置 proxyPort:  ${plist_port}"
+    fi
+
+    yaml_port=$(grep -m1 '^mixed-port:' "$HOME/.config/clash.meta/config.yaml" 2>/dev/null | awk '{print $2}')
+    log_detail "YAML mixed-port:     ${yaml_port:-未配置}"
+
+    listen_check=$(netstat -an 2>/dev/null | grep -E "\.${plist_port}\b.*LISTEN" | head -1)
+    if [[ -n "$listen_check" ]]; then
+        log_info "实际监听:          ${plist_port} ✓"
+    else
+        log_warn "实际监听: 未发现 ${plist_port} (App 可能未运行)"
+    fi
+    echo -e "${CYAN}====================================${NC}"
+}
+
+set_port() {
+    local new_port="$1" current yaml_file
+
+    # 校验端口
+    if ! [[ "$new_port" =~ ^[0-9]+$ ]] || (( new_port < 1 || new_port > 65535 )); then
+        log_error "无效端口: $new_port (需 1-65535)"
+        return 1
+    fi
+
+    current=$(defaults read "${BUNDLE_ID}" proxyPort 2>/dev/null || echo "")
+    if [[ "$new_port" == "$current" ]]; then
+        log_info "端口已是 ${new_port}, 无需修改"
+        return 0
+    fi
+
+    log_info "修改端口: ${current:-7890(默认)} -> ${new_port}"
+
+    # 1. 改 plist (真正生效的来源)
+    defaults write "${BUNDLE_ID}" proxyPort -int "$new_port"
+
+    # 2. 同步 YAML (供 mihomo 等复用配置时参考)
+    yaml_file="$HOME/.config/clash.meta/config.yaml"
+    if [[ -f "$yaml_file" ]]; then
+        sed -i '' "s/^mixed-port: [0-9]*/mixed-port: ${new_port}/" "$yaml_file"
+        log_detail "YAML mixed-port 已同步"
+    fi
+
+    # 3. 重启 App 生效
+    log_info "重启 ClashX Meta 使端口生效..."
+    quit_app
+    sleep 2
+    open -a "$APP_NAME" || true
+    sleep 6
+
+    # 4. 验证
+    if curl -s --connect-timeout 5 -x "http://127.0.0.1:${new_port}" https://www.google.com -o /dev/null 2>/dev/null; then
+        success "端口已切换到 ${new_port} ✓"
+    else
+        log_warn "端口 ${new_port} 尚未就绪 (可能仍在启动), 稍后可重跑 $0 port 验证"
+    fi
+}
+
+# ---------------------------------------------------------------------------
 # 主入口
 # ---------------------------------------------------------------------------
 main() {
     local command="install"
     local target_version=""
+    local port_value=""
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            install|update|report|uninstall|purge)
+            install|update|report|uninstall|purge|port)
                 command="$1"
-                shift
+                if [[ "$1" == "port" && $# -ge 2 ]]; then
+                    port_value="$2"
+                    shift 2
+                else
+                    shift
+                fi
                 ;;
             --download-dir)
                 DOWNLOAD_DIR="${2/#\~/$HOME}"
@@ -1011,6 +1093,14 @@ main() {
             ;;
         uninstall) uninstall_app ;;
         purge) purge_app ;;
+        port)
+            need_macos
+            if [[ -n "${port_value:-}" ]]; then
+                set_port "$port_value"
+            else
+                show_port
+            fi
+            ;;
     esac
 }
 

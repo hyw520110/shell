@@ -12,6 +12,7 @@
 #   全部清理:    ./disk-clean.sh --all           (执行所有项, 含高风险)
 #   自定义编号:  ./disk-clean.sh --run 1,2,6     (按编号执行)
 #   预演不删:    ./disk-clean.sh --dry-run --safe
+#   Jenkins:     ./disk-clean.sh --jenkins --jenkins-jobs my-job --dry-run
 #   安装定时:    ./disk-clean.sh --install-cron [--schedule "0 3 * * 0"] [--mode safe|auto]
 #   移除定时:    ./disk-clean.sh --remove-cron
 #   查看定时:    ./disk-clean.sh --list-cron
@@ -83,6 +84,9 @@ EARLY_CRON_MODE="safe"
             --safe)                   EARLY_MODE="safe" ;;
             --all)                    EARLY_MODE="all" ;;
             --run)                    EARLY_MODE="${_early_args[_i+1]}"; ((_i++)) ;;
+            --jenkins)                EARLY_MODE="23" ;;
+            --jenkins-url|--jenkins-jobs|--jenkins-keep|--jenkins-days) ((_i++)) ;;
+            --jenkins-generated)      : ;;
             --dry-run)                : ;;
             --quiet|-q)               EARLY_QUIET=1 ;;
             --schedule)               EARLY_SCHEDULE="${_early_args[_i+1]}"; ((_i++)) ;;
@@ -1961,6 +1965,29 @@ cleanup_npm() {
     fi
 }
 
+# 在线清理 Jenkins 历史记录和生成目录；安全校验由 Jenkins 端完成。
+run_jenkins_cleanup() {
+    local helper="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/jenkins-clean.py"
+    command -v python3 >/dev/null 2>&1 || { echo 'Jenkins 清理需要 Python 3' >&2; return 1; }
+    [[ -f "$helper" ]] || { echo '缺少 Jenkins 清理配套脚本' >&2; return 1; }
+    [[ -n "${JENKINS_CLEAN_JOBS:-}" ]] || { echo '请用 --jenkins-jobs 明确指定任务全名' >&2; return 1; }
+    local args=(--url "${JENKINS_CLEAN_URL:-${JENKINS_URL:-http://localhost:8080}}"
+        --jobs "$JENKINS_CLEAN_JOBS" --keep "${JENKINS_CLEAN_KEEP:-2}" --days "${JENKINS_CLEAN_DAYS:-7}")
+    [[ "${JENKINS_CLEAN_GENERATED:-0}" == 1 ]] && args+=(--generated)
+    python3 "$helper" "${args[@]}" "$@"
+}
+
+cleanup_jenkins() {
+    if [[ "${DRY_RUN:-0}" == 1 ]]; then
+        run_jenkins_cleanup --dry-run
+    else
+        if [[ "${BATCH_MODE:-0}" == 0 ]]; then
+            confirm_action '清理指定 Jenkins 任务的历史记录和制品（保留最近成功及永久保留记录）' '' || return 0
+        fi
+        run_jenkins_cleanup --apply
+    fi
+}
+
 # 清理 PNPM 缓存
 cleanup_pnpm() {
     if ! command -v pnpm &> /dev/null; then
@@ -2190,6 +2217,7 @@ if [[ "$OS_TYPE" == "macOS" ]]; then
         "20|检测重复文件|false|both|detect_duplicate_files"
         # ========== 五、版本管理 ==========
         "22|管理 Python 版本 (升级项目引用 + 删除旧版本)|false|macos|cleanup_python_versions"
+        "23|清理指定 Jenkins 任务历史与闲置生成目录|false|both|cleanup_jenkins"
         # ========== 组合操作 ==========
         "21|清理所有 (执行所有清理项目)|false|both|cleanup_all_macos"
         "0|退出|false|both|exit_script"
@@ -2207,6 +2235,7 @@ else
         "11|清理空目录|false|both|cleanup_empty_dirs"
         "12|清理 Git 仓库|false|both|cleanup_git_repos"
         "13|清理所有 (执行所有清理项目)|false|both|cleanup_all_linux"
+        "23|清理指定 Jenkins 任务历史与闲置生成目录|false|both|cleanup_jenkins"
         "0|退出|false|both|exit_script"
     )
 fi
@@ -3923,6 +3952,14 @@ cleanup_wallpaper_cache() {
 }
 
 cleanup_orphan_appdata() {
+    # 已卸载应用数据清理策略：
+    #   - 交互执行（有 TTY 且非 CLI 模式）：弹出 TUI 勾选列表，用户选择，默认不清理（只删勾选的）
+    #   - 非交互执行（--auto/--safe/--run/cron/管道）：默认不清理（跳过），绝不静默删除
+    # 用户要求：默认不清理；已卸载可能只是临时卸载，之后会重装
+    if ! custom_rule_is_interactive; then
+        echo -e "  ${YELLOW}-${NC} 非交互模式：已卸载应用数据默认不清理（如需清理请交互运行 disk-clean.sh 后选择）"
+        return 0
+    fi
     echo -e "\n${YELLOW}正在扫描残留的卸载应用数据 (僵尸文件)...${NC}"
     if [[ ! -d "$HOME/Library/Application Support" ]]; then
         echo -e "  ${YELLOW}-${NC} 未找到 Application Support 目录，跳过"
@@ -3977,28 +4014,62 @@ cleanup_orphan_appdata() {
         echo -e "    • ${BLUE}$(basename "$app_dir")${NC} (${human})"
         echo -e "      路径: $app_dir"
     done
-    # 交互模式：确认后删除（默认删除）；非交互模式（--auto/--run）：直接删除
-    if [[ $BATCH_MODE -eq 0 ]]; then
-        read -r -p "  - 确认删除以上 ${#candidates[@]} 个残留目录? [Y/n] " response
-        if [[ "$response" =~ ^[Nn]$ ]]; then
-            echo -e "  ${YELLOW}-${NC} 已跳过残留清理"
-            return
-        fi
-    else
-        echo -e "  ${YELLOW}-${NC} 非交互模式，直接删除已确认残留"
-    fi
+
+    # ======================================================
+    # 已卸载应用数据清理：交互式勾选列表 (默认全选)
+    # 已在函数开头按 custom_rule_is_interactive 把关，此处必为交互模式
+    # 用户要求：默认不清理，且已卸载可能只是临时卸载会再安装
+    # ======================================================
+    # 用交互式 TUI 菜单展示候选，方向键↑↓移动、空格勾选/取消、回车执行
+    # 复用脚本内置 interactive_tui_menu (scan_result 模式)，默认全选
+    SCAN_RESULT_NAMES=()
+    SCAN_RESULT_SIZES=()
+    local -a cand_paths=() cand_sizes=()
+    local idx=0
     for entry in "${candidates[@]}"; do
         app_dir="${entry%%|*}"; size_kb="${entry##*|}"
+        SCAN_RESULT_NAMES[$idx]="$(basename "$app_dir")"
+        SCAN_RESULT_SIZES[$idx]=$(format_size_kb "$size_kb")
+        cand_paths[$idx]="$app_dir"
+        cand_sizes[$idx]="$size_kb"
+        ((idx++))
+    done
+    local total_cands=$idx
+    SELECTED_ITEMS=()
+    for ((idx=0; idx<total_cands; idx++)); do
+        SELECTED_ITEMS+=("$idx")
+    done
+
+    # 非 TTY（管道/重定向）下 menu 无法交互，直接跳过
+    if [[ ! -t 0 ]]; then
+        echo -e "  ${YELLOW}-${NC} 非交互终端：已卸载应用数据默认不清理"
+        return 0
+    fi
+
+    interactive_tui_menu "已卸载应用数据目录（方向键↑↓移动 · 空格勾选/取消 · 回车执行）:" "scan_result"
+    local rc=$?
+    if [[ $rc -ne 0 ]]; then
+        echo -e "  ${YELLOW}-${NC} 未选择任何已卸载应用数据，已跳过"
+        return 0
+    fi
+
+    # 只删除用户勾选的项目
+    local chosen=0
+    for idx in "${SELECTED_ITEMS[@]}"; do
+        [[ "$idx" =~ ^[0-9]+$ ]] || continue
+        [[ $idx -lt $total_cands ]] || continue
+        app_dir="${cand_paths[$idx]}"; size_kb="${cand_sizes[$idx]}"
         if rm -rf "$app_dir" 2>/dev/null; then
-            echo -e "  ${GREEN}✓${NC} 已删除残留: $(basename "$app_dir") (${size_kb}KB)"
-            log_action "SUCCESS" "删除已卸载应用残留: $(basename "$app_dir")"
+            echo -e "  ${GREEN}✓${NC} 已删除已卸载应用数据: $(basename "$app_dir") (${size_kb}KB)"
+            log_action "SUCCESS" "删除已卸载应用数据: $(basename "$app_dir")"
             total_freed=$(( total_freed + size_kb ))
+            ((chosen++))
         else
             echo -e "  ${RED}✗${NC} 删除失败: $(basename "$app_dir")（可能被占用或权限不足）"
-            log_action "ERROR" "删除已卸载应用残留失败: $(basename "$app_dir")"
+            log_action "ERROR" "删除已卸载应用数据失败: $(basename "$app_dir")"
         fi
     done
-    echo -e "  ${GREEN}残留清理完成，预计释放: ${YELLOW}$(format_size_kb "$total_freed")${NC}"
+    echo -e "  ${GREEN}已卸载应用数据清理完成（勾选 ${chosen}/${total_cands} 项），预计释放: ${YELLOW}$(format_size_kb "$total_freed")${NC}"
 }
 
 # =======================================================
@@ -5328,6 +5399,9 @@ scan_item() {
     
     case "$func" in
 
+        "cleanup_jenkins")
+            SCAN_RESULT_SIZES[$idx]=$(run_jenkins_cleanup --dry-run --summary) || SCAN_RESULT_SIZES[$idx]='扫描失败'
+            ;;
         "cleanup_all_app_caches_macos")
             # ~/Library/Caches: 清理函数会删除所有内容，报告完整大小
             local size1=$(get_dir_size "$HOME/Library/Caches")
@@ -6425,6 +6499,17 @@ show_help() {
   ./disk-clean.sh --run 1,2,6      按菜单编号执行, 逗号/空格分隔
   ./disk-clean.sh --list           列出所有菜单项及编号/风险等级
 
+Jenkins 专项（在线 API，不直接删除数据目录；需要管理员权限和 Python 3）:
+  ./disk-clean.sh --jenkins --jenkins-jobs my-job --dry-run
+  ./disk-clean.sh --jenkins --jenkins-jobs my-job --jenkins-days 0 --jenkins-keep 1
+  --jenkins-url URL               默认 JENKINS_URL 或 http://localhost:8080
+  --jenkins-jobs NAME[,NAME]      必须指定任务全名；不使用通配符
+  --jenkins-keep N                保留最近 N 条构建，默认 2，最少 1
+  --jenkins-days N                仅清理 N 天前的记录，默认 7；0 不限制年龄
+  --jenkins-generated             同时清理闲置 Jenkins 工作区的 Maven target
+  认证: JENKINS_AUTH_FILE 指向权限 600 的 user:token 文件，或设置 JENKINS_USER/JENKINS_API_TOKEN。
+  保留最近成功和永久保留记录；跳过运行/排队任务、外部工作区和符号链接。
+
 通用选项:
   ./disk-clean.sh --dry-run ...    预演模式: 只扫描不删除, 显示预计释放空间
   ./disk-clean.sh --quiet          静默模式: 减少输出, 仅输出摘要 (配合非交互)
@@ -6712,6 +6797,19 @@ parse_cli_args() {
             --run)
                 [[ $# -lt 2 ]] && { echo -e "${RED}--run 需要参数, 如: --run 1,2,6${NC}" >&2; return 2; }
                 CLI_MODE="$2"; shift ;;
+            --jenkins)
+                ACTION="jenkins" ;;
+            --jenkins-url|--jenkins-jobs|--jenkins-keep|--jenkins-days)
+                [[ $# -lt 2 || "$2" == --* ]] && { echo "$1 需要参数" >&2; return 2; }
+                case "$1" in
+                    --jenkins-url) JENKINS_CLEAN_URL="$2" ;;
+                    --jenkins-jobs) JENKINS_CLEAN_JOBS="$2" ;;
+                    --jenkins-keep) JENKINS_CLEAN_KEEP="$2" ;;
+                    --jenkins-days) JENKINS_CLEAN_DAYS="$2" ;;
+                esac
+                shift ;;
+            --jenkins-generated)
+                JENKINS_CLEAN_GENERATED=1 ;;
             --dry-run)
                 DRY_RUN=1 ;;
             --quiet|-q)
@@ -6764,6 +6862,13 @@ fi
 
 # 按 ACTION 分派: cron 管理 / help / list 等在交互菜单前执行
 case "$ACTION" in
+    jenkins)
+        init_log
+        BATCH_MODE=1
+        cleanup_jenkins
+        jenkins_ret=$?
+        show_disk_usage
+        exit "$jenkins_ret" ;;
     help)
         show_help
         exit 0 ;;

@@ -1,16 +1,20 @@
 #!/bin/bash
-# 代理冗余部署 — 安装/升级 Clash Meta + 启动前端代理
+# 代理服务 — 安装/升级 Clash Meta + 启动前端代理
 #
 # 架构:
 #   应用 → 7890 (前端代理) → 7891 (Verge Rev) 或 7892 (Clash Meta)
 #   前端代理健康检查，自动切换后端
 #
 # 用法:
-#   ./proxy-redundancy.sh setup     # 安装 mihomo + 启动前端代理
-#   ./proxy-redundancy.sh update    # 升级 mihomo 到最新版
-#   ./proxy-redundancy.sh start     # 仅启动（mihomo 已就绪）
-#   ./proxy-redundancy.sh stop      # 停止
-#   ./proxy-redundancy.sh status    # 查看状态
+#   ./proxy-server.sh              # 无参: 后台启动代理 (mihomo + 前端代理) 并提示
+#   ./proxy-server.sh setup        # 安装 mihomo + 启动前端代理 (首次部署)
+#   ./proxy-server.sh update       # 升级 mihomo 到最新版
+#   ./proxy-server.sh start        # 仅启动 (mihomo 已就绪)
+#   ./proxy-server.sh stop         # 停止
+#   ./proxy-server.sh status       # 查看状态
+#   ./proxy-server.sh autostart on   # 设置开机自启
+#   ./proxy-server.sh autostart off  # 取消开机自启
+#   ./proxy-server.sh autostart status # 查看自启状态
 
 set -euo pipefail
 
@@ -112,12 +116,22 @@ configure_mihomo() {
         return 0
     fi
 
-    # 优先从 ClashX Meta 导入配置（有订阅）
+    # 优先从 yuanhang.yaml 导入 — ClashX Meta 实际使用的配置（付费节点，稳定）
+    # 不要用 config.yaml: 那是免费聚合节点，大部分不通
+    local yuanhang_config="/Users/mac/.config/clash.meta/yuanhang.yaml"
     local clashx_config="/Users/mac/.config/clash.meta/config.yaml"
-    if [ -f "$clashx_config" ]; then
+    local import_config=""
+    if [ -f "$yuanhang_config" ]; then
+        info "从 yuanhang.yaml 导入配置（付费节点）..."
+        import_config="$yuanhang_config"
+    elif [ -f "$clashx_config" ]; then
         info "从 ClashX Meta 导入配置..."
-        cp "$clashx_config" "$MIHOMO_CONFIG"
-        sed -i '' "s/mixed-port: 7890/mixed-port: ${BACKEND_PORT}/" "$MIHOMO_CONFIG"
+        import_config="$clashx_config"
+    fi
+
+    if [ -n "$import_config" ]; then
+        cp "$import_config" "$MIHOMO_CONFIG"
+        sed -i '' "s/mixed-port: [0-9]*/mixed-port: ${BACKEND_PORT}/" "$MIHOMO_CONFIG"
         # 改 external-controller 端口避免冲突
         sed -i '' 's/9090/9092/g' "$MIHOMO_CONFIG"
         success "配置导入完成（端口 ${BACKEND_PORT}）"
@@ -212,7 +226,7 @@ stop_all() {
 
 # === 状态 ===
 show_status() {
-    echo "=== 代理冗余状态 ==="
+    echo "=== 代理状态 ==="
     echo ""
     echo "前端代理 (端口 ${FRONT_PORT}):"
     if pgrep -f "proxy-failover.py" >/dev/null 2>&1; then
@@ -247,6 +261,62 @@ show_status() {
     echo "应用请使用端口: ${FRONT_PORT}"
 }
 
+# === 开机自启管理 ===
+AUTOSTART_LABEL="com.hyw.proxy-failover"
+AUTOSTART_PLIST="$HOME/Library/LaunchAgents/${AUTOSTART_LABEL}.plist"
+
+autostart_enable() {
+    mkdir -p "$HOME/Library/LaunchAgents"
+    if [ -f "$AUTOSTART_PLIST" ]; then
+        launchctl unload "$AUTOSTART_PLIST" 2>/dev/null || true
+    fi
+
+    cat > "$AUTOSTART_PLIST" << EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>${AUTOSTART_LABEL}</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>${SCRIPT_DIR}/proxy-server.sh</string>
+        <string>start</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <false/>
+    <key>StandardErrorPath</key>
+    <string>/tmp/proxy-autostart.err</string>
+    <key>StandardOutPath</key>
+    <string>/tmp/proxy-autostart.log</string>
+</dict>
+</plist>
+EOF
+    launchctl load "$AUTOSTART_PLIST" 2>/dev/null || true
+    success "开机自启已开启（重启后自动启动 7890 代理）"
+}
+
+autostart_disable() {
+    if [ -f "$AUTOSTART_PLIST" ]; then
+        launchctl unload "$AUTOSTART_PLIST" 2>/dev/null || true
+        rm -f "$AUTOSTART_PLIST"
+        success "开机自启已取消"
+    else
+        warn "开机自启未开启，无需取消"
+    fi
+}
+
+autostart_status() {
+    if [ -f "$AUTOSTART_PLIST" ]; then
+        success "开机自启: 已开启"
+    else
+        warn "开机自启: 未开启"
+    fi
+}
+
 # === 主流程 ===
 case "${1:-}" in
     setup)
@@ -255,7 +325,7 @@ case "${1:-}" in
         start_mihomo
         start_front_proxy
         echo ""
-        success "代理冗余部署完成"
+        success "代理部署完成"
         echo "  应用端口: ${FRONT_PORT}"
         echo "  后端 1:  7891 (Clash Verge Rev)"
         echo "  后端 2:  ${BACKEND_PORT} (Clash Meta)"
@@ -273,8 +343,25 @@ case "${1:-}" in
     status)
         show_status
         ;;
+    autostart)
+        case "${2:-}" in
+            on)  autostart_enable ;;
+            off) autostart_disable ;;
+            status) autostart_status ;;
+            *)
+                echo "用法: $0 autostart {on|off|status}"
+                exit 1
+                ;;
+        esac
+        ;;
     *)
-        echo "用法: $0 {setup|update|start|stop|status}"
-        exit 1
+        # 无参: 后台启动并提示
+        start_mihomo
+        start_front_proxy
+        echo ""
+        success "代理已后台启动 (应用端口 ${FRONT_PORT})"
+        echo ""
+        echo "提示: 如需开机自启, 执行 $0 autostart on"
+        echo "查看自启状态: $0 autostart status"
         ;;
 esac
