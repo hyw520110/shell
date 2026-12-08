@@ -2316,15 +2316,15 @@ if [[ "$OS_TYPE" == "macOS" ]]; then
         "8|清理过期备份与残留应用数据 (僵尸文件)|true|macos|cleanup_orphans_backups"
         "9|清理壁纸缓存|true|macos|cleanup_wallpaper_cache"
         "10|清理浏览器缓存 (Chrome/Edge/Safari/Firefox/Brave/Arc)|true|macos|cleanup_browsers"
-        "11|按配置清理扩展目录/文件 (CLEAN_RULES)|false|macos|cleanup_custom_rules"
+        "11|按配置清理扩展目录/文件 (CLEAN_RULES)|true|macos|cleanup_custom_rules"
         # ========== 二、应用专项 ==========
         "12|清理办公软件缓存 (WPS/Xmind/Office/Notion/Obsidian)|true|macos|cleanup_office_apps"
         "13|清理即时通讯软件缓存 (微信/QQ/钉钉/飞书/企业微信等)|true|macos|cleanup_im_apps"
         "14|清理 Xcode 缓存与组件 (衍生数据/模拟器 + CommandLineTools)|false|macos|cleanup_xcode_all"
         # ========== 三、维护与高风险 ==========
-        "15|清理 Git 仓库垃圾 (gc/prune)|false|both|cleanup_git_repos"
+        "15|清理 Git 仓库垃圾 (gc/prune)|true|both|cleanup_git_repos"
         "16|清理下载目录及浏览历史|false|both|cleanup_downloads_history"
-        "17|清理空目录|false|both|cleanup_empty_dirs"
+        "17|清理空目录|true|both|cleanup_empty_dirs"
         "18|清理音乐创作软件资源库 (GarageBand/Logic)|false|macos|cleanup_garageband_logic"
         # ========== 四、分析工具 (不删除, 仅扫描) ==========
         "19|扫描大文件 (>100MB)|false|both|scan_large_files"
@@ -2332,7 +2332,7 @@ if [[ "$OS_TYPE" == "macOS" ]]; then
         # ========== 五、版本管理 ==========
         "22|管理 Python 版本 (升级项目引用 + 删除旧版本)|false|macos|cleanup_python_versions"
         "23|清理指定 Jenkins 任务历史与闲置生成目录|false|both|cleanup_jenkins"
-        "24|清废纸篓与大型开发缓存 (Trash/Playwright/Ollama/Rustup)|false|both|cleanup_trash_dev_caches"
+        "24|清废纸篓与大型开发缓存 (Trash/Playwright/Ollama/Rustup)|true|both|cleanup_trash_dev_caches"
         # ========== 组合操作 ==========
         "21|清理所有 (执行所有清理项目)|false|both|cleanup_all_macos"
         "0|退出|false|both|exit_script"
@@ -7344,16 +7344,19 @@ while true; do
     # 步骤2: 扫描选中的项目
     scan_selected_items
     
-    # 步骤3: 直接过滤掉空/不可清理项（原 scan_result 菜单会做这件事，
-    # 现在去掉二次勾选菜单，但保留过滤，避免对空目录执行无效清理）
-    # 保留有实际大小的项 + "执行时扫描"项（执行时才会计算大小）
+    # 步骤3: 保留所有选中的项（含扫描为 0/空 的项），
+    # 显示阶段统一以 0KB 呈现，避免勾选项从清单中消失。
+    # （原逻辑按大小过滤会隐藏 0KB 项，用户要求全部显示）
     filtered_items=()
     for item_num in "${SELECTED_ITEMS[@]}"; do
         idx=$(get_scan_index "$item_num")
-        local scan_size="${SCAN_RESULT_SIZES[$idx]:-}"
+        scan_size="${SCAN_RESULT_SIZES[$idx]:-}"
         if is_selectable_scan_size "$scan_size"; then
             filtered_items+=("$item_num")
         elif [[ "$scan_size" == "执行时扫描" ]]; then
+            filtered_items+=("$item_num")
+        else
+            # 0KB/空/无效大小：仍保留显示，执行阶段自然跳过
             filtered_items+=("$item_num")
         fi
     done
@@ -7373,7 +7376,11 @@ while true; do
     for item_num in "${items_to_clean[@]}"; do
         idx=$(get_scan_index "$item_num")
         name="${SCAN_RESULT_NAMES[$idx]}"
-        size="${SCAN_RESULT_SIZES[$idx]}"
+        size="${SCAN_RESULT_SIZES[$idx]:-}"
+        # 统一显示：无效/空大小一律显示 0KB
+        if ! is_selectable_scan_size "$size" && [[ "$size" != "执行时扫描" ]]; then
+            size="0KB"
+        fi
         printf "  ✓ %-2s %-40s " "$item_num" "$name"
         echo -e "${YELLOW}${size}${NC}"
     done
