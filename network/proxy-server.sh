@@ -1,17 +1,18 @@
 #!/bin/bash
-# 代理服务 — 安装/升级 Clash Meta + 启动前端代理
+# 代理服务 — 自动检测/启动 ClashX Meta / Clash Verge Rev / mihomo + 前端代理
 #
 # 架构:
-#   应用 → 7890 (前端代理) → 7891 (Verge Rev) 或 7892 (Clash Meta)
+#   应用 → 7890 (前端代理) → 7894 (mihomo 主后端) / 7891 (Verge Rev 备后端)
 #   前端代理健康检查，自动切换后端
 #
 # 用法:
-#   ./proxy-server.sh              # 无参: 后台启动代理 (mihomo + 前端代理) 并提示
-#   ./proxy-server.sh setup        # 安装 mihomo + 启动前端代理 (首次部署)
-#   ./proxy-server.sh update       # 升级 mihomo 到最新版
-#   ./proxy-server.sh start        # 仅启动 (mihomo 已就绪)
+#   ./proxy-server.sh              # 无参: 检测+启动所有代理软件 + 前端代理
+#   ./proxy-server.sh setup        # 安装 mihomo + 配置 + 启动
+#   ./proxy-server.sh update       # 升级 mihomo
+#   ./proxy-server.sh start        # 启动所有 (检测缺失则启动)
 #   ./proxy-server.sh stop         # 停止
-#   ./proxy-server.sh status       # 查看状态
+#   ./proxy-server.sh status       # 查看状态 (进程+端口+可用性)
+#   ./proxy-server.sh detect       # 仅检测不启动
 #   ./proxy-server.sh autostart on   # 设置开机自启
 #   ./proxy-server.sh autostart off  # 取消开机自启
 #   ./proxy-server.sh autostart status # 查看自启状态
@@ -24,10 +25,17 @@ MIHOMO_INSTALL="${SCRIPT_DIR}/mihomo/install.sh"
 MIHOMO_BIN="${HOME}/.local/bin/mihomo"
 MIHOMO_CONFIG="${HOME}/.config/mihomo/config.yaml"
 MIHOMO_DIR="${HOME}/.config/mihomo"
-MIHOMO_VERSION_FILE="${MIHOMO_DIR}/.version"
 FRONT_PORT=7890
-BACKEND_PORT=7892
+BACKEND_PORT=7894
 PROXY_URL="http://127.0.0.1:7890"
+
+# ClashX Meta
+CLASHX_BUNDLE_ID="com.metacubex.ClashX.meta"
+CLASHX_META_APP="/Applications/ClashX Meta.app"
+
+# Clash Verge Rev
+VERGE_APP="/Applications/Clash Verge.app"
+VERGE_CONFIG_DIR="${HOME}/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev"
 
 RED=$'\033[0;31m'
 GREEN=$'\033[0;32m'
@@ -39,7 +47,7 @@ success() { echo -e "${GREEN}[SUCCESS]${NC} $*" >&2; }
 warn()    { echo -e "${YELLOW}[WARN]${NC} $*" >&2; }
 error()   { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 
-# === 版本检测 ===
+# === 通用工具 ===
 get_current_version() {
     if [ -x "$MIHOMO_BIN" ]; then
         "$MIHOMO_BIN" -v 2>/dev/null | grep -oE 'v?[0-9]+\.[0-9]+\.[0-9]+' | head -1 | sed 's/^v//'
@@ -48,19 +56,130 @@ get_current_version() {
     echo ""
 }
 
-# === 安装 mihomo（调用 install.sh）===
+# 检测端口是否在监听
+port_listening() {
+    local port="$1"
+    lsof -i :${port} -sTCP:LISTEN >/dev/null 2>&1
+}
+
+# 通过进程名检测监听端口
+find_listen_port_by_pid() {
+    local pid="$1"
+    lsof -p "$pid" -iTCP -sTCP:LISTEN 2>/dev/null | awk '/LISTEN/{print $9}' | sed 's/.*://' | head -1
+}
+
+# === ClashX Meta 检测 ===
+detect_clashx_meta() {
+    local pid port
+    pid=$(pgrep -f "ClashX Meta" 2>/dev/null | head -1 || true)
+    if [ -n "$pid" ]; then
+        port=$(defaults read "${CLASHX_BUNDLE_ID}" proxyPort 2>/dev/null || echo "7890")
+        # 优先用实际监听端口
+        local actual_port
+        actual_port=$(find_listen_port_by_pid "$pid" 2>/dev/null || true)
+        [ -n "$actual_port" ] && port="$actual_port"
+        echo "running:${port}"
+    else
+        echo "stopped:"
+    fi
+}
+
+# === Clash Verge Rev 检测 ===
+detect_verge_rev() {
+    local pid port
+    pid=$(pgrep -f "Clash Verge" 2>/dev/null | head -1 || true)
+    if [ -n "$pid" ]; then
+        # 尝试从配置文件读取端口
+        port=""
+        local config="${VERGE_CONFIG_DIR}/config.yaml"
+        if [ -f "$config" ]; then
+            port=$(grep "^mixed-port:" "$config" 2>/dev/null | awk '{print $2}' || true)
+        fi
+        # 回退到实际监听端口
+        if [ -z "$port" ]; then
+            port=$(find_listen_port_by_pid "$pid" 2>/dev/null || true)
+        fi
+        [ -z "$port" ] && port="?"
+        echo "running:${port}"
+    else
+        echo "stopped:"
+    fi
+}
+
+# === mihomo 检测 ===
+detect_mihomo() {
+    local pid
+    pid=$(pgrep -f "$MIHOMO_BIN" 2>/dev/null | head -1 || true)
+    if [ -n "$pid" ]; then
+        if port_listening "${BACKEND_PORT}" 2>/dev/null; then
+            echo "running:${BACKEND_PORT}"
+        else
+            echo "running:${BACKEND_PORT}(未监听)"
+        fi
+    else
+        echo "stopped:"
+    fi
+}
+
+# === 启动 ClashX Meta ===
+start_clashx_meta() {
+    local status
+    status=$(detect_clashx_meta)
+    if [[ "$status" == running:* ]]; then
+        local port="${status#running:}"
+        info "ClashX Meta 已在运行 (端口 ${port})"
+        return 0
+    fi
+    if [ ! -d "$CLASHX_META_APP" ]; then
+        warn "ClashX Meta 未安装 (${CLASHX_META_APP})"
+        return 1
+    fi
+    info "启动 ClashX Meta..."
+    open -a "ClashX Meta" 2>/dev/null || true
+    sleep 4
+    status=$(detect_clashx_meta)
+    if [[ "$status" == running:* ]]; then
+        success "ClashX Meta 已启动 (端口 ${status#running:})"
+    else
+        warn "ClashX Meta 启动失败"
+    fi
+}
+
+# === 启动 Clash Verge Rev ===
+start_verge_rev() {
+    local status
+    status=$(detect_verge_rev)
+    if [[ "$status" == running:* ]]; then
+        local port="${status#running:}"
+        info "Clash Verge Rev 已在运行 (端口 ${port})"
+        return 0
+    fi
+    if [ ! -d "$VERGE_APP" ]; then
+        warn "Clash Verge Rev 未安装 (${VERGE_APP})"
+        return 1
+    fi
+    info "启动 Clash Verge Rev..."
+    open -a "Clash Verge" 2>/dev/null || true
+    sleep 4
+    status=$(detect_verge_rev)
+    if [[ "$status" == running:* ]]; then
+        success "Clash Verge Rev 已启动 (端口 ${status#running:})"
+    else
+        warn "Clash Verge Rev 启动失败"
+    fi
+}
+
+# === 安装 mihomo ===
 install_mihomo() {
     if [ -x "$MIHOMO_BIN" ]; then
         info "mihomo 已安装: $MIHOMO_BIN ($(get_current_version))"
         return 0
     fi
-
     if [ ! -x "$MIHOMO_INSTALL" ]; then
         error "未找到 mihomo 安装脚本: $MIHOMO_INSTALL"
         return 1
     fi
-
-    info "调用 install.sh 安装 mihomo（用户级，通过代理 ${PROXY_URL}）..."
+    info "调用 install.sh 安装 mihomo（通过代理 ${PROXY_URL}）..."
     bash "$MIHOMO_INSTALL" --user --proxy "$PROXY_URL" --install 2>&1
     if [ -x "$MIHOMO_BIN" ]; then
         success "mihomo 安装完成: $MIHOMO_BIN ($(get_current_version))"
@@ -70,34 +189,28 @@ install_mihomo() {
     fi
 }
 
-# === 升级 mihomo（调用 install.sh）===
+# === 升级 mihomo ===
 update_mihomo() {
     if ! [ -x "$MIHOMO_BIN" ]; then
         error "mihomo 未安装，请先执行 setup"
         return 1
     fi
-
     if [ ! -x "$MIHOMO_INSTALL" ]; then
         error "未找到 mihomo 安装脚本: $MIHOMO_INSTALL"
         return 1
     fi
-
     local current
     current=$(get_current_version)
     info "当前版本: ${current:-未知}"
-
-    # 停止运行中的 mihomo
     if pgrep -f "$MIHOMO_BIN" >/dev/null 2>&1; then
         info "停止 mihomo..."
         pkill -f "$MIHOMO_BIN" 2>/dev/null || true
         sleep 2
     fi
-
     info "调用 install.sh 升级 mihomo..."
     bash "$MIHOMO_INSTALL" --user --proxy "$PROXY_URL" --update 2>&1
     if [ -x "$MIHOMO_BIN" ]; then
         success "mihomo 已升级到 $(get_current_version)"
-        # 重新启动
         if pgrep -f "proxy-failover.py" >/dev/null 2>&1; then
             info "重新启动 mihomo..."
             start_mihomo
@@ -110,16 +223,12 @@ update_mihomo() {
 
 # === 配置 mihomo ===
 configure_mihomo() {
-    # 如果已有配置则不覆盖
     if [ -f "$MIHOMO_CONFIG" ] && grep -q "mixed-port: ${BACKEND_PORT}" "$MIHOMO_CONFIG" 2>/dev/null; then
         info "mihomo 配置已存在且端口正确，跳过"
         return 0
     fi
-
-    # 优先从 yuanhang.yaml 导入 — ClashX Meta 实际使用的配置（付费节点，稳定）
-    # 不要用 config.yaml: 那是免费聚合节点，大部分不通
-    local yuanhang_config="/Users/mac/.config/clash.meta/yuanhang.yaml"
-    local clashx_config="/Users/mac/.config/clash.meta/config.yaml"
+    local yuanhang_config="${HOME}/.config/clash.meta/yuanhang.yaml"
+    local clashx_config="${HOME}/.config/clash.meta/config.yaml"
     local import_config=""
     if [ -f "$yuanhang_config" ]; then
         info "从 yuanhang.yaml 导入配置（付费节点）..."
@@ -128,16 +237,16 @@ configure_mihomo() {
         info "从 ClashX Meta 导入配置..."
         import_config="$clashx_config"
     fi
-
     if [ -n "$import_config" ]; then
         cp "$import_config" "$MIHOMO_CONFIG"
         sed -i '' "s/mixed-port: [0-9]*/mixed-port: ${BACKEND_PORT}/" "$MIHOMO_CONFIG"
-        # 改 external-controller 端口避免冲突
         sed -i '' 's/9090/9092/g' "$MIHOMO_CONFIG"
+        if ! grep -q "^external-controller:" "$MIHOMO_CONFIG" 2>/dev/null; then
+            sed -i '' "/^log-level:/a external-controller: 127.0.0.1:9092" "$MIHOMO_CONFIG"
+        fi
         success "配置导入完成（端口 ${BACKEND_PORT}）"
         return 0
     fi
-
     info "生成默认 mihomo 配置（端口 ${BACKEND_PORT}）..."
     cat > "$MIHOMO_CONFIG" << EOF
 # Clash Meta 配置 — 冗余后端
@@ -160,15 +269,19 @@ start_mihomo() {
         error "mihomo 未安装，请先执行 setup"
         return 1
     fi
-
     # 停止已有 mihomo
     pkill -f "$MIHOMO_BIN" 2>/dev/null || true
     sleep 2
-
+    # 清理端口占用
+    local port_pids
+    port_pids=$(lsof -ti :${BACKEND_PORT} 2>/dev/null || true)
+    if [ -n "$port_pids" ]; then
+        info "端口 ${BACKEND_PORT} 被占用 (PID: $port_pids)，正在释放..."
+        kill -9 $port_pids 2>/dev/null || true
+        sleep 2
+    fi
     info "启动 mihomo（端口 ${BACKEND_PORT}）..."
     nohup "$MIHOMO_BIN" -d "$MIHOMO_DIR" -f "$MIHOMO_CONFIG" >/tmp/mihomo.log 2>&1 &
-
-    # 等待就绪
     for i in $(seq 1 10); do
         if curl -s --connect-timeout 2 -x http://127.0.0.1:${BACKEND_PORT} https://www.google.com -o /dev/null 2>/dev/null; then
             success "mihomo 已就绪"
@@ -176,36 +289,33 @@ start_mihomo() {
         fi
         sleep 1
     done
-
-    # 检查进程是否存活
     if pgrep -f "$MIHOMO_BIN" >/dev/null 2>&1; then
         warn "mihomo 进程运行但代理不可用（检查 /tmp/mihomo.log）"
+        tail -3 /tmp/mihomo.log 2>/dev/null | sed 's/^/  /' >&2
     else
         error "mihomo 启动失败"
+        tail -3 /tmp/mihomo.log 2>/dev/null | sed 's/^/  /' >&2
     fi
     return 0
 }
 
 # === 启动前端代理 ===
 start_front_proxy() {
-    # 停止 ClashX Meta（占用 7890）
-    if pgrep -f "ClashX Meta" >/dev/null 2>&1; then
-        info "停止 ClashX Meta（释放 7890）..."
-        osascript -e 'quit app "ClashX Meta"' 2>/dev/null || true
-        sleep 2
-        pkill -9 -f "ClashX.meta\|com.metacubex.ClashX" 2>/dev/null || true
+    # 停止占用 7890 的进程（可能是 ClashX Meta 默认端口或残留）
+    local port_pids
+    port_pids=$(lsof -ti :${FRONT_PORT} 2>/dev/null || true)
+    if [ -n "$port_pids" ]; then
+        info "端口 ${FRONT_PORT} 被占用 (PID: $port_pids)，正在释放..."
+        kill -9 $port_pids 2>/dev/null || true
         sleep 2
     fi
-
     if pgrep -f "proxy-failover.py" >/dev/null 2>&1; then
         info "前端代理已在运行"
         return 0
     fi
-
     info "启动前端代理（端口 ${FRONT_PORT}）..."
     nohup python3 "$FRONT_PROXY" >/tmp/proxy-failover.log 2>&1 &
     sleep 3
-
     if pgrep -f "proxy-failover.py" >/dev/null 2>&1; then
         success "前端代理已启动"
     else
@@ -213,6 +323,29 @@ start_front_proxy() {
         cat /tmp/proxy-failover.log 2>/dev/null | tail -5
         return 1
     fi
+}
+
+# === 确保所有软件运行 ===
+ensure_all_running() {
+    echo ""
+    info "检测代理软件..."
+    echo ""
+
+    # 1. ClashX Meta
+    start_clashx_meta
+
+    # 2. Clash Verge Rev
+    start_verge_rev
+
+    # 3. mihomo
+    if [ -x "$MIHOMO_BIN" ]; then
+        start_mihomo
+    else
+        warn "mihomo 未安装，跳过（执行 setup 安装）"
+    fi
+
+    # 4. 前端代理
+    start_front_proxy
 }
 
 # === 停止 ===
@@ -226,39 +359,85 @@ stop_all() {
 
 # === 状态 ===
 show_status() {
+    local cx_status cx_port vr_status vr_port mh_status mh_port
+    cx_status=$(detect_clashx_meta)
+    cx_port="${cx_status#*:}"
+    [[ "$cx_status" == "stopped:" ]] && cx_port="-"
+
+    vr_status=$(detect_verge_rev)
+    vr_port="${vr_status#*:}"
+    [[ "$vr_status" == "stopped:" ]] && vr_port="-"
+
+    mh_status=$(detect_mihomo)
+    mh_port="${mh_status#*:}"
+    [[ "$mh_status" == "stopped:" ]] && mh_port="-"
+
+    fp_status="未运行"
+    if pgrep -f "proxy-failover.py" >/dev/null 2>&1; then
+        fp_status="运行中"
+    fi
+
     echo "=== 代理状态 ==="
     echo ""
-    echo "前端代理 (端口 ${FRONT_PORT}):"
-    if pgrep -f "proxy-failover.py" >/dev/null 2>&1; then
-        success "  运行中"
-    else
-        warn "  未运行"
-    fi
+    printf "  %-22s %-8s %s\n" "前端代理" "(7890)" "$fp_status"
     echo ""
-    echo "后端 1 — Clash Verge Rev (端口 7891):"
-    if curl -s --connect-timeout 2 -x http://127.0.0.1:7891 https://www.google.com -o /dev/null 2>/dev/null; then
-        success "  可用"
-    else
-        error "  不可用"
-    fi
-    echo ""
-    echo "后端 2 — Clash Meta (端口 ${BACKEND_PORT}):"
+    printf "  %-22s %-8s %s\n" "ClashX Meta" "(${cx_port})" "$cx_status"
+    printf "  %-22s %-8s %s\n" "Clash Verge Rev" "(${vr_port})" "$vr_status"
     if [ -x "$MIHOMO_BIN" ]; then
-        success "  已安装 ($(get_current_version))"
-        if pgrep -f "$MIHOMO_BIN" >/dev/null 2>&1; then
-            if curl -s --connect-timeout 2 -x http://127.0.0.1:${BACKEND_PORT} https://www.google.com -o /dev/null 2>/dev/null; then
-                success "  运行中，可代理"
-            else
-                warn "  运行中但代理不可用（可能未配置订阅）"
-            fi
-        else
-            warn "  未运行"
-        fi
+        printf "  %-22s %-8s %s\n" "mihomo" "(${mh_port})" "$mh_status"
     else
-        error "  未安装"
+        printf "  %-22s %-8s %s\n" "mihomo" "(未安装)" "未安装"
     fi
     echo ""
-    echo "应用请使用端口: ${FRONT_PORT}"
+    echo "  应用请使用端口: ${FRONT_PORT}"
+    echo ""
+
+    # 可用性检测
+    info "可用性检测:"
+    if curl -s --connect-timeout 3 -x http://127.0.0.1:${FRONT_PORT} https://www.google.com -o /dev/null 2>/dev/null; then
+        success "  7890 → 可用"
+    else
+        error "  7890 → 不可用"
+    fi
+    if [ -n "$vr_port" ] && [ "$vr_port" != "-" ] && [ "$vr_port" != "?" ]; then
+        if curl -s --connect-timeout 3 -x http://127.0.0.1:${vr_port} https://www.google.com -o /dev/null 2>/dev/null; then
+            success "  ${vr_port} (Verge) → 可用"
+        else
+            warn "  ${vr_port} (Verge) → 不可用"
+        fi
+    fi
+    if [ -n "$mh_port" ] && [ "$mh_port" != "-" ] && [ "$mh_port" != "?" ]; then
+        if curl -s --connect-timeout 3 -x http://127.0.0.1:${mh_port} https://www.google.com -o /dev/null 2>/dev/null; then
+            success "  ${mh_port} (mihomo) → 可用"
+        else
+            warn "  ${mh_port} (mihomo) → 不可用"
+        fi
+    fi
+}
+
+# === 仅检测 ===
+detect_only() {
+    echo "=== 代理软件检测 ==="
+    echo ""
+    local status port
+    status=$(detect_clashx_meta)
+    port="${status#*:}"
+    [[ "$status" == "stopped:" ]] && port="-"
+    printf "  %-22s %-8s %s\n" "ClashX Meta" "(${port})" "$status"
+    status=$(detect_verge_rev)
+    port="${status#*:}"
+    [[ "$status" == "stopped:" ]] && port="-"
+    printf "  %-22s %-8s %s\n" "Clash Verge Rev" "(${port})" "$status"
+    status=$(detect_mihomo)
+    port="${status#*:}"
+    [[ "$status" == "stopped:" ]] && port="-"
+    printf "  %-22s %-8s %s\n" "mihomo" "(${port})" "$status"
+    echo ""
+    status="未运行"
+    if pgrep -f "proxy-failover.py" >/dev/null 2>&1; then
+        status="运行中"
+    fi
+    printf "  %-22s %-8s %s\n" "前端代理" "(7890)" "$status"
 }
 
 # === 开机自启管理 ===
@@ -270,7 +449,6 @@ autostart_enable() {
     if [ -f "$AUTOSTART_PLIST" ]; then
         launchctl unload "$AUTOSTART_PLIST" 2>/dev/null || true
     fi
-
     cat > "$AUTOSTART_PLIST" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -322,26 +500,27 @@ case "${1:-}" in
     setup)
         install_mihomo
         configure_mihomo
-        start_mihomo
-        start_front_proxy
+        ensure_all_running
         echo ""
         success "代理部署完成"
         echo "  应用端口: ${FRONT_PORT}"
-        echo "  后端 1:  7891 (Clash Verge Rev)"
-        echo "  后端 2:  ${BACKEND_PORT} (Clash Meta)"
+        echo "  后端 1:  ${BACKEND_PORT} (mihomo)"
+        echo "  后端 2:  Verge Rev (自动检测)"
         ;;
     update)
         update_mihomo
         ;;
     start)
-        start_mihomo
-        start_front_proxy
+        ensure_all_running
         ;;
     stop)
         stop_all
         ;;
     status)
         show_status
+        ;;
+    detect)
+        detect_only
         ;;
     autostart)
         case "${2:-}" in
@@ -355,9 +534,7 @@ case "${1:-}" in
         esac
         ;;
     *)
-        # 无参: 后台启动并提示
-        start_mihomo
-        start_front_proxy
+        ensure_all_running
         echo ""
         success "代理已后台启动 (应用端口 ${FRONT_PORT})"
         echo ""
