@@ -8,6 +8,8 @@
 #   update     检测最新版本（GitHub API 限流回退 URL 探测），下载新版，staging 验证后安全替换
 #   uninstall  用 kiri setup --uninstall 清理（LaunchAgent/context/PATH），删 app + 数据
 #   status     显示当前版本与运行状态
+#   restart    重启 daemon + 虚拟机，并打印重启前后内存对比（--kill-vm 可强制结束残留 VM）
+#   mem        分析当前进程内存，列出可结束的目标（只读，不杀进程）
 #   --print-url   打印下载 URL（不下载）
 #   --version     打印版本
 #
@@ -638,12 +640,238 @@ action_status() {
     fi
 }
 
+# ============================================================
+# 内存测量与重启对比
+# ============================================================
+# 把 KB 数值格式化为人类可读（供 restart/mem 复用）
+format_kb() {
+    local kb="${1:-0}"
+    [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
+    if (( kb >= 1048576 )); then
+        awk -v k="$kb" 'BEGIN{printf "%.2f GB", k/1048576}'
+    elif (( kb >= 1024 )); then
+        awk -v k="$kb" 'BEGIN{printf "%.0f MB", k/1024}'
+    else
+        printf "%d KB" "$kb"
+    fi
+}
+
+# 取指定 PID 的 RSS(KB)；进程不存在返回 0
+rss_kb_of() {
+    local pid="${1:-}" rss
+    [[ -n "$pid" ]] || { echo 0; return 0; }
+    rss=$(ps -o rss= -p "$pid" 2>/dev/null | tr -d '[:space:]' || echo 0)
+    [[ "$rss" =~ ^[0-9]+$ ]] || rss=0
+    echo "$rss"
+}
+
+# Kiri 内存快照。输出 4 个字段：total_kb daemon_kb vm_kb vm_pid
+#   - daemon: 匹配 /Applications/Kiri.app/Contents/MacOS/kiri 的进程（主进程 + daemon）
+#   - vm:     打开 Kiri guest 文件的 Apple Virtualization 进程（Kiri 的 Linux VM）
+# 用 lsof 校验 VM 归属，避免把别的虚拟化工具的 VM 误算进来
+kiri_memory_snapshot() {
+    local pid rss daemon_kb=0 vm_kb=0 total_kb=0 vm_pid=""
+    while IFS= read -r pid; do
+        [[ -n "$pid" ]] || continue
+        rss=$(rss_kb_of "$pid")
+        daemon_kb=$((daemon_kb + rss))
+        total_kb=$((total_kb + rss))
+    done < <(pgrep -f "/Applications/Kiri.app/Contents/MacOS/kiri" 2>/dev/null || true)
+    while IFS= read -r pid; do
+        [[ -n "$pid" ]] || continue
+        if lsof -a -p "$pid" 2>/dev/null | grep -q "Kiri.app/Contents/Resources/guest"; then
+            vm_pid="$pid"
+            vm_kb=$(rss_kb_of "$pid")
+            total_kb=$((total_kb + vm_kb))
+            break
+        fi
+    done < <(pgrep -f "com.apple.Virtualization.VirtualMachine" 2>/dev/null || true)
+    echo "$total_kb $daemon_kb $vm_kb ${vm_pid:-}"
+}
+
+# 重启后 VM 就绪等待（daemon 拉起 VM 是异步的）
+wait_kiri_vm() {
+    local timeout_s="${1:-60}" i vm_pid
+    for i in $(seq 1 "$timeout_s"); do
+        IFS=' ' read -r _ _ _ vm_pid <<< "$(kiri_memory_snapshot)"
+        [[ -n "$vm_pid" ]] && return 0
+        sleep 1
+    done
+    return 1
+}
+
+# 打印重启前后内存对比（判断重启是否有效果）
+print_memory_report() {
+    local b_total="$1" b_vm="$2" b_daemon="$3" a_total="$4" a_vm="$5" a_daemon="$6"
+    local freed=$(( b_total - a_total ))
+    echo ""
+    print_info "=== Kiri 重启前后内存对比 ==="
+    printf "  %-12s %-14s %-14s\n" "项目" "重启前" "重启后"
+    printf "  %-12s %-14s %-14s\n" "虚拟机 VM" "$(format_kb "$b_vm")" "$(format_kb "$a_vm")"
+    printf "  %-12s %-14s %-14s\n" "daemon" "$(format_kb "$b_daemon")" "$(format_kb "$a_daemon")"
+    printf "  %-12s %-14s %-14s\n" "合计" "$(format_kb "$b_total")" "$(format_kb "$a_total")"
+    echo ""
+    if (( freed > 0 )); then
+        print_success "重启释放内存: $(format_kb "$freed")"
+    else
+        print_warn "重启未释放内存（变化 $(format_kb "$freed")）：VM 内存是 Kiri 固定分配，
+重启只能重置累积使用，不能减少初始分配。若要显著降内存，请调低 Kiri 的 VM 内存上限。"
+    fi
+}
+
+# action_restart：重启 Kiri 并对比前后内存，判断重启是否有效果
+#   $1 = kill_vm (1=停止 daemon 后同时结束残留虚拟机)
+action_restart() {
+    local kill_vm="${1:-0}"
+    check_os || return 1
+    validate_app_path || return 1
+    [[ -x "$KIRI_BIN" ]] || { print_error "${KIRI_BIN} 不存在（Kiri 未安装）"; return 1; }
+
+    IFS=' ' read -r b_total b_daemon b_vm b_vm_pid <<< "$(kiri_memory_snapshot)"
+    print_info "重启前 Kiri 内存: daemon $(format_kb "$b_daemon"), VM $(format_kb "$b_vm") (pid ${b_vm_pid:-无}), 合计 $(format_kb "$b_total")"
+
+    if [[ "${KIRI_RESTART_YES:-0}" != "1" && -t 0 ]]; then
+        local ans=""
+        print_warn "重启会停止 Kiri daemon 及其容器（容器会暂停），确认继续?"
+        read -r -p "  [y/N]: " ans || true
+        [[ "$ans" =~ ^[Yy]$ ]] || { print_warn "已取消重启"; return 0; }
+    fi
+
+    print_info "停止 kiri daemon..."
+    pkill -f "$DAEMON_PATTERN" 2>/dev/null || true
+    local i
+    for i in $(seq 1 15); do
+        pgrep -f "$DAEMON_PATTERN" >/dev/null 2>&1 || break
+        sleep 1
+    done
+    if pgrep -f "$DAEMON_PATTERN" >/dev/null 2>&1; then
+        print_warn "daemon 未正常退出，发送 SIGKILL"
+        pkill -9 -f "$DAEMON_PATTERN" 2>/dev/null || true
+        sleep 2
+    fi
+
+    # daemon 退出后 VM 通常随之退出；若仍残留（孤儿 VM）则按 --kill-vm 决定是否结束
+    local orphan_vm=""
+    IFS=' ' read -r _ _ _ orphan_vm <<< "$(kiri_memory_snapshot)"
+    if [[ -n "$orphan_vm" ]]; then
+        print_warn "daemon 已停，但虚拟机仍残留 (pid $orphan_vm, $(format_kb "$(rss_kb_of "$orphan_vm")"))"
+        if [[ "$kill_vm" == "1" ]]; then
+            print_info "  按 --kill-vm 结束残留虚拟机 $orphan_vm"
+            kill "$orphan_vm" 2>/dev/null || true
+            sleep 2
+            if kill -0 "$orphan_vm" 2>/dev/null; then
+                kill -9 "$orphan_vm" 2>/dev/null || true
+            fi
+            print_success "  已结束残留虚拟机 $orphan_vm"
+        else
+            print_info "  如确需释放: kill $orphan_vm  （或加 --kill-vm 让脚本代劳）"
+        fi
+    fi
+
+    start_daemon || { print_error "重启失败"; return 1; }
+
+    print_info "等待虚拟机就绪（最多 60s）..."
+    if wait_kiri_vm 60; then
+        # 给 VM 一点时间稳定，避免读到启动瞬间的低值
+        sleep 3
+    else
+        print_warn "虚拟机未在 60s 内就绪（可能没有运行中的容器会自动拉起 VM）"
+    fi
+
+    IFS=' ' read -r a_total a_daemon a_vm a_vm_pid <<< "$(kiri_memory_snapshot)"
+    print_memory_report "$b_total" "$b_vm" "$b_daemon" "$a_total" "$a_vm" "$a_daemon"
+
+    if [[ -n "$a_vm_pid" && "$a_vm_pid" != "$b_vm_pid" ]]; then
+        print_info "VM 进程已更换: ${b_vm_pid:-无} -> ${a_vm_pid}"
+    fi
+    return 0
+}
+
+# action_mem：分析当前进程内存，找出可结束的目标（只读，不杀进程）
+action_mem() {
+    echo ""
+    print_info "=== 系统内存概况 ==="
+    local mem_total
+    mem_total=$(sysctl -n hw.memsize 2>/dev/null || echo 0)
+    printf "  物理内存: %s\n" "$(format_kb "$(( mem_total / 1024 ))")"
+    # vm_stat 的各字段是"页数"（page size = 4096），故 页数/256 得 MB。
+    # 数字始终是每行最后一个字段，用 $NF 取，避免字段索引随版本差异错位。
+    vm_stat 2>/dev/null | awk '
+        /Pages free:/            {f=$NF}
+        /Pages active:/          {a=$NF}
+        /Pages inactive:/        {i=$NF}
+        /Pages wired down:/      {w=$NF}
+        /Pages occupied by compressor:/ {c=$NF}
+        END {
+            printf "  可用: %.0f MB   活跃: %.0f MB   非活跃: %.0f MB\n", f/256, a/256, i/256;
+            printf "  内核占用(wired): %.0f MB   内存压缩器: %.0f MB\n", w/256, c/256;
+            printf "  (wired=内核独占; 压缩器=因内存不足被压缩的占用)\n";
+        }'
+    # "vm.swapusage: total = 2560.00M  used = 1088.00M  free = 1472.00M"
+    #  字段: 1=vm.swapusage: 2=total 3== 4=2560.00M 5=used 6== 7=1088.00M 8=free 9== 10=1472.00M
+    sysctl vm.swapusage 2>/dev/null | awk '{print "  swap: 总计 "$4, " 已用 "$7, " 可用 "$10}'
+    echo ""
+
+    print_info "=== Kiri 相关内存 ==="
+    IFS=' ' read -r kt kd kv kvp <<< "$(kiri_memory_snapshot)"
+    printf "  daemon: %s   VM: %s (pid %s)   合计: %s\n" \
+        "$(format_kb "$kd")" "$(format_kb "$kv")" "${kvp:-无}" "$(format_kb "$kt")"
+    [[ "$kv" =~ ^[0-9]+$ && "$kv" -gt 0 ]] && \
+        print_info "  Kiri 虚拟机是最大单一占用，重启 Kiri 可释放累积内存"
+    echo ""
+
+    print_info "=== 内存占用 TOP 15 进程 ==="
+    # 用 awk 内部计数限行数，避免 head 截断管道触发 SIGPIPE（set -e/pipefail 下会中断函数）
+    local ps_top
+    ps_top=$(ps -axo rss,pid,ppid,comm -m 2>/dev/null || true)
+    printf "%s\n" "$ps_top" | awk '
+        NR<=16 {
+            if (NR==1) printf "  %-8s %-7s %-7s %s\n", "RSS", "PID", "PPID", "命令";
+            else printf "  %6.0fMB %-7s %-7s %s\n", $1/1024, $2, $3, $4;
+        }'
+    echo ""
+
+    print_info "=== 按命令聚合内存（含实例数，取前 12） ==="
+    local ps_agg
+    ps_agg=$(ps -axo rss,comm 2>/dev/null || true)
+    printf "%s\n" "$ps_agg" | awk '{a[$2]+=$1; c[$2]++}
+        END {for (k in a) printf "%7.0fMB  x%-3d %s\n", a[k]/1024, c[k], k}' \
+        | sort -rn | awk 'NR<=12'
+    echo ""
+
+    print_info "=== 疑似可结束进程（需你确认） ==="
+    # 1) 孤儿 node 进程（父进程已死，ppid=1 且命令行含 mcp/npm）
+    local found=0
+    while IFS=$' ' read -r pid ppid rss comm; do
+        [[ "$pid" =~ ^[0-9]+$ ]] || continue
+        case "$comm" in
+            *node*|*npm*) ;;
+            *) continue ;;
+        esac
+        if [[ "$ppid" == "1" ]]; then
+            print_warn "  孤儿进程 pid=$pid ($(format_kb "$rss")) $comm （父进程已退出）"
+            found=1
+        fi
+    done < <(ps -axo pid,ppid,rss,comm 2>/dev/null)
+    # 2) Activity Monitor（手动查看用，可关）
+    local am_pid
+    am_pid=$(pgrep -f "Activity Monitor.app/Contents/MacOS/Activity Monitor" 2>/dev/null | awk 'NR==1' || true)
+    if [[ -n "$am_pid" ]]; then
+        print_warn "  Activity Monitor pid=$am_pid ($(format_kb "$(rss_kb_of "$am_pid")")) — 手动查看用，可关闭"
+        found=1
+    fi
+    (( found == 0 )) && print_info "  未发现明显可结束进程"
+    echo ""
+    print_info "提示: 重启 Kiri 释放虚拟机内存 — ./$(basename "$0") restart"
+    return 0
+}
+
 # === 帮助 ===
 show_help() {
     cat << EOF
 Kiri 管理脚本 — 轻量容器运行时（Docker Desktop 替代）
 
-用法: ./$SCRIPT_NAME [install|update|uninstall|status] [选项]
+用法: ./$SCRIPT_NAME [install|update|uninstall|status|restart|mem] [选项]
 
 命令:
     install     安装 Kiri（下载 dmg，装到 /Applications，配置并启动）
@@ -651,14 +879,23 @@ Kiri 管理脚本 — 轻量容器运行时（Docker Desktop 替代）
     uninstall   卸载（kiri setup --uninstall 清理 + 删除 app/数据）
     status      显示版本与运行状态
     images      显示镜像列表（已下载标记），选编号下载；images 3 直接下载第 3 个
+    restart     重启 Kiri daemon + 虚拟机，并打印重启前后内存对比（判断重启是否有效）
+    mem         分析当前进程内存，列出可结束的目标（只读，不杀进程）
 
 选项:
     -h, --help         显示此帮助
     --print-url        打印下载 URL（不下载）
     --version          打印版本
+    --kill-vm          配合 restart：停止 daemon 后同时结束残留虚拟机（强制释放 VM 内存）
     KEEP_PACKAGE=1     保留安装包（默认装后删）
     KEEP_DATA=1        卸载时保留数据目录
     KIRI_REGISTRY_MIRROR=xxx  镜像加速源（默认 docker.m.daocloud.io）
+    KIRI_RESTART_YES=1       跳过 restart 的交互确认
+
+内存优化:
+    ./kiri.sh mem              分析当前进程内存，找出可结束的目标
+    ./kiri.sh restart         重启 Kiri 并对比前后内存（回答"重启有用吗"）
+    ./kiri.sh restart --kill-vm   重启并强制结束残留虚拟机
 
 镜像加速（国内 Docker Hub 不可达，用镜像前缀）:
     docker pull docker.m.daocloud.io/library/nginx:latest
@@ -669,6 +906,7 @@ EOF
 
 # === 主流程 ===
 ACTION=""
+KILL_VM=0
 ver=""
 IMAGE_ARGS=()
 while [[ $# -gt 0 ]]; do
@@ -677,11 +915,17 @@ while [[ $# -gt 0 ]]; do
         update)    ACTION="update" ; shift ;;
         uninstall) ACTION="uninstall" ; shift ;;
         status)    ACTION="status" ; shift ;;
+        restart)   ACTION="restart" ; shift ;;
+        mem)       ACTION="mem" ; shift ;;
         images|--images)
             ACTION="images"
             shift
             IMAGE_ARGS=("$@")
             shift $#
+            ;;
+        --kill-vm)
+            KILL_VM=1
+            shift
             ;;
         --print-url)
             print_info "最新版本探测中..."
@@ -713,4 +957,6 @@ case "$ACTION" in
     uninstall) action_uninstall ;;
     status)    action_status ;;
     images)    action_images ${IMAGE_ARGS[@]+"${IMAGE_ARGS[@]}"} ;;
+    restart)   action_restart "$KILL_VM" ;;
+    mem)       action_mem ;;
 esac
