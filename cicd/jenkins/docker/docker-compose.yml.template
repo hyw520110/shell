@@ -1,0 +1,33 @@
+# 通用 Java 服务 Compose 编排模板
+#
+# 环境变量渲染:
+#   DOCKER_REGISTRY          镜像仓库地址（如 harbor.example.com/ops），必填
+#   IMAGE_TAG                镜像标签（Jenkins 注入：分支-提交-构建号），必填
+#   SPRING_PROFILES_ACTIVE   Spring Profile（默认 docker）
+#   SERVICE_PORT             宿主机映射端口（默认 8080）
+#   CONTAINER_PORT           容器内端口（默认 8080）
+#
+# 用法（部署节点）:
+#   export DOCKER_REGISTRY=harbor.example.com/ops IMAGE_TAG=main-abc1234-12
+#   docker compose -f docker/docker-compose.yml pull
+#   bash container.sh compose --dir docker up --wait 120
+
+services:
+  app:
+    image: ${DOCKER_REGISTRY}:${IMAGE_TAG}
+    container_name: ${SERVICE_NAME:-app-container}
+    ports:
+      - "${SERVICE_PORT:-8080}:${CONTAINER_PORT:-8080}"
+    environment:
+      - SPRING_PROFILES_ACTIVE=${SPRING_PROFILES_ACTIVE:-docker}
+      - JAVA_OPTS=${JAVA_OPTS:--Xmx512m -Xms256m}
+    volumes:
+      - ${DATA_DIR:-./data}:/app/data
+      - ${LOG_DIR:-./logs}:/app/logs
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:${CONTAINER_PORT:-8080}/actuator/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    restart: unless-stopped
