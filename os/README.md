@@ -15,6 +15,15 @@ bash os/disk/clean_logs.sh -d ~/logs -r 10 --schedule --dry-run
 
 缓存操作统一为 `utils/cachemanager.sh`。手动清理先 sync；支持 `monitor memavailable [MB] [秒] [类型]`、`monitor zone [秒]`、`config [GB]` 和独立的 extra/min/swappiness 参数。GB 模式使用二进制换算，不隐式修改 swappiness；指定 kB 数值时使用 `--extra-kbytes/--min-kbytes`。`--dry-run` 可预览所有写操作；实际监控与内核修改仅支持 Linux/root。
 
+Jenkins 清理使用 `disk/disk-clean.sh --jenkins`（菜单 23），需要同目录的 `jenkins-clean.py`、Python 3 和 Jenkins 管理员权限。通过 `JENKINS_AUTH_FILE` 指定权限 600 的 `user:token` 文件，或使用 `JENKINS_USER` 与 `JENKINS_API_TOKEN` 环境变量；认证信息不进入日志。
+
+```bash
+bash os/disk/disk-clean.sh --jenkins --jenkins-jobs my-job --dry-run
+bash os/disk/disk-clean.sh --jenkins --jenkins-jobs my-job --jenkins-days 0 --jenkins-keep 2
+```
+
+必须明确指定任务全名；默认仅清理 7 天前且超出最近 2 条的构建，始终保留最近成功和永久保留记录。通过 Jenkins 原生 API 清理，跳过运行中、排队和工作区被占用的任务。`--jenkins-generated` 额外清理闲置 Jenkins 数据目录内的 Maven `target`；不删除源码、任务配置、凭据、外部工作区或部署目录。先预演再执行，历史记录及其制品删除后不可恢复。
+
 ## 目录结构
 
 ```

@@ -42,7 +42,7 @@ SCM 模式保持 `sourceDirectory` 为空，默认在不带 `deploy-app` 标签�
 
 任务结束时清理本次工作区中的 `.ci-artifacts/BUILD_NUMBER` 临时制品；已归档制品按 Jenkins 保留策略管理，部署目录独立保留。
 
-主机发布要求 `deploy.sh` 支持通用 Java 发布接口，`package.sh` 支持四列模块 TSV；未适配接口时仅使用构建流程。构建节点归档当前服务包及 SHA256，通过 Jenkins 的 `stash/unstash` 将制品和配套脚本传送到所选部署节点，在独立工作区调用 `deploy.sh --skip-build` 执行该节点的本机部署。逐台执行，失败按所选策略继续或中止；临时工作区自动清理，运行目录独立保留。Docker、Helm 发布需对应的 Dockerfile、Chart、仓库与集群凭据。蓝绿编排留在运维仓库维护。
+主机发布要求 `deploy.sh` 支持通用 Java 发布接口，`package.sh` 支持四列模块 TSV；未适配接口时仅使用构建流程。构建节点归档当前服务包及 SHA256，通过 Jenkins 的 `stash/unstash` 将制品和配套脚本传送到所选部署节点，在独立工作区调用 `deploy.sh --skip-build` 执行该节点的本机部署。逐台执行，失败按所选策略继续或中止；临时工作区自动清理，运行目录独立保留。Docker 主机发布（docker_deploy）使用 `docker/Dockerfile`（`--build-arg MODULE` 按 TSV 模块构建）推送镜像后，将 `container.sh` 与 `docker/docker-compose.yml` 传送到所选节点，`docker compose pull` 后由 `container.sh compose up` 启动容器并等待健康检查；镜像引用由 `DOCKER_REGISTRY`/`IMAGE_TAG` 渲染。docker_push 仅构建推送镜像，k8s_deploy 走 Helm，rollback 支持 Helm 回滚。Docker、Helm 发布需对应的 Dockerfile、Chart、仓库与集群凭据。蓝绿编排留在运维仓库维护。
 
 Jenkins 复用部署节点已有的连接方式、SSH 端口与凭据，流水线无需再次配置免密 SSH。独立执行 `deploy.sh` 仍支持直接 SSH/rsync 分发及私钥参数；与 Jenkins 节点部署共用相同的校验和回滚流程。
 

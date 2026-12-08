@@ -48,6 +48,7 @@ for (name in options.jobs) {
     def runs = job.builds.take(1000)
     def retained = runs.findAll { !it.isBuilding() }.take(options.keep).collect { it.number }
     if (job.lastSuccessfulBuild != null) retained.add(job.lastSuccessfulBuild.number)
+    if (job.lastStableBuild != null) retained.add(job.lastStableBuild.number)
     def candidates = []
     for (run in runs) {
         if (run.isBuilding() || run.isKeepLog() || retained.contains(run.number)) {
@@ -80,7 +81,7 @@ for (name in options.jobs) {
         def generated = []
         def staging = new File(root, '.ci-artifacts')
         if (staging.isDirectory() && !Files.isSymbolicLink(staging.toPath())) {
-            for (child in staging.listFiles() ?: []) {
+            for (child in (staging.listFiles() ?: [])) {
                 if (!(child.name ==~ /[0-9]+/) || !child.isDirectory() || Files.isSymbolicLink(child.toPath())) continue
                 if (job.getBuildByNumber(child.name.toInteger())?.isBuilding()) continue
                 generated.add(child)
@@ -98,10 +99,13 @@ for (name in options.jobs) {
                 }
             } finally { walk.close() }
         }
-        for (directory in generated) {
+        def processed = []
+        for (directory in generated.sort { it.path.length() }) {
             if (busy()) { entry.skipped = '任务状态变化，停止清理'; break }
             def canonical = directory.canonicalFile
             if (Files.isSymbolicLink(directory.toPath()) || !canonical.path.startsWith(root.path + File.separator)) continue
+            if (processed.any { canonical.path.startsWith(it + File.separator) }) continue
+            processed.add(canonical.path)
             def relative = root.toPath().relativize(canonical.toPath()).toString()
             def report = [kind: 'generated', path: relative, bytes: directoryBytes(canonical)]
             if (options.apply) new FilePath(canonical).deleteRecursive()
@@ -146,6 +150,8 @@ def auth_headers(url):
                    and (target.path or '/').startswith(c.get('path', '/'))]
         if not cookies:
             raise ValueError('会话文件中没有目标 Jenkins 的有效 Cookie')
+        if any(any(c in value for c in '\r\n;') for cookie in cookies for value in (cookie['name'], cookie['value'])):
+            raise ValueError('会话 Cookie 格式无效')
         headers['Cookie'] = '; '.join(c['name'] + '=' + c['value'] for c in cookies)
     return headers
 
@@ -172,7 +178,8 @@ def clean(args):
     options = json.dumps(dict(jobs=args.jobs.split(','), keep=args.keep, days=args.days,
                              generated=args.generated, apply=args.apply), ensure_ascii=True)
     literal = options.replace('\\', '\\\\').replace("'", "\\'")
-    script = "def options = new groovy.json.JsonSlurper().parseText('" + literal + "')\n" + GROOVY
+    declaration = "def options = new groovy.json.JsonSlurper().parseText('" + literal + "')\n"
+    script = GROOVY.replace('def controller =', declaration + 'def controller =', 1)
     try:
         return json.loads(request('scriptText', dict(script=script)))
     except json.JSONDecodeError as exc:

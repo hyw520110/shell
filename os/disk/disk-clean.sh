@@ -121,9 +121,9 @@ case "$EARLY_ACTION" in
             # 显示当前磁盘使用情况 (放在快速命令之后)
             show_disk_usage() {
                 echo -e "\\n${YELLOW}当前磁盘使用情况:${NC}"
-                df -h /
+                df -h "$HOME"
                 echo -e "\\n${YELLOW}当前可用磁盘空间:${NC}"
-                df -h / | awk 'NR==2 {print $4 "B (" $5 " 已使用)"}'
+                df -h "$HOME" | awk 'NR==2 {print $4 "B (" $5 " 已使用)"}'
             }
 
             show_disk_usage
@@ -1978,6 +1978,13 @@ run_jenkins_cleanup() {
 }
 
 cleanup_jenkins() {
+    # 未指定任务全名时给出可操作提示 (交互菜单/--jenkins 入口共用)
+    if [[ -z "${JENKINS_CLEAN_JOBS:-}" ]]; then
+        echo -e "  ${RED}✗${NC} 未指定 Jenkins 任务全名, 无法清理"
+        echo -e "  ${BLUE}用法${NC}: ./disk-clean.sh --jenkins --jenkins-jobs 任务全名 [--dry-run]"
+        echo -e "  ${BLUE}示例${NC}: ./disk-clean.sh --jenkins --jenkins-jobs my-folder/my-job --dry-run"
+        return 1
+    fi
     if [[ "${DRY_RUN:-0}" == 1 ]]; then
         run_jenkins_cleanup --dry-run
     else
@@ -1986,6 +1993,106 @@ cleanup_jenkins() {
         fi
         run_jenkins_cleanup --apply
     fi
+}
+
+# 24. 清废纸篓与大型开发缓存
+# macOS: ~/.Trash; Linux: ~/.local/share/Trash
+# Playwright/Ollama/HuggingFace/Rustup: 大型可重建缓存/模型
+cleanup_trash_dev_caches() {
+    echo -e "\n${YELLOW}正在清理废纸篓与大型开发缓存...${NC}"
+    local cleaned=0 kb total=0
+
+    # 废纸篓
+    local trash_dir=""
+    if [[ "$OS_TYPE" == "macOS" ]]; then
+        trash_dir="$HOME/.Trash"
+    else
+        trash_dir="$HOME/.local/share/Trash"
+    fi
+    if [[ -d "$trash_dir" ]]; then
+        kb=$(du -sk "$trash_dir" 2>/dev/null | cut -f1)
+        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
+        if [[ "$kb" -gt 0 ]]; then
+            if [[ $BATCH_MODE -eq 0 ]]; then
+                if ! confirm_action "清空废纸篓 ($trash_dir)" "$(format_size_kb "$kb")"; then
+                    echo -e "  ${YELLOW}-${NC} 已跳过废纸篓"
+                else
+                    rm -rf "${trash_dir:?}/"* 2>/dev/null && { echo -e "  ${GREEN}✓${NC} 已清空废纸篓 ($(format_size_kb "$kb"))"; total=$((total + kb)); ((cleaned++)); }
+                fi
+            else
+                rm -rf "${trash_dir:?}/"* 2>/dev/null && { echo -e "  ${GREEN}✓${NC} 已清空废纸篓 ($(format_size_kb "$kb"))"; total=$((total + kb)); ((cleaned++)); }
+            fi
+        fi
+    fi
+
+    # Playwright 浏览器 (~/.cache/ms-playwright)
+    local pw_dir="$HOME/.cache/ms-playwright"
+    if [[ -d "$pw_dir" ]]; then
+        kb=$(du -sk "$pw_dir" 2>/dev/null | cut -f1)
+        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
+        if [[ "$kb" -gt 0 ]]; then
+            if [[ $BATCH_MODE -eq 0 ]]; then
+                if ! confirm_action "清理 Playwright 浏览器 ($pw_dir)" "$(format_size_kb "$kb")"; then
+                    echo -e "  ${YELLOW}-${NC} 已跳过 Playwright"
+                else
+                    rm -rf "${pw_dir:?}" 2>/dev/null && { echo -e "  ${GREEN}✓${NC} 已清理 Playwright ($(format_size_kb "$kb"))"; total=$((total + kb)); ((cleaned++)); }
+                fi
+            else
+                rm -rf "${pw_dir:?}" 2>/dev/null && { echo -e "  ${GREEN}✓${NC} 已清理 Playwright ($(format_size_kb "$kb"))"; total=$((total + kb)); ((cleaned++)); }
+            fi
+        fi
+    fi
+
+    # Ollama 模型 (~/.ollama) - 体积大, 强制确认
+    local ollama_dir="$HOME/.ollama"
+    if [[ -d "$ollama_dir" ]]; then
+        kb=$(du -sk "$ollama_dir" 2>/dev/null | cut -f1)
+        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
+        if [[ "$kb" -gt 0 ]]; then
+            if ! confirm_action "清理 Ollama 模型 ($ollama_dir, 需重新下载)" "$(format_size_kb "$kb")"; then
+                echo -e "  ${YELLOW}-${NC} 已跳过 Ollama"
+            else
+                rm -rf "${ollama_dir:?}/models" 2>/dev/null && { echo -e "  ${GREEN}✓${NC} 已清理 Ollama 模型 ($(format_size_kb "$kb"))"; total=$((total + kb)); ((cleaned++)); }
+            fi
+        fi
+    fi
+
+    # HuggingFace 缓存 (~/.cache/huggingface)
+    local hf_dir="$HOME/.cache/huggingface"
+    if [[ -d "$hf_dir" ]]; then
+        kb=$(du -sk "$hf_dir" 2>/dev/null | cut -f1)
+        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
+        if [[ "$kb" -gt 0 ]]; then
+            if ! confirm_action "清理 HuggingFace 缓存 ($hf_dir)" "$(format_size_kb "$kb")"; then
+                echo -e "  ${YELLOW}-${NC} 已跳过 HuggingFace"
+            else
+                rm -rf "${hf_dir:?}/hub" 2>/dev/null && { echo -e "  ${GREEN}✓${NC} 已清理 HuggingFace hub ($(format_size_kb "$kb"))"; total=$((total + kb)); ((cleaned++)); }
+            fi
+        fi
+    fi
+
+    # Rustup 工具链下载缓存 (~/.rustup/downloads)
+    local rustup_dir="$HOME/.rustup/downloads"
+    if [[ -d "$rustup_dir" ]]; then
+        kb=$(du -sk "$rustup_dir" 2>/dev/null | cut -f1)
+        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
+        if [[ "$kb" -gt 0 ]]; then
+            rm -rf "${rustup_dir:?}/"* 2>/dev/null && { echo -e "  ${GREEN}✓${NC} 已清理 Rustup 下载缓存 ($(format_size_kb "$kb"))"; total=$((total + kb)); ((cleaned++)); }
+        fi
+    fi
+
+    # Spotify 缓存
+    local spotify_cache="$HOME/Library/Application Support/Spotify/Cache"
+    if [[ -d "$spotify_cache" ]]; then
+        kb=$(du -sk "$spotify_cache" 2>/dev/null | cut -f1)
+        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
+        if [[ "$kb" -gt 0 ]]; then
+            rm -rf "${spotify_cache:?}/"* 2>/dev/null && { echo -e "  ${GREEN}✓${NC} 已清理 Spotify 缓存 ($(format_size_kb "$kb"))"; total=$((total + kb)); ((cleaned++)); }
+        fi
+    fi
+
+    (( cleaned == 0 )) && echo -e "  ${YELLOW}-${NC} 无可清理的废纸篓或大型开发缓存"
+    return 0
 }
 
 # 清理 PNPM 缓存
@@ -2095,6 +2202,13 @@ declare -a CLEAN_RULES=(
     "npx 缓存|$HOME/.npm/_npx|dir|1|0|0|npx 临时安装的包，下次执行会自动重新下载"
     "/opt/tmp 过期部署包|/opt/tmp|dir|0|0|90|仅清理 90 天前的部署包"
     "pnpm store|$HOME/Library/pnpm/store|dir|1|1|0|清空后首次安装依赖会重新下载"
+    # ---- 开发工具缓存 (纯缓存, 可安全重建) ----
+    "pip 缓存|$HOME/.cache/pip|dir|1|0|0|pip 下载的包缓存, 下次安装自动重新下载"
+    "Selenium WebDriver|$HOME/.cache/selenium|dir|1|0|0|Selenium 浏览器驱动缓存"
+    "Gradle daemon 日志|$HOME/.gradle/daemon|dir|1|0|7|Gradle daemon 日志, 保留 7 天"
+    "gcloud SDK 缓存|$HOME/.cache/gcloud|dir|1|0|0|Google Cloud SDK 下载缓存"
+    "Yarn 缓存|$HOME/.cache/yarn|dir|1|0|0|Yarn 包缓存"
+    "Bun 缓存|$HOME/.bun/install/cache|dir|1|0|0|Bun 运行时包缓存"
     # ---- 追加示例 (取消注释即可生效) ----
     # "旧下载安装包|$HOME/Downloads/*.dmg|glob|0|1|30|只清理 30 天前的 dmg"
     # "单个缓存文件|$HOME/.cache/foo.bin|file|0|0|7|7 天前的单文件缓存"
@@ -2218,6 +2332,7 @@ if [[ "$OS_TYPE" == "macOS" ]]; then
         # ========== 五、版本管理 ==========
         "22|管理 Python 版本 (升级项目引用 + 删除旧版本)|false|macos|cleanup_python_versions"
         "23|清理指定 Jenkins 任务历史与闲置生成目录|false|both|cleanup_jenkins"
+        "24|清废纸篓与大型开发缓存 (Trash/Playwright/Ollama/Rustup)|false|both|cleanup_trash_dev_caches"
         # ========== 组合操作 ==========
         "21|清理所有 (执行所有清理项目)|false|both|cleanup_all_macos"
         "0|退出|false|both|exit_script"
@@ -2236,6 +2351,7 @@ else
         "12|清理 Git 仓库|false|both|cleanup_git_repos"
         "13|清理所有 (执行所有清理项目)|false|both|cleanup_all_linux"
         "23|清理指定 Jenkins 任务历史与闲置生成目录|false|both|cleanup_jenkins"
+        "24|清废纸篓与大型开发缓存 (Trash/Playwright/Ollama/Rustup)|false|both|cleanup_trash_dev_caches"
         "0|退出|false|both|exit_script"
     )
 fi
@@ -3955,20 +4071,22 @@ cleanup_orphan_appdata() {
     # 已卸载应用数据清理策略：
     #   - 交互执行（有 TTY 且非 CLI 模式）：弹出 TUI 勾选列表，用户选择，默认不清理（只删勾选的）
     #   - 非交互执行（--auto/--safe/--run/cron/管道）：默认不清理（跳过），绝不静默删除
+    #   - 扫描阶段（scan_component_size 子 shell 设 DISK_CLEAN_SCAN_ONLY=1）：只计算大小，不弹 TUI、不删
     # 用户要求：默认不清理；已卸载可能只是临时卸载，之后会重装
-    if ! custom_rule_is_interactive; then
-        echo -e "  ${YELLOW}-${NC} 非交互模式：已卸载应用数据默认不清理（如需清理请交互运行 disk-clean.sh 后选择）"
-        return 0
-    fi
-    echo -e "\n${YELLOW}正在扫描残留的卸载应用数据 (僵尸文件)...${NC}"
-    if [[ ! -d "$HOME/Library/Application Support" ]]; then
-        echo -e "  ${YELLOW}-${NC} 未找到 Application Support 目录，跳过"
-        return
-    fi
     local min_kb=$(( ${UNINSTALLED_RESIDUE_MIN_MB:-100} * 1024 ))
     local found=0 total_freed=0
     local -a candidates=()
     local app_dir=""
+    # 扫描候选（复用逻辑：扫描与执行阶段共用）
+    if [[ ! -d "$HOME/Library/Application Support" ]]; then
+        # 扫描阶段：无目录则大小为 0
+        if [[ "${DISK_CLEAN_SCAN_ONLY:-}" == "1" ]]; then
+            SCAN_RESULT_SIZES[0]="0KB"
+        else
+            echo -e "  ${YELLOW}-${NC} 未找到 Application Support 目录，跳过"
+        fi
+        return
+    fi
     for app_dir in "$HOME/Library/Application Support/"*; do
         [[ -d "$app_dir" ]] || continue
         local app_name=$(basename "$app_dir")
@@ -3977,13 +4095,21 @@ cleanup_orphan_appdata() {
             Apple|CloudDocs|Knowledge|MobileSync|CrashReporter|SyncServices|AddressBook|CallHistoryDB|com.apple.*)
                 continue ;;
         esac
-        # 判断对应 App 是否仍安装（精确匹配 + 通配匹配 + bundle-id 精确比对）
+        # 判断对应 App 是否仍安装：优先精确匹配，再通配（保守：通配需目录名以 app_name 开头）
         local exists=0
         if [[ -d "/Applications/${app_name}.app" || -d "/System/Applications/${app_name}.app" || -d "$HOME/Applications/${app_name}.app" ]]; then
             exists=1
-        elif ls /Applications/*"${app_name}"*.app >/dev/null 2>&1; then
-            exists=1
         else
+            # 精确匹配失败后，用通配但要求 app_name 是应用名前缀（避免 *Cursor* 误匹配 CursorPro 等）
+            local glob_app
+            for glob_app in /Applications/"${app_name}"*.app /System/Applications/"${app_name}"*.app "$HOME"/Applications/"${app_name}"*.app; do
+                if [[ -d "$glob_app" ]]; then
+                    exists=1
+                    break
+                fi
+            done
+        fi
+        if [[ $exists -eq 0 ]]; then
             # 目录名可能是 bundle id（如 com.metacubex.ClashX.meta），比对 /Applications 下 App 的 CFBundleIdentifier
             local app_path bundle_id
             for app_path in /Applications/*.app /System/Applications/*.app "$HOME/Applications"/*.app; do
@@ -4002,6 +4128,29 @@ cleanup_orphan_appdata() {
         candidates+=("$app_dir|$size_kb")
         found=1
     done
+
+    # ============ 扫描阶段（仅测大小，不弹 TUI、不删） ============
+    if [[ "${DISK_CLEAN_SCAN_ONLY:-}" == "1" ]]; then
+        if [[ $found -eq 0 ]]; then
+            SCAN_RESULT_SIZES[0]="0KB"
+        else
+            local total_kb=0
+            local _e
+            for _e in "${candidates[@]}"; do
+                total_kb=$(( total_kb + ${_e##*|} ))
+            done
+            SCAN_RESULT_SIZES[0]=$(format_size_kb "$total_kb")
+        fi
+        return 0
+    fi
+
+    # ============ 非交互执行：默认不清理（跳过） ============
+    if ! custom_rule_is_interactive; then
+        echo -e "  ${YELLOW}-${NC} 非交互模式：已卸载应用数据默认不清理（如需清理请交互运行 disk-clean.sh 后选择）"
+        return 0
+    fi
+
+    echo -e "\n${YELLOW}正在扫描残留的卸载应用数据 (僵尸文件)...${NC}"
     if [[ $found -eq 0 ]]; then
         echo -e "  ${GREEN}未发现明显的大型残留应用数据 (阈值: ${UNINSTALLED_RESIDUE_MIN_MB:-100}MB)${NC}"
         return
@@ -5231,6 +5380,7 @@ scan_electron_apps_kb() {
 # 组合项扫描: 在子 shell 中复用单项 scan_item 的预估逻辑, 避免重复实现
 scan_component_size() {    local f="$1"
     (
+        export DISK_CLEAN_SCAN_ONLY=1
         scan_item "" "$f" ""
         printf '%s\n' "${SCAN_RESULT_SIZES[0]}"
     )
@@ -5286,6 +5436,7 @@ cleanup_all_macos() {
         cleanup_wallpaper_cache
         cleanup_garageband_logic
         cleanup_xcode_all
+        cleanup_trash_dev_caches
         echo -e "${GREEN}✓ 全部 macOS 清理完成${NC}"
     else
         echo -e "${YELLOW}已取消全部清理${NC}"
@@ -5400,7 +5551,37 @@ scan_item() {
     case "$func" in
 
         "cleanup_jenkins")
-            SCAN_RESULT_SIZES[$idx]=$(run_jenkins_cleanup --dry-run --summary) || SCAN_RESULT_SIZES[$idx]='扫描失败'
+            # 需要外部指定任务全名 (JENKINS_CLEAN_JOBS) 才能估算; 未配置时显示提示而非"扫描失败"
+            if [[ -z "${JENKINS_CLEAN_JOBS:-}" ]]; then
+                SCAN_RESULT_SIZES[$idx]="需配置"
+            else
+                SCAN_RESULT_SIZES[$idx]=$(run_jenkins_cleanup --dry-run --summary 2>/dev/null) || SCAN_RESULT_SIZES[$idx]='扫描失败'
+            fi
+            ;;
+        "cleanup_trash_dev_caches")
+            local td_kb=0 d kb
+            # 废纸篓
+            if [[ "$OS_TYPE" == "macOS" ]]; then
+                d="$HOME/.Trash"
+            else
+                d="$HOME/.local/share/Trash"
+            fi
+            [[ -d "$d" ]] && { kb=$(du -sk "$d" 2>/dev/null | cut -f1); [[ "$kb" =~ ^[0-9]+$ ]] && td_kb=$((td_kb + kb)); }
+            # Playwright
+            d="$HOME/.cache/ms-playwright"; [[ -d "$d" ]] && { kb=$(du -sk "$d" 2>/dev/null | cut -f1); [[ "$kb" =~ ^[0-9]+$ ]] && td_kb=$((td_kb + kb)); }
+            # Ollama
+            d="$HOME/.ollama"; [[ -d "$d" ]] && { kb=$(du -sk "$d" 2>/dev/null | cut -f1); [[ "$kb" =~ ^[0-9]+$ ]] && td_kb=$((td_kb + kb)); }
+            # HuggingFace
+            d="$HOME/.cache/huggingface"; [[ -d "$d" ]] && { kb=$(du -sk "$d" 2>/dev/null | cut -f1); [[ "$kb" =~ ^[0-9]+$ ]] && td_kb=$((td_kb + kb)); }
+            # Rustup downloads
+            d="$HOME/.rustup/downloads"; [[ -d "$d" ]] && { kb=$(du -sk "$d" 2>/dev/null | cut -f1); [[ "$kb" =~ ^[0-9]+$ ]] && td_kb=$((td_kb + kb)); }
+            # Spotify cache
+            d="$HOME/Library/Application Support/Spotify/Cache"; [[ -d "$d" ]] && { kb=$(du -sk "$d" 2>/dev/null | cut -f1); [[ "$kb" =~ ^[0-9]+$ ]] && td_kb=$((td_kb + kb)); }
+            if [[ $td_kb -gt 0 ]]; then
+                SCAN_RESULT_SIZES[$idx]=$(awk -v k="$td_kb" 'BEGIN { if (k>=1048576) printf "%.1fGB", k/1048576; else if (k>=1024) printf "%.1fMB", k/1024; else printf "%dKB", k }')
+            else
+                SCAN_RESULT_SIZES[$idx]="0KB"
+            fi
             ;;
         "cleanup_all_app_caches_macos")
             # ~/Library/Caches: 清理函数会删除所有内容，报告完整大小
@@ -5559,7 +5740,10 @@ scan_item() {
             SCAN_RESULT_SIZES[$idx]=$(echo "$size1 $size2" | awk '{sum=0; for(i=1;i<=NF;i++){val=$i; while(match(val, /[0-9]+(\.[0-9]+)?(KB|MB|GB)/)){m=substr(val,RSTART,RLENGTH); u=substr(m,match(m,/[A-Z]/)); n=substr(m,1,match(m,/[A-Z]/)-1)+0; if(u=="GB") sum+=n*1024; else if(u=="MB") sum+=n; else if(u=="KB") sum+=n/1024; val=substr(val,RSTART+RLENGTH)}} if(sum>=1024) printf "%.1fGB", sum/1024; else if(sum>0) printf "%.1fMB", sum; else print "0KB"}')
             ;;
         "cleanup_orphan_appdata")
-            SCAN_RESULT_SIZES[$idx]="执行时扫描"
+            # 扫描阶段：调用函数（scan-only 模式只算大小，不弹 TUI、不删）
+            # 函数写入 SCAN_RESULT_SIZES[0]，复制到当前项编号
+            cleanup_orphan_appdata
+            SCAN_RESULT_SIZES[$idx]="${SCAN_RESULT_SIZES[0]:-0KB}"
             ;;
         "cleanup_audit_logs")
             SCAN_RESULT_SIZES[$idx]=$(sudo du -sh /private/var/audit 2>/dev/null | awk '{print $1}')
@@ -6089,7 +6273,20 @@ scan_item() {
             SCAN_RESULT_SIZES[$idx]=$(format_size_kb "$xc_kb")
             ;;
         "cleanup_orphans_backups")
-            SCAN_RESULT_SIZES[$idx]=$(composite_scan_size cleanup_expired_backups cleanup_orphan_appdata cleanup_app_residue)
+            # cleanup_orphan_appdata 扫描时返回"执行时扫描", 需保留该标记
+            local ob_sizes=()
+            ob_sizes+=("$(scan_component_size cleanup_expired_backups)")
+            ob_sizes+=("$(scan_component_size cleanup_orphan_appdata)")
+            ob_sizes+=("$(scan_component_size cleanup_app_residue)")
+            local has_unestimated=0
+            for ob_s in "${ob_sizes[@]}"; do
+                [[ "$ob_s" == "执行时扫描" ]] && { has_unestimated=1; break; }
+            done
+            if [[ $has_unestimated -eq 1 ]]; then
+                SCAN_RESULT_SIZES[$idx]="执行时扫描"
+            else
+                SCAN_RESULT_SIZES[$idx]=$(sum_scan_sizes "${ob_sizes[@]}")
+            fi
             ;;
         "cleanup_app_residue")
             local ar_kb=0 ar_installed ar_rule
@@ -7004,10 +7201,12 @@ interactive_tui_menu() {
                     size_str=" (${display_size})"
                 fi
                 
+                local num_padded
+                num_padded=$(printf "%2s" "${opt_nums[$i]}")
                 if [[ $i -eq $current_idx ]]; then
-                    echo -e "\r\033[K${BLUE}> [${marker}] ${display_name}${size_str}${NC}"
+                    echo -e "\r\033[K${BLUE}> [${marker}] ${num_padded}  ${display_name}${size_str}${NC}"
                 else
-                    echo -e "\r\033[K  [${marker}] ${display_name}${YELLOW}${size_str}${NC}"
+                    echo -e "\r\033[K  [${marker}] ${num_padded}  ${display_name}${YELLOW}${size_str}${NC}"
                 fi
             done
             
@@ -7147,10 +7346,14 @@ while true; do
     
     # 步骤3: 直接过滤掉空/不可清理项（原 scan_result 菜单会做这件事，
     # 现在去掉二次勾选菜单，但保留过滤，避免对空目录执行无效清理）
+    # 保留有实际大小的项 + "执行时扫描"项（执行时才会计算大小）
     filtered_items=()
     for item_num in "${SELECTED_ITEMS[@]}"; do
         idx=$(get_scan_index "$item_num")
-        if is_selectable_scan_size "${SCAN_RESULT_SIZES[$idx]:-}"; then
+        local scan_size="${SCAN_RESULT_SIZES[$idx]:-}"
+        if is_selectable_scan_size "$scan_size"; then
+            filtered_items+=("$item_num")
+        elif [[ "$scan_size" == "执行时扫描" ]]; then
             filtered_items+=("$item_num")
         fi
     done
