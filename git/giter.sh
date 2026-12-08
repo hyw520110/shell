@@ -48,6 +48,12 @@ GITER_CLONE_HTTP_VERSION="${GITER_CLONE_HTTP_VERSION:-HTTP/1.1}"  # 规避 GitHu
 GITER_CLONE_PROXY_TIMEOUT="${GITER_CLONE_PROXY_TIMEOUT:-5}"
 GITER_CLONE_TIMEOUT="${GITER_CLONE_TIMEOUT:-0}"         # clone 整体超时秒数，0 表示不限制
 
+# 主流程（fetch/push/pull）网络加速：复用 clone 的代理探测，加速 GitHub 等慢速远端。
+# 与 clone 子命令独立；GITER_NETWORK_PROXY_MODE=off 可整体禁用。
+GITER_NETWORK_PROXY_MODE="${GITER_NETWORK_PROXY_MODE:-auto}"            # auto|off
+GITER_NETWORK_HTTP_VERSION="${GITER_NETWORK_HTTP_VERSION:-HTTP/1.1}"    # 规避 GitHub HTTP/2 断连
+GITER_PULL_TIMEOUT="${GITER_PULL_TIMEOUT:-1800}"                        # pull 子命令网络超时秒数（大仓库默认 30min）
+
 # 未显式指定 -d/--dir 时默认处理当前执行目录所属仓库。
 AUTO_DISCOVER=0
 DISCOVER_DEPTH=2
@@ -417,6 +423,7 @@ Git 批量更新推送脚本 (增强版)
   -f, --force        强制拉取到远端状态，需同时设置 GITER_ALLOW_RESET_HARD=1
   -i, --interactive  交互模式 (提交前需确认)，默认自动确认
   -n, --no-push      执行拉取和提交，但不推送
+  --no-proxy         禁用主流程网络加速的代理探测，强制直连 fetch/push/pull
   -v, --verbose      显示详细日志
   --last, --lc NUM   配合 -v 显示最近 NUM 次提交详情（默认: 1，最大: 20）
   --no-files         配合 -v 隐藏最近提交详情中的文件列表
@@ -444,6 +451,9 @@ Git 批量更新推送脚本 (增强版)
   GITER_CLONE_HTTP_VERSION=HTTP/1.1  HTTPS 克隆使用的 HTTP 版本
   GITER_CLONE_PROXY_TIMEOUT=5  clone 代理探测超时秒数
   GITER_CLONE_TIMEOUT=0        clone 整体超时秒数，0 表示不限制
+  GITER_NETWORK_PROXY_MODE=auto 主流程 fetch/push/pull 网络加速策略: auto|off（off 禁用）
+  GITER_NETWORK_HTTP_VERSION=HTTP/1.1 主流程 HTTP(S) 使用的 HTTP 版本（规避 GitHub HTTP/2 断连）
+  GITER_PULL_TIMEOUT=1800      pull 子命令网络超时秒数（0 表示不限制）
   GITER_NESTED_POLICIES=       嵌套仓库策略，格式: "path|strategy|remote|branch"
                                strategy: vendor-copy, vendor-copy-push, independent-push, update-only, reference, submodule
   GITER_EXTRA_PUSH_REMOTES=()   额外推送远程数组，例如: ("gitea")
@@ -521,6 +531,50 @@ setup_git_network_env() {
     if [[ -z "${GIT_SSH_COMMAND:-}" ]]; then
         export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=${GITER_SSH_CONNECT_TIMEOUT} -o ServerAliveInterval=5 -o ServerAliveCountMax=1"
     fi
+}
+
+# 主流程网络加速：探测可用代理并注入 git 网络环境（fetch/push/pull 共用）。
+# 与 clone 子命令的 giter_clone 逻辑独立，但复用相同的探测/连接器函数。
+# 效果：GitHub 等远端在直连慢速时改走本地代理，SSH 可经 SOCKS5，HTTPS 走 HTTP 代理 + HTTP/1.1。
+GITER_NETWORK_PROXY_APPLIED=0
+GITER_NETWORK_PROXY_URL=""
+setup_main_network_proxy() {
+    [[ "${GITER_NETWORK_PROXY_MODE:-auto}" == "off" ]] && { log_debug "网络代理已禁用（GITER_NETWORK_PROXY_MODE=off）"; return 0; }
+    [[ "${GITER_NETWORK_PROXY_APPLIED:-0}" -eq 1 ]] && return 0
+
+    local proxy=""
+    if [[ "${GITER_CLONE_NO_PROXY:-0}" -eq 1 || "${CLONE_NO_PROXY:-0}" -eq 1 ]]; then
+        log_debug "主流程代理探测已禁用（--no-proxy）"
+        return 0
+    fi
+    if ! proxy="$(clone_detect_proxy)"; then
+        log_debug "未检测到可用代理，主流程将直连（可设 GITER_CLONE_PROXY 或启动本地代理）"
+        return 0
+    fi
+
+    GITER_NETWORK_PROXY_URL="$proxy"
+    GITER_NETWORK_PROXY_APPLIED=1
+
+    # SSH 走 SOCKS5（仅在 SSH 命令未由外部自定义时）
+    if [[ -z "${GIT_SSH_COMMAND:-}" ]]; then
+        local proxy_endpoint="" connector=""
+        proxy_endpoint="$(clone_proxy_host_port "$proxy" 2>/dev/null || true)"
+        if [[ -n "$proxy_endpoint" ]]; then
+            if connector="$(clone_socks_connector "$proxy_endpoint")"; then
+                export GIT_SSH_COMMAND="ssh -o ProxyCommand='${connector}' -o BatchMode=yes -o ConnectTimeout=${GITER_SSH_CONNECT_TIMEOUT} -o ServerAliveInterval=5 -o ServerAliveCountMax=1"
+                log_info "主流程 SSH 经 SOCKS5 代理: $proxy_endpoint"
+            fi
+        fi
+    fi
+
+    # HTTP(S) 走代理 + HTTP/1.1：用 git 环境配置（等价 -c），只作用于 git 命令，不污染子进程。
+    # http.proxy/https.proxy 只对 HTTP(S) 远端生效；SSH 远端由上面的 GIT_SSH_COMMAND 处理。
+    local cfg_idx=0
+    export GIT_CONFIG_COUNT=3
+    export GIT_CONFIG_KEY_0="http.proxy"      GIT_CONFIG_VALUE_0="$proxy"
+    export GIT_CONFIG_KEY_1="https.proxy"     GIT_CONFIG_VALUE_1="$proxy"
+    export GIT_CONFIG_KEY_2="http.version"    GIT_CONFIG_VALUE_2="${GITER_NETWORK_HTTP_VERSION:-HTTP/1.1}"
+    log_info "主流程网络加速已启用，代理: $proxy (http.version=${GITER_NETWORK_HTTP_VERSION:-默认})"
 }
 
 run_command_with_timeout() {
@@ -4774,12 +4828,144 @@ giter_clone_cli() {
     return $?
 }
 
+# pull 子命令：带代理加速的 git fetch + pull（不提交不推送）
+giter_pull_cli() {
+    local target_dir="${PWD}"
+    local rebase_mode=0
+    local no_proxy=0
+    local pull_depth=0
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -d|--dir)
+                [[ $# -ge 2 ]] || { log_error "$1 需要 PATH 参数"; return 2; }
+                target_dir="$2"; shift 2
+                ;;
+            --rebase) rebase_mode=1; shift ;;
+            --depth)
+                [[ $# -ge 2 && "$2" =~ ^[0-9]+$ ]] || { log_error "--depth 需要数字参数"; return 2; }
+                pull_depth="$2"; shift 2
+                ;;
+            --no-proxy) no_proxy=1; shift ;;
+            -v|--verbose) VERBOSE=1; shift ;;
+            -h|--help)
+                cat <<'EOF'
+用法: giter pull [选项] [目录]
+
+带代理加速的 git pull（复用 clone 的代理探测，SSH 走 SOCKS5，HTTPS 走 HTTP 代理）。
+
+选项:
+  -d, --dir PATH   目标仓库目录（默认: 当前目录）
+  --rebase         使用 git pull --rebase（默认 git pull）
+  --depth NUM      空仓库时浅克隆深度（默认: 0=全量；1 只拉最新快照，快一个数量级）
+  --no-proxy       禁用代理探测，直连操作
+  -v, --verbose    显示详细日志
+  -h, --help       显示帮助
+
+环境变量:
+  GITER_PULL_TIMEOUT    pull 网络超时秒数（默认: 1800，即 30 分钟；0 表示不限制）
+
+示例:
+  giter pull                    # 当前目录仓库
+  giter pull -d ~/work/lhp     # 指定目录
+  giter pull --rebase           # rebase 模式
+  giter pull --depth 1          # 空仓库浅克隆加速（只拉最新快照）
+  GITER_PULL_TIMEOUT=3600 giter pull -v   # 大仓库调大超时
+EOF
+                return 0
+                ;;
+            -*)
+                log_error "pull: 未知选项 $1"; return 2
+                ;;
+            *)
+                if [[ -z "$target_dir" || "$target_dir" == "." ]]; then
+                    target_dir="$1"
+                fi
+                shift
+                ;;
+        esac
+    done
+
+    # 校验目录是 git 仓库
+    if ! is_git_repo "$target_dir"; then
+        log_error "不是 Git 仓库: $target_dir"
+        return 1
+    fi
+
+    # 代理探测与注入
+    if [[ "$no_proxy" -eq 1 ]]; then
+        log_info "已禁用代理，直连操作"
+    else
+        setup_main_network_proxy
+    fi
+
+    cd "$target_dir" || { log_error "无法进入目录: $target_dir"; return 1; }
+
+    # 空仓库检测：本地无任何提交时，git pull 会拉取全部历史（大仓库非常慢）。
+    # 默认走全量 pull（尊重完整历史，超时已放宽到 GITER_PULL_TIMEOUT 默认 1800s）。
+    # 如需快速只拉最新快照，可用 --depth 1 显式浅克隆。
+    local local_commit_count
+    local_commit_count=$(git rev-list --count HEAD 2>/dev/null || echo 0)
+    if [[ "$local_commit_count" -eq 0 && "$pull_depth" -gt 0 ]]; then
+        local origin_url
+        origin_url=$(git remote get-url origin 2>/dev/null || true)
+        if [[ -n "$origin_url" ]]; then
+            log_info "空仓库 + --depth $pull_depth，改用浅克隆加速: --depth $pull_depth"
+            log_info "来源: $origin_url -> $target_dir"
+            local clone_status=0 clone_output=""
+            clone_output=$(run_git_network_command_with_timeout "$GITER_PULL_TIMEOUT" clone --depth "$pull_depth" "$origin_url" "$target_dir" 2>&1) || clone_status=$?
+            printf '%s\n' "$clone_output" >&2
+            if [[ "$clone_status" -ne 0 ]]; then
+                if [[ "$clone_status" -eq 124 ]]; then
+                    log_error "浅克隆超时（${GITER_PULL_TIMEOUT}s）。可调大: GITER_PULL_TIMEOUT=3600 giter pull --depth 1"
+                else
+                    log_error "浅克隆失败（退出码 $clone_status）。"
+                fi
+                return "$clone_status"
+            fi
+            log_info "浅克隆完成: $target_dir"
+            return 0
+        fi
+    elif [[ "$local_commit_count" -eq 0 ]]; then
+        log_warn "空仓库（无本地提交），将执行全量 pull（可加 --depth 1 浅克隆加速）"
+    fi
+
+    local pull_args=(pull)
+    [[ "$rebase_mode" -eq 1 ]] && pull_args=(pull --rebase)
+
+    log_info "开始同步: $target_dir (${pull_args[*]})"
+    local pull_status=0 pull_output=""
+    if [[ "$VERBOSE" -eq 1 ]]; then
+        pull_output=$(run_git_network_command_with_timeout "$GITER_PULL_TIMEOUT" "${pull_args[@]}" 2>&1) || pull_status=$?
+        printf '%s\n' "$pull_output"
+    else
+        pull_output=$(run_git_network_command_with_timeout "$GITER_PULL_TIMEOUT" "${pull_args[@]}" 2>&1) || pull_status=$?
+        # 精简输出：只显示关键行
+        printf '%s\n' "$pull_output" | grep -E 'Updating|Fast-forward|Already up|Avoid|From| \*|[0-9]+ file' >&2 || true
+    fi
+    if [[ "$pull_status" -ne 0 ]]; then
+        if [[ "$pull_status" -eq 124 ]]; then
+            log_error "pull 超时（${GITER_PULL_TIMEOUT}s），远端对象较多或网络较慢。"
+            log_error "可调大超时重试，例如: GITER_PULL_TIMEOUT=3600 giter pull -v"
+        else
+            log_error "pull 失败（退出码 $pull_status）。"
+        fi
+        return "$pull_status"
+    fi
+    log_info "同步完成: $target_dir"
+}
+
 # --- 6. 主程序 ---
 
 main() {
     if [[ "${1:-}" == "clone" ]]; then
         shift
         giter_clone_cli "$@"
+        exit $?
+    fi
+    if [[ "${1:-}" == "pull" ]]; then
+        shift
+        giter_pull_cli "$@"
         exit $?
     fi
 
@@ -4879,6 +5065,10 @@ main() {
                 NO_PUSH=1
                 shift
                 ;;
+            --no-proxy)
+                GITER_CLONE_NO_PROXY=1
+                shift
+                ;;
             -m|--message)
                 [[ $# -ge 2 && -n "$2" ]] || { log_error "$1 需要 MSG 参数"; exit 2; }
                 COMMIT_MSG="$2"
@@ -4910,6 +5100,12 @@ main() {
     if [ "$original_argc" -eq 0 ] && [ "$AUTO_DISCOVER" -eq 0 ]; then
         AUTO_DISCOVER=1
         log_verbose "启用自动发现"
+    fi
+
+    # 主流程网络加速（fetch/push/pull 共用）：探测代理并注入 git 网络环境。
+    # --dry-run / --show-config 不发起网络操作，跳过探测。
+    if [[ "$DRY_RUN" -eq 0 && "$SHOW_CONFIG" -eq 0 ]]; then
+        setup_main_network_proxy
     fi
 
     if [[ "$TARGET_DIR" != /* ]]; then
