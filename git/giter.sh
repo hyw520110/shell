@@ -4933,6 +4933,9 @@ EOF
     local pull_args=(pull)
     [[ "$rebase_mode" -eq 1 ]] && pull_args=(pull --rebase)
 
+    # 大仓库传输优化：增大 http.postBuffer 减少 sideband 中断
+    git config http.postBuffer 524288000 2>/dev/null || true
+
     log_info "开始同步: $target_dir (${pull_args[*]})"
     local pull_status=0 pull_output=""
     if [[ "$VERBOSE" -eq 1 ]]; then
