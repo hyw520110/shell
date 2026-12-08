@@ -1,23 +1,19 @@
 # 通用 Java 服务镜像 — 分层构建，复用 package.sh 产物
 #
 # 设计：Jenkins 先由 package.sh 构建 jar（产出 target/*-bin.tar.gz），
-# Dockerfile 直接 COPY tar.gz 解压 bin 布局（lib/ + conf/），用 java -jar 启动。
-# 主机部署（deploy.sh）与 Docker 部署共用同一份 .tar.gz 制品与 bin 布局。
+# Dockerfile 直接 COPY tar.gz 解压 lib/ 布局，用 java -jar 启动。
+# 主机部署（deploy.sh）与 Docker 部署共用同一份 .tar.gz 制品与 lib 布局。
 #
-# 用法:
-#   docker build -f docker/Dockerfile \
-#       --build-arg MODULE=web \
-#       --build-arg JAR_SOURCE=web/target/generator-web-1.0.1-SNAPSHOT-bin.tar.gz \
-#       --build-arg JAR_NAME=generator-web \
-#       -t app:tag .
+# 说明: package.sh 产出的主 jar 为 thin jar（依赖分离在 lib/），
+#       MANIFEST.MF 中 Class-Path 指向 lib/ 下依赖，java -jar 自动加载。
 #
 # ARG 说明:
 #   MODULE         可部署模块相对路径（package.sh --list-modules --format=tsv 模块路径列）
-#   JAR_SOURCE     模块 target 下 tar.gz 制品相对路径（主机部署产物，Docker 复用），必填
-#   JAR_NAME       lib/ 下主 jar 文件名（不含路径），必填
-#   JRE_IMAGE      运行阶段基础镜像（默认 eclipse-temurin:21-jre-alpine，可覆盖）
-#   SERVICE_PORT   容器内应用端口（默认 8080）
-#   HEALTH_PATH    健康检查路径（默认 /actuator/health）
+#   JAR_SOURCE    模块 target 下 tar.gz 制品相对路径（主机部署产物，Docker 复用），必填
+#   JAR_NAME      lib/ 下主 jar 文件名（不含路径），必填
+#   JRE_IMAGE     运行阶段基础镜像（默认 eclipse-temurin:21-jre-alpine，可覆盖）
+#   SERVICE_PORT  容器内应用端口（默认 8080）
+#   HEALTH_PATH   健康检查路径（默认 /actuator/health）
 
 ARG JRE_IMAGE=eclipse-temurin:21-jre-alpine
 ARG MODULE=web
@@ -30,12 +26,12 @@ FROM ${JRE_IMAGE}
 ARG MODULE JAR_SOURCE JAR_NAME SERVICE_PORT HEALTH_PATH
 WORKDIR /app
 
-# 复用 package.sh 产出的 tar.gz 制品，解压 bin 布局（lib/ + conf/）
+# 解压 tar.gz 制品（lib/ 布局），单层完成避免 tar.gz 残留
 COPY ${JAR_SOURCE} /tmp/app.tar.gz
 RUN tar -xzf /tmp/app.tar.gz -C /app --strip-components=1 && \
     rm -f /tmp/app.tar.gz
 
-# java -jar 启动 Spring Boot fat jar（与主机部署 start.sh 一致）
+# thin jar 启动：MANIFEST.MF Class-Path 自动加载 lib/ 依赖
 ENV JAR_NAME=${JAR_NAME}
 ENTRYPOINT ["sh", "-c", "exec java -jar lib/$JAR_NAME.jar"]
 
