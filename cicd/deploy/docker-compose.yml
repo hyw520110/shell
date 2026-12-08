@@ -1,0 +1,37 @@
+# generator Compose 编排 — 镜像引用由 CI 环境变量渲染
+#
+#   DOCKER_REGISTRY          镜像仓库前缀（默认 local），如 harbor.example.com/ops
+#   IMAGE_TAG                镜像标签（Jenkins 注入：分支-提交-构建号），必填
+#   SERVICE_NAME             服务名（默认 generator-web），必填
+#   SPRING_PROFILES_ACTIVE   Spring Profile（默认 docker）
+#
+# 用法（部署节点）:
+#   export DOCKER_REGISTRY=harbor.example.com/ops IMAGE_TAG=main-abc1234-12 SERVICE_NAME=generator-web
+#   docker compose -f docker/docker-compose.yml pull
+#   bash docker_deploy.sh compose --dir docker up --wait 120
+
+services:
+  generator:
+    image: ${DOCKER_REGISTRY:-local}/${SERVICE_NAME:-generator-web}:${IMAGE_TAG}
+    container_name: generator-app
+    ports:
+      - "8082:8082"
+    environment:
+      - SPRING_PROFILES_ACTIVE=${SPRING_PROFILES_ACTIVE:-docker}
+      - JAVA_OPTS=-Xmx512m -Xms256m
+      - APP_USER_CONFIG_DIR=/app/data/users
+      - APP_GLOBAL_CONFIG_FILE=/app/data/default.yml
+      - APP_DOWNLOAD_DIR=/app/downloads
+    volumes:
+      - ../data:/app/data
+      - ../downloads:/app/downloads
+      - ../output:/app/output
+      - ../logs:/app/logs
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8082/v1/gen/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    restart: unless-stopped
+    network_mode: host
