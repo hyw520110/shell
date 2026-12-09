@@ -20,6 +20,9 @@ error() { printf "${RED}[ERROR]${NC} %s\n" "$*" >&2; }
 step()  { printf "${BLUE}[STEP]${NC} %s\n" "$*"; }
 success(){ printf "${GREEN}[OK]${NC} %s\n" "$*"; }
 
+# 破解密钥 (写入 BC4Key.txt, BEGINLICENSEKEY 格式)
+CRACKED_KEY='w4G-in5u3SH75RoB3VZIX8htiZgw4ELilwvPcHAIQWfwfXv5n0IHDp5hv 1BM3+H1XygMtiE0-JBgacjE9tz33sIh542EmsGs1yg638UxVfmWqNL'
+
 # 检测操作系统
 detect_os() {
     case "$(uname -s)" in
@@ -74,40 +77,29 @@ get_bcompare_path() {
     echo "$path"
 }
 
-# 检测是否已破解
-is_cracked() {
-    local bcompare_path
-    bcompare_path=$(get_bcompare_path)
-    
-    if [[ -z "$bcompare_path" ]]; then
-        return 1
-    fi
-    
-    # 检查是否包含破解后的哈希
-    grep -q "GXN1eh9FbDiX1ACdd7XKMV7h" "$bcompare_path" 2>/dev/null
-}
-
-# 检测密钥文件是否存在
-has_license_key() {
+# 检测是否已激活（密钥文件存在且内容正确）
+is_activated() {
     local os
     os=$(detect_os)
+    local key_file=""
     
     case "$os" in
         macOS)
-            [[ -f "$HOME/Library/Application Support/Beyond Compare/BC4Key.txt" ]]
+            key_file="$HOME/Library/Application Support/Beyond Compare/BC4Key.txt"
             ;;
         Linux)
-            [[ -f "$HOME/.config/bcompare/BC4Key.txt" ]] || [[ -f "/etc/bcompare/BC4Key.txt" ]]
+            key_file="$HOME/.config/bcompare/BC4Key.txt"
+            [[ -f "$key_file" ]] || key_file="/etc/bcompare/BC4Key.txt"
             ;;
         *)
             return 1
             ;;
     esac
-}
-
-# 检测是否已激活（软件内检测）
-is_activated() {
-    is_cracked || has_license_key
+    
+    if [[ -f "$key_file" ]] && grep -q "BEGINLICENSEKEY" "$key_file" 2>/dev/null && grep -q "$CRACKED_KEY" "$key_file" 2>/dev/null; then
+        return 0
+    fi
+    return 1
 }
 
 # 查找 adl 下载工具
@@ -210,7 +202,6 @@ install_macos() {
     
     info "复制到 Applications..."
     cp -R "$tmp_dir"/*.app /Applications/ 2>/dev/null || {
-        # 如果没有 .app 目录结构，尝试其他方式
         if [[ -d "$tmp_dir/Beyond Compare.app" ]]; then
             cp -R "$tmp_dir/Beyond Compare.app" /Applications/
         else
@@ -232,13 +223,11 @@ install_linux() {
     local rpm_pkg="${DOWNLOAD_DIR:-$HOME/Downloads}/bcompare-4.4.7.28397.x86_64.rpm"
     
     if command -v apt-get &>/dev/null; then
-        # Debian/Ubuntu
         if [[ -f "$apt_pkg" ]]; then
             info "安装 DEB 包..."
             sudo apt-get install -y "$apt_pkg"
         else
             info "使用 apt-get 安装..."
-            # 添加官方仓库或使用 snap
             if command -v snap &>/dev/null; then
                 sudo snap install beyondcompare --classic || {
                     warn "snap 安装失败，尝试下载安装..."
@@ -249,7 +238,6 @@ install_linux() {
             fi
         fi
     elif command -v dnf &>/dev/null || command -v yum &>/dev/null; then
-        # Fedora/RHEL
         if [[ -f "$rpm_pkg" ]]; then
             info "安装 RPM 包..."
             sudo rpm -ivh "$rpm_pkg" || sudo dnf install -y "$rpm_pkg"
@@ -258,7 +246,6 @@ install_linux() {
             download_and_install_rpm
         fi
     elif command -v pacman &>/dev/null; then
-        # Arch Linux
         info "使用 pacman 安装..."
         yay -S beyondcompare || sudo pacman -S beyondcompare
     else
@@ -319,24 +306,24 @@ crack_beyond_compare() {
     local os
     os=$(detect_os)
     
-    # 哈希值（Linux 破解用）
-    local old_hash='keexjEP3t4Mue23hrnuPtY4TdcsqNiJL-5174TsUdLmJSIXKfG2NGPwBL6vnRPddT7tH29qpkneX63DO9ECSPE9rzY1zhThHERg8lHM9IBFT+rVuiY823aQJuqzxCKIE1bcDqM4wgW01FH6oCBP1G4ub01xmb4BGSUG6ZrjxWHJyNLyIlGvOhoY2HAYzEtzYGwxFZn2JZ66o4RONkXjX0DF9EzsdUef3UAS+JQ+fCYReLawdjEe6tXCv88GKaaPKWxCeaUL9PejICQgRQOLGOZtZQkLgAelrOtehxz5ANOOqCaJgy2mJLQVLM5SJ9Dli909c5ybvEhVmIC0dc9dWH+/N9KmiLVlKMU7RJqnE+WXEEPI1SgglmfmLc1yVH7dqBb9ehOoKG9UE+HAE1YvH1XX2XVGeEqYUY-Tsk7YBTz0WpSpoYyPgx6Iki5KLtQ5G-aKP9eysnkuOAkrvHU8bLbGtZteGwJarev03PhfCioJL4OSqsmQGEvDbHFEbNl1qJtdwEriR+VNZts9vNNLk7UGfeNwIiqpxjk4Mn09nmSd8FhM4ifvcaIbNCRoMPGl6KU12iseSe+w+1kFsLhX+OhQM8WXcWV10cGqBzQE9OqOLUcg9n0krrR3KrohstS9smTwEx9olyLYppvC0p5i7dAx2deWvM1ZxKNs0BvcXGukR+/g||||g'
-    local new_hash='GXN1eh9FbDiX1ACdd7XKMV7hL7x0ClBJLUJ-zFfKofjaj2yxE53xauIfkqZ8FoLpcZ0Ux6McTyNmODDSvSIHLYhg1QkTxjCeSCk6ARz0ABJcnUmd3dZYJNWFyJun14rmGByRnVPL49QH+Rs0kjRGKCB-cb8IT4Gf0Ue9WMQ1A6t31MO9jmjoYUeoUmbeAQSofvuK8GN1rLRv7WXfUJ0uyvYlGLqzq1ZoJAJDyo0Kdr4ThF-IXcv2cxVyWVW1SaMq8GFosDEGThnY7C-SgNXW30jqAOgiRjKKRX9RuNeDMFqgP2cuf0NMvyMrMScnM1ZyiAaJJtzbxqN5hZOMClUTE+++'
-    
     step "破解 Beyond Compare 4..."
     
     if [[ "$os" == "macOS" ]]; then
-        # macOS: 只创建密钥文件（SIP 保护不允许修改 /Applications）
-        info "macOS 检测到，将创建密钥文件（无需修改二进制）"
-        create_license_key "$os"
-    else
-        # Linux: 修改二进制 + 创建密钥文件
-        info "备份原文件..."
-        exec_sudo cp "$bcompare_path" "${bcompare_path}.backup.$(date +%Y%m%d_%H%M%S)"
+        # macOS: 写密钥文件 (BEGINLICENSEKEY 格式) + 清注册表
+        info "macOS 检测到，将写入密钥文件"
         
-        info "应用破解补丁..."
-        exec_sudo LC_ALL=C sed -i.bak "s#${old_hash}#${new_hash}#" "$bcompare_path"
-        exec_sudo rm -f "${bcompare_path}.bak"
+        # 创建密钥文件
+        create_license_key "$os"
+        
+        # 清理注册表和锁文件 (防止旧的试用状态覆盖密钥)
+        info "清理注册表/锁文件..."
+        rm -f "$HOME/Library/Application Support/Beyond Compare/registry.dat"
+        rm -f "$HOME/Library/Application Support/Beyond Compare/.BCLOCK"
+        
+    else
+        # Linux: 创建密钥文件
+        info "备份原文件..."
+        exec_sudo cp "$bcompare_path" "${bcompare_path}.backup.$(date +%Y%m%d_%H%M%S)" 2>/dev/null || true
         
         create_license_key "$os"
     fi
@@ -365,8 +352,12 @@ create_license_key() {
     
     info "创建密钥文件: $key_file"
     mkdir -p "$key_dir"
-    cat > "$key_file" << 'LICENSE'
-GXN1eh9FbDiX1ACdd7XKMV7hL7x0ClBJLUJ-zFfKofjaj2yxE53xauIfkqZ8FoLpcZ0Ux6McTyNmODDSvSIHLYhg1QkTxjCeSCk6ARz0ABJcnUmd3dZYJNWFyJun14rmGByRnVPL49QH+Rs0kjRGKCB-cb8IT4Gf0Ue9WMQ1A6t31MO9jmjoYUeoUmbeAQSofvuK8GN1rLRv7WXfUJ0uyvYlGLqzq1ZoJAJDyo0Kdr4ThF-IXcv2cxVyWVW1SaMq8GFosDEGThnY7C-SgNXW30jqAOgiRjKKRX9RuNeDMFqgP2cuf0NMvyMrMScnM1ZyiAaJJtzbxqN5hZOMClUTE+++
+    # 密钥文件需要 BEGINLICENSEKEY/ENDLICENSEKEY 包裹格式
+    cat > "$key_file" << LICENSE
+BEGINLICENSEKEY
+${CRACKED_KEY}
+---
+ENDLICENSEKEY
 LICENSE
     
     # Linux 额外复制到系统目录
@@ -464,8 +455,8 @@ main() {
         echo ""
         info "请按以下步骤完成激活："
         info "1. 打开 Beyond Compare 4"
-        info "2. 密钥输入界面，输入以下密钥："
-        echo -e "${YELLOW}   GXN1eh9FbDiX1ACdd7XKMV7hL7x0ClBJLUJ-zFfKofjaj2yxE53xauIfkqZ8FoLpcZ0Ux6McTyNmODDSvSIHLYhg1QkTxjCeSCk6ARz0ABJcnUmd3dZYJNWFyJun14rmGByRnVPL49QH+Rs0kjRGKCB-cb8IT4Gf0Ue9WMQ1A6t31MO9jmjoYUeoUmbeAQSofvuK8GN1rLRv7WXfUJ0uyvYlGLqzq1ZoJAJDyo0Kdr4ThF-IXcv2cxVyWVW1SaMq8GFosDEGThnY7C-SgNXW30jqAOgiRjKKRX9RuNeDMFqgP2cuf0NMvyMrMScnM1ZyiAaJJtzbxqN5hZOMClUTE+++${NC}"
+        info "2. 如果弹出密钥输入界面，输入以下密钥："
+        echo -e "${YELLOW}   ${CRACKED_KEY}${NC}"
         echo ""
         info "3. 如果程序正在运行，请重启使更改生效"
         return
