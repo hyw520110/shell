@@ -445,6 +445,7 @@ main() {
 
         if is_activated; then
             success "Beyond Compare 4 已激活，无需再次破解"
+            info "当前密钥: ${CRACKED_KEY}"
             exit 0
         fi
 
@@ -486,6 +487,10 @@ main() {
         status|STATUS)
             show_status
             ;;
+        key|KEY)
+            info "Beyond Compare 4 破解密钥:"
+            echo -e "${YELLOW}   ${CRACKED_KEY}${NC}"
+            ;;
         git|GIT)
             show_git_guide
             ;;
@@ -512,6 +517,7 @@ show_help() {
   uninstall   卸载 Beyond Compare 4（如意玲珑应用、安装目录、用户/系统配置）
   check       检查安装状态（退出码：0=已安装，1=未安装）
   status      检查安装与激活状态
+  key         显示破解密钥
   git         显示 Git difftool/mergetool 配置指南
   -h, --help  显示帮助信息
 
