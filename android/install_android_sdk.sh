@@ -32,14 +32,24 @@ log_debug() {
 # 默认变量定义
 INSTALL_DIR="$HOME/Android/Sdk"
 ANDROID_HOME="$INSTALL_DIR"
-# 注意：这里使用的是截至2024年的版本，建议定期检查更新
-CMDLINE_TOOLS_URL="https://dl.google.com/android/repository/commandlinetools-linux-9477386_latest.zip"
+# 操作系统检测：macOS 与 Linux 使用不同的命令行工具包
+OS_TYPE="$(uname -s)"
+if [ "$OS_TYPE" = "Darwin" ]; then
+    CMDLINE_TOOLS_URL="https://dl.google.com/android/repository/commandlinetools-mac-11076708_latest.zip"
+else
+    # 注意：这里使用的是截至2024年的版本，建议定期检查更新
+    CMDLINE_TOOLS_URL="https://dl.google.com/android/repository/commandlinetools-linux-9477386_latest.zip"
+fi
 # 可以通过命令行参数指定自定义URL
 CUSTOM_CMDLINE_TOOLS_URL=""
 TEMP_DIR=""
 DOWNLOAD_DIR="$HOME/Downloads"
 SKIP_JDK_INSTALLATION=0
 FORCE_REINSTALL=0
+# 组件版本覆盖（默认使用下方 DEFAULT_* 数组；命令行参数可指定版本）
+OVERRIDE_BUILD_TOOLS=""
+OVERRIDE_PLATFORMS=""
+OVERRIDE_SYSTEM_IMAGE=""
 
 # 定义默认的 Android SDK 组件版本
 DEFAULT_BUILD_TOOLS_VERSIONS=("33.0.2" "34.0.0")
@@ -61,9 +71,20 @@ show_help() {
     echo "  --install-dir DIR     指定安装目录 (默认: $HOME/Android/Sdk)"
     echo "  --download-dir DIR    指定下载目录 (默认: $HOME/Downloads)"
     echo "  --cmdline-tools-url URL  指定命令行工具下载URL (可选)"
+    echo "  --platform VERSION    指定平台版本 (可多次传入，默认: android-33 android-34)"
+    echo "  --build-tools VERSION 指定 build-tools 版本 (默认: 33.0.2 34.0.0)"
+    echo "  --system-image IMAGE 指定系统镜像 (默认: system-images;android-34;google_apis;x86_64)"
     echo "  --skip-jdk            跳过JDK安装检查"
     echo "  --force-reinstall     强制重新安装 (备份现有安装)"
     echo "  --help                显示此帮助信息"
+    echo ""
+    echo "卸载子命令（不安装，仅清理组件）:"
+    echo "  uninstall --component <目录名> --version <版本> [--sdk-dir DIR] [--yes]"
+    echo "  uninstall --dir <路径> [--yes]"
+    echo "  示例:"
+    echo "    $0 uninstall --component platforms --version android-34"
+    echo "    $0 uninstall --component cmdline-tools --version 12.0"
+    echo "    $0 uninstall --dir ~/Library/Android/sdk/platforms/android-34"
     echo ""
     echo "示例:"
     echo "  $0                            # 使用默认设置安装"
@@ -71,6 +92,7 @@ show_help() {
     echo "  $0 --download-dir /tmp        # 自定义下载路径"
     echo "  $0 --cmdline-tools-url https://... # 自定义命令行工具URL"
     echo "  $0 --skip-jdk                 # 跳过JDK检查直接安装"
+    echo "  $0 --platform android-35 --build-tools 35.0.0  # 指定组件版本"
 }
 
 # 解析命令行参数
@@ -97,6 +119,23 @@ parse_arguments() {
             --force-reinstall)
                 FORCE_REINSTALL=1
                 shift
+                ;;
+            --platform)
+                # 指定平台版本，可多次传入（--platform android-35 --platform android-36）
+                if [ -z "$OVERRIDE_PLATFORMS" ]; then
+                    OVERRIDE_PLATFORMS="$2"
+                else
+                    OVERRIDE_PLATFORMS="$OVERRIDE_PLATFORMS $2"
+                fi
+                shift 2
+                ;;
+            --build-tools)
+                OVERRIDE_BUILD_TOOLS="$2"
+                shift 2
+                ;;
+            --system-image)
+                OVERRIDE_SYSTEM_IMAGE="$2"
+                shift 2
                 ;;
             --help)
                 show_help
@@ -160,7 +199,11 @@ check_file_integrity() {
 
     if [ -n "$remote_size" ]; then
         local local_size
-        local_size=$(stat -c%s "$file_path")
+        if [ "$OS_TYPE" = "Darwin" ]; then
+            local_size=$(stat -f%z "$file_path")
+        else
+            local_size=$(stat -c%s "$file_path")
+        fi
 
         if [ "$local_size" -eq "$remote_size" ]; then
             log_info "本地文件大小与远程文件匹配: $(basename "$file_path")"
@@ -209,6 +252,24 @@ download_with_retry() {
     fi
 
     log_info "文件不存在或不完整，开始下载: $filename"
+
+    # macOS 无 wget/aria2c/axel 时使用 curl（系统自带）下载
+    if [ "$OS_TYPE" = "Darwin" ] && ! command -v wget &> /dev/null && ! command -v aria2c &> /dev/null && ! command -v axel &> /dev/null; then
+        log_warn "macOS 未检测到 wget/aria2c/axel，使用 curl 下载"
+        while [ $attempt -le $max_attempts ]; do
+            log_info "尝试下载 ($attempt/$max_attempts): $filename"
+            if curl -L -C - --connect-timeout 30 --max-time 600 -o "$dest" "$url"; then
+                if check_file_integrity "$dest" "$url"; then
+                    log_info "curl 下载成功: $(basename "$dest")"
+                    return 0
+                fi
+            fi
+            attempt=$((attempt + 1))
+            sleep 5
+        done
+        log_error "curl 下载失败，已达到最大重试次数: $filename"
+        return 1
+    fi
 
     # 根据可用工具选择下载方法
     if check_multithread_support; then
@@ -315,6 +376,10 @@ install_jdk_if_needed() {
             log_error "安装 jdk11-openjdk 失败"
             exit 1
         }
+    elif [ "$OS_TYPE" = "Darwin" ]; then
+        # macOS：JDK 由 brew 管理，脚本不自动修改用户环境，仅提示。
+        log_warn "macOS 检测到未安装 Java。脚本不自动安装，请手动执行: brew install openjdk@11（或使用已安装的 JDK 17+）"
+        return 0
     else
         log_error "错误：未找到 apt, dnf, yum 或 pacman 包管理器。请手动安装 JDK 11+。"
         exit 1
@@ -375,17 +440,26 @@ cleanup() {
 setup_environment() {
     log_info "设置环境变量..."
 
-    # 从.bashrc中移除旧的Android SDK环境变量（如果有）
-    # 创建备份
-    if [ -f ~/.bashrc ]; then
-        cp ~/.bashrc ~/.bashrc.backup.$(date +%Y%m%d_%H%M%S)
-        log_info "已备份原始 ~/.bashrc 到 ~/.bashrc.backup.$(date +%Y%m%d_%H%M%S)"
+    # macOS 默认 shell 为 zsh，Linux 为 bash；分别写入对应配置文件
+    local rc_file
+    if [ "$OS_TYPE" = "Darwin" ]; then
+        rc_file="$HOME/.zshrc"
+    else
+        rc_file="$HOME/.bashrc"
     fi
 
-    # 从.bashrc中移除任何现有的Android相关配置
-    if grep -q "Android SDK\|# ANDROID\|ANDROID_HOME" ~/.bashrc 2>/dev/null; then
-        sed -i '/Android SDK\|# ANDROID\|ANDROID_HOME/d' ~/.bashrc
-        log_info "已从 ~/.bashrc 中移除旧的Android SDK配置"
+    # 从配置文件中移除旧的Android SDK环境变量（如果有）
+    # 创建备份
+    if [ -f "$rc_file" ]; then
+        cp "$rc_file" "$rc_file.backup.$(date +%Y%m%d_%H%M%S)"
+        log_info "已备份原始 $rc_file 到 $rc_file.backup.$(date +%Y%m%d_%H%M%S)"
+    fi
+
+    # 从配置文件中移除任何现有的Android相关配置
+    if grep -q "Android SDK\|# ANDROID\|ANDROID_HOME" "$rc_file" 2>/dev/null; then
+        sed -i '' '/Android SDK\|# ANDROID\|ANDROID_HOME/d' "$rc_file" 2>/dev/null \
+            || sed -i '/Android SDK\|# ANDROID\|ANDROID_HOME/d' "$rc_file"
+        log_info "已从 $rc_file 中移除旧的Android SDK配置"
     fi
 
     # 添加新的环境变量设置
@@ -404,9 +478,9 @@ setup_environment() {
         else
             log_warn "未找到 build-tools 目录或版本"
         fi
-    } >> ~/.bashrc
+    } >> "$rc_file"
 
-    log_info "环境变量已正确添加到 ~/.bashrc"
+    log_info "环境变量已正确添加到 $rc_file"
 
     # 设置当前 shell 的环境变量
     export ANDROID_HOME
@@ -425,6 +499,12 @@ setup_environment() {
 
 # 主安装函数
 main() {
+    # 卸载子命令：只清理组件，不走安装流程（须在参数解析前拦截，避免 parse_arguments 拒绝）
+    if [ "${1:-}" = "uninstall" ]; then
+        uninstall_sdk_component "${@:2}"
+        exit $?
+    fi
+
     # 首先解析参数，这应该在任何其他逻辑之前
     parse_arguments "$@"
 
@@ -487,9 +567,17 @@ main() {
             # 实际的新版结构是 cmdline-tools/bin, cmdline-tools/lib 等
             # 我们需要将其移动到 INSTALL_DIR 并创建 latest 目录
             if [ -d "$INSTALL_DIR/cmdline-tools" ]; then
-                log_warn "备份现有 cmdline-tools 目录"
-                rm -rf "$INSTALL_DIR/cmdline-tools.old"
-                mv "$INSTALL_DIR/cmdline-tools" "$INSTALL_DIR/cmdline-tools.old"
+                local old_version
+                old_version=$(detect_cmdline_tools_version "$INSTALL_DIR/cmdline-tools")
+                [ -z "$old_version" ] && old_version="unknown"
+                mkdir -p "$INSTALL_DIR/cmdline-tools-backups"
+                local backup_dir="$INSTALL_DIR/cmdline-tools-backups/cmdline-tools-${old_version}"
+                if [ -d "$backup_dir" ]; then
+                    rm -rf "$backup_dir"
+                    log_warn "已存在同版本备份，先清理: $backup_dir"
+                fi
+                log_warn "备份现有 cmdline-tools 目录（版本 $old_version）..."
+                mv "$INSTALL_DIR/cmdline-tools" "$backup_dir"
             fi
             # 创建目标目录
             mkdir -p "$INSTALL_DIR/cmdline-tools"
@@ -502,9 +590,17 @@ main() {
         else
             # 旧版或标准结构，直接移动整个目录
             if [ -d "$INSTALL_DIR/cmdline-tools" ]; then
-                log_warn "备份现有 cmdline-tools 目录"
-                rm -rf "$INSTALL_DIR/cmdline-tools.old"
-                mv "$INSTALL_DIR/cmdline-tools" "$INSTALL_DIR/cmdline-tools.old"
+                local old_version
+                old_version=$(detect_cmdline_tools_version "$INSTALL_DIR/cmdline-tools")
+                [ -z "$old_version" ] && old_version="unknown"
+                mkdir -p "$INSTALL_DIR/cmdline-tools-backups"
+                local backup_dir="$INSTALL_DIR/cmdline-tools-backups/cmdline-tools-${old_version}"
+                if [ -d "$backup_dir" ]; then
+                    rm -rf "$backup_dir"
+                    log_warn "已存在同版本备份，先清理: $backup_dir"
+                fi
+                log_warn "备份现有 cmdline-tools 目录（版本 $old_version）..."
+                mv "$INSTALL_DIR/cmdline-tools" "$backup_dir"
             fi
             mv "$TEMP_DIR/cmdline-tools" "$INSTALL_DIR/"
         fi
@@ -534,11 +630,8 @@ main() {
         fi
     fi
 
-    # 确保没有重复的命令行工具安装
-    if [ -d "$INSTALL_DIR/cmdline-tools.old" ] && [ -d "$INSTALL_DIR/cmdline-tools/latest" ]; then
-        log_info "清理旧的 cmdline-tools 目录..."
-        rm -rf "$INSTALL_DIR/cmdline-tools.old"
-    fi
+    # 旧版本已保留在 cmdline-tools-backups/（按版本），不再自动删除；
+    # 需要清理时用子命令: $0 uninstall --component cmdline-tools --version <版本>
 
     # 设置环境变量
     setup_environment
@@ -562,7 +655,7 @@ main() {
     validate_installation
 
     log_info "Android SDK 安装完成！"
-    log_info "请确保重启终端或执行 'source ~/.bashrc' 以使环境变量生效。"
+    log_info "请确保重启终端或执行 'source ~/.zshrc'（macOS）或 'source ~/.bashrc'（Linux）以使环境变量生效。"
     log_info "验证安装命令："
     log_info "   sdkmanager --version"
     log_info "   adb --version"
@@ -570,27 +663,43 @@ main() {
 
 # 安装SDK组件
 install_sdk_components() {
-    # 构建要安装的组件列表
+    # 构建要安装的组件列表（命令行指定的版本优先于默认值）
     local components=(
         "cmdline-tools;latest"
         "platform-tools"
     )
 
-    # 添加默认平台版本
-    for platform in "${DEFAULT_PLATFORM_VERSIONS[@]}"; do
+    # 平台版本：命令行指定优先
+    local platforms=()
+    if [ -n "$OVERRIDE_PLATFORMS" ]; then
+        platforms=($OVERRIDE_PLATFORMS)
+    else
+        platforms=("${DEFAULT_PLATFORM_VERSIONS[@]}")
+    fi
+    local platform
+    for platform in "${platforms[@]}"; do
         components+=("platforms;$platform")
     done
 
-    # 添加默认构建工具版本
-    for build_tool in "${DEFAULT_BUILD_TOOLS_VERSIONS[@]}"; do
-        components+=("build-tools;$build_tool")
-    done
+    # build-tools 版本：命令行指定优先
+    if [ -n "$OVERRIDE_BUILD_TOOLS" ]; then
+        components+=("build-tools;$OVERRIDE_BUILD_TOOLS")
+    else
+        local build_tool
+        for build_tool in "${DEFAULT_BUILD_TOOLS_VERSIONS[@]}"; do
+            components+=("build-tools;$build_tool")
+        done
+    fi
 
-    # 添加其他组件
-    components+=(
-        "emulator"
-        "$DEFAULT_SYSTEM_IMAGE"
-    )
+    # 系统镜像：命令行指定优先
+    if [ -n "$OVERRIDE_SYSTEM_IMAGE" ]; then
+        components+=("$OVERRIDE_SYSTEM_IMAGE")
+    else
+        components+=("$DEFAULT_SYSTEM_IMAGE")
+    fi
+
+    # 模拟器组件
+    components+=("emulator")
 
     # 使用构建的组件列表进行安装
     "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "${components[@]}"
@@ -705,6 +814,91 @@ validate_sdk_tools() {
     fi
 
     log_info "SDK工具验证通过"
+}
+
+# 检测 cmdline-tools 目录的版本号（sdkmanager --version 输出）
+detect_cmdline_tools_version() {
+    local dir="$1"
+    local sdkmanager_bin=""
+    if [ -f "$dir/latest/bin/sdkmanager" ]; then
+        sdkmanager_bin="$dir/latest/bin/sdkmanager"
+    elif [ -f "$dir/bin/sdkmanager" ]; then
+        sdkmanager_bin="$dir/bin/sdkmanager"
+    fi
+    if [ -n "$sdkmanager_bin" ]; then
+        "$sdkmanager_bin" --version 2>/dev/null | head -1 | tr -d '[:space:]'
+    fi
+}
+
+# 卸载指定 SDK 组件或目录（组件目录即 SDK 子目录，直接删除即可，无需 sdkmanager）。
+# 用法:
+#   uninstall --component platforms --version android-35 [--sdk-dir DIR] [--yes]
+#   uninstall --component build-tools --version 35.0.0 [--sdk-dir DIR] [--yes]
+#   uninstall --dir <路径> [--yes]
+# 破坏性操作：默认交互确认，--yes 跳过。
+uninstall_sdk_component() {
+    local component="" version="" sdk_dir="" target="" confirm=0
+
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+            --component) component="$2"; shift 2 ;;
+            --version)   version="$2";   shift 2 ;;
+            --sdk-dir)   sdk_dir="$2";   shift 2 ;;
+            --dir)       target="$2";    shift 2 ;;
+            --yes)       confirm=1;      shift ;;
+            *) log_error "未知参数: $1"; return 1 ;;
+        esac
+    done
+
+    local base_dir="${sdk_dir:-$ANDROID_HOME}"
+
+    if [ -n "$target" ]; then
+        # 按路径卸载
+        if [ ! -e "$target" ]; then
+            log_error "路径不存在: $target"
+            return 1
+        fi
+    elif [ -n "$component" ]; then
+        case "$component" in
+            platforms)     target="$base_dir/platforms/$version" ;;
+            build-tools)   target="$base_dir/build-tools/$version" ;;
+            platform-tools) target="$base_dir/platform-tools" ;;
+            emulator)      target="$base_dir/emulator" ;;
+            system-images) target="$base_dir/system-images/$version" ;;
+            cmdline-tools)
+                if [ -z "$version" ]; then
+                    log_error "cmdline-tools 卸载必须指定 --version <版本>（备份按版本存放于 cmdline-tools-backups/）"
+                    return 1
+                fi
+                target="$base_dir/cmdline-tools-backups/cmdline-tools-$version" ;;
+            *) log_error "未知组件: $component（支持 platforms/build-tools/platform-tools/emulator/system-images/cmdline-tools）"; return 1 ;;
+        esac
+        if [ ! -e "$target" ]; then
+            log_error "组件不存在: $target"
+            return 1
+        fi
+    else
+        log_error "必须指定 --component <名> --version <版本> 或 --dir <路径>"
+        return 1
+    fi
+
+    log_warn "即将删除: $target"
+    if [ "$confirm" -ne 1 ]; then
+        read -p "确认删除? [y/N] " -n 1 -r
+        echo
+        if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+            log_info "已取消"
+            return 0
+        fi
+    fi
+
+    rm -rf "$target"
+    if [ $? -eq 0 ]; then
+        log_info "已删除: $target"
+    else
+        log_error "删除失败: $target"
+        return 1
+    fi
 }
 
 # 执行主函数
