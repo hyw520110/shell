@@ -1,6 +1,7 @@
 {
   "id": "trae",
   "name": "Trae",
+  "no_proxy": true,
   "description": "字节跳动推出的 AI IDE，集成 Trae Agent，支持 Claude / GPT 等多模型，含国内版与国际版。",
   "sort_order": 12,
   "sort_key": "Trae",

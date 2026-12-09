@@ -1,6 +1,7 @@
 {
   "id": "catpaw",
   "name": "美团妙手 CatPaw",
+  "no_proxy": true,
   "description": "美团推出的 AI 工作台与 Agent 平台桌面客户端（原 CatPaw AI IDE，官方现名「妙手」），支持多 Agent 协作、编码 / 办公任务、Skills、MCP、自定义模型与云端 7×24 任务执行。",
   "tags": [
     "ai",

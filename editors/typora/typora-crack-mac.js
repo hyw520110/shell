@@ -110,7 +110,7 @@ function chooseTyporaPath() {
 // ================================
 // 获取机器码和邮箱
 // ================================
-function getMachineCodeAndEmail() {
+function getMachineCodeAndEmail(appPath) {
     const cache = readCache();
     // 非交互：优先命令行参数
     const cliMachineCode = process.env.TYPORA_MACHINE_CODE || '';
@@ -123,7 +123,65 @@ function getMachineCodeAndEmail() {
         console.log(`\n✅ 使用缓存的激活信息`);
         return { machineCode: cache.machineCode, email: cache.email };
     }
-    throw new Error('缺少机器码/邮箱。请设置环境变量 TYPORA_MACHINE_CODE 和 TYPORA_EMAIL，或先运行交互版');
+    // 无参数无缓存：从系统硬件生成机器码
+    return generateMachineCode(appPath);
+}
+
+// 从系统硬件生成机器码（IOPlatformUUID + SHA256 指纹）
+function generateMachineCode(appPath) {
+    console.log('\n🔧 从系统硬件生成机器码...');
+    // 获取 IOPlatformUUID
+    const uuidResult = spawnSync('ioreg', ['-d2', '-c', 'IOPlatformDevice'], { encoding: 'utf8' });
+    let uuid = '';
+    if (uuidResult.status === 0) {
+        const match = uuidResult.stdout.match(/"IOPlatformUUID"\s*=\s*"([^"]+)"/);
+        if (match) uuid = match[1];
+    }
+    if (!uuid) {
+        // 回退：从 system_profiler 获取
+        const spResult = spawnSync('system_profiler', ['SPHardwareDataType'], { encoding: 'utf8' });
+        if (spResult.status === 0) {
+            const m = spResult.stdout.match(/Hardware UUID:\s*([A-Fa-f0-9-]+)/);
+            if (m) uuid = m[1];
+        }
+    }
+    if (!uuid) {
+        throw new Error('无法获取系统硬件 UUID');
+    }
+    console.log(`  IOPlatformUUID: ${uuid}`);
+
+    // 获取机器型号
+    let model = '';
+    const spResult = spawnSync('system_profiler', ['SPHardwareDataType'], { encoding: 'utf8' });
+    if (spResult.status === 0) {
+        const m = spResult.stdout.match(/Model Identifier:\s*(.+)/);
+        if (m) model = m[1].trim();
+    }
+
+    // 指纹 = SHA256(UUID + model)
+    const crypto = require('crypto');
+    const fingerprint = crypto.createHash('sha256')
+        .update(uuid + (model || ''))
+        .digest('hex');
+    console.log(`  Model: ${model || '未知'}`);
+    console.log(`  Fingerprint: ${fingerprint}`);
+
+    // 获取 Typora 版本
+    let version = '1.7.5';
+    try {
+        const plist = fs.readFileSync(path.join(appPath || DEFAULT_APP_PATH, 'Contents', 'Info.plist'), 'utf8');
+        const m = plist.match(/<key>CFBundleVersion<\/key>\s*<string>([^<]+)<\/string>/);
+        if (m) version = m[1];
+    } catch (e) {}
+
+    const mc = { l: uuid, i: fingerprint, v: version };
+    const machineCode = Buffer.from(JSON.stringify(mc)).toString('base64');
+    console.log(`  Version: ${version}`);
+    console.log(`  机器码生成成功`);
+
+    // 保存到缓存
+    saveCache({ ...readCache(), machineCode, email: 'cracked@local.local' });
+    return { machineCode, email: 'cracked@local.local' };
 }
 
 // ================================
@@ -173,7 +231,7 @@ function rollback(appPath) {
         spawnSync('defaults', ['delete', 'abnerworks.Typora', 'typora-license'], { stdio: 'ignore' });
     }
 
-    const { machineCode, email } = getMachineCodeAndEmail();
+    const { machineCode, email } = getMachineCodeAndEmail(appPath);
     const mc = JSON.parse(Buffer.from(machineCode, 'base64').toString('utf8'));
     console.log(`\ndeviceId: ${mc.l}`);
     console.log(`fingerprint: ${mc.i}`);
@@ -278,14 +336,57 @@ function rollback(appPath) {
         console.log('✅ 应用重新签名成功');
     }
 
-    // 完成
-    console.log('\n🎉 全部完成！');
-    console.log('\n使用方法：');
-    console.log('1. 打开 Typora → 帮助 → 我的许可证');
-    console.log('2. 点击「获取 Activation Token」进入离线激活页面');
-    console.log('3. 在 Activation Token 框中粘贴以下内容：\n');
-    console.log(activationToken);
-    console.log('\n（Token 已复制到剪贴板）');
+    // 五、写入许可证（多路径尝试 + 剪贴板兜底）
+    console.log('\n五、写入许可证...');
 
+    // 路径 1: defaults（标准位置）
+    const defaultsResult = spawnSync('defaults', ['write', 'abnerworks.Typora', 'typora-license', activationToken], {
+        encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']
+    });
+    if (defaultsResult.status === 0) {
+        console.log('✅ 已写入 defaults (abnerworks.Typora)');
+    } else {
+        console.log(`⚠️  defaults 写入失败: ${(defaultsResult.stderr || '').trim().slice(0, 100)}`);
+    }
+
+    // 路径 2: 容器 plist（沙盒应用）
+    const containerPlist = path.join(os.homedir(), 'Library', 'Containers', 'abnerworks.Typora', 'Data', 'Library', 'Preferences', 'abnerworks.Typora.plist');
+    try {
+        const containerDir = path.dirname(containerPlist);
+        if (fs.existsSync(containerDir)) {
+            const plistContent = `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n<key>typora-license</key>\n<string>${activationToken}</string>\n</dict>\n</plist>`;
+            fs.writeFileSync(containerPlist, plistContent, 'utf8');
+            console.log('✅ 已写入容器 plist');
+        }
+    } catch (e) {
+        console.log(`⚠️  容器 plist 写入失败: ${e.message}`);
+    }
+
+    // 路径 3: Application Support plist
+    const appSupportPlist = path.join(os.homedir(), 'Library', 'Application Support', 'Typora', 'license.plist');
+    try {
+        const appSupportDir = path.dirname(appSupportPlist);
+        fs.mkdirSync(appSupportDir, { recursive: true });
+        const plistContent = `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n<key>license</key>\n<string>${activationToken}</string>\n</dict>\n</plist>`;
+        fs.writeFileSync(appSupportPlist, plistContent, 'utf8');
+        console.log('✅ 已写入 Application Support plist');
+    } catch (e) {
+        console.log(`⚠️  Application Support 写入失败: ${e.message}`);
+    }
+
+    // 剪贴板兜底
     try { spawnSync('pbcopy', [], { input: activationToken, encoding: 'utf8' }); } catch (e) {}
+
+    // 保存 Token 到临时文件（供 bash 脚本读取自动粘贴）
+    try { fs.writeFileSync('/tmp/typora-token.txt', activationToken, 'utf8'); } catch (e) {}
+
+    // 输出 Token
+    console.log('\n═══════════════════════════════════════════');
+    console.log('  复制以下 Token，打开 Typora → 帮助 → 我的许可证');
+    console.log('  在序列号框中粘贴：');
+    console.log('═══════════════════════════════════════════');
+    console.log(activationToken);
+    console.log('═══════════════════════════════════════════');
+    console.log('\n🎉 全部完成！');
+    console.log('Token 已复制到剪贴板，Cmd+V 粘贴到 Typora 序列号框即可。');
 })();

@@ -11,17 +11,17 @@
       {
         "name": "默认安装",
         "type": "npm",
-        "command": "npm install -g opencode-ai --registry {{npm_registry}}",
+        "command": "npm install -g @opencode/cli --allow-scripts=@opencode/cli --registry {{npm_registry}}",
         "check": true,
         "uninstall": [
-          "npm uninstall -g opencode-ai"
+          "npm uninstall -g @opencode/cli"
         ]
       }
     ],
     "default_method": 0
   },
   "update": {
-    "command": "npm install -g opencode-ai --registry {{npm_registry}}",
+    "command": "npm install -g @opencode/cli --allow-scripts=@opencode/cli --registry {{npm_registry}}",
     "check": true
   },
   "config": {
@@ -55,7 +55,7 @@
     "shared_mcp_servers": [],
     "shared_skills": []
   },
-  "notes": "OpenCode v2 使用 ~/.config/opencode/opencode.json(c) 与 mcp.servers 格式（不是旧版 ~/.opencode/settings.json 的 mcpServers）。ai-hub 写入时使用纯 JSON 的 opencode.json，避免改动用户可能带注释的 opencode.jsonc；两者同时存在时 OpenCode 会合并加载。Skills 写入 ~/.config/opencode/skills，OpenCode 自动发现。",
+  "notes": "OpenCode v2 使用 ~/.config/opencode/opencode.json(c) 与 mcp.servers 格式（不是旧版 ~/.opencode/settings.json 的 mcpServers）。ai-hub 写入时使用纯 JSON 的 opencode.json，避免改动用户可能带注释的 opencode.jsonc；两者同时存在时 OpenCode 会合并加载。Skills 写入 ~/.config/opencode/skills，OpenCode 自动发现。\n【包名注意】CLI 包是 @opencode/cli（npm 当前 2.x，含 postinstall 下载平台二进制 ~240MB）；旧包 opencode-ai 已停在 1.19.6 不再更新，不要再装。安装/更新命令已加 --allow-scripts=@opencode/cli（npm 11 安全机制，不加则 postinstall 不跑、opencode 装好但不可用）。postinstall 下载平台二进制，意外中断会截断（Mach-O 损坏、启动 SIGKILL 137）；若出现 command not found 或 Killed: 9，重跑 npm install -g @opencode/cli --allow-scripts=@opencode/cli 修复。安装/更新只动 node_modules 程序，不影响对话记录 ~/.local/share/opencode/opencode.db。",
   "post_install": [],
   "post_uninstall": []
 }

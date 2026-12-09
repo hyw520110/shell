@@ -1,0 +1,53 @@
+{
+  "id": "agent-desktop",
+  "name": "桌面自动化 (Agent Desktop)",
+  "description": "通过 agent-desktop CLI/MCP 读取桌面应用的无障碍树，Agent 用 ref 点击、输入、滚动等操作。无需截图或像素匹配，headless 默认不移动鼠标。",
+  "category": "desktop",
+  "prompts": {
+    "snapshot": "agent-desktop snapshot --app Typora -i",
+    "click": "agent-desktop click @s8f3k2p9:e8",
+    "type": "agent-desktop type @s8f3k2p9:e8 '内容'",
+    "launch": "agent-desktop launch Typora",
+    "set_value": "agent-desktop set-value @s8f3k2p9:e8 '文本'"
+  },
+  "dependencies": {
+    "mcp_servers": [
+      "agent-desktop"
+    ],
+    "system_commands": [
+      "node",
+      "npm"
+    ]
+  },
+  "install_check": "command -v agent-desktop >/dev/null 2>&1 && echo '已安装' || echo '未安装'",
+  "instructions": {
+    "usage": "安装后运行 agent-desktop skills get desktop 和 agent-desktop skills get platform 获取操作指南。macOS 需要辅助功能权限（运行 agent-desktop permissions --guide）。",
+    "best_practices": [
+      "先 snapshot 获取 ref，再操作 ref（ref 属于快照，UI 变化后需重新 snapshot）",
+      "默认 headless 不移动鼠标，需要物理输入时加 --headed",
+      "操作后用 snapshot 验证结果",
+      "多窗口时加 --window-id 消歧",
+      "敏感操作（type/set-value）用 --stdin 管道输入避免进程参数泄露"
+    ],
+    "error_handling": "STALE_REF/AMBIGUOUS_TARGET 时重新 snapshot；只有 error.disposition.retry=safe 才重试"
+  },
+  "view_group": "桌面/自动化",
+  "tags": [
+    "桌面自动化",
+    "computer-use",
+    "accessibility",
+    "macOS",
+    "自动化"
+  ],
+  "scenarios": [
+    "automation",
+    "qa-testing"
+  ],
+  "default_enabled": false,
+  "optional": true,
+  "experimental": false,
+  "homepage": "https://agent-browser.dev/desktop",
+  "repository": "https://github.com/vercel-labs/agent-desktop",
+  "recommended_scenarios": "桌面应用 GUI 自动化、跨应用操作、辅助功能树驱动的 UI 测试、无需截图的桌面交互",
+  "unsuitable_scenarios": "纯 Web 操作（用 Playwright）、移动端（用 Appium）、像素级匹配场景"
+}

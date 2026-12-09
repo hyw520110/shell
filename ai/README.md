@@ -140,8 +140,8 @@ ai/
 │   │   ├── 06-optimizer-上下文优化/ # 5 个
 │   │   ├── 07-quality-质量与安全/   # 6 个
 │   │   └── 08-utility-工具组件/     # 12 个
-│   ├── mcp/                # 41 个公共 MCP 服务器配置（不含模板）
-│   └── skills/             # 106 个公共 Skills 配置（不含模板）
+│   ├── mcp/                # 42 个公共 MCP 服务器配置（不含模板）
+│   └── skills/             # 107 个公共 Skills 配置（不含模板）
 ├── lib/                    # AI Hub 核心框架代码与共享解析规则
 ├── <工具名>/               # 脚本实现按工具拆分为独立目录，例如 rtk/、cc-connect/、trae/
 ├── codex/                  # Codex 统一入口 codex.sh 与 routing/ profile
@@ -349,6 +349,7 @@ Ollama 默认仅监听本机。卸载默认保留模型和配置，显式指定 
 |------|-----|------|----------|
 | **文件与代码** | `filesystem` / `github` / `gitlab` / `gitnexus` | 本地/云端仓库操作 | 文档管理、代码提交 |
 | **自动化测试** | `playwright` / `appium` / `k6` / `chrome-devtools` | Web/App/性能测试 | UI回归、负载压测、浏览器调试 |
+| **桌面自动化** | `agent-desktop` | 无障碍树驱动的桌面 App 操作 | GUI 自动化、跨应用操作、无需截图的桌面交互 |
 | **设计与原型** | `figma` / `pixso` / `penpot` / `open-design` | 获取设计稿与组件规范 | UI 还原、Design2Code |
 | **运维与监控** | `databuff` / `sentry` / `signoz` / `tolaria` | AIOps 与性能监控 | 崩溃日志、链路追踪、巡检 |
 | **自动化运营** | `browser-use` / `n8n` | 浏览器RPA与工作流 | 爬虫、SaaS服务连接编排 |
@@ -428,6 +429,7 @@ Ollama 默认仅监听本机。卸载默认保留模型和配置，显式指定 
 |-------|------|------|
 | `agency-agents` | AI Agent 协作框架 | 无 |
 | `superpowers` | AI 超能力增强 | 无 |
+| `agent-desktop` | 桌面 App 无障碍树快照与点击/输入/滚动 | agent-desktop MCP |
 
 > **独立 Agent 框架** (非 Skill，需单独部署):
 > - **[OpenManus](https://github.com/FoundationAgents/OpenManus)** ⭐ 46k — 通用 AI Agent，支持 Computer Use / Browser Use / MCP 工具调用 / 多 Agent 协同。由 MetaGPT 团队开源，`python main.py` 即可运行，需配置 LLM API。
@@ -561,9 +563,9 @@ Ollama 默认仅监听本机。卸载默认保留模型和配置，显式指定 
 
 | 类型 | 总数 | 已配置标签 |
 |------|------|-----------|
-| Skills | 89 | ✅ 89 |
-| MCP Servers | 31 | ✅ 31 |
-| **总计** | **120** | **✅ 120** |
+| Skills | 107 | ✅ 107 |
+| MCP Servers | 42 | ✅ 42 |
+| **总计** | **149** | **✅ 149** |
 
 ### 🎯 按需求分类的工具推荐
 

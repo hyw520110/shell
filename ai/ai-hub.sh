@@ -220,6 +220,11 @@ operate_tool() {
     if [[ "$op" == "install" || "$op" == "update" ]]; then
         check_runtime_versions
         check_proxy_connectivity
+        # 国内源工具不走代理（直连更快更稳）
+        if [[ -n "$OP_file" && -f "$OP_file" ]] && jq -e '.no_proxy == true' "$OP_file" >/dev/null 2>&1; then
+            info_log "$OP_name 下载源为国内域名，不走代理"
+            unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy NO_PROXY no_proxy 2>/dev/null || true
+        fi
     fi
 
     # 1. 获取命令
@@ -4390,8 +4395,8 @@ view_group_map() {
 
 known_view_groups() {
     printf '%s\n' "设计/原型" "图表/架构" "产品/文档" "研发/代码" "测试/QA" "安全/审计" \
-        "上下文/Token" "Agent平台" "研究/知识" "数据/接口" "浏览器/爬虫" "云与运维" \
-        "业务/运营"
+        "上下文/Token" "Agent平台" "研究/知识" "数据/接口" "浏览器/爬虫" "桌面/自动化" \
+        "云与运维" "业务/运营"
 }
 
 # 打印一个分组下的项：已安装 [已安装]，未安装 [未安装]。

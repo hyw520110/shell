@@ -1,0 +1,73 @@
+{
+  "id": "agent-desktop",
+  "name": "Agent Desktop (桌面自动化)",
+  "description": "Vercel Labs 桌面自动化 MCP。通过 macOS AX API / Windows UI Automation / Linux AT-SPI 读取桌面应用的无障碍树，Agent 用 ref 点击、输入、滚动等操作。无需截图或像素匹配。",
+  "category": "automation",
+  "install": {
+    "type": "npm",
+    "command": "npm install -g agent-desktop@latest",
+    "pre_install": [
+      "npm uninstall -g agent-desktop 2>/dev/null || true"
+    ],
+    "post_install": [
+      {
+        "description": "验证安装",
+        "command": "agent-desktop version >/dev/null 2>&1 || true"
+      }
+    ]
+  },
+  "config": {
+    "command": "agent-desktop",
+    "args": ["mcp"],
+    "transportType": "stdio"
+  },
+  "required_tools": [
+    "node",
+    "npm"
+  ],
+  "status_check": [
+    {
+      "name": "检查 agent-desktop 安装",
+      "command": "command -v agent-desktop >/dev/null 2>&1 && echo '已安装' || echo '未安装'"
+    },
+    {
+      "name": "检查平台支持",
+      "command": "agent-desktop status 2>/dev/null || echo 'agent-desktop 未安装'"
+    },
+    {
+      "name": "检查辅助功能权限 (macOS)",
+      "command": "agent-desktop permissions 2>/dev/null || true"
+    }
+  ],
+  "options": {
+    "headed": {
+      "description": "有头模式（物理移动鼠标/键盘，需要辅助功能权限）",
+      "type": "boolean",
+      "default": false
+    },
+    "session": {
+      "description": "会话 ID（多窗口操作时隔离快照）",
+      "type": "string",
+      "default": ""
+    }
+  },
+  "view_group": "桌面/自动化",
+  "tags": [
+    "桌面自动化",
+    "computer-use",
+    "accessibility",
+    "macOS",
+    "MCP"
+  ],
+  "scenarios": [
+    "automation",
+    "qa-testing"
+  ],
+  "default_enabled": false,
+  "optional": true,
+  "experimental": false,
+  "homepage": "https://agent-browser.dev/desktop",
+  "repository": "https://github.com/vercel-labs/agent-desktop",
+  "recommended_scenarios": "桌面应用自动化、GUI 交互测试、跨应用操作流水线、无障碍树驱动的 UI 自动化",
+  "unsuitable_scenarios": "纯 Web 操作（用 Playwright）、移动端 App（用 Appium）、需要像素级匹配的场景（agent-desktop 读无障碍树不读像素）"
+}

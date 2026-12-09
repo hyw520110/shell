@@ -1317,18 +1317,32 @@ backup_jenkins() {
 # === 卸载 ===
 uninstall_jenkins() {
     info '卸载当前目录对应的 Jenkins 实例'
-    if [[ "$DRY_RUN" == true ]]; then info "[Dry-run] 卸载 $INSTALL_DIR，清除数据: $PURGE_MODE"; return 0; fi
+    if [[ "$DRY_RUN" == true ]]; then info "[Dry-run] 卸载 ${INSTALL_DIR}，清除数据: $PURGE_MODE"; return 0; fi
     if [[ "$BACKUP_MODE" == true ]]; then backup_jenkins || return 1; fi
+
+    # 数据删除决策：
+    # - 非交互（! -t 0 或 --auto）：尊重 --purge（删）或默认保留数据。
+    # - 交互 TTY：若未显式指定 --purge，询问是否同时删除数据和配置（默认 N 保留）。
+    local purge_effective="$PURGE_MODE"
+    if [[ "$PURGE_MODE" != true && -t 0 && "$AUTO_INSTALL" != true ]]; then
+        if confirm_action "是否同时删除数据和配置（${INSTALL_DIR}）？"; then
+            purge_effective=true
+        else
+            info "保留数据和配置: $INSTALL_DIR"
+        fi
+    fi
+
     if [[ -f "$INSTALL_DIR/docker-compose.yml" ]]; then
         local args=(down)
-        [[ "$PURGE_MODE" != true ]] || args+=(--volumes)
+        [[ "$purge_effective" != true ]] || args+=(--volumes)
         jenkins_compose "${args[@]}" || return 1
     else
         stop_jenkins_instance || return 1
     fi
-    if [[ "$PURGE_MODE" == true ]]; then
+    if [[ "$purge_effective" == true ]]; then
         ops_external_dir "$INSTALL_DIR" >/dev/null || return 1
         rm -rf -- "$INSTALL_DIR"
+        info "数据和配置已删除: $INSTALL_DIR"
     else
         local file
         for file in jenkins.war start.sh stop.sh status.sh logs.sh; do
@@ -1487,7 +1501,7 @@ upgrade_jenkins() {
         rm -f "$war_path"; error '无法读取下载的 WAR'; return 1
     fi
     if [[ "$downloaded_version" != "$JENKINS_VERSION" ]]; then
-        error "Jenkins WAR 版本校验失败: 期望 $JENKINS_VERSION，实际 ${downloaded_version:-未知}"
+        error "Jenkins WAR 版本校验失败: 期望 ${JENKINS_VERSION}，实际 ${downloaded_version:-未知}"
         rm -f "$war_path"
         return 1
     fi
@@ -1716,8 +1730,13 @@ stop_jenkins() {
 
 main() {
     parse_args "$@"
-    # 未指定版本时自动检测最新 LTS（重置密码等管理命令不需要）
-    if [[ -z "$JENKINS_VERSION" && "$RESET_PASSWORD_MODE" != true ]]; then
+    # 未指定版本时自动检测最新 LTS（仅安装/升级需要；管理命令如卸载/停止/重置密码不需要）
+    # 需要版本的模式：安装（默认）和升级（--upgrade 需要检测最新）。纯管理命令全部跳过检测，避免多余网络请求。
+    if [[ -z "$JENKINS_VERSION" && \
+          "$UNINSTALL_MODE" != true && "$PURGE_MODE" != true && \
+          "$STATUS_MODE" != true && "$START_MODE" != true && \
+          "$STOP_MODE" != true && "$RESTART_MODE" != true && \
+          "$RESET_PASSWORD_MODE" != true ]]; then
         info "检测最新 Jenkins LTS 版本..."
         JENKINS_VERSION=$(get_latest_version)
         info "最新版本: $JENKINS_VERSION"
@@ -1732,7 +1751,11 @@ main() {
     for port in "$HTTP_PORT" "$AGENT_PORT"; do
         [[ "$port" =~ ^[0-9]+$ && ${#port} -le 5 ]] && ((10#$port >= 1 && 10#$port <= 65535)) || { error '端口无效'; return 1; }
     done
-    [[ "$RESET_PASSWORD_MODE" == true || "$JENKINS_VERSION" =~ ^[0-9]+(\.[0-9]+)+$ ]] || { error 'Jenkins 版本号无效'; return 1; }
+    # 管理模式（卸载/清除/状态/启停/重启/重置密码）不需要版本号，跳过校验；安装/升级必须有有效版本
+    [[ "$UPGRADE_MODE" == true || "$UNINSTALL_MODE" == true || "$PURGE_MODE" == true || \
+       "$STATUS_MODE" == true || "$START_MODE" == true || "$STOP_MODE" == true || \
+       "$RESTART_MODE" == true || "$RESET_PASSWORD_MODE" == true || \
+       "$JENKINS_VERSION" =~ ^[0-9]+(\.[0-9]+)+$ ]] || { error 'Jenkins 版本号无效'; return 1; }
     [[ "$HTTP_LISTEN_ADDRESS" =~ ^[A-Za-z0-9_.:*-]+$ ]] || { error '监听地址无效'; return 1; }
     [[ "$JENKINS_USER" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]] || { error 'Jenkins 运行用户名无效'; return 1; }
     if [[ "$DRY_RUN" == true ]]; then

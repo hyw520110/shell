@@ -1,6 +1,7 @@
 {
   "id": "doubao",
   "name": "豆包",
+  "no_proxy": true,
   "description": "豆包电脑版 (Doubao Desktop) - 字节跳动 AI 全能助手，支持办公任务、AI 自动化、生图/生视频、Agent 工作台与本地电脑协作",
   "sort_order": 30,
   "sort_key": "豆包",

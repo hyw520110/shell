@@ -18,11 +18,18 @@ LISTEN_PORT = 7890
 BACKENDS = [
     ("127.0.0.1", 7891, "Clash Verge Rev"),
     ("127.0.0.1", 7894, "Clash Meta"),
+    ("127.0.0.1", 7892, "ClashX Meta"),
 ]
 
 HEALTH_INTERVAL = 15   # 健康检查间隔（秒）
 CONNECT_TIMEOUT = 5    # 后端连接超时（秒）
 HEALTH_TIMEOUT = 3     # 健康检查超时（秒）
+
+# 健康检查 URL 列表：所有 URL 都通才算后端健康
+HEALTH_URLS = [
+    ("https://www.google.com/generate_204", "204"),
+    ("https://chatgpt.com", "200"),
+]
 
 HEALTH_URL = os.environ.get("PROXY_HEALTH_URL", "https://www.google.com/generate_204")
 HEALTH_STATUS = int(os.environ.get("PROXY_HEALTH_STATUS", "204"))
@@ -33,27 +40,30 @@ health_lock = asyncio.Lock()
 
 
 async def check_backend(host: str, port: int) -> bool:
-    """通过代理完成 HTTP(S) 请求；HTTPS 同时验证 CONNECT、TLS 和证书。"""
-    process = None
-    try:
-        process = await asyncio.create_subprocess_exec(
-            "curl", "--disable", "--silent", "--show-error", "--noproxy", "",
-            "--proxy", f"http://{host}:{port}",
-            "--connect-timeout", str(HEALTH_TIMEOUT), "--max-time", str(HEALTH_TIMEOUT),
-            "--output", os.devnull, "--write-out", "%{http_code}", HEALTH_URL,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-        )
-        output, _ = await asyncio.wait_for(process.communicate(), timeout=HEALTH_TIMEOUT + 1)
-        return process.returncode == 0 and output.decode("ascii", errors="replace") == str(HEALTH_STATUS)
-    except (OSError, asyncio.TimeoutError):
-        return False
-    finally:
-        if process is not None and process.returncode is None:
-            try:
-                process.kill()
-            except ProcessLookupError:
-                pass
-            await process.communicate()
+    """通过代理完成 HTTP(S) 请求；所有健康检查 URL 都通才算健康。"""
+    for url, expected_status in HEALTH_URLS:
+        process = None
+        try:
+            process = await asyncio.create_subprocess_exec(
+                "curl", "--disable", "--silent", "--show-error", "--noproxy", "",
+                "--proxy", f"http://{host}:{port}",
+                "--connect-timeout", str(HEALTH_TIMEOUT), "--max-time", str(HEALTH_TIMEOUT),
+                "--output", os.devnull, "--write-out", "%{http_code}", url,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+            )
+            output, _ = await asyncio.wait_for(process.communicate(), timeout=HEALTH_TIMEOUT + 1)
+            if process.returncode != 0 or output.decode("ascii", errors="replace") != expected_status:
+                return False
+        except (OSError, asyncio.TimeoutError):
+            return False
+        finally:
+            if process is not None and process.returncode is None:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+                await process.communicate()
+    return True
 
 
 async def refresh_backends(force=False):
@@ -152,9 +162,10 @@ def cli():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", nargs=2, metavar=("HOST", "PORT"), help="仅检查指定后端的真实代理请求")
     args = parser.parse_args()
-    url = urlsplit(HEALTH_URL)
-    if url.scheme not in ("http", "https") or not url.hostname or url.username or url.password or not 100 <= HEALTH_STATUS <= 599:
-        parser.error("PROXY_HEALTH_URL 或 PROXY_HEALTH_STATUS 无效")
+    for url, _ in HEALTH_URLS:
+        parsed = urlsplit(url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
+            parser.error(f"健康检查 URL 无效: {url}")
     if not shutil.which("curl"):
         parser.error("需要 curl 执行代理请求检查")
     if args.check:

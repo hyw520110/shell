@@ -53,13 +53,16 @@ test_proxy_connectivity() {
         fi
     fi
     
-    # 方法3: 使用 wget 检测代理
-    if command -v wget >/dev/null 2>&1; then
-        if wget -e use_proxy=yes -e http_proxy="$proxy_addr" \
-           -q --timeout=$timeout_sec --spider "$test_url" 2>/dev/null; then
+    # 方法3: 使用 wget 检测代理（仅在 curl 不可用时兜底；部分 macOS wget 在代理下会 Abort trap:6）
+    if ! command -v curl >/dev/null 2>&1 && command -v wget >/dev/null 2>&1; then
+        if (
+            wget -e use_proxy=yes -e http_proxy="$proxy_addr" -e https_proxy="$proxy_addr" \
+                -q --timeout="$timeout_sec" --tries=1 --spider "$test_url"
+        ) >/dev/null 2>&1; then
             debug_log "代理连通 (wget): $proxy_addr"
             return 0
         fi
+        debug_log "wget 代理探测失败或异常，忽略并继续: $proxy_addr"
     fi
     
     debug_log "代理不可达: $proxy_addr"
