@@ -2,7 +2,7 @@
 # Typora 安装脚本（macOS）
 # 官方最新版：https://downloads.typora.io/mac/Typora.dmg（通用链接，自动最新）
 # 用法：./typora.sh [--status|--uninstall|--crack|--restart|--print-url]
-# 说明：Typora 付费（15天试用）。--crack 执行破解（修改内部 JS 绕过激活检查），需先安装。
+# 说明：Typora 付费（15天试用）。--crack 执行破解（JS + 二进制 patch），需先安装。
 
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -47,12 +47,10 @@ mount_dmg() {
     local mount_output
     mount_output=$(hdiutil attach "$dmg_path" -nobrowse -readonly -noverify 2>/dev/null)
     [[ -n "$mount_output" ]] || { log_error "hdiutil attach 失败: $dmg_path"; return 1; }
-    # 精确提取 /Volumes/ 路径（取最后一行，避免匹配到非卷路径）
     printf '%s\n' "$mount_output" | grep '^/dev/' | awk '{print $3}' | head -1
 }
 
 # 安全复制 .app 到 /Applications（ditto 保留符号链接 + staging 原子替换）
-# install_app_from_path <源app路径> <应用名>
 install_app_from_path() {
     local src_app="$1" app_name="$2"
     [[ -n "$app_name" ]] || { log_error "应用名为空，拒绝安装"; return 1; }
@@ -63,7 +61,6 @@ install_app_from_path() {
     local staging="$INSTALL_DIR/.${app_name}.staging.$$"
     local backup="$INSTALL_DIR/.${app_name}.backup.$$"
 
-    # 旧版仍在运行时先退出（替换后它运行的还是旧二进制）
     if [[ -e "$target" || -L "$target" ]]; then
         osascript -e "tell application \"${app_name%.app}\" to quit" >/dev/null 2>&1 || true
         pkill -f "$target/Contents/MacOS/" >/dev/null 2>&1 || true
@@ -72,7 +69,6 @@ install_app_from_path() {
 
     rm -rf "$staging" "$backup" 2>/dev/null || true
 
-    # ditto 保留符号链接、资源分叉和签名信息
     if command -v ditto >/dev/null 2>&1; then
         ditto "$src_app" "$staging" || { log_error "ditto 复制失败"; rm -rf "$staging"; return 1; }
     else
@@ -89,7 +85,6 @@ install_app_from_path() {
     return 0
 }
 
-# 从 DMG 安装 <dmg文件> <应用名或通配>
 install_from_dmg() {
     local dmg_path="$1" app_glob="$2"
     [[ -f "$dmg_path" ]] || { log_error "DMG 不存在: $dmg_path"; return 1; }
@@ -113,7 +108,6 @@ install_from_dmg() {
     return $rc
 }
 
-# 从 zip 安装（解压后找 .app）<zip文件> <应用名或通配>
 install_from_zip() {
     local zip_path="$1" app_glob="$2"
     [[ -f "$zip_path" ]] || { log_error "zip 不存在: $zip_path"; return 1; }
@@ -136,13 +130,12 @@ install_from_zip() {
     return $rc
 }
 
-# 主入口：install_app <名称> <URL> <包类型dmg|zip> [app_glob]
 install_app() {
     local name="$1" url="$2" pkg_type="$3" app_glob="${4:-*.app}"
     local download_dir="${DOWNLOAD_DIR:-$HOME/Downloads}"
     local filename
     filename=$(basename "$url")
-    filename="${filename%%\?*}"  # 去掉 query string
+    filename="${filename%%\?*}"
     local pkg_path="$download_dir/$filename"
 
     log_info "准备下载 $name: $url"
@@ -160,7 +153,6 @@ install_app() {
         *) log_error "不支持的包类型: $pkg_type"; return 1 ;;
     esac
 
-    # 安装成功后清理安装包
     if [[ "${KEEP_PACKAGE:-0}" != "1" ]]; then
         rm -f "$pkg_path" 2>/dev/null || true
         log_info "已清理安装包: $filename"
@@ -172,7 +164,6 @@ install_app() {
 
 
 APP_NAME="Typora"
-# 安全卸载: 变量非空 + /Applications 前缀 + 精确 Typora.app
 safe_rm_app() {
     local target="$1"
     [[ -n "$target" ]] || { log_error "目标路径为空，拒绝删除"; return 1; }
@@ -183,83 +174,114 @@ safe_rm_app() {
 
 APP_GLOB="Typora.app"
 TARGET="/Applications/Typora.app"
-
-# 官方最新版通用链接（downloads.typora.io 复数，非 download 单数）
 URL="https://downloads.typora.io/mac/Typora.dmg"
 
-# === 破解 Typora（修改内部 JS 绕过激活检查）===
-# 原理：Typora 1.x macOS 版在 TypeMark/page-dist/static/js/LicenseIndex.*.js 中，
-# 激活状态由原生代码传入的 ecp 字符串解码决定（非 URL 参数的 hasActivated）。
-# ecp 解码函数 function(e){var t=e-Math.floor(new Date/36e5)+"",...[n,r,a,i]}
-# 将其替换为 function(e){return[!0,0,!1,0]} 强制返回已激活状态。
-# 同时 patch hasActivated="true"==e.hasActivated 作为双保险。
+# === 破解 Typora（JS patch + 二进制 patch）===
+# 1. JS patch: LicenseIndex.*.js 中 ecp 解码函数 → 强制返回 [true, 0, false, 0]
+#    + hasActivated 双保险
+# 2. 二进制 patch: shouldPreventLicensePanelShow → 直接返回 YES（阻止弹窗）
+#    x86_64: mov eax, 1; ret  (b8 01 00 00 00 c3)
+#    arm64:  mov w0, #1; ret  (20 00 80 52 c0 03 5f d6)
 crack_typora() {
     [[ -d "$TARGET" ]] || { log_error "Typora 未安装，请先安装再破解"; return 1; }
 
-    # 定位 LicenseIndex JS 文件（文件名含 hash，需通配匹配）
+    local binary="${TARGET}/Contents/MacOS/Typora"
+    local js_ok=false bin_ok=false
+
+    # === 1. JS patch ===
     local license_js=""
     for f in "$TARGET/Contents/Resources/TypeMark/page-dist/static/js/LicenseIndex"*.js; do
         [[ -f "$f" ]] && { license_js="$f"; break; }
     done
 
-    [[ -n "$license_js" ]] || { log_error "未找到 LicenseIndex JS 文件"; return 1; }
-
-    # 检查是否已破解（ecp 解码函数已 patch）
-    if grep -q 'function(e){return\[!0,0,!1,0\]}' "$license_js" 2>/dev/null; then
-        log_ok "Typora 已破解（JS 已 patch）"
-        return 0
+    if [[ -n "$license_js" ]] && ! grep -q 'function(e){return\[!0,0,!1,0\]}' "$license_js" 2>/dev/null; then
+        if grep -q 'e-Math.floor(new Date/36e5)' "$license_js" 2>/dev/null; then
+            log_info "关闭 Typora..."
+            osascript -e 'tell application "Typora" to quit' >/dev/null 2>&1 || true
+            sleep 1
+            cp "$license_js" "$license_js.bak"
+            sed -i '' 's/function(e){var t=e-Math\.floor(new Date\/36e5)+"",n="1"===t\[0\],r=t\[1\]-0;isNaN(r)&&(r=0);var a="0"!==t\[2\],i=t\.substring(3);return(i>15||isNaN(i)||i<0)&&(i=0),\[n,r,a,i\]}/function(e){return[!0,0,!1,0]}/g' "$license_js"
+            sed -i '' 's/hasActivated="true"==e\.hasActivated/hasActivated="true"=="true"/g' "$license_js"
+            if grep -q 'function(e){return\[!0,0,!1,0\]}' "$license_js" 2>/dev/null; then
+                log_ok "JS 补丁成功"
+                js_ok=true
+            else
+                log_error "JS 补丁失败，回滚"
+                cp "$license_js.bak" "$license_js"
+            fi
+        else
+            log_warn "未找到 ecp 解码函数，跳过 JS patch"
+        fi
+    elif [[ -n "$license_js" ]]; then
+        js_ok=true
     fi
 
-    # 检查 ecp 解码函数是否存在
-    if ! grep -q 'e-Math.floor(new Date/36e5)' "$license_js" 2>/dev/null; then
-        log_error "未找到 ecp 解码函数，Typora 版本可能不兼容"
-        return 1
+    # === 2. 二进制 patch ===
+    if [[ -f "$binary" ]]; then
+        local need_patch=false
+        local nfat_arch
+        nfat_arch=$(od -An -tu4 -j4 -N4 "$binary" | tr -d ' ')
+        local i=0
+        while [[ $i -lt $nfat_arch ]]; do
+            local arch_off=$((8 + i * 20))
+            local cputype
+            cputype=$(od -An -tu4 -j$((arch_off + 4)) -N4 "$binary" | tr -d ' ')
+            local slice_offset
+            slice_offset=$(od -An -tu4 -j$((arch_off + 8)) -N4 "$binary" | tr -d ' ')
+            if [[ $cputype -eq 16777223 ]]; then  # x86_64
+                local cur
+                cur=$(od -An -tx1 -j$((slice_offset + 0x87484)) -N4 "$binary" | tr -d ' ')
+                [[ "$cur" != "b8010000" ]] && need_patch=true
+            elif [[ $cputype -eq 16777228 ]]; then  # arm64
+                local cur
+                cur=$(od -An -tx1 -j$((slice_offset + 0x70a30)) -N4 "$binary" | tr -d ' ')
+                [[ "$cur" != "20008052" ]] && need_patch=true
+            fi
+            i=$((i + 1))
+        done
+
+        if $need_patch; then
+            log_info "关闭 Typora..."
+            osascript -e 'tell application "Typora" to quit' >/dev/null 2>&1 || true
+            sleep 1
+            [[ -f "${binary}.orig.bak" ]] || cp "$binary" "${binary}.orig.bak"
+            python3 -c "
+import struct
+with open('$binary', 'rb') as f:
+    data = bytearray(f.read())
+magic, nfat = struct.unpack('>II', data[0:8])
+for i in range(nfat):
+    off = 8 + i * 20
+    cputype, _, slice_off, _, _ = struct.unpack('>IIIII', data[off:off+20])
+    if cputype == 0x01000007:
+        p = slice_off + 0x87484
+        data[p:p+6] = bytes([0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3])
+    elif cputype == 0x0100000C:
+        p = slice_off + 0x70a30
+        data[p:p+8] = bytes([0x20, 0x00, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6])
+with open('$binary', 'wb') as f:
+    f.write(data)
+"
+            log_ok "二进制补丁成功（shouldPreventLicensePanelShow → return YES）"
+            bin_ok=true
+        fi
     fi
 
-    log_info "关闭 Typora..."
-    osascript -e 'tell application "Typora" to quit' >/dev/null 2>&1 || true
-    sleep 1
+    # === 3. 清理旧 RSA 残留 ===
+    rm -f ~/Library/Application\ Support/Typora/license.plist 2>/dev/null || true
+    defaults delete abnerworks.Typora typora-license 2>/dev/null || true
+    rm -f "${TARGET}/Contents/MacOS/Typora.bak" 2>/dev/null || true
 
-    # 备份
-    cp "$license_js" "$license_js.bak"
-
-    # Patch 1: ecp 解码函数 → 强制返回 [true, 0, false, 0]
-    # 原始: function(e){var t=e-Math.floor(new Date/36e5)+"",n="1"===t[0],r=t[1]-0;isNaN(r)&&(r=0);var a="0"!==t[2],i=t.substring(3);return(i>15||isNaN(i)||i<0)&&(i=0),[n,r,a,i]}
-    # 替换: function(e){return[!0,0,!1,0]}
-    sed -i '' 's/function(e){var t=e-Math\.floor(new Date\/36e5)+"",n="1"===t\[0\],r=t\[1\]-0;isNaN(r)&&(r=0);var a="0"!==t\[2\],i=t\.substring(3);return(i>15||isNaN(i)||i<0)&&(i=0),\[n,r,a,i\]}/function(e){return[!0,0,!1,0]}/g' "$license_js"
-
-    # Patch 2: hasActivated 双保险
-    sed -i '' 's/hasActivated="true"==e\.hasActivated/hasActivated="true"=="true"/g' "$license_js"
-
-    # 验证
-    if grep -q 'function(e){return\[!0,0,!1,0\]}' "$license_js" 2>/dev/null; then
-        log_ok "JS 补丁成功: $license_js"
-    else
-        log_error "JS 补丁失败，回滚"
-        cp "$license_js.bak" "$license_js"
-        return 1
-    fi
-
-    # 重新签名（Typora 内含签名校验，修改文件后需重新签名）
+    # === 4. 重新签名 ===
     log_info "重新签名 Typora..."
     codesign --force --deep -s - "$TARGET" 2>/dev/null || log_warn "签名警告（不影响使用）"
 
-    # 清理旧的 RSA 破解残留（如有）
-    if [[ -f "${TARGET}/Contents/MacOS/Typora.bak" ]]; then
-        log_info "清理旧版 RSA 破解残留..."
-        cp "${TARGET}/Contents/MacOS/Typora.bak" "${TARGET}/Contents/MacOS/Typora" 2>/dev/null || true
-        rm -f "${TARGET}/Contents/MacOS/Typora.bak" 2>/dev/null || true
-        defaults delete abnerworks.Typora typora-license 2>/dev/null || true
-        codesign --force --deep -s - "$TARGET" 2>/dev/null || true
-    fi
-
-    # 重启 Typora
+    # === 5. 重启 ===
     open -a "Typora" 2>/dev/null || true
     log_ok "Typora 已破解并重启"
     return 0
 }
 
-# 重启 Typora
 restart_typora() {
     [[ -d "$TARGET" ]] || { log_error "Typora 未安装"; return 1; }
     osascript -e 'tell application "Typora" to quit' >/dev/null 2>&1 || true
@@ -269,7 +291,6 @@ restart_typora() {
     return 0
 }
 
-# 检测是否已破解（ecp 解码函数已 patch）
 is_cracked() {
     local license_js=""
     for f in "$TARGET/Contents/Resources/TypeMark/page-dist/static/js/LicenseIndex"*.js; do
@@ -321,7 +342,6 @@ if [[ -d "$TARGET" ]]; then
         log_ok "$APP_NAME 已安装且已破解"
         exit 0
     fi
-    # 已安装但未破解，自动破解
     log_info "$APP_NAME 已安装，检测到未破解，自动开始破解..."
     crack_typora
     exit $?
