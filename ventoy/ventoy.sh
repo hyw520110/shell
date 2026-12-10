@@ -312,18 +312,19 @@ download_desktop() {
         return 1
     }
 
-    local v2d=""
-    v2d=$(find "$extract_dir" -name "Ventoy2Disk.sh" -type f 2>/dev/null | head -1)
-    if [[ -z "$v2d" ]]; then
-        err "未找到 Ventoy2Disk.sh"
+    # 启动 VentoyWeb.sh（Web UI，端口 24680，需 sudo）
+    local vw=""
+    vw=$(find "$extract_dir" -name "VentoyWeb.sh" -type f 2>/dev/null | head -1)
+    if [[ -z "$vw" ]]; then
+        err "未找到 VentoyWeb.sh"
         return 1
     fi
 
-    ok "解压完成: $v2d"
+    ok "解压完成: $vw"
 
-    # 启动 Ventoy2Disk.sh（交互模式，sudo 权限）
-    info "启动 Ventoy2Disk.sh（交互模式选择 U 盘）..."
-    sudo bash "$v2d"
+    info "启动 Ventoy Web UI（端口 24680）..."
+    info "浏览器访问 http://127.0.0.1:24680 配置 Ventoy"
+    sudo bash "$vw"
     return 0
 }
 
@@ -387,7 +388,8 @@ do_install() {
         info "下载: Ventoy 桌面软件包 $LATEST_TAG (linux.tar.gz)"
         info "目标: ~/Downloads/ventoy-${LATEST_TAG}-linux.tar.gz"
         info "解压: ~/Downloads/ventoy-${LATEST_TAG}/"
-        info "启动: sudo Ventoy2Disk.sh（交互模式选择 U 盘安装/升级）"
+        info "启动: sudo VentoyWeb.sh（Web UI 端口 24680）"
+        info "浏览器访问 http://127.0.0.1:24680 配置 Ventoy"
         return 0
     fi
 
