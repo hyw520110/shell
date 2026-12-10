@@ -264,22 +264,15 @@ download_file() {
     return 0
 }
 
-# ─── 下载 Ventoy 桌面软件包 ────────────────────────────
+# ─── 下载 Ventoy 桌面软件包并解压启动 ──────────────────
 # linux.tar.gz 包含 Ventoy2Disk.sh 等桌面工具
+# 下载到 ~/Downloads，解压后启动 Ventoy2Disk.sh
 download_desktop() {
     local url="${VENTOY_DOWNLOAD_BASE}/v${LATEST_TAG}/ventoy-${LATEST_TAG}-linux.tar.gz"
-    local target_dir=""
-    local target=""
+    local target_dir="${HOME}/Downloads"
+    local target="$target_dir/ventoy-${LATEST_TAG}-linux.tar.gz"
 
-    info "下载 Ventoy 桌面软件包 $LATEST_TAG..."
-
-    # 确定目标目录（优先 U 盘）
-    if [[ -n "$DATA_PART" && -d "$DATA_PART" ]]; then
-        target_dir="$DATA_PART"
-    else
-        target_dir="${HOME}/Downloads"
-    fi
-    target="$target_dir/ventoy-${LATEST_TAG}-linux.tar.gz"
+    info "下载 Ventoy 桌面软件包 $LATEST_TAG 到 ~/Downloads..."
 
     # 获取 SHA256
     local sha_url="${VENTOY_DOWNLOAD_BASE}/v${LATEST_TAG}/sha256.txt"
@@ -310,8 +303,27 @@ download_desktop() {
         warn "无法获取 SHA256 校验值，跳过校验"
     fi
 
-    ok "桌面软件包已下载: $target"
-    info "解压后运行 Ventoy2Disk.sh 即可安装/升级 Ventoy"
+    # 解压到 ~/Downloads/ventoy-${LATEST_TAG}
+    local extract_dir="$target_dir/ventoy-${LATEST_TAG}"
+    info "解压到 $extract_dir ..."
+    mkdir -p "$extract_dir"
+    tar xzf "$target" -C "$extract_dir" 2>/dev/null || {
+        err "解压失败"
+        return 1
+    }
+
+    local v2d=""
+    v2d=$(find "$extract_dir" -name "Ventoy2Disk.sh" -type f 2>/dev/null | head -1)
+    if [[ -z "$v2d" ]]; then
+        err "未找到 Ventoy2Disk.sh"
+        return 1
+    fi
+
+    ok "解压完成: $v2d"
+
+    # 启动 Ventoy2Disk.sh（交互模式，sudo 权限）
+    info "启动 Ventoy2Disk.sh（交互模式选择 U 盘）..."
+    sudo bash "$v2d"
     return 0
 }
 
@@ -373,12 +385,9 @@ do_install() {
         get_latest_version || return 1
         info "=== 安装计划 (dry-run) ==="
         info "下载: Ventoy 桌面软件包 $LATEST_TAG (linux.tar.gz)"
-        if [[ -n "$DATA_PART" && -d "$DATA_PART" ]]; then
-            info "目标: $DATA_PART/ventoy-${LATEST_TAG}-linux.tar.gz"
-        else
-            info "目标: ~/Downloads/ventoy-${LATEST_TAG}-linux.tar.gz"
-        fi
-        info "用途: 解压后运行 Ventoy2Disk.sh 安装/升级 Ventoy"
+        info "目标: ~/Downloads/ventoy-${LATEST_TAG}-linux.tar.gz"
+        info "解压: ~/Downloads/ventoy-${LATEST_TAG}/"
+        info "启动: sudo Ventoy2Disk.sh（交互模式选择 U 盘安装/升级）"
         return 0
     fi
 
