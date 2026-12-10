@@ -123,7 +123,7 @@ except:
         return 0
     fi
 
-    # 数据分区没有 ventoy.json，尝试挂载 EFI 分区读取
+    # 数据分区没有 ventoy.json，从 EFI 分区原始设备直接读取
     if [[ -z "$EFI_PART" ]]; then
         find_ventoy_disk || return 1
     fi
@@ -132,56 +132,30 @@ except:
         return 1
     fi
 
-    local efi_mount="/tmp/ventoy_efi_$$"
-    mkdir -p "$efi_mount"
+    local efi_dev="/dev/$EFI_PART"
 
-    # 用 sudo 挂载 EFI 分区
-    if ! sudo mount -t msdos "$EFI_PART" "$efi_mount" 2>/dev/null; then
-        # 如果不是 root，自动用 sudo 重新执行
-        if [[ "$SUDO_REEXEC" -eq 0 && "$(id -u)" -ne 0 ]]; then
-            info "需要 sudo 权限读取 EFI 分区，自动提升..."
-            SUDO_REEXEC=1
-            exec sudo bash "$0" "$MODE" "${@:2}"
-        fi
-        err "无法挂载 EFI 分区: $EFI_PART"
-        rmdir "$efi_mount" 2>/dev/null || true
-        return 1
+    # 方式1: sudo strings 从原始设备提取 ventoy.json 中的 version 字段
+    local efi_strings
+    efi_strings=$(sudo strings "$efi_dev" 2>/dev/null || true)
+    if [[ -n "$efi_strings" ]]; then
+        # 从 strings 输出中提取 version 字段
+        CURRENT_VERSION=$(echo "$efi_strings" | grep -oE '"version"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/')
     fi
 
-    local json_file=""
-    if [[ -f "$efi_mount/ventoy/ventoy.json" ]]; then
-        json_file="$efi_mount/ventoy/ventoy.json"
-    elif [[ -f "$efi_mount/ventoy.json" ]]; then
-        json_file="$efi_mount/ventoy.json"
+    # 方式2: 从 Ventoy2Disk.sh 提取版本号
+    if [[ -z "$CURRENT_VERSION" || "$CURRENT_VERSION" == "unknown" ]]; then
+        CURRENT_VERSION=$(echo "$efi_strings" | sed -n 's/.*VENTOY_VERSION="\([^"]*\)".*/\1/p' | head -1)
+    fi
+    if [[ -z "$CURRENT_VERSION" || "$CURRENT_VERSION" == "unknown" ]]; then
+        CURRENT_VERSION=$(echo "$efi_strings" | sed -n 's/.*VERSION="\([^"]*\)".*/\1/p' | head -1)
     fi
 
-    if [[ -n "$json_file" ]]; then
-        CURRENT_VERSION=$(python3 -c "
-import json, sys
-try:
-    with open(sys.argv[1]) as f:
-        d = json.load(f)
-    print(d.get('version', 'unknown'))
-except:
-    print('unknown')
-" "$json_file" 2>/dev/null || echo "unknown")
-    else
-        # 从 Ventoy2Disk.sh 提取版本号（macOS grep -oP 不可用，用 sed）
-        local v2d=""
-        if [[ -f "$efi_mount/ventoy/Ventoy2Disk.sh" ]]; then
-            v2d="$efi_mount/ventoy/Ventoy2Disk.sh"
-        elif [[ -f "$efi_mount/Ventoy2Disk.sh" ]]; then
-            v2d="$efi_mount/Ventoy2Disk.sh"
-        fi
-        if [[ -n "$v2d" ]]; then
-            CURRENT_VERSION=$(sed -n 's/.*VENTOY_VERSION="\([^"]*\)".*/\1/p' "$v2d" 2>/dev/null | head -1)
-            [[ -z "$CURRENT_VERSION" ]] && CURRENT_VERSION=$(sed -n 's/.*VERSION="\([^"]*\)".*/\1/p' "$v2d" 2>/dev/null | head -1)
-        fi
-        [[ -z "$CURRENT_VERSION" ]] && CURRENT_VERSION="unknown"
+    # 方式3: 直接从原始设备 grep version 字符串
+    if [[ -z "$CURRENT_VERSION" || "$CURRENT_VERSION" == "unknown" ]]; then
+        CURRENT_VERSION=$(sudo grep -aoE '"version"[[:space:]]*:[[:space:]]*"[^"]*"' "$efi_dev" 2>/dev/null | head -1 | sed 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/')
     fi
 
-    sudo umount "$efi_mount" 2>/dev/null || true
-    rmdir "$efi_mount" 2>/dev/null || true
+    [[ -z "$CURRENT_VERSION" ]] && CURRENT_VERSION="unknown"
     return 0
 }
 
