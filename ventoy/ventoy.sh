@@ -346,13 +346,18 @@ download_desktop() {
 
     ok "解压完成: $vw"
 
-    info "启动 Ventoy Web UI（端口 24680）..."
-    info "浏览器访问 http://127.0.0.1:24680 配置 Ventoy"
-    # VentoyWeb.sh 需要在自身目录下运行
-    local vw_dir
-    vw_dir=$(dirname "$vw")
-    cd "$vw_dir" || { err "无法切换到 $vw_dir"; return 1; }
-    sudo bash "$(basename "$vw")"
+    info ""
+    info "Ventoy 桌面版（VentoyWeb.sh/V2DServer）是 Linux 二进制，macOS 无法运行"
+    info ""
+    info "升级 Ventoy 的两种方式："
+    info "  1. 用 Ventoy 引导 ventoy-1.1.19-livecd.iso（已在 U 盘上）"
+    info "     → LiveCD 启动后运行 Ventoy2Disk.sh -i /dev/sdX 升级"
+    info "  2. 在 Linux 上运行:"
+    info "     tar xzf ventoy-${LATEST_TAG}-linux.tar.gz"
+    info "     cd ventoy-${LATEST_TAG}"
+    info "     sudo ./Ventoy2Disk.sh -i /dev/sdX"
+    info ""
+    info "解压目录: $extract_dir"
     return 0
 }
 
