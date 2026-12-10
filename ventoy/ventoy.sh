@@ -4,7 +4,7 @@
 # 用法:
 #   ./ventoy.sh info              检测当前 U 盘上的 Ventoy 版本
 #   ./ventoy.sh check             检测当前版本并与最新版对比
-#   ./ventoy.sh install           下载 Ventoy LiveCD ISO 到 U 盘
+#   ./ventoy.sh install           macOS: 下载 LiveCD ISO / Linux: 下载桌面包并启动
 #   ./ventoy.sh install --dry-run 只显示安装计划
 #   ./ventoy.sh upgrade           升级 U 盘上的 Ventoy（不删 ISO，需 sudo）
 #   ./ventoy.sh upgrade --dry-run 只显示升级计划
@@ -13,7 +13,7 @@
 # 特性:
 #   - 用 sudo grep 直接搜索 EFI 分区原始设备（找到即停，快速）
 #   - 支持 GPT/MBR 分区自动检测
-#   - install: 下载 Ventoy LiveCD ISO（macOS 唯一可用配置方式）
+#   - install: macOS→提示下载 LiveCD ISO / Linux→下载 linux.tar.gz 并启动 VentoyWeb.sh
 #   - upgrade: 用 Ventoy2Disk.sh -i 升级 U 盘上的 Ventoy（保留 ISO）
 #   - 下载后 SHA256 校验，adl 输出过滤为简洁进度
 
@@ -266,10 +266,20 @@ download_file() {
 # ─── 下载 Ventoy 桌面软件包并解压启动 ──────────────────
 # linux.tar.gz 包含 Ventoy2Disk.sh 等桌面工具
 # 下载到 ~/Downloads，解压后启动 Ventoy2Disk.sh
-# ─── 下载 Ventoy LiveCD ISO 到 U 盘 ───────────────────
-# Ventoy 官方无 macOS 桌面版（GitHub Issues #680/#3423 确认）
-# LiveCD ISO 是 macOS 上唯一可用的配置方式：
-#   用 Ventoy 引导 LiveCD → 进入配置界面 → 运行 Ventoy2Disk.sh 升级
+# ─── 检测操作系统 ───────────────────────────────────────
+detect_os() {
+    local os
+    os=$(uname -s)
+    case "$os" in
+        Darwin)  printf 'macos' ;;
+        Linux)   printf 'linux' ;;
+        *)       printf 'unknown' ;;
+    esac
+}
+
+# ─── 下载 LiveCD ISO（macOS 专用）──────────────────────
+# Ventoy 官方无 macOS 桌面版（GitHub Issues #35/#680/#3423 确认）
+# macOS 上唯一可用方式：下载 LiveCD ISO，用 Ventoy 引导进入配置界面
 download_livecd() {
     local url="${VENTOY_DOWNLOAD_BASE}/v${LATEST_TAG}/ventoy-${LATEST_TAG}-livecd.iso"
     local target_dir=""
@@ -327,15 +337,93 @@ download_livecd() {
     fi
 
     ok "LiveCD ISO 已就绪: $target"
-    info ""
-    info "Ventoy 官方无 macOS 桌面版（GitHub Issues #680/#3423 确认）"
-    info ""
-    info "使用方法："
-    info "  1. 重启电脑，从 Ventoy U 盘引导"
-    info "  2. 在 Ventoy 菜单选择 ventoy-${LATEST_TAG}-livecd.iso"
-    info "  3. LiveCD 启动后进入配置界面，运行 Ventoy2Disk.sh -i /dev/sdX 升级"
-    info ""
-    info "  或在虚拟机中运行（VirtualBox/VMware Fusion + U 盘直通）"
+    return 0
+}
+
+# ─── 下载 Ventoy 桌面软件包并启动（Linux 专用）────────────
+# linux.tar.gz 包含 Ventoy2Disk.sh / VentoyWeb.sh 等桌面工具
+# 下载到 ~/Downloads，解压后启动 VentoyWeb.sh（Web UI 端口 24680）
+download_desktop() {
+    local url="${VENTOY_DOWNLOAD_BASE}/v${LATEST_TAG}/ventoy-${LATEST_TAG}-linux.tar.gz"
+    local target_dir="${HOME}/Downloads"
+    local target="$target_dir/ventoy-${LATEST_TAG}-linux.tar.gz"
+
+    info "下载 Ventoy 桌面软件包 $LATEST_TAG 到 ~/Downloads..."
+
+    # 获取 SHA256
+    local sha_url="${VENTOY_DOWNLOAD_BASE}/v${LATEST_TAG}/sha256.txt"
+    local sha_resp
+    sha_resp=$(curl -sL --max-time 10 "$sha_url" 2>/dev/null) || true
+    local expected_sha=""
+    if [[ -n "$sha_resp" ]]; then
+        expected_sha=$(grep "linux.tar.gz" <<< "$sha_resp" | awk '{print $1}')
+    fi
+
+    # 文件已存在时直接校验
+    local sha_verified=0
+    if [[ -f "$target" ]]; then
+        info "文件已存在，直接校验: $target"
+        local actual_sha
+        actual_sha=$(shasum -a 256 "$target" | awk '{print $1}')
+        if [[ "$actual_sha" == "$expected_sha" ]]; then
+            ok "SHA256 校验通过，文件已就绪"
+            sha_verified=1
+        else
+            warn "SHA256 不匹配，重新下载"
+            rm -f "$target"
+        fi
+    fi
+
+    # 下载
+    if [[ "$sha_verified" -eq 0 ]]; then
+        if ! download_file "$url" "$target_dir" "ventoy-${LATEST_TAG}-linux.tar.gz"; then
+            return 1
+        fi
+        # SHA256 校验
+        if [[ -n "$expected_sha" ]]; then
+            local actual_sha
+            actual_sha=$(shasum -a 256 "$target" | awk '{print $1}')
+            if [[ "$actual_sha" != "$expected_sha" ]]; then
+                err "SHA256 校验失败!"
+                return 1
+            fi
+            ok "SHA256 校验通过"
+        fi
+    fi
+
+    # 解压到 ~/Downloads/（tar.gz 内部已含 ventoy-${LATEST_TAG}/ 目录）
+    local extract_dir="$target_dir/ventoy-${LATEST_TAG}"
+    info "解压到 $extract_dir ..."
+    tar xzf "$target" -C "$target_dir" 2>/dev/null || {
+        err "解压失败"
+        return 1
+    }
+
+    # 修补 VentoyWeb.sh 的 macOS 兼容性
+    local vw="$extract_dir/VentoyWeb.sh"
+    if [[ -f "$vw" ]]; then
+        # stat -c → stat -f（macOS 语法不同）
+        sed -i '' "s/stat -c .%s. .LOGFILE/stat -f .%z. .LOGFILE/g" "$vw" 2>/dev/null || true
+        # 防空值报错
+        sed -i '' "s/\[ .\$logsize -gt/\[ "\$logsize" -gt/g" "$vw" 2>/dev/null || true
+        ok "已修补 macOS 兼容性"
+    fi
+
+    ok "解压完成: $extract_dir"
+
+    # 启动 VentoyWeb.sh（Web UI，端口 24680，需 sudo）
+    local vw="$extract_dir/VentoyWeb.sh"
+    if [[ -f "$vw" ]]; then
+        info ""
+        info "启动 VentoyWeb.sh ..."
+        info "浏览器访问 http://127.0.0.1:24680 配置 Ventoy"
+        info "按 Ctrl+C 退出"
+        info ""
+        sudo bash "$vw"
+    else
+        err "未找到 VentoyWeb.sh"
+        return 1
+    fi
     return 0
 }
 
@@ -392,23 +480,67 @@ download_ventoy_tool() {
     return 0
 }
 
-# ─── 执行 install: 下载 LiveCD ISO ───────────────────
+# ─── 执行 install ─────────────────────────────────────
 do_install() {
+    get_latest_version || return 1
+    local os
+    os=$(detect_os)
+
     if [[ "${2:-}" == "--dry-run" ]]; then
-        get_latest_version || return 1
         info "=== 安装计划 (dry-run) ==="
-        info "下载: Ventoy LiveCD $LATEST_TAG ISO"
-        if [[ -n "$DATA_PART" && -d "$DATA_PART" ]]; then
-            info "目标: $DATA_PART/ventoy-${LATEST_TAG}-livecd.iso"
+        if [[ "$os" == "macos" ]]; then
+            info "系统: macOS"
+            info "Ventoy 官方无 macOS 桌面版（GitHub Issues #35/#680/#3423）"
+            info "下载: Ventoy LiveCD $LATEST_TAG ISO"
+            if [[ -n "$DATA_PART" && -d "$DATA_PART" ]]; then
+                info "目标: $DATA_PART/ventoy-${LATEST_TAG}-livecd.iso"
+            else
+                info "目标: ~/Downloads/ventoy-${LATEST_TAG}-livecd.iso"
+            fi
+            info "用途: 用 Ventoy 引导进入配置界面升级 Ventoy"
+        elif [[ "$os" == "linux" ]]; then
+            info "系统: Linux"
+            info "下载: Ventoy 桌面软件包 $LATEST_TAG (linux.tar.gz)"
+            info "目标: ~/Downloads/ventoy-${LATEST_TAG}-linux.tar.gz"
+            info "解压: ~/Downloads/ventoy-${LATEST_TAG}/"
+            info "启动: sudo VentoyWeb.sh（Web UI 端口 24680）"
         else
-            info "目标: ~/Downloads/ventoy-${LATEST_TAG}-livecd.iso"
+            info "系统: $os（未知，不支持）"
         fi
-        info "用途: 用 Ventoy 引导进入配置界面升级 Ventoy"
         return 0
     fi
 
-    get_latest_version || return 1
-    download_livecd
+    if [[ "$os" == "macos" ]]; then
+        info "检测到 macOS 系统"
+        info ""
+        info "Ventoy 官方无 macOS 桌面版（GitHub Issues #35/#680/#3423 确认）"
+        info "V2DServer 是 Linux 二进制，macOS 无法运行"
+        info ""
+        info "macOS 上唯一可用方式：下载 LiveCD ISO，用 Ventoy 引导进入配置界面"
+        info ""
+        printf '是否下载 Ventoy LiveCD %s ISO? [y/N] ' "$LATEST_TAG"
+        local confirm
+        read -r confirm || true
+        if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
+            download_livecd || return 1
+            info ""
+            info "使用方法："
+            info "  1. 重启电脑，从 Ventoy U 盘引导"
+            info "  2. 在 Ventoy 菜单选择 ventoy-${LATEST_TAG}-livecd.iso"
+            info "  3. LiveCD 启动后进入配置界面，运行 Ventoy2Disk.sh -i /dev/sdX 升级"
+            info ""
+            info "  或在虚拟机中运行（VirtualBox/VMware Fusion + U 盘直通）"
+        else
+            info "已取消"
+        fi
+        return 0
+    elif [[ "$os" == "linux" ]]; then
+        info "检测到 Linux 系统"
+        download_desktop
+    else
+        err "不支持的系统: $os"
+        return 1
+    fi
 }
 
 # ─── 执行 upgrade: 升级 U 盘上的 Ventoy ─────────────────
@@ -562,7 +694,7 @@ case "$MODE" in
         echo ""
         echo "  info      检测当前 U 盘上的 Ventoy 版本"
         echo "  check     检测当前版本并与最新版对比"
-        echo "  install   下载 Ventoy LiveCD ISO 到 U 盘"
+        echo "  install   macOS→下载 LiveCD ISO / Linux→下载桌面包并启动"
         echo "  upgrade   升级 U 盘上的 Ventoy（ISO 数据保留，需 sudo）"
         echo "  version   只查 GitHub 最新版"
         exit 1
