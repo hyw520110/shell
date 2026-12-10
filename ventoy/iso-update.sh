@@ -32,8 +32,7 @@ set -euo pipefail
 
 DEFAULT_DEST="/Volumes/Ventoy"
 DEST="$DEFAULT_DEST"
-ONLY="all"
-TAGS=""
+FILTER="all"
 DELETE_OLD=0
 KEEP_OLD=0
 MODE="download"
@@ -44,8 +43,8 @@ DEST_EXPLICIT=0
 # 在某些 macOS Bash/启动环境下，显式重新确认默认值，避免 set -u 报变量未绑定。
 : "${DEFAULT_DEST:=/Volumes/Ventoy}"
 : "${DEST:=$DEFAULT_DEST}"
-: "${ONLY:=all}"
-: "${TAGS:=}"
+: "${FILTER:=all}"
+
 : "${DELETE_OLD:=0}"
 : "${KEEP_OLD:=0}"
 : "${MODE:=download}"
@@ -59,11 +58,12 @@ usage() {
 选项:
   --dest DIR                  指定下载目录；默认自动检测 Ventoy U 盘
                               未检测到时提示输入，回车则用 ~/Downloads
-  --only NAME                 all/tools/deepin/clonezilla/manjaro/openeuler
+  --filter KW[,KW...]        按名称或标签筛选（自动识别）
+                              名称: all/tools/deepin/clonezilla/manjaro/openeuler
                               ubuntu/gparted/supergrub2/memtest/netboot/tinycore/systemrescue
-  --tag KW[,KW...]           按标签筛选: live/os/desktop/server/linux/rescue/backup
+                              标签: live/os/desktop/server/linux/rescue/backup
                               disk/partition/tools/boot/minimal/test/cjk
-                              例: --tag live  --tag live,rescue  --tag tools,disk
+                              例: --filter deepin  --filter live  --filter deepin,live
   --check                     只校验已有 ISO，不下载
   --delete-old               新 ISO 校验通过后直接删除旧版本，不询问
   --keep-old                 保留旧版本，不询问也不删除
@@ -89,9 +89,9 @@ while [[ $# -gt 0 ]]; do
             DEST_EXPLICIT=1
             shift 2
             ;;
-        --only)
-            [[ $# -ge 2 ]] || die_arg "--only 缺少名称"
-            ONLY="$2"
+        --filter)
+            [[ $# -ge 2 ]] || die_arg "--filter 缺少名称或标签"
+            FILTER="$2"
             shift 2
             ;;
         --delete-old)
@@ -101,15 +101,6 @@ while [[ $# -gt 0 ]]; do
         --keep-old)
             KEEP_OLD=1
             shift
-            ;;
-        --tag)
-            [[ $# -ge 2 ]] || die_arg "--tag 缺少标签"
-            if [[ -n "$TAGS" ]]; then
-                TAGS="${TAGS},$2"
-            else
-                TAGS="$2"
-            fi
-            shift 2
             ;;
         --check)
             MODE="check"
@@ -185,19 +176,17 @@ if [[ "$DEST_EXPLICIT" -eq 0 ]]; then
     fi
 fi
 
-case "$ONLY" in
-    all|tools|deepin|clonezilla|manjaro|openeuler|ubuntu|gparted|supergrub2|memtest|netboot|tinycore|systemrescue) ;;
-    *) die_arg "--only 支持 all、tools、deepin、clonezilla、manjaro、openeuler、ubuntu、gparted、supergrub2、memtest、netboot、tinycore、systemrescue" ;;
-esac
-
+KNOWN_NAMES="all tools deepin clonezilla manjaro openeuler ubuntu gparted supergrub2 memtest netboot tinycore systemrescue"
 KNOWN_TAGS="live os desktop server linux rescue backup disk partition tools boot minimal test cjk"
-if [[ -n "$TAGS" ]]; then
-    _tag_rest="$TAGS"
-    while [[ -n "$_tag_rest" ]]; do
-        _t="${_tag_rest%%,*}"
-        [[ " $KNOWN_TAGS " != *" $_t "* ]] && die_arg "--tag 未知标签: ${_t}（支持: ${KNOWN_TAGS}）"
-        [[ "$_tag_rest" == "$_t" ]] && break
-        _tag_rest="${_tag_rest#*,}"
+if [[ -n "$FILTER" ]]; then
+    _filter_rest="$FILTER"
+    while [[ -n "$_filter_rest" ]]; do
+        _f="${_filter_rest%%,*}"
+        [[ " $KNOWN_NAMES " == *" $_f "* ]] && continue
+        [[ " $KNOWN_TAGS " == *" $_f "* ]] && continue
+        die_arg "--filter 未知名称或标签: ${_f}（名称: ${KNOWN_NAMES}；标签: ${KNOWN_TAGS}）"
+        [[ "$_filter_rest" == "$_f" ]] && break
+        _filter_rest="${_filter_rest#*,}"
     done
 fi
 
@@ -449,37 +438,44 @@ ISO_TAGS=(
 )
 
 is_selected() {
-    # --only 筛选
-    [[ "$ONLY" == "all" || "$ONLY" == "$1" ]] || {
-        if [[ "$ONLY" == tools ]]; then
-            case "$1" in
-                supergrub2|memtest|netboot|tinycore|systemrescue) ;;
-                *) return 1 ;;
+    local iso_name="$1"
+    local iso_tags="${ISO_TAGS[$iso_name]:-}"
+
+    # 无 filter 或 filter=all → 全选
+    [[ -z "$FILTER" || "$FILTER" == "all" ]] && return 0
+
+    # 每个 filter 值必须匹配（AND 逻辑）
+    _filter_rest="$FILTER"
+    while [[ -n "$_filter_rest" ]]; do
+        _f="${_filter_rest%%,*}"
+        local matched=0
+
+        # 名称匹配
+        if [[ "$iso_name" == "$_f" ]]; then
+            matched=1
+        elif [[ "$_f" == "tools" ]]; then
+            case "$iso_name" in
+                supergrub2|memtest|netboot|tinycore|systemrescue) matched=1 ;;
             esac
-        else
-            return 1
         fi
-    }
-    # --tag 筛选: 任一标签匹配即选中
-    if [[ -n "$TAGS" ]]; then
-        local iso_tags="${ISO_TAGS[$1]:-}"
-        [[ -n "$iso_tags" ]] || return 1
-        local match=0
-        _tag_rest="$TAGS"
-        while [[ -n "$_tag_rest" ]]; do
-            _w="${_tag_rest%%,*}"
+
+        # 标签匹配（名称不匹配时检查）
+        if [[ "$matched" -eq 0 && -n "$iso_tags" ]]; then
             _have_rest="$iso_tags"
             while [[ -n "$_have_rest" ]]; do
                 _h="${_have_rest%%,*}"
-                [[ "$_w" == "$_h" ]] && match=1
+                [[ "$_f" == "$_h" ]] && { matched=1; break; }
                 [[ "$_have_rest" == "$_h" ]] && break
                 _have_rest="${_have_rest#*,}"
             done
-            [[ "$_tag_rest" == "$_w" ]] && break
-            _tag_rest="${_tag_rest#*,}"
-        done
-        [[ "$match" -eq 1 ]] || return 1
-    fi
+        fi
+
+        # 任一 filter 值不匹配 → 不选中
+        [[ "$matched" -eq 0 ]] && return 1
+
+        [[ "$_filter_rest" == "$_f" ]] && break
+        _filter_rest="${_filter_rest#*,}"
+    done
     return 0
 }
 
@@ -800,9 +796,9 @@ fi
 : "${DEFAULT_DEST:=/Volumes/Ventoy}"
 : "${DEST:=$DEFAULT_DEST}"
 : "${MODE:=download}"
-: "${ONLY:=all}"
+: "${FILTER:=all}"
 
-log INFO "开始更新 ISO（筛选: ${ONLY}${TAGS:+, 标签: $TAGS}，目标: ${DEST}）"
+log INFO "开始更新 ISO（筛选: ${FILTER}，目标: ${DEST}）"
 
 download_one \
     "deepin" \
