@@ -147,6 +147,14 @@ _menu_select_impl() {
     # 清空输入缓冲区（纯 Bash 兼容实现，支持 macOS Bash 3.2）
     while read -t 0 2>/dev/null; do read -r -t 1 discard 2>/dev/null || true; done
 
+    # 备用屏幕：必须先切换再画首帧，Deepin 等终端才不会吞掉首帧。
+    # 嵌套菜单用深度计数：只有 0→1 才真正进屏、1→0 才真正出屏，
+    # 避免内层菜单退出时把外层主菜单的备用屏幕一起关掉。
+    if [[ "${_MENU_ALT_SCREEN:-false}" == "true" ]]; then
+        _MENU_ALT_SCREEN_DEPTH=$(( ${_MENU_ALT_SCREEN_DEPTH:-0} + 1 ))
+        [[ ${_MENU_ALT_SCREEN_DEPTH} -eq 1 ]] && printf "\033[?1049h" >&2
+    fi
+
     # 不再使用备用屏幕（\033[?1049h）：Deepin 等终端切入备用屏幕时会吞掉
     # 首帧输出，导致 Tab 栏（一级分类）首次不可见。改用普通屏幕 + 每次重绘前
     # 显式 \033[J 清屏，既避免吞行，也不会留下滚动回滚的干扰。
@@ -750,6 +758,14 @@ _menu_select_impl() {
     trap - WINCH
     [[ -z "$previous_winch" ]] || eval "$previous_winch"
     if [[ -n "$original_tty_settings" ]]; then stty "$original_tty_settings" 2>/dev/null || true; fi
+    # 退出备用屏幕（深度计数：嵌套内层退出时不真正出屏）
+    if [[ "${_MENU_ALT_SCREEN:-false}" == "true" ]]; then
+        _MENU_ALT_SCREEN_DEPTH=$(( ${_MENU_ALT_SCREEN_DEPTH:-0} - 1 ))
+        if [[ ${_MENU_ALT_SCREEN_DEPTH} -le 0 ]]; then
+            _MENU_ALT_SCREEN_DEPTH=0
+            printf "\033[?1049l" >&2
+        fi
+    fi
     printf "\033[?25h" >&2
 
     if [[ "$key" == "TAB_CHANGE" || "$key" == "SUBTAB_CHANGE" ]]; then

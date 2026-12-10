@@ -3794,7 +3794,7 @@ skill_missing_recommended_extension_count() {
 
 install_skill_extension_command() {
     local item_json="$1"
-    local name cmd os_key
+    local name cmd os_key post_cmd
     name=$(printf '%s' "$item_json" | jq -r '.name // .id // "扩展命令"' 2>/dev/null)
     case "$(uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')" in
         darwin*) os_key="darwin" ;;
@@ -3803,7 +3803,13 @@ install_skill_extension_command() {
     esac
     cmd=$(printf '%s' "$item_json" | jq -r --arg os "$os_key" '.install[$os] // .install.default // .install.command // empty' 2>/dev/null)
     [[ -z "$cmd" || "$cmd" == "null" ]] && { warn_log "未定义 $name 的安装命令"; return 1; }
-    run_configured_command "$(expand_vars "$cmd")" "安装 Skill 扩展命令: $name"
+    run_configured_command "$(expand_vars "$cmd")" "安装 Skill 扩展命令: $name" || return 1
+    # 安装成功后执行 post_install（如导出脚本、配置刷新等）
+    post_cmd=$(printf '%s' "$item_json" | jq -r --arg os "$os_key" '.post_install[$os] // .post_install.default // .post_install.command // empty' 2>/dev/null)
+    [[ -n "$post_cmd" && "$post_cmd" != "null" ]] && {
+        info_log "执行 $name post_install: $post_cmd"
+        run_configured_command "$(expand_vars "$post_cmd")" "Skill 扩展命令 post_install: $name" nogate || warn_log "$name post_install 执行失败（不影响安装结果）"
+    }
 }
 
 prompt_skill_extension_commands() {
@@ -4160,7 +4166,9 @@ manage_mcp_servers_menu() {
     [[ ${#opts[@]} -eq 0 ]] && { warn_log "没有可用的 MCP 服务器配置"; return 0; }
 
     local res
+    _MENU_ALT_SCREEN=true
     res=$(menu_select " MCP 服务器（按需勾选）" "true" "true" "" "" "" "${opts[@]}")
+    _MENU_ALT_SCREEN=false
     [[ "$res" == "EXIT" || -z "$res" ]] && return 0
 
     local targets=()
@@ -4356,7 +4364,9 @@ manage_skills() {
     done
     [[ ${#opts[@]} -eq 0 ]] && { warn_log "没有可用技能"; return 0; }
     local res
+    _MENU_ALT_SCREEN=true
     res=$(menu_select "可用技能（按需勾选）" "true" "true" "" "" "" "${opts[@]}")
+    _MENU_ALT_SCREEN=false
     [[ "$res" == "EXIT" || -z "$res" ]] && return
     local selected
     for selected in $res; do
