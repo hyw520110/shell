@@ -192,11 +192,12 @@ esac
 
 KNOWN_TAGS="live os desktop server linux rescue backup disk partition tools boot minimal test cjk"
 if [[ -n "$TAGS" ]]; then
-    IFS=',' read -ra _tag_list <<< "$TAGS"
-    for _t in "${_tag_list[@]}"; do
-        if [[ " $KNOWN_TAGS " != *" $_t "* ]]; then
-            die_arg "--tag 未知标签: $_t（支持: $KNOWN_TAGS）"
-        fi
+    _tag_rest="$TAGS"
+    while [[ -n "$_tag_rest" ]]; do
+        _t="${_tag_rest%%,*}"
+        [[ " $KNOWN_TAGS " != *" $_t "* ]] && die_arg "--tag 未知标签: ${_t}（支持: ${KNOWN_TAGS}）"
+        [[ "$_tag_rest" == "$_t" ]] && break
+        _tag_rest="${_tag_rest#*,}"
     done
 fi
 
@@ -464,12 +465,18 @@ is_selected() {
         local iso_tags="${ISO_TAGS[$1]:-}"
         [[ -n "$iso_tags" ]] || return 1
         local match=0
-        IFS=',' read -ra _want <<< "$TAGS"
-        IFS=',' read -ra _have <<< "$iso_tags"
-        for _w in "${_want[@]}"; do
-            for _h in "${_have[@]}"; do
+        _tag_rest="$TAGS"
+        while [[ -n "$_tag_rest" ]]; do
+            _w="${_tag_rest%%,*}"
+            _have_rest="$iso_tags"
+            while [[ -n "$_have_rest" ]]; do
+                _h="${_have_rest%%,*}"
                 [[ "$_w" == "$_h" ]] && match=1
+                [[ "$_have_rest" == "$_h" ]] && break
+                _have_rest="${_have_rest#*,}"
             done
+            [[ "$_tag_rest" == "$_w" ]] && break
+            _tag_rest="${_tag_rest#*,}"
         done
         [[ "$match" -eq 1 ]] || return 1
     fi
