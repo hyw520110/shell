@@ -7,7 +7,7 @@
 # 选项:
 #   --dest DIR                  指定下载目录；默认自动检测 Ventoy U 盘
 #                               未检测到时提示输入，回车则用 ~/Downloads
-#   --filter KW[,KW...]        按文件名关键字筛选（匹配 U 盘上的 ISO 文件名）
+#   --filter KW[,KW...]        按文件名关键字筛选（AND 逻辑：须同时匹配所有关键字）
 #                               例: --filter deepin  --filter live  --filter deepin,live
 #                               不指定则遍历 U 盘所有 ISO 文件
 #   --delete-old               新 ISO 校验通过后直接删除旧版本，不询问
@@ -56,8 +56,9 @@ usage() {
 选项:
   --dest DIR                  指定下载目录；默认自动检测 Ventoy U 盘
                               未检测到时提示输入，回车则用 ~/Downloads
-  --filter KW[,KW...]        按文件名关键字筛选（匹配 U 盘上的 ISO 文件名）
+  --filter KW[,KW...]        按文件名关键字筛选（AND 逻辑：须同时匹配所有关键字）
                               例: --filter deepin  --filter live  --filter deepin,live
+                              --filter deepin,live → 文件名同时含 deepin 和 live
                               不指定则遍历 U 盘所有 ISO 文件
   --check                     只校验已有 ISO，不下载
   --delete-old               新 ISO 校验通过后直接删除旧版本，不询问
@@ -419,7 +420,8 @@ ISO_TAGS=(
 # 发行版关键字表: distro_id → 文件名关键字（用于匹配 U 盘 ISO）
 declare -A DISTRO_KEYWORDS
 DISTRO_KEYWORDS=(
-    [deepin]="deepin"
+    [deepin]="deepin-desktop"
+    [deepin-live]="deepin-live"
     [clonezilla]="clonezilla"
     [manjaro]="manjaro"
     [openeuler]="openeuler"
@@ -430,6 +432,15 @@ DISTRO_KEYWORDS=(
     [tinycore]="tinycore"
     [systemrescue]="systemrescue"
     [memtest]="memtest"
+    [linuxmint]="linuxmint"
+    [mxlinux]="MX"
+    [fedora]="Fedora"
+    [zorin]="Zorin"
+    [elementary]="elementaryos"
+    [popos]="pop-os"
+    [tails]="tails"
+    [cachyos]="cachyos"
+    [slax]="slax"
 )
 
 # 扫描 U 盘 ISO 文件，匹配已知发行版，构建选中列表
@@ -449,13 +460,13 @@ scan_usb_isos() {
             fi
         done
         [[ -z "$matched_distro" ]] && continue
-        # filter 指定时：ISO 文件名须匹配 filter 关键字（OR 逻辑）
+        # filter 指定时：ISO 文件名须匹配所有 filter 关键字（AND 逻辑）
         if [[ -n "$FILTER" && "$FILTER" != "all" ]]; then
-            local filter_match=0
+            local filter_match=1
             _filter_rest="$FILTER"
             while [[ -n "$_filter_rest" ]]; do
                 _f="${_filter_rest%%,*}"
-                [[ "$iso_name" == *"$_f"* ]] && { filter_match=1; break; }
+                [[ "$iso_name" == *"$_f"* ]] || { filter_match=0; break; }
                 [[ "$_filter_rest" == "$_f" ]] && break
                 _filter_rest="${_filter_rest#*,}"
             done
@@ -473,8 +484,19 @@ is_selected() {
     local filename="$2"
     # 无 filter → 全选（下载新 ISO 或更新已有 ISO）
     [[ -z "$FILTER" || "$FILTER" == "all" ]] && return 0
-    # filter 指定 → 只处理 U 盘上匹配的发行版
-    [[ " $SELECTED_DISTROS " == *" $iso_id "* ]] && return 0
+    # filter 指定 → 检查发行版关键字或文件名是否匹配所有 filter 关键字（AND 逻辑）
+    local keyword="${DISTRO_KEYWORDS[$iso_id]:-}"
+    local filter_match=1
+    shopt -s nocasematch
+    _filter_rest="$FILTER"
+    while [[ -n "$_filter_rest" ]]; do
+        _f="${_filter_rest%%,*}"
+        [[ "$filename" == *"$_f"* || "$keyword" == *"$_f"* ]] || { filter_match=0; break; }
+        [[ "$_filter_rest" == "$_f" ]] && break
+        _filter_rest="${_filter_rest#*,}"
+    done
+    shopt -u nocasematch
+    [[ "$filter_match" -eq 1 ]] && return 0
     return 1
 }
 
@@ -824,6 +846,16 @@ scan_usb_isos
 log INFO "开始更新 ISO（筛选: ${FILTER}，目标: ${DEST}）"
 
 download_one \
+    "deepin-live" \
+    "Deepin Live System 2.0" \
+    "https://cdimage.deepin.com/live-system/deepin-live-system-2.0-amd64.iso" \
+    "deepin-live-system-2.0-amd64.iso" \
+    "498ba0a715dc5cf3142409f07e01cc669edad72d9a1ce88c89c251f806526959" \
+    "403701760" \
+    "live,os,linux,cjk" \
+    "deepin-live-system-*.iso"
+
+download_one \
     "deepin" \
     "Deepin 25.2.0" \
     "https://cdimage.deepin.com/releases/25.2.0/amd64/deepin-desktop-community-25.2.0-amd64.iso" \
@@ -927,6 +959,97 @@ download_one \
     "live,rescue,tools,disk" \
     "systemrescue-*-amd64.iso" \
     "https://downloads.sourceforge.net/project/systemrescuecd/sysresccd-x86/13.02/systemrescue-13.02-amd64.iso"
+
+download_one \
+    "linuxmint" \
+    "Linux Mint 22.2 Cinnamon" \
+    "https://mirrors.kernel.org/linuxmint/stable/22.2/linuxmint-22.2-cinnamon-64bit.iso" \
+    "linuxmint-22.2-cinnamon-64bit.iso" \
+    "759c9b5a2ad26eb9844b24f7da1696c705ff5fe07924a749f385f435176c2306" \
+    "3055239168" \
+    "live,os,desktop,linux" \
+    "linuxmint-*-cinnamon-*.iso" \
+    "https://mirrors.ustc.edu.cn/linuxmint/stable/22.2/linuxmint-22.2-cinnamon-64bit.iso"
+
+download_one \
+    "mxlinux" \
+    "MX Linux 25.3 Xfce" \
+    "https://sourceforge.net/projects/mx-linux/files/Final/Xfce/MX-25.3_Xfce_x64.iso/download" \
+    "MX-25.3_Xfce_x64.iso" \
+    "25b5ce20caeee1b0e50507291df5ac8a8211b1b9999d8dd7416da9b66ed9fbf9" \
+    "2927624192" \
+    "live,os,desktop,linux" \
+    "MX-*_Xfce_*.iso"
+
+download_one \
+    "fedora" \
+    "Fedora Workstation 43" \
+    "https://download.fedoraproject.org/pub/fedora/linux/releases/43/Workstation/x86_64/iso/Fedora-Workstation-Live-43-1.6.x86_64.iso" \
+    "Fedora-Workstation-Live-43-1.6.x86_64.iso" \
+    "2a4a16c009244eb5ab2198700eb04103793b62407e8596f30a3e0cc8ac294d77" \
+    "2742190080" \
+    "live,os,desktop,linux" \
+    "Fedora-Workstation-Live-*.iso"
+
+download_one \
+    "zorin" \
+    "Zorin OS 18.2 Core" \
+    "https://mirrors.edge.kernel.org/zorinos-isos/18/Zorin-OS-18.2-Core-64-bit.iso" \
+    "Zorin-OS-18.2-Core-64-bit.iso" \
+    "af074bb908490b31a9ccb0ae728b77a0928c8b53b35d0a527e772c94b01bbeac" \
+    "4227858432" \
+    "live,os,desktop,linux" \
+    "Zorin-OS-*-Core-*.iso"
+
+download_one \
+    "elementary" \
+    "elementary OS 8.1" \
+    "https://dl.elementaryos.org/MTc5Njg4MjIyMQ==/elementaryos-8.1-stable-amd64.20260219.iso" \
+    "elementaryos-8.1-stable-amd64.20260219.iso" \
+    "bda93040d08c05911fb159f8150bf8f4ef2db6567ef6e2acd197cb6f395d3446" \
+    "3335405568" \
+    "live,os,desktop,linux" \
+    "elementaryos-*.iso"
+
+download_one \
+    "popos" \
+    "Pop!_OS 24.04 LTS" \
+    "https://iso.pop-os.org/24.04/amd64/generic/29/pop-os_24.04_amd64_generic_29.iso" \
+    "pop-os_24.04_amd64_generic_29.iso" \
+    "49567ae95aedbfc0fd238893447df9b2dde3bc6eb7f28653257785a4a067d0b7" \
+    "3265167360" \
+    "live,os,desktop,linux" \
+    "pop-os_*.iso"
+
+download_one \
+    "tails" \
+    "Tails 7.19" \
+    "https://download.tails.net/tails/stable/tails-amd64-7.19/tails-amd64-7.19.iso" \
+    "tails-amd64-7.19.iso" \
+    "6c5dc826088a08f08bfa8515a6abda64be46e8b0ad6ffb7231eb0f016c5098d5" \
+    "1897570304" \
+    "live,os,linux,security" \
+    "tails-amd64-*.iso"
+
+download_one \
+    "cachyos" \
+    "CachyOS Desktop" \
+    "https://mirror.cachyos.org/ISO/desktop/261123/cachyos-desktop-linux-261123.iso" \
+    "cachyos-desktop-linux-261123.iso" \
+    "bb9d4c4091ef6445e78f1a67052d9d3f22bdff2608f3b2e226bac99bb0b708ec" \
+    "3230695424" \
+    "live,os,desktop,linux" \
+    "cachyos-*.iso"
+
+download_one \
+    "slax" \
+    "Slax 2026.13" \
+    "https://www.slax.org/download/slax-2026.13-64bit-2.iso" \
+    "slax-2026.13-64bit-2.iso" \
+    "c5019bf0cb3094daf58c62ddff02f904385cf21067c192c950bf4fdf9dec0b97" \
+    "508424192" \
+    "live,os,minimal,linux" \
+    "slax-*.iso"
 
 download_memtest
 
