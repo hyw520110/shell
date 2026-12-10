@@ -579,8 +579,27 @@ verify_existing() {
         log INFO "正在校验 SHA256: ${label}（文件大小 $(human_bytes "$actual_size")）"
     fi
     started_at=$(date +%s)
+    # 后台 spinner：SHA256 大文件计算时显示实时进度
+    local spinner_pid=""
+    if [[ -t 1 ]]; then
+        (
+            local frames='⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
+            local i=0
+            while :; do
+                printf '\r%s  SHA256 计算中...' "${frames:$((i % 8)):1}"
+                i=$((i + 1))
+                sleep 0.5
+            done
+        ) &
+        spinner_pid=$!
+    fi
     actual_sha=$(sha256_file "$target" || true)
     elapsed=$(( $(date +%s) - started_at ))
+    if [[ -n "$spinner_pid" ]]; then
+        kill "$spinner_pid" 2>/dev/null || true
+        wait "$spinner_pid" 2>/dev/null || true
+        printf '\r\033[K'
+    fi
     log INFO "SHA256 计算完成，耗时 $(duration_text "$elapsed")"
     if [[ "$actual_sha" == "$expected_sha" ]]; then
         if [[ "$MODE" == download && -f "$target.aria2" ]]; then
