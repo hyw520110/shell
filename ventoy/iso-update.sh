@@ -765,7 +765,15 @@ download_memtest() {
 [[ -w "$DEST" ]] || die "目标目录不可写: $DEST"
 
 if ! mkdir "$LOCK_DIR" 2>/dev/null; then
-    die "检测到另一个 iso-update 正在运行，请等待完成后再执行"
+    # 锁目录已存在：检查 PID 是否还活着
+    stale_pid="$(cat "$LOCK_PID_FILE" 2>/dev/null || true)"
+    if [[ -z "$stale_pid" ]] || ! kill -0 "$stale_pid" 2>/dev/null; then
+        # 无 PID 文件或 PID 已退出，清除残留锁后继续
+        rm -rf "$LOCK_DIR"
+        mkdir "$LOCK_DIR" 2>/dev/null || die "无法创建锁目录: $LOCK_DIR"
+    else
+        die "检测到另一个 iso-update 正在运行，请等待完成后再执行"
+    fi
 fi
 LOCK_ACQUIRED=1
 printf '%s\n' "$$" > "$LOCK_PID_FILE"
