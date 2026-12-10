@@ -416,20 +416,66 @@ ISO_TAGS=(
     [memtest]="tools,test"
 )
 
+# 发行版关键字表: distro_id → 文件名关键字（用于匹配 U 盘 ISO）
+declare -A DISTRO_KEYWORDS
+DISTRO_KEYWORDS=(
+    [deepin]="deepin"
+    [clonezilla]="clonezilla"
+    [manjaro]="manjaro"
+    [openeuler]="openeuler"
+    [ubuntu]="ubuntu"
+    [gparted]="gparted"
+    [supergrub2]="supergrub"
+    [netboot]="netboot"
+    [tinycore]="tinycore"
+    [systemrescue]="systemrescue"
+    [memtest]="memtest"
+)
+
+# 扫描 U 盘 ISO 文件，匹配已知发行版，构建选中列表
+SELECTED_DISTROS=""
+scan_usb_isos() {
+    local iso_name=""
+    local matched_distro=""
+    shopt -s nocasematch
+    for iso in "$DEST"/*.iso; do
+        [[ -f "$iso" ]] || continue
+        iso_name="$(basename "$iso")"
+        for distro in "${!DISTRO_KEYWORDS[@]}"; do
+            keyword="${DISTRO_KEYWORDS[$distro]}"
+            if [[ "$iso_name" == *"$keyword"* ]]; then
+                matched_distro="$distro"
+                break
+            fi
+        done
+        [[ -z "$matched_distro" ]] && continue
+        # filter 指定时：ISO 文件名须匹配 filter 关键字（OR 逻辑）
+        if [[ -n "$FILTER" && "$FILTER" != "all" ]]; then
+            local filter_match=0
+            _filter_rest="$FILTER"
+            while [[ -n "$_filter_rest" ]]; do
+                _f="${_filter_rest%%,*}"
+                [[ "$iso_name" == *"$_f"* ]] && { filter_match=1; break; }
+                [[ "$_filter_rest" == "$_f" ]] && break
+                _filter_rest="${_filter_rest#*,}"
+            done
+            [[ "$filter_match" -eq 0 ]] && continue
+        fi
+        # 去重
+        [[ " $SELECTED_DISTROS " == *" $matched_distro "* ]] && continue
+        SELECTED_DISTROS+="$matched_distro "
+    done
+    shopt -u nocasematch
+}
+
 is_selected() {
     local iso_id="$1"
     local filename="$2"
-    # 无 filter 或 filter=all → 全选
+    # 无 filter → 全选（下载新 ISO 或更新已有 ISO）
     [[ -z "$FILTER" || "$FILTER" == "all" ]] && return 0
-    # 每个 filter 关键字必须在文件名中出现（AND 逻辑）
-    _filter_rest="$FILTER"
-    while [[ -n "$_filter_rest" ]]; do
-        _f="${_filter_rest%%,*}"
-        [[ "$filename" == *"$_f"* ]] || return 1
-        [[ "$_filter_rest" == "$_f" ]] && break
-        _filter_rest="${_filter_rest#*,}"
-    done
-    return 0
+    # filter 指定 → 只处理 U 盘上匹配的发行版
+    [[ " $SELECTED_DISTROS " == *" $iso_id "* ]] && return 0
+    return 1
 }
 
 verify_existing() {
@@ -628,14 +674,6 @@ download_one() {
     local -a env_args
 
     is_selected "$id" "$filename" || return 0
-    # 只处理 U 盘上已存在的 ISO，不下载新 ISO
-    if [[ ! -f "$target" ]]; then
-        if [[ "$MODE" == "check" ]]; then
-            log WARN "${label} 未在 U 盘上找到"
-            FAILED=1
-        fi
-        return 0
-    fi
     DOWNLOAD_OK=0
     log INFO "${label} | 文件: ${filename}"
 
@@ -782,6 +820,7 @@ fi
 : "${MODE:=download}"
 : "${FILTER:=all}"
 
+scan_usb_isos
 log INFO "开始更新 ISO（筛选: ${FILTER}，目标: ${DEST}）"
 
 download_one \
