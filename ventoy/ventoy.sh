@@ -327,6 +327,20 @@ case "$MODE" in
             exit 1
         fi
 
+        # 分区方案（MBR / GPT）
+        if [[ -n "$VENTOY_DEVICE" ]]; then
+            scheme=            scheme="未知"
+            diskutil info "$VENTOY_DEVICE" 2>/dev/null | grep -q 'FDisk' && scheme="MBR"
+            diskutil info "$VENTOY_DEVICE" 2>/dev/null | grep -q 'GUID_partition' && scheme="GPT"
+            info "分区方案: $scheme"
+        fi
+
+        # 磁盘总容量
+        if [[ -n "$VENTOY_DEVICE" ]]; then
+            disk_total=            disk_total=$(diskutil info "$VENTOY_DEVICE" 2>/dev/null | grep 'Disk Size' | awk '{print $3, $4}')
+            info "磁盘容量: $disk_total"
+        fi
+
         # 基本信息
         ok "当前版本: $CURRENT_VERSION"
         [[ -n "$VENTOY_DEVICE" ]] && info "设备: $VENTOY_DEVICE"
@@ -335,22 +349,19 @@ case "$MODE" in
 
         # EFI 分区大小
         if [[ -n "$EFI_PART" ]]; then
-            local efi_size
-            efi_size=$(diskutil info "/dev/$EFI_PART" 2>/dev/null | grep 'Disk Size' | awk '{print $3, $4}')
+            efi_size=            efi_size=$(diskutil info "/dev/$EFI_PART" 2>/dev/null | grep 'Disk Size' | awk '{print $3, $4}')
             info "EFI 分区大小: $efi_size"
         fi
 
         # 数据分区空间
         if [[ -n "$DATA_PART" ]]; then
-            local disk_info
-            disk_info=$(df -h "$DATA_PART" 2>/dev/null | tail -1)
+            disk_info=            disk_info=$(df -h "$DATA_PART" 2>/dev/null | tail -1)
             info "数据分区: $(echo $disk_info | awk '{print $2}') 总容量, $(echo $disk_info | awk '{print $4}') 可用"
         fi
 
         # ISO 数量统计
         if [[ -n "$DATA_PART" ]]; then
-            local iso_count iso_size
-            iso_count=$(find "$DATA_PART" -maxdepth 1 -name '*.iso' -type f 2>/dev/null | wc -l | tr -d ' ')
+            iso_count=            iso_count=$(find "$DATA_PART" -maxdepth 1 -name '*.iso' -type f 2>/dev/null | wc -l | tr -d ' ')
             iso_size=$(du -sh "$DATA_PART" 2>/dev/null | awk '{print $1}')
             info "ISO 文件: $iso_count 个（约 $iso_size）"
         fi
