@@ -303,18 +303,24 @@ download_desktop() {
         warn "无法获取 SHA256 校验值，跳过校验"
     fi
 
-    # 解压到 ~/Downloads/ventoy-${LATEST_TAG}
+    # 解压到 ~/Downloads/（tar.gz 内部已含 ventoy-${LATEST_TAG}/ 目录）
     local extract_dir="$target_dir/ventoy-${LATEST_TAG}"
     info "解压到 $extract_dir ..."
-    mkdir -p "$extract_dir"
-    tar xzf "$target" -C "$extract_dir" 2>/dev/null || {
+    tar xzf "$target" -C "$target_dir" 2>/dev/null || {
         err "解压失败"
         return 1
     }
 
+    # 修补 VentoyWeb.sh 的 macOS 兼容性（stat -c → stat -f）
+    local vw="$extract_dir/VentoyWeb.sh"
+    if [[ -f "$vw" ]]; then
+        sed -i '' "s/stat -c .%s. \$LOGFILE/stat -f .%z. \$LOGFILE/g" "$vw" 2>/dev/null || true
+        sed -i '' "s/\[ \$logsize -gt/\[ \"\$logsize\" -gt/g" "$vw" 2>/dev/null || true
+        ok "已修补 macOS 兼容性"
+    fi
+
     # 启动 VentoyWeb.sh（Web UI，端口 24680，需 sudo）
-    local vw=""
-    vw=$(find "$extract_dir" -name "VentoyWeb.sh" -type f 2>/dev/null | head -1)
+    local vw="$extract_dir/VentoyWeb.sh"
     if [[ -z "$vw" ]]; then
         err "未找到 VentoyWeb.sh"
         return 1
