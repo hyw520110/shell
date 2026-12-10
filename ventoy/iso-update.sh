@@ -12,7 +12,6 @@
 #   --tag KW[,KW...]           按标签筛选: live/os/desktop/server/linux/rescue/backup
 #                               disk/partition/tools/boot/minimal/test/cjk
 #                               例: --tag live  --tag live,rescue  --tag tools,disk
-#   --status                    查看正在运行的下载进度
 #   --delete-old               新 ISO 校验通过后直接删除旧版本，不询问
 #   --keep-old                 保留旧版本，不询问也不删除
 #                               默认: 校验通过后交互询问是否删除旧版本
@@ -54,7 +53,26 @@ DEST_EXPLICIT=0
 : "${DEST_EXPLICIT:=0}"
 
 usage() {
-    sed -n '1,28p' "$0"
+    cat << 'USAGE'
+用法: ./iso-update.sh [选项]
+
+选项:
+  --dest DIR                  指定下载目录；默认自动检测 Ventoy U 盘
+                              未检测到时提示输入，回车则用 ~/Downloads
+  --only NAME                 all/tools/deepin/clonezilla/manjaro/openeuler
+                              ubuntu/gparted/supergrub2/memtest/netboot/tinycore/systemrescue
+  --tag KW[,KW...]           按标签筛选: live/os/desktop/server/linux/rescue/backup
+                              disk/partition/tools/boot/minimal/test/cjk
+                              例: --tag live  --tag live,rescue  --tag tools,disk
+  --check                     只校验已有 ISO，不下载
+  --delete-old               新 ISO 校验通过后直接删除旧版本，不询问
+  --keep-old                 保留旧版本，不询问也不删除
+                              默认: 校验通过后交互询问是否删除旧版本
+  --dry-run                   只显示计划，不下载
+  --proxy MODE                auto（默认）/direct/proxy
+  --max-retries N             显式覆盖 adl 大文件尝试轮数，0 为不限；默认继承 adl
+  -h, --help                  显示帮助
+USAGE
 }
 
 die_arg() {
@@ -92,10 +110,6 @@ while [[ $# -gt 0 ]]; do
                 TAGS="$2"
             fi
             shift 2
-            ;;
-        --status)
-            MODE="status"
-            shift
             ;;
         --check)
             MODE="check"
@@ -201,11 +215,8 @@ case "$(uname -s)" in
     Darwin) STATE_DIR="${ISO_UPDATE_STATE_DIR:-$USER_HOME/Library/Logs/iso-update}" ;;
     *)      STATE_DIR="${ISO_UPDATE_STATE_DIR:-${XDG_STATE_HOME:-$USER_HOME/.local/state}/iso-update}" ;;
 esac
-LOG_FILE="$STATE_DIR/iso-update.log"
 LOCK_DIR="$STATE_DIR/iso-update.lock"
 LOCK_PID_FILE="$LOCK_DIR/pid"
-LEGACY_LOG_FILE="$DEST/iso-update.log"
-LEGACY_LOCK_DIR="$DEST/.iso-update.lock"
 FAILED=0
 DOWNLOAD_OK=0
 VERIFIED_SUCCESS=0
@@ -213,7 +224,7 @@ LOCK_ACQUIRED=0
 COLOR=0
 
 mkdir -p "$STATE_DIR" || {
-    printf '[错误] 无法创建用户日志目录: %s\n' "$STATE_DIR" >&2
+    printf '[错误] 无法创建状态目录: %s\n' "$STATE_DIR" >&2
     exit 1
 }
 
@@ -247,7 +258,6 @@ log() {
     else
         printf '%s\n' "$plain_line"
     fi
-    printf '%s\n' "$plain_line" >> "$LOG_FILE" || true
 }
 
 die() {
@@ -324,96 +334,11 @@ render_download_output() {
         }'
 }
 
-follow_running_log() {
-    local owner_pid="$1"
-    local follow_file="${2:-$LOG_FILE}"
-    local offset=1
-    local bytes=0
-    local active=1
-    local initialized=0
-    local paused=0
-    local process_state=""
 
-    printf '[%s] [INFO] 检测到任务正在运行（PID: %s），实时跟随日志\n' "$(timestamp)" "$owner_pid"
-    if [[ ! -f "$follow_file" ]]; then
-        printf '[%s] [WARN] 当前任务暂无日志，等待日志生成: %s\n' "$(timestamp)" "$follow_file"
-    fi
 
-    while :; do
-        active=0
-        kill -0 "$owner_pid" 2>/dev/null && active=1
-        if [[ "$active" -eq 1 ]]; then
-            process_state=$(ps -p "$owner_pid" -o state= 2>/dev/null || true)
-            if [[ "$process_state" == *T* ]]; then
-                if [[ "$paused" -eq 0 ]]; then
-                    printf '\n[%s] [WARN] 下载任务已暂停（PID: %s，可能按了 Ctrl+Z）；请在原终端执行 fg 恢复\n' "$(timestamp)" "$owner_pid"
-                fi
-                paused=1
-            elif [[ "$paused" -eq 1 ]]; then
-                printf '[%s] [INFO] 下载任务已恢复\n' "$(timestamp)"
-                paused=0
-            fi
-        fi
-        if [[ -f "$follow_file" ]]; then
-            if [[ "$(uname -s)" == "Darwin" ]]; then
-                bytes=$(stat -f '%z' "$follow_file" 2>/dev/null || printf '0')
-            else
-                bytes=$(stat -c '%s' "$follow_file" 2>/dev/null || printf '0')
-            fi
-            if [[ "$initialized" -eq 0 ]]; then
-                tail -n 20 "$follow_file" | format_download_output | render_download_output
-                offset=$((bytes + 1))
-                initialized=1
-            else
-                [[ "$bytes" -ge "$((offset - 1))" ]] || offset=1
-                if [[ "$bytes" -ge "$offset" ]]; then
-                    tail -c "+$offset" "$follow_file" | head -c "$((bytes - offset + 1))" | format_download_output | render_download_output
-                    offset=$((bytes + 1))
-                fi
-            fi
-        fi
-        [[ "$active" -eq 1 ]] || break
-        sleep 1
-    done
-    [[ ! -t 1 ]] || printf '\n'
-    printf '[%s] [INFO] 更新任务已结束；成功校验后的本次日志会自动清理，失败日志保留\n' "$(timestamp)"
-}
-follow_status_target() {
-    case "$ONLY" in
-        deepin)    printf '%s\n' "$DEST/deepin-desktop-community-25.2.0-amd64.iso" ;;
-        clonezilla) printf '%s\n' "$DEST/clonezilla-live-3.3.5-7-amd64.iso" ;;
-        manjaro)   printf '%s\n' "$DEST/manjaro-kde-26.1.0-260812-linux71.iso" ;;
-        openeuler) printf '%s\n' "$DEST/openEuler-24.03-LTS-SP2-x86_64-dvd.iso" ;;
-        ubuntu)    printf '%s\n' "$DEST/ubuntu-26.04.1-desktop-amd64.iso" ;;
-        gparted)   printf '%s\n' "$DEST/gparted-live-1.8.1-6-amd64.iso" ;;
-        *)         printf '%s\n' '' ;;
-    esac
-}
-
-if [[ -d "$LEGACY_LOCK_DIR" ]]; then
-    LEGACY_OWNER_PID="$(find_running_owner || true)"
-    if [[ -n "$LEGACY_OWNER_PID" ]]; then
-        printf '[%s] [WARN] 当前任务由旧版本启动，日志仍可能位于: %s\n' "$(timestamp)" "$LEGACY_LOG_FILE"
-        printf '[%s] [INFO] 新任务日志路径: %s\n' "$(timestamp)" "$LOG_FILE"
-        follow_running_log "$LEGACY_OWNER_PID" "$LEGACY_LOG_FILE" "$(follow_status_target)"
-        exit 0
-    fi
-    # 旧版本锁目录为空时安全移除；若仍有内容则保留并提示。
-    rmdir "$LEGACY_LOCK_DIR" 2>/dev/null || true
-fi
-
-if [[ -f "$LEGACY_LOG_FILE" && ! -d "$LEGACY_LOCK_DIR" ]]; then
-    LEGACY_ARCHIVE="$STATE_DIR/iso-update-legacy-$(date '+%Y%m%d-%H%M%S').log"
-    mv "$LEGACY_LOG_FILE" "$LEGACY_ARCHIVE" 2>/dev/null || true
-fi
 
 cleanup() {
     if [[ "$LOCK_ACQUIRED" -eq 1 ]]; then
-        if [[ "$VERIFIED_SUCCESS" -eq 1 ]]; then
-            if ! rm -f -- "$LOG_FILE"; then
-                printf '[警告] 无法清理本次日志: %s\n' "$LOG_FILE" >&2
-            fi
-        fi
         rm -f "$LOCK_PID_FILE" 2>/dev/null || true
         rmdir "$LOCK_DIR" 2>/dev/null || true
     fi
@@ -767,7 +692,7 @@ download_one() {
     fi
 
     log INFO "开始下载 ${label}（支持断点续传）"
-    if env "${env_args[@]}" "$ADL_BIN" --progress "$url" "$DEST" "$filename" "${mirrors[@]}" 2>&1 | format_download_output | tee -a "$LOG_FILE" | render_download_output; then
+    if env "${env_args[@]}" "$ADL_BIN" --progress "$url" "$DEST" "$filename" "${mirrors[@]}" 2>&1 | format_download_output | render_download_output; then
         DOWNLOAD_OK=1 # 成功结果由 adl 统一输出。
     else
         local downloader_exit="${PIPESTATUS[0]}"
@@ -840,37 +765,10 @@ download_memtest() {
 [[ -w "$DEST" ]] || die "目标目录不可写: $DEST"
 
 if ! mkdir "$LOCK_DIR" 2>/dev/null; then
-    OWNER_PID="$(find_running_owner || true)"
-    if [[ -n "$OWNER_PID" ]]; then
-        follow_running_log "$OWNER_PID" "$LOG_FILE" "$(follow_status_target)"
-        exit 0
-    fi
-    die "检测到残留锁目录且未找到运行中的任务: $LOCK_DIR；请确认没有更新进程后再删除该锁目录"
+    die "检测到另一个 iso-update 正在运行，请等待完成后再执行"
 fi
 LOCK_ACQUIRED=1
 printf '%s\n' "$$" > "$LOCK_PID_FILE"
-: > "$LOG_FILE"
-
-# --status 模式：只显示当前下载进度，不下载
-if [[ "$MODE" == "status" ]]; then
-    OWNER_PID="$(cat "$LOCK_PID_FILE" 2>/dev/null || true)"
-    if [[ -n "$OWNER_PID" ]] && kill -0 "$OWNER_PID" 2>/dev/null; then
-        info "检测到正在运行的下载任务 (PID: $OWNER_PID)"
-        info "实时跟随日志（Ctrl+C 退出）..."
-        follow_running_log "$OWNER_PID" "$LOG_FILE" ""
-        exit 0
-    else
-        # 没有运行中的任务，显示日志最后几行
-        if [[ -f "$LOG_FILE" ]]; then
-            info "没有运行中的任务，显示最近日志:"
-            tail -n 20 "$LOG_FILE" | format_download_output
-            exit 0
-        else
-            info "没有运行中的任务，也没有日志"
-            exit 0
-        fi
-    fi
-fi
 
 ADL_BIN="$(find_adl)"
 if [[ "$MODE" == "download" && ( -z "$ADL_BIN" || ! -x "$ADL_BIN" ) ]]; then
@@ -890,7 +788,6 @@ fi
 : "${ONLY:=all}"
 
 log INFO "开始更新 ISO（筛选: ${ONLY}${TAGS:+, 标签: $TAGS}，目标: ${DEST}）"
-log INFO "日志路径: ${LOG_FILE}"
 
 download_one \
     "deepin" \
@@ -1006,6 +903,4 @@ fi
 
 if [[ "$MODE" != "dry-run" ]]; then
     VERIFIED_SUCCESS=1
-else
-    log INFO "计划日志保存于: $LOG_FILE"
 fi
