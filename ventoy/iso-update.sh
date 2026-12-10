@@ -12,6 +12,7 @@
 #   --tag KW[,KW...]           按标签筛选: live/os/desktop/server/linux/rescue/backup
 #                               disk/partition/tools/boot/minimal/test/cjk
 #                               例: --tag live  --tag live,rescue  --tag tools,disk
+#   --status                    查看正在运行的下载进度
 #   --check                     只校验已有 ISO，不下载
 #   --dry-run                   只显示计划，不下载
 #   --proxy MODE                auto（默认）/direct/proxy
@@ -76,6 +77,10 @@ while [[ $# -gt 0 ]]; do
                 TAGS="$2"
             fi
             shift 2
+            ;;
+        --status)
+            MODE="status"
+            shift
             ;;
         --check)
             MODE="check"
@@ -739,6 +744,27 @@ fi
 LOCK_ACQUIRED=1
 printf '%s\n' "$$" > "$LOCK_PID_FILE"
 : > "$LOG_FILE"
+
+# --status 模式：只显示当前下载进度，不下载
+if [[ "$MODE" == "status" ]]; then
+    OWNER_PID="$(cat "$LOCK_PID_FILE" 2>/dev/null || true)"
+    if [[ -n "$OWNER_PID" ]] && kill -0 "$OWNER_PID" 2>/dev/null; then
+        info "检测到正在运行的下载任务 (PID: $OWNER_PID)"
+        info "实时跟随日志（Ctrl+C 退出）..."
+        follow_running_log "$OWNER_PID" "$LOG_FILE" ""
+        exit 0
+    else
+        # 没有运行中的任务，显示日志最后几行
+        if [[ -f "$LOG_FILE" ]]; then
+            info "没有运行中的任务，显示最近日志:"
+            tail -n 20 "$LOG_FILE" | format_download_output
+            exit 0
+        else
+            info "没有运行中的任务，也没有日志"
+            exit 0
+        fi
+    fi
+fi
 
 ADL_BIN="$(find_adl)"
 if [[ "$MODE" == "download" && ( -z "$ADL_BIN" || ! -x "$ADL_BIN" ) ]]; then
