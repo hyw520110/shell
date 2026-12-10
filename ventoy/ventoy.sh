@@ -248,7 +248,10 @@ download_file() {
     local filename="$3"
 
     if command -v adl >/dev/null 2>&1; then
-        adl --progress "$url" "$dest_dir" "$filename" 2>&1 | format_download_output | render_download_output || {
+        # 环境变量控制 adl 行为：
+        #   ADL_AUTO_MIRROR=0  禁止自动添加镜像（避免测速后又说直连不可达的矛盾输出）
+        #   ADL_PROXY_MODE=auto 让 adl 自行测速选择直连或代理（代理可用时优先代理）
+        ADL_AUTO_MIRROR=0 ADL_PROXY_MODE=auto adl --progress "$url" "$dest_dir" "$filename" 2>&1 | format_download_output | render_download_output || {
             err "adl 下载失败"
             return 1
         }
