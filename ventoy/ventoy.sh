@@ -134,25 +134,16 @@ except:
 
     local efi_dev="/dev/$EFI_PART"
 
-    # 方式1: sudo strings 从原始设备提取 ventoy.json 中的 version 字段
-    local efi_strings
-    efi_strings=$(sudo strings "$efi_dev" 2>/dev/null || true)
-    if [[ -n "$efi_strings" ]]; then
-        # 从 strings 输出中提取 version 字段
-        CURRENT_VERSION=$(echo "$efi_strings" | grep -oE '"version"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/')
-    fi
+    # 用 sudo dd 读取 EFI 分区原始字节，然后搜索版本号
+    local efi_data
+    efi_data=$(sudo dd if="$efi_dev" bs=1M count=33 2>/dev/null || true)
 
-    # 方式2: 从 Ventoy2Disk.sh 提取版本号
-    if [[ -z "$CURRENT_VERSION" || "$CURRENT_VERSION" == "unknown" ]]; then
-        CURRENT_VERSION=$(echo "$efi_strings" | sed -n 's/.*VENTOY_VERSION="\([^"]*\)".*/\1/p' | head -1)
-    fi
-    if [[ -z "$CURRENT_VERSION" || "$CURRENT_VERSION" == "unknown" ]]; then
-        CURRENT_VERSION=$(echo "$efi_strings" | sed -n 's/.*VERSION="\([^"]*\)".*/\1/p' | head -1)
-    fi
+    # 从 EFI 分区 GRUB 脚本中提取 set VENTOY_VERSION="x.x.xx"
+    CURRENT_VERSION=$(echo "$efi_data" | strings | grep -oE 'VENTOY_VERSION="[^"]*"' | head -1 | sed 's/VENTOY_VERSION="//;s/"//')
 
-    # 方式3: 直接从原始设备 grep version 字符串
+    # fallback: 匹配任意 VERSION="x.x.xx" 格式
     if [[ -z "$CURRENT_VERSION" || "$CURRENT_VERSION" == "unknown" ]]; then
-        CURRENT_VERSION=$(sudo grep -aoE '"version"[[:space:]]*:[[:space:]]*"[^"]*"' "$efi_dev" 2>/dev/null | head -1 | sed 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/')
+        CURRENT_VERSION=$(echo "$efi_data" | strings | grep -oE 'VERSION="[^"]*"' | head -1 | sed 's/VERSION="//;s/"//')
     fi
 
     [[ -z "$CURRENT_VERSION" ]] && CURRENT_VERSION="unknown"
