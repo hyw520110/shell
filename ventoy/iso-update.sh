@@ -182,9 +182,9 @@ if [[ -n "$FILTER" ]]; then
     _filter_rest="$FILTER"
     while [[ -n "$_filter_rest" ]]; do
         _f="${_filter_rest%%,*}"
-        [[ " $KNOWN_NAMES " == *" $_f "* ]] && continue
-        [[ " $KNOWN_TAGS " == *" $_f "* ]] && continue
-        die_arg "--filter 未知名称或标签: ${_f}（名称: ${KNOWN_NAMES}；标签: ${KNOWN_TAGS}）"
+        if [[ " $KNOWN_NAMES " != *" $_f "* ]] && [[ " $KNOWN_TAGS " != *" $_f "* ]]; then
+            die_arg "--filter 未知名称或标签: ${_f}（名称: ${KNOWN_NAMES}；标签: ${KNOWN_TAGS}）"
+        fi
         [[ "$_filter_rest" == "$_f" ]] && break
         _filter_rest="${_filter_rest#*,}"
     done
