@@ -8,6 +8,9 @@
 #   --dest DIR                  指定 Ventoy 目录，默认 /Volumes/Ventoy
 #   --only NAME                 all/tools/deepin/clonezilla/manjaro/openeuler
 #                               ubuntu/gparted/supergrub2/memtest/netboot/tinycore/systemrescue
+#   --tag KW[,KW...]           按标签筛选: live/os/desktop/server/linux/rescue/backup
+#                               disk/partition/tools/boot/minimal/test/cjk
+#                               例: --tag live  --tag live,rescue  --tag tools,disk
 #   --check                     只校验已有 ISO，不下载
 #   --dry-run                   只显示计划，不下载
 #   --proxy MODE                auto（默认）/direct/proxy
@@ -26,6 +29,7 @@ set -euo pipefail
 DEFAULT_DEST="/Volumes/Ventoy"
 DEST="$DEFAULT_DEST"
 ONLY="all"
+TAGS=""
 MODE="download"
 PROXY_MODE="auto"
 MAX_RETRIES=""
@@ -35,6 +39,7 @@ DEST_EXPLICIT=0
 : "${DEFAULT_DEST:=/Volumes/Ventoy}"
 : "${DEST:=$DEFAULT_DEST}"
 : "${ONLY:=all}"
+: "${TAGS:=}"
 : "${MODE:=download}"
 : "${PROXY_MODE:=auto}"
 : "${DEST_EXPLICIT:=0}"
@@ -60,6 +65,15 @@ while [[ $# -gt 0 ]]; do
         --only)
             [[ $# -ge 2 ]] || die_arg "--only 缺少名称"
             ONLY="$2"
+            shift 2
+            ;;
+        --tag)
+            [[ $# -ge 2 ]] || die_arg "--tag 缺少标签"
+            if [[ -n "$TAGS" ]]; then
+                TAGS="${TAGS},$2"
+            else
+                TAGS="$2"
+            fi
             shift 2
             ;;
         --check)
@@ -101,6 +115,16 @@ case "$ONLY" in
     all|tools|deepin|clonezilla|manjaro|openeuler|ubuntu|gparted|supergrub2|memtest|netboot|tinycore|systemrescue) ;;
     *) die_arg "--only 支持 all、tools、deepin、clonezilla、manjaro、openeuler、ubuntu、gparted、supergrub2、memtest、netboot、tinycore、systemrescue" ;;
 esac
+
+KNOWN_TAGS="live os desktop server linux rescue backup disk partition tools boot minimal test cjk"
+if [[ -n "$TAGS" ]]; then
+    IFS=',' read -ra _tag_list <<< "$TAGS"
+    for _t in "${_tag_list[@]}"; do
+        if [[ " $KNOWN_TAGS " != *" $_t "* ]]; then
+            die_arg "--tag 未知标签: $_t（支持: $KNOWN_TAGS）"
+        fi
+    done
+fi
 
 case "$PROXY_MODE" in
     direct|auto|proxy) ;;
@@ -421,14 +445,49 @@ resolve_sourceforge_url() {
     fi
 }
 
+# ISO 标签表: id:tag1,tag2,tag3
+declare -A ISO_TAGS
+ISO_TAGS=(
+    [deepin]="live,os,desktop,linux,cjk"
+    [clonezilla]="live,rescue,backup,disk"
+    [manjaro]="live,os,desktop,linux"
+    [openeuler]="os,server,linux"
+    [ubuntu]="live,os,desktop,linux"
+    [gparted]="live,tools,disk,partition"
+    [supergrub2]="tools,rescue,boot"
+    [netboot]="tools,boot"
+    [tinycore]="live,os,minimal,linux"
+    [systemrescue]="live,rescue,tools,disk"
+    [memtest]="tools,test"
+)
+
 is_selected() {
-    [[ "$ONLY" == "all" || "$ONLY" == "$1" ]] && return 0
-    if [[ "$ONLY" == tools ]]; then
-        case "$1" in
-            supergrub2|memtest|netboot|tinycore|systemrescue) return 0 ;;
-        esac
+    # --only 筛选
+    [[ "$ONLY" == "all" || "$ONLY" == "$1" ]] || {
+        if [[ "$ONLY" == tools ]]; then
+            case "$1" in
+                supergrub2|memtest|netboot|tinycore|systemrescue) ;;
+                *) return 1 ;;
+            esac
+        else
+            return 1
+        fi
+    }
+    # --tag 筛选: 任一标签匹配即选中
+    if [[ -n "$TAGS" ]]; then
+        local iso_tags="${ISO_TAGS[$1]:-}"
+        [[ -n "$iso_tags" ]] || return 1
+        local match=0
+        IFS=',' read -ra _want <<< "$TAGS"
+        IFS=',' read -ra _have <<< "$iso_tags"
+        for _w in "${_want[@]}"; do
+            for _h in "${_have[@]}"; do
+                [[ "$_w" == "$_h" ]] && match=1
+            done
+        done
+        [[ "$match" -eq 1 ]] || return 1
     fi
-    return 1
+    return 0
 }
 
 verify_existing() {
@@ -507,7 +566,12 @@ download_one() {
     local filename="$4"
     local expected_sha="$5"
     local expected_size="${6:-0}"
-    shift 6
+    local tags="${7:-}"
+    if [[ $# -gt 7 ]]; then
+        shift 7
+    else
+        shift 6
+    fi
     local target="$DEST/$filename"
     local -a mirrors=("$@")
     local -a env_args
@@ -653,7 +717,7 @@ fi
 : "${MODE:=download}"
 : "${ONLY:=all}"
 
-log INFO "开始更新 ISO（筛选: ${ONLY}，目标: ${DEST}）"
+log INFO "开始更新 ISO（筛选: ${ONLY}${TAGS:+, 标签: $TAGS}，目标: ${DEST}）"
 log INFO "日志路径: ${LOG_FILE}"
 
 download_one \
@@ -665,6 +729,7 @@ download_one \
     "6976131072" \
     "https://mirrors.aliyun.com/deepin-cd/releases/25.2.0/amd64/deepin-desktop-community-25.2.0-amd64.iso" \
     "https://mirrors.nju.edu.cn/deepin-cd/releases/25.2.0/amd64/deepin-desktop-community-25.2.0-amd64.iso" \
+    "live,os,desktop,linux,cjk" \
     "https://mirrors.hust.edu.cn/deepin-cd/releases/25.2.0/amd64/deepin-desktop-community-25.2.0-amd64.iso"
 
 if is_selected clonezilla && [[ "$MODE" == download ]]; then
@@ -679,7 +744,8 @@ download_one \
     "$CLONEZILLA_URL" \
     "clonezilla-live-3.3.5-7-amd64.iso" \
     "4e45d76586bfdfa41490141d5f416cfe8d84b9f655a572acd40001b24f123573" \
-    "0"
+    "0" \
+    "live,rescue,backup,disk"
 
 download_one \
     "manjaro" \
@@ -687,7 +753,8 @@ download_one \
     "https://download.manjaro.org/kde/26.1.0/manjaro-kde-26.1.0-260812-linux71.iso" \
     "manjaro-kde-26.1.0-260812-linux71.iso" \
     "711b64362abe0b45348dc33bd4a2c654641e069b50ae9ae37c01771da880aa99" \
-    "5534201856"
+    "5534201856" \
+    "live,os,desktop,linux"
 
 download_one \
     "openeuler" \
@@ -695,7 +762,8 @@ download_one \
     "https://repo.openeuler.org/openEuler-24.03-LTS-SP2/ISO/x86_64/openEuler-24.03-LTS-SP2-x86_64-dvd.iso" \
     "openEuler-24.03-LTS-SP2-x86_64-dvd.iso" \
     "6044b168ed08561b171dbd4559f7f3fcfa75ff2f3c286248c1919b601e21e1f2" \
-    "4706009088"
+    "4706009088" \
+    "os,server,linux"
 
 download_one \
     "ubuntu" \
@@ -704,6 +772,7 @@ download_one \
     "ubuntu-26.04.1-desktop-amd64.iso" \
     "601e30fbf5d97759367c632e2c33630665039b7e2158fd068403da3ccf1bda1f" \
     "0" \
+    "live,os,desktop,linux" \
     "https://mirrors.aliyun.com/ubuntu-releases/26.04.1/ubuntu-26.04.1-desktop-amd64.iso" \
     "https://mirrors.tuna.tsinghua.edu.cn/ubuntu-releases/26.04.1/ubuntu-26.04.1-desktop-amd64.iso" \
     "https://mirrors.ustc.edu.cn/ubuntu-releases/26.04.1/ubuntu-26.04.1-desktop-amd64.iso"
@@ -714,19 +783,22 @@ download_one \
     "https://downloads.sourceforge.net/gparted/gparted-live-1.8.1-6-amd64.iso" \
     "gparted-live-1.8.1-6-amd64.iso" \
     "d789c38779f0d6f7026c12f44c2c52a04f66e28a1aea7d51f3045ad1bbf28411" \
-    "0"
+    "0" \
+    "live,tools,disk,partition"
 
 download_one \
     "supergrub2" "Super Grub2 Disk 2.06s4（多架构）" \
     "https://downloads.sourceforge.net/project/supergrub2/2.06s4/super_grub2_disk_2.06s4/supergrub2-classic-2.06s4-multiarch-CD.iso" \
     "supergrub2-classic-2.06s4-multiarch-CD.iso" \
-    "d26ee9cda990051fbe4c2b367659df5156a130a7ada29f0b4fb0e65928d8ebab" "0"
+    "d26ee9cda990051fbe4c2b367659df5156a130a7ada29f0b4fb0e65928d8ebab" "0" \
+    "tools,rescue,boot"
 
 download_one \
     "netboot" "netboot.xyz 3.0.3（BIOS/UEFI）" \
     "https://github.com/netbootxyz/netboot.xyz/releases/download/3.0.3/netboot.xyz.iso" \
     "netboot.xyz-3.0.3.iso" \
-    "2206b05c1c7a8ec7a7a4356dd5f811e19c8081d7d5e2bc856f1f3f4059c5fed1" "0"
+    "2206b05c1c7a8ec7a7a4356dd5f811e19c8081d7d5e2bc856f1f3f4059c5fed1" "0" \
+    "tools,boot"
 
 # 官方只提供 MD5；此 SHA256 来自通过官方 MD5 校验的 17.1 ISO。
 # https://distro.ibiblio.org/tinycorelinux/17.x/x86/release/TinyCore-17.1.iso.md5.txt
@@ -734,13 +806,15 @@ download_one \
     "tinycore" "TinyCore 17.1（x86 图形版）" \
     "https://distro.ibiblio.org/tinycorelinux/17.x/x86/release/TinyCore-17.1.iso" \
     "TinyCore-17.1.iso" \
-    "877f65d7e4fd2629ff06ebdd24dc982b50141fe3f8c8b0e7f01e089cec365357" "27262976"
+    "877f65d7e4fd2629ff06ebdd24dc982b50141fe3f8c8b0e7f01e089cec365357" "27262976" \
+    "live,os,minimal,linux"
 
 download_one \
     "systemrescue" "SystemRescue 13.02（amd64）" \
     "https://fastly-cdn.system-rescue.org/releases/13.02/systemrescue-13.02-amd64.iso" \
     "systemrescue-13.02-amd64.iso" \
     "ad4d670b72859d887c7960142a9a9d36a3e50446694a035e254442f65d6e7572" "0" \
+    "live,rescue,tools,disk" \
     "https://downloads.sourceforge.net/project/systemrescuecd/sysresccd-x86/13.02/systemrescue-13.02-amd64.iso"
 
 download_memtest
