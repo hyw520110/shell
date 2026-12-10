@@ -248,9 +248,8 @@ download_file() {
     local filename="$3"
 
     if command -v adl >/dev/null 2>&1; then
-        # 环境变量控制 adl 行为：
-        #   ADL_AUTO_MIRROR=0  禁止自动添加镜像（避免测速后又说直连不可达的矛盾输出）
-        #   ADL_PROXY_MODE=auto 让 adl 自行测速选择直连或代理（代理可用时优先代理）
+        # ADL_AUTO_MIRROR=0 禁止自动添加镜像
+        # ADL_PROXY_MODE=auto 让 adl 自行测速选择直连或代理
         ADL_AUTO_MIRROR=0 ADL_PROXY_MODE=auto adl --progress "$url" "$dest_dir" "$filename" 2>&1 | format_download_output | render_download_output || {
             err "adl 下载失败"
             return 1
@@ -283,13 +282,32 @@ download_desktop() {
         expected_sha=$(grep "linux.tar.gz" <<< "$sha_resp" | awk '{print $1}')
     fi
 
-    # 下载
-    if ! download_file "$url" "$target_dir" "ventoy-${LATEST_TAG}-linux.tar.gz"; then
-        return 1
+    # 文件已存在时直接校验，不重复下载
+    local archive="$target_dir/ventoy-${LATEST_TAG}-linux.tar.gz"
+    local sha_verified=0
+    if [[ -f "$archive" ]]; then
+        info "文件已存在，直接校验: $archive"
+        local actual_sha
+        actual_sha=$(shasum -a 256 "$archive" | awk '{print $1}')
+        if [[ "$actual_sha" == "$expected_sha" ]]; then
+            ok "SHA256 校验通过，文件已就绪"
+            sha_verified=1
+        else
+            warn "SHA256 不匹配，重新下载"
+            rm -f "$archive"
+            if ! download_file "$url" "$target_dir" "ventoy-${LATEST_TAG}-linux.tar.gz"; then
+                return 1
+            fi
+        fi
+    else
+        # 下载
+        if ! download_file "$url" "$target_dir" "ventoy-${LATEST_TAG}-linux.tar.gz"; then
+            return 1
+        fi
     fi
 
-    # SHA256 校验
-    if [[ -n "$expected_sha" ]]; then
+    # SHA256 校验（仅未通过时执行）
+    if [[ "$sha_verified" -eq 0 && -n "$expected_sha" ]]; then
         local actual_sha
         actual_sha=$(shasum -a 256 "$target" | awk '{print $1}')
         if [[ "$actual_sha" != "$expected_sha" ]]; then
@@ -299,7 +317,7 @@ download_desktop() {
             return 1
         fi
         ok "SHA256 校验通过"
-    else
+    elif [[ "$sha_verified" -eq 0 ]]; then
         warn "无法获取 SHA256 校验值，跳过校验"
     fi
 
