@@ -474,9 +474,7 @@ case "$MODE" in
         fi
         ;;
     install)
-        info "检测 Ventoy U 盘..."
         find_ventoy_disk || { err "未检测到 Ventoy U 盘"; exit 1; }
-        ok "设备: $VENTOY_DEVICE"
         do_install "$MODE" "${2:-}"
         ;;
     upgrade)
