@@ -348,7 +348,11 @@ download_desktop() {
 
     info "启动 Ventoy Web UI（端口 24680）..."
     info "浏览器访问 http://127.0.0.1:24680 配置 Ventoy"
-    sudo bash "$vw"
+    # VentoyWeb.sh 需要在自身目录下运行
+    local vw_dir
+    vw_dir=$(dirname "$vw")
+    cd "$vw_dir" || { err "无法切换到 $vw_dir"; return 1; }
+    sudo bash "$(basename "$vw")"
     return 0
 }
 
