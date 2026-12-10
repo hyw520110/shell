@@ -322,14 +322,52 @@ do_install() {
 case "$MODE" in
     info)
         info "检测 Ventoy 版本..."
-        if read_ventoy_version; then
-            ok "当前版本: $CURRENT_VERSION"
-            [[ -n "$VENTOY_DEVICE" ]] && info "设备: $VENTOY_DEVICE"
-            [[ -n "$EFI_PART" ]] && info "EFI: $EFI_PART"
-            [[ -n "$DATA_PART" ]] && info "数据: $DATA_PART"
-        else
+        if ! read_ventoy_version; then
             err "未检测到 Ventoy U 盘"
             exit 1
+        fi
+
+        # 基本信息
+        ok "当前版本: $CURRENT_VERSION"
+        [[ -n "$VENTOY_DEVICE" ]] && info "设备: $VENTOY_DEVICE"
+        [[ -n "$EFI_PART" ]] && info "EFI 分区: $EFI_PART"
+        [[ -n "$DATA_PART" ]] && info "数据分区: $DATA_PART"
+
+        # EFI 分区大小
+        if [[ -n "$EFI_PART" ]]; then
+            local efi_size
+            efi_size=$(diskutil info "/dev/$EFI_PART" 2>/dev/null | grep 'Disk Size' | awk '{print $3, $4}')
+            info "EFI 分区大小: $efi_size"
+        fi
+
+        # 数据分区空间
+        if [[ -n "$DATA_PART" ]]; then
+            local disk_info
+            disk_info=$(df -h "$DATA_PART" 2>/dev/null | tail -1)
+            info "数据分区: $(echo $disk_info | awk '{print $2}') 总容量, $(echo $disk_info | awk '{print $4}') 可用"
+        fi
+
+        # ISO 数量统计
+        if [[ -n "$DATA_PART" ]]; then
+            local iso_count iso_size
+            iso_count=$(find "$DATA_PART" -maxdepth 1 -name '*.iso' -type f 2>/dev/null | wc -l | tr -d ' ')
+            iso_size=$(du -sh "$DATA_PART" 2>/dev/null | awk '{print $1}')
+            info "ISO 文件: $iso_count 个（约 $iso_size）"
+        fi
+
+        # 版本对比（查 GitHub）
+        info ""
+        info "正在查询 GitHub 最新版本..."
+        if get_latest_version; then
+            info ""
+            if [[ "$CURRENT_VERSION" == "$LATEST_TAG" ]]; then
+                ok "已是最新版本 $LATEST_TAG"
+            elif version_gt "$CURRENT_VERSION" "$LATEST_TAG"; then
+                warn "当前版本 $CURRENT_VERSION 高于已知最新版 $LATEST_TAG"
+            else
+                warn "有更新可用: $CURRENT_VERSION → $LATEST_TAG"
+                info "运行 './ventoy.sh install' 升级（ISO 数据保留）"
+            fi
         fi
         ;;
     check)
