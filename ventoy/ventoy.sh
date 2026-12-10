@@ -4,7 +4,7 @@
 # 用法:
 #   ./ventoy.sh info              检测当前 U 盘上的 Ventoy 版本
 #   ./ventoy.sh check             检测当前版本并与最新版对比
-#   ./ventoy.sh install           下载 Ventoy LiveCD（桌面版 ISO）到 U 盘
+#   ./ventoy.sh install           下载 Ventoy 桌面软件包到 U 盘
 #   ./ventoy.sh install --dry-run 只显示安装计划
 #   ./ventoy.sh upgrade           升级 U 盘上的 Ventoy（不删 ISO，需 sudo）
 #   ./ventoy.sh upgrade --dry-run 只显示升级计划
@@ -13,9 +13,9 @@
 # 特性:
 #   - 用 sudo grep 直接搜索 EFI 分区原始设备（找到即停，快速）
 #   - 支持 GPT/MBR 分区自动检测
-#   - install: 下载 Ventoy LiveCD ISO（桌面版配置工具）
+#   - install: 下载 Ventoy 桌面软件包（linux.tar.gz）到 U 盘
 #   - upgrade: 用 Ventoy2Disk.sh -i 升级 U 盘上的 Ventoy（保留 ISO）
-#   - 下载后 SHA256 校验
+#   - 下载后 SHA256 校验，adl 输出过滤为简洁进度
 
 set -euo pipefail
 
@@ -35,6 +35,55 @@ info() { log INFO "$1"; }
 ok()   { log OK  "$1"; }
 warn() { log WARN "$1"; }
 err()  { log ERROR "$1" >&2; }
+
+# ─── adl 输出过滤 ───────────────────────────────────────
+# 将 adl/aria2 的冗长输出过滤为简洁进度行
+format_download_output() {
+    LC_ALL=C awk '
+        {
+            sub(/\r$/, "")
+            if ($0 ~ /^\[#/) {
+                amount = $2
+                percent = ""
+                if (match(amount, /\([0-9.]+%\)/)) {
+                    percent = substr(amount, RSTART + 1, RLENGTH - 2)
+                    amount = substr(amount, 1, RSTART - 1)
+                }
+                speed = "未知"
+                eta = "计算中"
+                for (i = 3; i <= NF; i++) {
+                    if ($i ~ /^DL:/) { speed = substr($i, 4); sub(/\]$/, "", speed) }
+                    if ($i ~ /^ETA:/) { eta = substr($i, 5); sub(/\]$/, "", eta) }
+                }
+                if (percent == "") percent = "等待连接"
+                printf "[进度] %s | %s | %s/s | 剩余 %s\n", percent, amount, speed, eta
+                fflush()
+                next
+            }
+            if ($0 ~ /^[[:space:]]*$/ ||
+                $0 ~ /^[[:space:]]*\*\*\* Download Progress Summary/ ||
+                $0 ~ /^=+$/ || $0 ~ /^-+$/ || $0 ~ /^FILE: /) next
+            print
+            fflush()
+        }'
+}
+
+render_download_output() {
+    local dynamic=0
+    [[ -t 1 ]] && dynamic=1
+    LC_ALL=C awk -v dynamic="$dynamic" '
+        /^\[进度\]/ {
+            if (dynamic) printf "\r\033[K%s", $0
+            else print
+            fflush()
+            next
+        }
+        {
+            if (dynamic) printf "\r\033[K"
+            print
+            fflush()
+        }'
+}
 
 # ─── 查找磁盘上的 EFI 分区 ──────────────────────────────
 find_efi_partition() {
@@ -83,7 +132,6 @@ find_ventoy_disk() {
         if [[ -n "$efi_part" && -n "$data_part" ]]; then
             VENTOY_DEVICE="$disk"
             EFI_PART="$efi_part"
-            # 查找数据分区的挂载路径
             local mp
             mp=$(diskutil info "/dev/$data_part" 2>/dev/null | grep 'Mount Point' | sed 's/.*Mount Point:[[:space:]]*//' | xargs)
             [[ -n "$mp" && -d "$mp" ]] && DATA_PART="$mp" || DATA_PART="$data_part"
@@ -123,7 +171,6 @@ except:
 
     local efi_dev="/dev/$EFI_PART"
 
-    # sudo grep -m 1 直接搜原始设备（找到即停，无 null 字节）
     CURRENT_VERSION=$(sudo grep -m 1 -aoE 'VENTOY_VERSION="[^"]*"' "$efi_dev" 2>/dev/null | head -1 | sed 's/VENTOY_VERSION="//;s/"//')
 
     if [[ -z "$CURRENT_VERSION" || "$CURRENT_VERSION" == "unknown" ]]; then
@@ -194,49 +241,55 @@ human_size() {
     fi
 }
 
-# ─── 下载 Ventoy LiveCD ISO ────────────────────────────
-# LiveCD 是 Ventoy 的桌面版 ISO，放到 Ventoy U 盘上用 Ventoy 引导进入配置界面
-download_livecd() {
-    local url="${VENTOY_DOWNLOAD_BASE}/v${LATEST_TAG}/ventoy-${LATEST_TAG}-livecd.iso"
+# ─── 下载文件（带进度过滤）──────────────────────────────
+download_file() {
+    local url="$1"
+    local dest_dir="$2"
+    local filename="$3"
+
+    if command -v adl >/dev/null 2>&1; then
+        adl --progress "$url" "$dest_dir" "$filename" 2>&1 | format_download_output | render_download_output || {
+            err "adl 下载失败"
+            return 1
+        }
+    else
+        curl -L --progress-bar -o "$dest_dir/$filename" "$url" || {
+            err "curl 下载失败"
+            return 1
+        }
+    fi
+    return 0
+}
+
+# ─── 下载 Ventoy 桌面软件包 ────────────────────────────
+# linux.tar.gz 包含 Ventoy2Disk.sh 等桌面工具
+download_desktop() {
+    local url="${VENTOY_DOWNLOAD_BASE}/v${LATEST_TAG}/ventoy-${LATEST_TAG}-linux.tar.gz"
+    local target_dir=""
     local target=""
-    local expected_sha=""
 
-    info "下载 Ventoy LiveCD $LATEST_TAG..."
-    info "URL: $url"
+    info "下载 Ventoy 桌面软件包 $LATEST_TAG..."
 
-    # 确定目标目录（优先用挂载路径）
-    local mount_point=""
-    if [[ -d "$DATA_PART" ]]; then
-        mount_point="$DATA_PART"
+    # 确定目标目录（优先 U 盘）
+    if [[ -n "$DATA_PART" && -d "$DATA_PART" ]]; then
+        target_dir="$DATA_PART"
     else
-        # DATA_PART 可能是设备名，找挂载点
-        mount_point=$(diskutil info "/dev/$DATA_PART" 2>/dev/null | grep 'Mount Point' | awk '{$1=""; print}' | sed 's/^ //')
+        target_dir="${HOME}/Downloads"
     fi
-    if [[ -n "$mount_point" && -d "$mount_point" ]]; then
-        target="$mount_point/ventoy-${LATEST_TAG}-livecd.iso"
-    else
-        target="${HOME}/Downloads/ventoy-${LATEST_TAG}-livecd.iso"
-    fi
+    target="$target_dir/ventoy-${LATEST_TAG}-linux.tar.gz"
 
     # 获取 SHA256
     local sha_url="${VENTOY_DOWNLOAD_BASE}/v${LATEST_TAG}/sha256.txt"
     local sha_resp
     sha_resp=$(curl -sL --max-time 10 "$sha_url" 2>/dev/null) || true
+    local expected_sha=""
     if [[ -n "$sha_resp" ]]; then
-        expected_sha=$(grep "livecd.iso" <<< "$sha_resp" | awk '{print $1}')
+        expected_sha=$(grep "linux.tar.gz" <<< "$sha_resp" | awk '{print $1}')
     fi
 
     # 下载
-    if command -v adl >/dev/null 2>&1; then
-        adl --progress "$url" "$(dirname "$target")" "$(basename "$target")" || {
-            err "adl 下载失败"
-            return 1
-        }
-    else
-        curl -L --progress-bar -o "$target" "$url" || {
-            err "curl 下载失败"
-            return 1
-        }
+    if ! download_file "$url" "$target_dir" "ventoy-${LATEST_TAG}-linux.tar.gz"; then
+        return 1
     fi
 
     # SHA256 校验
@@ -254,29 +307,20 @@ download_livecd() {
         warn "无法获取 SHA256 校验值，跳过校验"
     fi
 
-    ok "LiveCD ISO 已下载: $target"
-    info "将此 ISO 放到 Ventoy U 盘根目录，用 Ventoy 引导即可进入 Ventoy 配置界面"
+    ok "桌面软件包已下载: $target"
+    info "解压后运行 Ventoy2Disk.sh 即可安装/升级 Ventoy"
     return 0
 }
 
-# ─── 下载 Ventoy 安装包（用于升级 U 盘上的 Ventoy）──────
+# ─── 下载 Ventoy 安装包（用于升级 U 盘）────────────────
 download_ventoy_tool() {
     local url="${VENTOY_DOWNLOAD_BASE}/v${LATEST_TAG}/ventoy-${LATEST_TAG}-linux.tar.gz"
     local archive="/tmp/ventoy-${LATEST_TAG}-linux.tar.gz"
 
     info "下载 Ventoy $LATEST_TAG 安装包..."
-    info "URL: $url"
 
-    if command -v adl >/dev/null 2>&1; then
-        adl --progress "$url" /tmp "ventoy-${LATEST_TAG}-linux.tar.gz" || {
-            err "adl 下载失败"
-            return 1
-        }
-    else
-        curl -L --progress-bar -o "$archive" "$url" || {
-            err "curl 下载失败"
-            return 1
-        }
+    if ! download_file "$url" /tmp "ventoy-${LATEST_TAG}-linux.tar.gz"; then
+        return 1
     fi
 
     local sha_url="${VENTOY_DOWNLOAD_BASE}/v${LATEST_TAG}/sha256.txt"
@@ -320,26 +364,23 @@ download_ventoy_tool() {
     return 0
 }
 
-# ─── 执行 install: 下载 LiveCD ISO ─────────────────────
+# ─── 执行 install: 下载桌面软件包 ─────────────────────
 do_install() {
     if [[ "${2:-}" == "--dry-run" ]]; then
         get_latest_version || return 1
         info "=== 安装计划 (dry-run) ==="
-        info "下载: Ventoy LiveCD $LATEST_TAG ISO"
-        # 查找挂载路径
-        mount_point=""
-        if [[ -d "${DATA_PART:-}" ]]; then
-            mount_point="$DATA_PART"
+        info "下载: Ventoy 桌面软件包 $LATEST_TAG (linux.tar.gz)"
+        if [[ -n "$DATA_PART" && -d "$DATA_PART" ]]; then
+            info "目标: $DATA_PART/ventoy-${LATEST_TAG}-linux.tar.gz"
         else
-            mount_point=$(diskutil info "/dev/${DATA_PART}" 2>/dev/null | grep 'Mount Point' | awk '{$1=""; print}' | sed 's/^ //')
+            info "目标: ~/Downloads/ventoy-${LATEST_TAG}-linux.tar.gz"
         fi
-        info "目标: ${mount_point:-~/Downloads}/ventoy-${LATEST_TAG}-livecd.iso"
-        info "用途: 放到 Ventoy U 盘上，用 Ventoy 引导进入配置界面"
+        info "用途: 解压后运行 Ventoy2Disk.sh 安装/升级 Ventoy"
         return 0
     fi
 
     get_latest_version || return 1
-    download_livecd
+    download_desktop
 }
 
 # ─── 执行 upgrade: 升级 U 盘上的 Ventoy ─────────────────
@@ -410,7 +451,6 @@ case "$MODE" in
             exit 1
         fi
 
-        # 分区方案
         if [[ -n "$VENTOY_DEVICE" ]]; then
             scheme="未知"
             diskutil info "$VENTOY_DEVICE" 2>/dev/null | grep -q 'FDisk' && scheme="MBR"
@@ -418,7 +458,6 @@ case "$MODE" in
             info "分区方案: $scheme"
         fi
 
-        # 磁盘总容量
         if [[ -n "$VENTOY_DEVICE" ]]; then
             disk_total=$(diskutil info "$VENTOY_DEVICE" 2>/dev/null | grep 'Disk Size' | awk '{print $3, $4}')
             info "磁盘容量: $disk_total"
@@ -495,7 +534,7 @@ case "$MODE" in
         echo ""
         echo "  info      检测当前 U 盘上的 Ventoy 版本"
         echo "  check     检测当前版本并与最新版对比"
-        echo "  install   下载 Ventoy LiveCD（桌面版 ISO）到 U 盘"
+        echo "  install   下载 Ventoy 桌面软件包到 U 盘"
         echo "  upgrade   升级 U 盘上的 Ventoy（ISO 数据保留，需 sudo）"
         echo "  version   只查 GitHub 最新版"
         exit 1
