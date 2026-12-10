@@ -7,11 +7,9 @@
 # 选项:
 #   --dest DIR                  指定下载目录；默认自动检测 Ventoy U 盘
 #                               未检测到时提示输入，回车则用 ~/Downloads
-#   --only NAME                 all/tools/deepin/clonezilla/manjaro/openeuler
-#                               ubuntu/gparted/supergrub2/memtest/netboot/tinycore/systemrescue
-#   --tag KW[,KW...]           按标签筛选: live/os/desktop/server/linux/rescue/backup
-#                               disk/partition/tools/boot/minimal/test/cjk
-#                               例: --tag live  --tag live,rescue  --tag tools,disk
+#   --filter KW[,KW...]        按文件名关键字筛选（匹配 U 盘上的 ISO 文件名）
+#                               例: --filter deepin  --filter live  --filter deepin,live
+#                               不指定则遍历 U 盘所有 ISO 文件
 #   --delete-old               新 ISO 校验通过后直接删除旧版本，不询问
 #   --keep-old                 保留旧版本，不询问也不删除
 #                               默认: 校验通过后交互询问是否删除旧版本
@@ -58,12 +56,9 @@ usage() {
 选项:
   --dest DIR                  指定下载目录；默认自动检测 Ventoy U 盘
                               未检测到时提示输入，回车则用 ~/Downloads
-  --filter KW[,KW...]        按名称或标签筛选（自动识别）
-                              名称: all/tools/deepin/clonezilla/manjaro/openeuler
-                              ubuntu/gparted/supergrub2/memtest/netboot/tinycore/systemrescue
-                              标签: live/os/desktop/server/linux/rescue/backup
-                              disk/partition/tools/boot/minimal/test/cjk
+  --filter KW[,KW...]        按文件名关键字筛选（匹配 U 盘上的 ISO 文件名）
                               例: --filter deepin  --filter live  --filter deepin,live
+                              不指定则遍历 U 盘所有 ISO 文件
   --check                     只校验已有 ISO，不下载
   --delete-old               新 ISO 校验通过后直接删除旧版本，不询问
   --keep-old                 保留旧版本，不询问也不删除
@@ -174,20 +169,6 @@ if [[ "$DEST_EXPLICIT" -eq 0 ]]; then
         fi
         DEST_EXPLICIT=1  # 已确定目标，不再重复检测
     fi
-fi
-
-KNOWN_NAMES="all tools deepin clonezilla manjaro openeuler ubuntu gparted supergrub2 memtest netboot tinycore systemrescue"
-KNOWN_TAGS="live os desktop server linux rescue backup disk partition tools boot minimal test cjk"
-if [[ -n "$FILTER" ]]; then
-    _filter_rest="$FILTER"
-    while [[ -n "$_filter_rest" ]]; do
-        _f="${_filter_rest%%,*}"
-        if [[ " $KNOWN_NAMES " != *" $_f "* ]] && [[ " $KNOWN_TAGS " != *" $_f "* ]]; then
-            die_arg "--filter 未知名称或标签: ${_f}（名称: ${KNOWN_NAMES}；标签: ${KNOWN_TAGS}）"
-        fi
-        [[ "$_filter_rest" == "$_f" ]] && break
-        _filter_rest="${_filter_rest#*,}"
-    done
 fi
 
 case "$PROXY_MODE" in
@@ -356,8 +337,6 @@ find_adl() {
 
 sha256_file() {
     local file="$1"
-
-    # macOS 上优先使用 OpenSSL 原生实现，避免 Perl shasum 的额外开销。
     if command -v openssl >/dev/null 2>&1; then
         openssl dgst -sha256 -r "$file" | awk '{print $1}'
     elif command -v sha256sum >/dev/null 2>&1; then
@@ -438,41 +417,15 @@ ISO_TAGS=(
 )
 
 is_selected() {
-    local iso_name="$1"
-    local iso_tags="${ISO_TAGS[$iso_name]:-}"
-
+    local iso_id="$1"
+    local filename="$2"
     # 无 filter 或 filter=all → 全选
     [[ -z "$FILTER" || "$FILTER" == "all" ]] && return 0
-
-    # 每个 filter 值必须匹配（AND 逻辑）
+    # 每个 filter 关键字必须在文件名中出现（AND 逻辑）
     _filter_rest="$FILTER"
     while [[ -n "$_filter_rest" ]]; do
         _f="${_filter_rest%%,*}"
-        local matched=0
-
-        # 名称匹配
-        if [[ "$iso_name" == "$_f" ]]; then
-            matched=1
-        elif [[ "$_f" == "tools" ]]; then
-            case "$iso_name" in
-                supergrub2|memtest|netboot|tinycore|systemrescue) matched=1 ;;
-            esac
-        fi
-
-        # 标签匹配（名称不匹配时检查）
-        if [[ "$matched" -eq 0 && -n "$iso_tags" ]]; then
-            _have_rest="$iso_tags"
-            while [[ -n "$_have_rest" ]]; do
-                _h="${_have_rest%%,*}"
-                [[ "$_f" == "$_h" ]] && { matched=1; break; }
-                [[ "$_have_rest" == "$_h" ]] && break
-                _have_rest="${_have_rest#*,}"
-            done
-        fi
-
-        # 任一 filter 值不匹配 → 不选中
-        [[ "$matched" -eq 0 ]] && return 1
-
+        [[ "$filename" == *"$_f"* ]] || return 1
         [[ "$_filter_rest" == "$_f" ]] && break
         _filter_rest="${_filter_rest#*,}"
     done
@@ -498,14 +451,37 @@ verify_existing() {
         return 1
     fi
     if [[ "$expected_size" != "0" ]]; then
-        log INFO "正在校验 SHA256: ${label}（文件大小 $(human_bytes "$actual_size") / $(human_bytes "$expected_size")，$(percent_of "$actual_size" "$expected_size")）"
+        if [[ "$MODE" == "check" ]]; then
+            log INFO "正在校验文件大小: ${label}（$(human_bytes "$actual_size") / $(human_bytes "$expected_size")，$(percent_of "$actual_size" "$expected_size")）"
+        else
+            log INFO "正在校验哈希: ${label}（文件大小 $(human_bytes "$actual_size") / $(human_bytes "$expected_size")，$(percent_of "$actual_size" "$expected_size")）"
+        fi
         if [[ "$actual_size" -lt "$expected_size" ]]; then
-            log INFO "${label} 文件尚未达到目标大小，跳过本轮 SHA256，直接继续断点续传"
+            if [[ "$MODE" == "check" ]]; then
+                log WARN "${label} 文件大小不足（当前 $(human_bytes "$actual_size") / 期望 $(human_bytes "$expected_size")）"
+            else
+                log INFO "${label} 文件尚未达到目标大小，跳过本轮 SHA256，直接继续断点续传"
+            fi
             return 1
         fi
     else
         log INFO "正在校验 SHA256: ${label}（文件大小 $(human_bytes "$actual_size")）"
     fi
+    # --check 模式：只验证文件大小，跳过 SHA256（秒级完成）
+    if [[ "$MODE" == "check" ]]; then
+        if [[ "$expected_size" != "0" && "$actual_size" -eq "$expected_size" ]]; then
+            log OK "${label} 文件大小正确（$(human_bytes "$actual_size")），可用"
+            return 0
+        elif [[ "$expected_size" == "0" ]]; then
+            log OK "${label} 文件存在（$(human_bytes "$actual_size")），可用"
+            return 0
+        else
+            log WARN "${label} 文件大小不匹配（当前 $(human_bytes "$actual_size") / 期望 $(human_bytes "$expected_size")）"
+            return 1
+        fi
+    fi
+
+    # download 模式：必须 SHA256 校验
     started_at=$(date +%s)
     # 后台 spinner：SHA256 大文件计算时显示实时进度
     local spinner_pid=""
@@ -514,7 +490,7 @@ verify_existing() {
             local frames='⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
             local i=0
             while :; do
-                printf '\r%s  SHA256 计算中...' "${frames:$((i % 8)):1}"
+                printf '\r%s  哈希计算中...' "${frames:$((i % 8)):1}"
                 i=$((i + 1))
                 sleep 0.5
             done
@@ -528,17 +504,17 @@ verify_existing() {
         wait "$spinner_pid" 2>/dev/null || true
         printf '\r\033[K'
     fi
-    log INFO "SHA256 计算完成，耗时 $(duration_text "$elapsed")"
+    log INFO "哈希计算完成，耗时 $(duration_text "$elapsed")"
     if [[ "$actual_sha" == "$expected_sha" ]]; then
         if [[ "$MODE" == download && -f "$target.aria2" ]]; then
             rm -f "$target.aria2"
             log INFO "${label} 校验通过，已清理残留 .aria2 文件"
         fi
-        log OK "${label} SHA256 正确，文件可用"
+        log OK "${label} 哈希校验通过，文件可用"
         return 0
     fi
 
-    log WARN "${label} SHA256 不匹配（当前大小: $(human_bytes "$actual_size")）"
+    log WARN "${label} 哈希不匹配（当前大小: $(human_bytes "$actual_size")）"
     [[ "$MODE" == "download" ]] || return 1
 
     # 已达到（或超过）期望大小但 SHA256 错误，不能再当作“未完成”续传。
@@ -549,7 +525,7 @@ verify_existing() {
         if [[ -f "$target.aria2" ]]; then
             mv "$target.aria2" "$backup.aria2"
         fi
-        log WARN "${label} 已达到目标大小但 SHA256 不匹配，判定为损坏文件"
+        log WARN "${label} 已达到目标大小但哈希不匹配，判定为损坏文件"
         log INFO "已保留坏文件: $(basename "$backup")，将重新下载干净副本"
         return 1
     fi
@@ -606,14 +582,14 @@ cleanup_old_versions() {
     done
 
     if [[ "$KEEP_OLD" -eq 1 ]]; then
-        info "保留 ${label} 旧版本（${#old_files[@]} 个，$(human_size "$total")）"
+        log INFO "保留 ${label} 旧版本（${#old_files[@]} 个，$(human_size "$total")）"
         return 0
     fi
 
     if [[ "$DELETE_OLD" -eq 1 ]]; then
         for f in "${old_files[@]}"; do
             rm -f -- "$f"
-            ok "已删除旧版本: $(basename "$f")"
+            log OK "已删除旧版本: $(basename "$f")"
         done
         return 0
     fi
@@ -626,10 +602,10 @@ cleanup_old_versions() {
     if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
         for f in "${old_files[@]}"; do
             rm -f -- "$f"
-            ok "已删除: $(basename "$f")"
+            log OK "已删除: $(basename "$f")"
         done
     else
-        info "保留旧版本: ${label}"
+        log INFO "保留旧版本: ${label}"
     fi
 }
 
@@ -651,7 +627,15 @@ download_one() {
     local -a mirrors=("$@")
     local -a env_args
 
-    is_selected "$id" || return 0
+    is_selected "$id" "$filename" || return 0
+    # 只处理 U 盘上已存在的 ISO，不下载新 ISO
+    if [[ ! -f "$target" ]]; then
+        if [[ "$MODE" == "check" ]]; then
+            log WARN "${label} 未在 U 盘上找到"
+            FAILED=1
+        fi
+        return 0
+    fi
     DOWNLOAD_OK=0
     log INFO "${label} | 文件: ${filename}"
 
@@ -709,7 +693,7 @@ download_one() {
 }
 
 download_memtest() {
-    is_selected memtest || return 0
+    is_selected memtest "memtest86plus-8.10-x86_64-grub.iso" || return 0
     local label="Memtest86+ 8.10（x86_64 GRUB）"
     local filename="memtest86plus-8.10-x86_64-grub.iso"
     local iso_dest="$DEST"
@@ -813,7 +797,7 @@ download_one \
     "https://mirrors.nju.edu.cn/deepin-cd/releases/25.2.0/amd64/deepin-desktop-community-25.2.0-amd64.iso" \
     "https://mirrors.hust.edu.cn/deepin-cd/releases/25.2.0/amd64/deepin-desktop-community-25.2.0-amd64.iso"
 
-if is_selected clonezilla && [[ "$MODE" == download ]]; then
+if is_selected clonezilla "clonezilla-live-3.3.5-7-amd64.iso" && [[ "$MODE" == download ]]; then
     CLONEZILLA_URL="$(resolve_sourceforge_url \
         "https://sourceforge.net/projects/clonezilla/files/clonezilla_live_stable/3.3.5-7/clonezilla-live-3.3.5-7-amd64.iso/download")"
 else
