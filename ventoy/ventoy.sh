@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
-# Ventoy 版本检测与更新脚本
+# Ventoy 版本检测与安装/升级脚本
 #
 # 用法:
 #   ./ventoy.sh info              检测当前 U 盘上的 Ventoy 版本
 #   ./ventoy.sh check             检测当前版本并与最新版对比
-#   ./ventoy.sh update            下载最新版并升级（需 sudo）
-#   ./ventoy.sh update --dry-run  只显示升级计划，不执行
+#   ./ventoy.sh install           安装/升级 Ventoy（不删 ISO，需 sudo）
+#   ./ventoy.sh install --dry-run 只显示安装计划
+#   ./ventoy.sh update            检测到有更新时升级（需 sudo）
 #   ./ventoy.sh version           只查 GitHub 最新版
 #
 # 特性:
-#   - 通过 EFI 分区 ventoy.json 读取当前版本
-#   - 通过 GitHub API 获取最新版本
-#   - 升级不格式化 U 盘，保留所有 ISO
+#   - 用 sudo grep 直接搜索 EFI 分区原始设备（找到即停，快速）
+#   - 支持 GPT/MBR 分区自动检测
+#   - 安装/升级不格式化 U 盘，保留所有 ISO
 #   - 升级前自动备份 ventoy.json
 #   - 下载后 SHA256 校验
 
@@ -26,7 +27,6 @@ VENTOY_DEVICE=""
 EFI_PART=""
 DATA_PART=""
 MODE="${1:-info}"
-SUDO_REEXEC=0
 
 # ─── 日志 ───────────────────────────────────────────────
 log()  { printf '[%s] [%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" "$2"; }
@@ -38,30 +38,22 @@ err()  { log ERROR "$1" >&2; }
 # ─── 查找磁盘上的 EFI 分区 ──────────────────────────────
 # GPT: 分区类型显示 "EFI"
 # MBR: 分区类型显示 "0xEF"
-# diskutil list 输出格式:  行号: 类型 名称 大小 标识符
-# 取最后一列（标识符）作为分区设备节点
 find_efi_partition() {
     local disk="$1"
     local efi
-    # GPT: "EFI" 在 TYPE 列
     efi=$(diskutil list "$disk" 2>/dev/null | grep 'EFI' | head -1 | awk '{print $NF}')
     [[ -n "$efi" ]] && { printf '%s' "$efi"; return 0; }
-    # MBR: "0xEF" 在 TYPE 列
     efi=$(diskutil list "$disk" 2>/dev/null | grep '0xEF' | head -1 | awk '{print $NF}')
     [[ -n "$efi" ]] && { printf '%s' "$efi"; return 0; }
     return 1
 }
 
 # ─── 查找磁盘上的数据分区 ──────────────────────────────
-# GPT: "Microsoft Basic Data"
-# MBR: "Windows_NTFS" 或 ExFAT
 find_data_partition() {
     local disk="$1"
     local data
-    # GPT
     data=$(diskutil list "$disk" 2>/dev/null | grep 'Microsoft Basic Data' | head -1 | awk '{print $NF}')
     [[ -n "$data" ]] && { printf '%s' "$data"; return 0; }
-    # MBR
     data=$(diskutil list "$disk" 2>/dev/null | grep -E 'Windows_NTFS|ExFAT' | head -1 | awk '{print $NF}')
     [[ -n "$data" ]] && { printf '%s' "$data"; return 0; }
     return 1
@@ -69,7 +61,7 @@ find_data_partition() {
 
 # ─── 查找 Ventoy U 盘 ───────────────────────────────────
 find_ventoy_disk() {
-    # 方法1: 检查 /Volumes 下 ventoy.json（Ventoy 1.0.99+ 数据分区根目录）
+    # 方法1: 检查 /Volumes 下 ventoy.json
     local vol
     for vol in /Volumes/*; do
         [[ -d "$vol" ]] || continue
@@ -84,10 +76,9 @@ find_ventoy_disk() {
         fi
     done
 
-    # 方法2: 扫描所有磁盘，找 EFI + Data 组合（GPT 或 MBR）
+    # 方法2: 扫描所有外置磁盘，找 EFI + Data 组合
     local disk
     for disk in $(diskutil list 2>/dev/null | grep '^/dev/' | awk '{print $1}'); do
-        # 跳过内置磁盘
         diskutil info "$disk" 2>/dev/null | grep -q 'internal, physical' && continue
         local efi_part data_part
         efi_part=$(find_efi_partition "$disk") || true
@@ -103,7 +94,8 @@ find_ventoy_disk() {
     return 1
 }
 
-# ─── 挂载 EFI 分区并读取版本 ────────────────────────────
+# ─── 读取 Ventoy 版本 ───────────────────────────────────
+# EFI 分区中版本格式: set VENTOY_VERSION="1.1.05"
 read_ventoy_version() {
     if [[ -z "$VENTOY_DEVICE" ]]; then
         find_ventoy_disk || return 1
@@ -123,7 +115,7 @@ except:
         return 0
     fi
 
-    # 数据分区没有 ventoy.json，从 EFI 分区原始设备直接读取
+    # 从 EFI 分区原始设备搜索（sudo grep 找到即停，避免读全部分区）
     if [[ -z "$EFI_PART" ]]; then
         find_ventoy_disk || return 1
     fi
@@ -134,16 +126,19 @@ except:
 
     local efi_dev="/dev/$EFI_PART"
 
-    # 用 sudo dd 读取 EFI 分区原始字节，然后搜索版本号
-    local efi_data
-    efi_data=$(sudo dd if="$efi_dev" bs=1M count=33 2>/dev/null || true)
+    # 方式1: sudo grep -m 1 直接搜原始设备，找到即停（最快，无 null 字节问题）
+    CURRENT_VERSION=$(sudo grep -m 1 -aoE 'VENTOY_VERSION="[^"]*"' "$efi_dev" 2>/dev/null | head -1 | sed 's/VENTOY_VERSION="//;s/"//')
 
-    # 从 EFI 分区 GRUB 脚本中提取 set VENTOY_VERSION="x.x.xx"
-    CURRENT_VERSION=$(echo "$efi_data" | strings | grep -oE 'VENTOY_VERSION="[^"]*"' | head -1 | sed 's/VENTOY_VERSION="//;s/"//')
-
-    # fallback: 匹配任意 VERSION="x.x.xx" 格式
+    # 方式2: fallback dd + strings（处理 grep 无法识别的编码）
     if [[ -z "$CURRENT_VERSION" || "$CURRENT_VERSION" == "unknown" ]]; then
-        CURRENT_VERSION=$(echo "$efi_data" | strings | grep -oE 'VERSION="[^"]*"' | head -1 | sed 's/VERSION="//;s/"//')
+        local efi_data
+        efi_data=$(sudo dd if="$efi_dev" bs=1M count=33 2>/dev/null | strings)
+        CURRENT_VERSION=$(echo "$efi_data" | grep -oE 'VENTOY_VERSION="[^"]*"' | head -1 | sed 's/VENTOY_VERSION="//;s/"//')
+    fi
+
+    # 方式3: 匹配任意 VERSION="x.x.xx" 格式
+    if [[ -z "$CURRENT_VERSION" || "$CURRENT_VERSION" == "unknown" ]]; then
+        CURRENT_VERSION=$(sudo grep -m 1 -aoE 'VERSION="[^"]*"' "$efi_dev" 2>/dev/null | head -1 | sed 's/VERSION="//;s/"//')
     fi
 
     [[ -z "$CURRENT_VERSION" ]] && CURRENT_VERSION="unknown"
@@ -190,7 +185,7 @@ version_gt() {
     return 1
 }
 
-# ─── 下载 Ventoy ───────────────────────────────────────
+# ─── 下载 Ventoy 安装包 ─────────────────────────────────
 download_ventoy() {
     local url="${VENTOY_DOWNLOAD_BASE}/v${LATEST_TAG}/ventoy-${LATEST_TAG}-linux.tar.gz"
     local archive="/tmp/ventoy-${LATEST_TAG}-linux.tar.gz"
@@ -210,7 +205,7 @@ download_ventoy() {
         }
     fi
 
-    # 获取 SHA256
+    # SHA256 校验
     local sha_url="${VENTOY_DOWNLOAD_BASE}/v${LATEST_TAG}/sha256.txt"
     local sha_resp
     sha_resp=$(curl -sL --max-time 10 "$sha_url" 2>/dev/null) || true
@@ -243,7 +238,6 @@ download_ventoy() {
         return 1
     }
 
-    # 找到 Ventoy2Disk.sh
     local v2d=""
     v2d=$(find "$extract_dir" -name "Ventoy2Disk.sh" -type f 2>/dev/null | head -1)
     if [[ -z "$v2d" ]]; then
@@ -258,36 +252,34 @@ download_ventoy() {
     return 0
 }
 
-# ─── 执行升级 ───────────────────────────────────────────
-do_update() {
+# ─── 执行安装/升级 ──────────────────────────────────────
+# Ventoy2Disk.sh -i 会自动检测已有安装并保留数据
+do_install() {
     if [[ "${2:-}" == "--dry-run" ]]; then
-        info "=== 升级计划 (dry-run) ==="
-        info "当前版本: $CURRENT_VERSION"
-        info "最新版本: $LATEST_TAG"
+        info "=== 安装计划 (dry-run) ==="
         info "目标设备: $VENTOY_DEVICE"
         info "EFI 分区: $EFI_PART"
         info "数据分区: $DATA_PART"
+        info "当前版本: ${CURRENT_VERSION:-未知}"
+        info "最新版本: $LATEST_TAG"
         info "下载包: ventoy-${LATEST_TAG}-linux.tar.gz"
-        info "升级命令: sudo $VENTOY2DISK -i $VENTOY_DEVICE"
+        info "安装命令: sudo $VENTOY2DISK -i $VENTOY_DEVICE"
         info "ISO 数据不会被删除"
         return 0
     fi
 
-    if [[ "$CURRENT_VERSION" == "$LATEST_TAG" ]]; then
-        ok "已是最新版本 $LATEST_TAG，无需升级"
-        return 0
+    if [[ -z "$VENTOY_DEVICE" ]]; then
+        err "未检测到 U 盘设备"
+        return 1
     fi
 
-    if version_gt "$CURRENT_VERSION" "$LATEST_TAG"; then
-        warn "当前版本 $CURRENT_VERSION 高于已知最新版 $LATEST_TAG（可能是测试版）"
-    fi
-
-    info "准备升级: $CURRENT_VERSION → $LATEST_TAG"
+    info "准备安装 Ventoy $LATEST_TAG"
     info "设备: $VENTOY_DEVICE"
+    info "当前版本: ${CURRENT_VERSION:-未知} → $LATEST_TAG"
     info ""
 
     # 确认
-    printf '即将升级 Ventoy (ISO 数据不会删除)。确认继续? [y/N] '
+    printf '即将安装 Ventoy（已有 Ventoy 时为升级，ISO 数据不会删除）。确认继续? [y/N] '
     local confirm
     read -r confirm || true
     if [[ "$confirm" != "y" && "$confirm" != "Y" ]]; then
@@ -302,7 +294,7 @@ do_update() {
     fi
 
     info ""
-    info "执行升级..."
+    info "执行安装/升级..."
     info "命令: sudo $VENTOY2DISK -i $VENTOY_DEVICE"
     info ""
 
@@ -312,17 +304,16 @@ do_update() {
         ok "已备份 ventoy.json"
     fi
 
-    # 执行升级
+    # 执行安装（-i 保留数据）
     sudo bash "$VENTOY2DISK" -i "$VENTOY_DEVICE" || {
-        err "升级失败!"
+        err "安装失败!"
         return 1
     }
 
-    ok "升级完成!"
+    ok "安装完成!"
     info "请重新插拔 U 盘以生效"
     info "验证: ./ventoy.sh info"
 
-    # 清理
     rm -rf "$EXTRACT_DIR" 2>/dev/null || true
     rm -f "/tmp/ventoy-${LATEST_TAG}-linux.tar.gz" 2>/dev/null || true
 }
@@ -338,7 +329,6 @@ case "$MODE" in
             [[ -n "$DATA_PART" ]] && info "数据: $DATA_PART"
         else
             err "未检测到 Ventoy U 盘"
-            err "提示: 如果 EFI 分区需要挂载，请用 sudo 运行: sudo $0 info"
             exit 1
         fi
         ;;
@@ -353,25 +343,38 @@ case "$MODE" in
             warn "当前版本高于已知最新版"
         else
             warn "有更新可用: $CURRENT_VERSION → $LATEST_TAG"
-            info "运行 './ventoy.sh update' 升级"
+            info "运行 './ventoy.sh install' 升级"
         fi
+        ;;
+    install)
+        info "检测 Ventoy U 盘..."
+        find_ventoy_disk || { err "未检测到 Ventoy U 盘"; exit 1; }
+        ok "设备: $VENTOY_DEVICE"
+        get_latest_version || exit 1
+        read_ventoy_version || true
+        do_install "$MODE" "${2:-}"
         ;;
     update)
         info "检测 Ventoy 版本..."
         read_ventoy_version || exit 1
         get_latest_version || exit 1
-        do_update "$MODE" "${2:-}"
+        if [[ "$CURRENT_VERSION" == "$LATEST_TAG" ]]; then
+            ok "已是最新版本 $LATEST_TAG，无需升级"
+            exit 0
+        fi
+        do_install "$MODE" "${2:-}"
         ;;
     version)
         get_latest_version || exit 1
         ;;
     *)
-        echo "用法: $0 {info|check|update|version}"
+        echo "用法: $0 {info|check|install|update|version}"
         echo ""
         echo "  info      检测当前 U 盘上的 Ventoy 版本"
         echo "  check     检测当前版本并与最新版对比"
-        echo "  update    下载最新版并升级（需 sudo）"
-        echo "  update --dry-run  只显示升级计划"
+        echo "  install   安装/升级 Ventoy（ISO 数据保留，需 sudo）"
+        echo "  install --dry-run  只显示安装计划"
+        echo "  update    检测到有更新时升级（需 sudo）"
         echo "  version   只查 GitHub 最新版"
         exit 1
         ;;

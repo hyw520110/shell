@@ -13,6 +13,9 @@
 #                               disk/partition/tools/boot/minimal/test/cjk
 #                               例: --tag live  --tag live,rescue  --tag tools,disk
 #   --status                    查看正在运行的下载进度
+#   --delete-old               新 ISO 校验通过后直接删除旧版本，不询问
+#   --keep-old                 保留旧版本，不询问也不删除
+#                               默认: 校验通过后交互询问是否删除旧版本
 #   --check                     只校验已有 ISO，不下载
 #   --dry-run                   只显示计划，不下载
 #   --proxy MODE                auto（默认）/direct/proxy
@@ -32,6 +35,8 @@ DEFAULT_DEST="/Volumes/Ventoy"
 DEST="$DEFAULT_DEST"
 ONLY="all"
 TAGS=""
+DELETE_OLD=0
+KEEP_OLD=0
 MODE="download"
 PROXY_MODE="auto"
 MAX_RETRIES=""
@@ -42,6 +47,8 @@ DEST_EXPLICIT=0
 : "${DEST:=$DEFAULT_DEST}"
 : "${ONLY:=all}"
 : "${TAGS:=}"
+: "${DELETE_OLD:=0}"
+: "${KEEP_OLD:=0}"
 : "${MODE:=download}"
 : "${PROXY_MODE:=auto}"
 : "${DEST_EXPLICIT:=0}"
@@ -68,6 +75,14 @@ while [[ $# -gt 0 ]]; do
             [[ $# -ge 2 ]] || die_arg "--only 缺少名称"
             ONLY="$2"
             shift 2
+            ;;
+        --delete-old)
+            DELETE_OLD=1
+            shift
+            ;;
+        --keep-old)
+            KEEP_OLD=1
+            shift
             ;;
         --tag)
             [[ $# -ge 2 ]] || die_arg "--tag 缺少标签"
@@ -177,6 +192,7 @@ case "$PROXY_MODE" in
 esac
 
 [[ -z "$MAX_RETRIES" || "$MAX_RETRIES" =~ ^[0-9]+$ ]] || die_arg "--max-retries 必须是非负整数"
+[[ "$DELETE_OLD" -eq 1 && "$KEEP_OLD" -eq 1 ]] && die_arg "--delete-old 与 --keep-old 不能同时使用"
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 SCRIPT_PATH="$SCRIPT_DIR/$(basename -- "$0")"
@@ -604,6 +620,72 @@ verify_existing() {
     return 1
 }
 
+# 人类可读的文件大小
+human_size() {
+    local size="$1"
+    if [[ "$size" -ge 1073741824 ]]; then
+        awk -v s="$size" 'BEGIN { printf "%.1fG", s/1073741824 }'
+    elif [[ "$size" -ge 1048576 ]]; then
+        awk -v s="$size" 'BEGIN { printf "%.0fM", s/1048576 }'
+    elif [[ "$size" -ge 1024 ]]; then
+        awk -v s="$size" 'BEGIN { printf "%.0fK", s/1024 }'
+    else
+        printf '%sB' "$size"
+    fi
+}
+
+# 新 ISO 校验通过后，清理同名旧版本
+cleanup_old_versions() {
+    local label="$1"
+    local glob="$2"
+    local new_file="$3"
+    local -a old_files=()
+    local f
+    # shellcheck disable=SC2086
+    for f in "$DEST"/$glob; do
+        [[ -f "$f" ]] || continue
+        [[ "$(basename "$f")" == "$new_file" ]] && continue
+        old_files+=("$f")
+    done
+    [[ "${#old_files[@]}" -eq 0 ]] && return 0
+
+    local listing=""
+    local total=0
+    for f in "${old_files[@]}"; do
+        local sz
+        sz=$(file_size "$f" || printf '0')
+        listing+="  $(basename "$f") ($(human_size "$sz"))"$'\n'
+        total=$((total + sz))
+    done
+
+    if [[ "$KEEP_OLD" -eq 1 ]]; then
+        info "保留 ${label} 旧版本（${#old_files[@]} 个，$(human_size "$total")）"
+        return 0
+    fi
+
+    if [[ "$DELETE_OLD" -eq 1 ]]; then
+        for f in "${old_files[@]}"; do
+            rm -f -- "$f"
+            ok "已删除旧版本: $(basename "$f")"
+        done
+        return 0
+    fi
+
+    # 交互询问
+    printf '检测到 %s 的旧版本:\n%s' "$label" "$listing"
+    printf '释放空间约 %s。删除旧版本? [y/N] ' "$(human_size "$total")"
+    local confirm
+    read -r confirm || true
+    if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
+        for f in "${old_files[@]}"; do
+            rm -f -- "$f"
+            ok "已删除: $(basename "$f")"
+        done
+    else
+        info "保留旧版本: ${label}"
+    fi
+}
+
 download_one() {
     local id="$1"
     local label="$2"
@@ -612,10 +694,11 @@ download_one() {
     local expected_sha="$5"
     local expected_size="${6:-0}"
     local tags="${7:-}"
-    if [[ $# -gt 7 ]]; then
-        shift 7
+    local old_glob="${8:-}"
+    if [[ $# -gt 8 ]]; then
+        shift 8
     else
-        shift 6
+        shift 7
     fi
     local target="$DEST/$filename"
     local -a mirrors=("$@")
@@ -632,6 +715,10 @@ download_one() {
 
     if verify_existing "$label" "$target" "$expected_sha" "$expected_size"; then
         DOWNLOAD_OK=1
+        # 新 ISO 校验通过后，清理同名旧版本
+        if [[ "$MODE" == "download" && -n "$old_glob" ]]; then
+            cleanup_old_versions "$label" "$old_glob" "$filename"
+        fi
         return 0
     fi
 
@@ -793,9 +880,10 @@ download_one \
     "deepin-desktop-community-25.2.0-amd64.iso" \
     "f875c9a605bfe6a8425d1d353a3c1ec755bf37f5b0a3231ca19e2145da0ff450" \
     "6976131072" \
+    "live,os,desktop,linux,cjk" \
+    "deepin-desktop-community-*-amd64.iso" \
     "https://mirrors.aliyun.com/deepin-cd/releases/25.2.0/amd64/deepin-desktop-community-25.2.0-amd64.iso" \
     "https://mirrors.nju.edu.cn/deepin-cd/releases/25.2.0/amd64/deepin-desktop-community-25.2.0-amd64.iso" \
-    "live,os,desktop,linux,cjk" \
     "https://mirrors.hust.edu.cn/deepin-cd/releases/25.2.0/amd64/deepin-desktop-community-25.2.0-amd64.iso"
 
 if is_selected clonezilla && [[ "$MODE" == download ]]; then
@@ -811,7 +899,8 @@ download_one \
     "clonezilla-live-3.3.5-7-amd64.iso" \
     "4e45d76586bfdfa41490141d5f416cfe8d84b9f655a572acd40001b24f123573" \
     "0" \
-    "live,rescue,backup,disk"
+    "live,rescue,backup,disk" \
+    "clonezilla-live-*-amd64.iso"
 
 download_one \
     "manjaro" \
@@ -820,7 +909,8 @@ download_one \
     "manjaro-kde-26.1.0-260812-linux71.iso" \
     "711b64362abe0b45348dc33bd4a2c654641e069b50ae9ae37c01771da880aa99" \
     "5534201856" \
-    "live,os,desktop,linux"
+    "live,os,desktop,linux" \
+    "manjaro-kde-*-linux*.iso"
 
 download_one \
     "openeuler" \
@@ -829,7 +919,8 @@ download_one \
     "openEuler-24.03-LTS-SP2-x86_64-dvd.iso" \
     "6044b168ed08561b171dbd4559f7f3fcfa75ff2f3c286248c1919b601e21e1f2" \
     "4706009088" \
-    "os,server,linux"
+    "os,server,linux" \
+    "openEuler-*-x86_64-dvd.iso"
 
 download_one \
     "ubuntu" \
@@ -839,6 +930,7 @@ download_one \
     "601e30fbf5d97759367c632e2c33630665039b7e2158fd068403da3ccf1bda1f" \
     "0" \
     "live,os,desktop,linux" \
+    "ubuntu-*-desktop-amd64.iso" \
     "https://mirrors.aliyun.com/ubuntu-releases/26.04.1/ubuntu-26.04.1-desktop-amd64.iso" \
     "https://mirrors.tuna.tsinghua.edu.cn/ubuntu-releases/26.04.1/ubuntu-26.04.1-desktop-amd64.iso" \
     "https://mirrors.ustc.edu.cn/ubuntu-releases/26.04.1/ubuntu-26.04.1-desktop-amd64.iso"
@@ -850,7 +942,8 @@ download_one \
     "gparted-live-1.8.1-6-amd64.iso" \
     "d789c38779f0d6f7026c12f44c2c52a04f66e28a1aea7d51f3045ad1bbf28411" \
     "0" \
-    "live,tools,disk,partition"
+    "live,tools,disk,partition" \
+    "gparted-live-*-amd64.iso"
 
 download_one \
     "supergrub2" "Super Grub2 Disk 2.06s4（多架构）" \
@@ -873,7 +966,8 @@ download_one \
     "https://distro.ibiblio.org/tinycorelinux/17.x/x86/release/TinyCore-17.1.iso" \
     "TinyCore-17.1.iso" \
     "877f65d7e4fd2629ff06ebdd24dc982b50141fe3f8c8b0e7f01e089cec365357" "27262976" \
-    "live,os,minimal,linux"
+    "live,os,minimal,linux" \
+    "TinyCore-*.iso"
 
 download_one \
     "systemrescue" "SystemRescue 13.02（amd64）" \
@@ -881,6 +975,7 @@ download_one \
     "systemrescue-13.02-amd64.iso" \
     "ad4d670b72859d887c7960142a9a9d36a3e50446694a035e254442f65d6e7572" "0" \
     "live,rescue,tools,disk" \
+    "systemrescue-*-amd64.iso" \
     "https://downloads.sourceforge.net/project/systemrescuecd/sysresccd-x86/13.02/systemrescue-13.02-amd64.iso"
 
 download_memtest
