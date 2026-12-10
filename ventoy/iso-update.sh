@@ -5,7 +5,8 @@
 #   ./iso-update.sh [选项]
 #
 # 选项:
-#   --dest DIR                  指定 Ventoy 目录，默认 /Volumes/Ventoy
+#   --dest DIR                  指定下载目录；默认自动检测 Ventoy U 盘
+#                               未检测到时提示输入，回车则用 ~/Downloads
 #   --only NAME                 all/tools/deepin/clonezilla/manjaro/openeuler
 #                               ubuntu/gparted/supergrub2/memtest/netboot/tinycore/systemrescue
 #   --tag KW[,KW...]           按标签筛选: live/os/desktop/server/linux/rescue/backup
@@ -110,6 +111,45 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+# 自动检测 Ventoy U 盘（仅在未显式指定 --dest 或位置参数时）
+if [[ "$DEST_EXPLICIT" -eq 0 ]]; then
+    # Ventoy U 盘特征: /Volumes/Ventoy 或挂载卷中存在 ventoy 标记文件
+    VENTOY_FOUND=""
+    # 1. 检查默认路径
+    if [[ -d "/Volumes/Ventoy" ]] && [[ -w "/Volumes/Ventoy" ]]; then
+        VENTOY_FOUND="/Volumes/Ventoy"
+    fi
+    # 2. 扫描所有挂载卷，查找 Ventoy 标记 (ventoy.json 或 .ventoy2_disk)
+    if [[ -z "$VENTOY_FOUND" ]]; then
+        for _vol in /Volumes/*; do
+            [[ -d "$_vol" ]] || continue
+            [[ -w "$_vol" ]] || continue
+            if [[ -f "$_vol/ventoy.json" || -f "$_vol/.ventoy2_disk" ]]; then
+                VENTOY_FOUND="$_vol"
+                break
+            fi
+        done
+    fi
+
+    if [[ -n "$VENTOY_FOUND" ]]; then
+        DEST="$VENTOY_FOUND"
+        DEFAULT_DEST="$DEST"
+    else
+        # 未检测到 Ventoy，提示用户输入
+        printf '[提示] 未检测到 Ventoy U 盘\n'
+        printf '请输入 ISO 下载目录（回车默认 ~/Downloads）: '
+        read -r user_dest || true
+        if [[ -n "$user_dest" ]]; then
+            DEST="$user_dest"
+            DEFAULT_DEST="$DEST"
+        else
+            DEST="${HOME}/Downloads"
+            DEFAULT_DEST="$DEST"
+        fi
+        DEST_EXPLICIT=1  # 已确定目标，不再重复检测
+    fi
+fi
 
 case "$ONLY" in
     all|tools|deepin|clonezilla|manjaro|openeuler|ubuntu|gparted|supergrub2|memtest|netboot|tinycore|systemrescue) ;;
