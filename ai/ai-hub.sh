@@ -4151,17 +4151,43 @@ manage_mcp_servers_menu() {
     local opts=()
     local ids=()
     local m idx=0
+    # 按 view_group 分组（与 -m 只读查看同一套分组体系），HEADER 头可用空格批量勾选整组。
+    local -A gmap=()
+    while IFS='|' read -r _k _v; do
+        [[ -n "$_k" ]] && gmap["$_k"]="${_v:-其他}"
+    done < <(view_group_map "${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/mcp")
+    local -A members=()
+    local m id g
     for m in "${mcp_servers[@]}"; do
-        local id="${m%%:*}"
-        local rest="${m#*:}"
-        local name="${rest%%:*}"
-        local status_text="${YELLOW}未安装${NC}"
-        if is_mcp_server_installed "$id"; then
-            status_text="${GREEN}已安装${NC}"
-        fi
-        opts+=("${name} ($id) - ${status_text}")
-        ids+=("$id")
-        idx=$((idx + 1))
+        id="${m%%:*}"
+        g="${gmap[$id]:-其他}"
+        members["$g"]+="${m}"$'\n'
+    done
+    local -a ordered=() _g
+    while IFS= read -r _g; do
+        [[ -n "$_g" && -n "${members[$_g]:-}" ]] && ordered+=("$_g")
+    done < <(known_view_groups)
+    local _og _placed=""
+    for _og in "${ordered[@]}"; do _placed+=" $_og"; done
+    for g in "${!members[@]}"; do
+        [[ " $_placed " == *" $g "* ]] || ordered+=("$g")
+    done
+    for g in "${ordered[@]}"; do
+        opts+=("HEADER:${g}")
+        ids+=("")
+        while IFS= read -r m; do
+            [[ -z "$m" ]] && continue
+            id="${m%%:*}"
+            local rest="${m#*:}"
+            local name="${rest%%:*}"
+            local status_text="${YELLOW}未安装${NC}"
+            if is_mcp_server_installed "$id"; then
+                status_text="${GREEN}已安装${NC}"
+            fi
+            opts+=("${name} ($id) - ${status_text}")
+            ids+=("$id")
+            idx=$((idx + 1))
+        done <<< "${members[$g]}"
     done
     [[ ${#opts[@]} -eq 0 ]] && { warn_log "没有可用的 MCP 服务器配置"; return 0; }
 
@@ -4343,24 +4369,49 @@ remove_mcp_servers_cli() {
 manage_skills() {
     echo -e "\n${CYAN} Skills 技能管理${NC}"
     local opts=() ids=() idx=0
-    local s sid sname sd sc
+    # 按 view_group 分组（与 -s 只读查看同一套分组体系），HEADER 头可用空格批量勾选整组。
+    local -A gmap=()
+    while IFS='|' read -r _k _v; do
+        [[ -n "$_k" ]] && gmap["$_k"]="${_v:-其他}"
+    done < <(view_group_map "${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/skills")
+    local -A members=()
+    local s sid sname sd sc g
     for s in "${SKILLS[@]}"; do
         IFS='|' read -r sid sname sd sc <<< "$s"
-        ids+=("$sid")
-        if is_skill_installed "$sid"; then
-            local missing_ext
-            missing_ext=$(skill_missing_recommended_extension_count "$sid")
-            if [[ "$missing_ext" -gt 0 ]]; then
-                opts+=("${sname} [$sc] - ${GREEN}已安装${NC}，推荐扩展缺失: ${missing_ext}")
+        g="${gmap[$sid]:-其他}"
+        members["$g"]+="${s}"$'\n'
+    done
+    local -a ordered=() _g
+    while IFS= read -r _g; do
+        [[ -n "$_g" && -n "${members[$_g]:-}" ]] && ordered+=("$_g")
+    done < <(known_view_groups)
+    local _og _placed=""
+    for _og in "${ordered[@]}"; do _placed+=" $_og"; done
+    for g in "${!members[@]}"; do
+        [[ " $_placed " == *" $g "* ]] || ordered+=("$g")
+    done
+    for g in "${ordered[@]}"; do
+        opts+=("HEADER:${g}")
+        ids+=("")
+        while IFS= read -r s; do
+            [[ -z "$s" ]] && continue
+            IFS='|' read -r sid sname sd sc <<< "$s"
+            ids+=("$sid")
+            if is_skill_installed "$sid"; then
+                local missing_ext
+                missing_ext=$(skill_missing_recommended_extension_count "$sid")
+                if [[ "$missing_ext" -gt 0 ]]; then
+                    opts+=("${sname} [$sc] - ${GREEN}已安装${NC}，推荐扩展缺失: ${missing_ext}")
+                else
+                    opts+=("${sname} [$sc] - ${GREEN}已安装${NC}")
+                fi
             else
-                opts+=("${sname} [$sc] - ${GREEN}已安装${NC}")
+                local ext_hint=""
+                [[ "$(skill_missing_recommended_extension_count "$sid")" -gt 0 ]] && ext_hint="，含推荐扩展命令"
+                opts+=("${sname} [$sc] - ${YELLOW}未安装${NC}${ext_hint}")
             fi
-        else
-            local ext_hint=""
-            [[ "$(skill_missing_recommended_extension_count "$sid")" -gt 0 ]] && ext_hint="，含推荐扩展命令"
-            opts+=("${sname} [$sc] - ${YELLOW}未安装${NC}${ext_hint}")
-        fi
-        idx=$((idx + 1))
+            idx=$((idx + 1))
+        done <<< "${members[$g]}"
     done
     [[ ${#opts[@]} -eq 0 ]] && { warn_log "没有可用技能"; return 0; }
     local res
