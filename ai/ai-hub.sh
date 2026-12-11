@@ -4148,9 +4148,10 @@ install_hermes_skill_from_aihub_json() {
 }
 
 manage_mcp_servers_menu() {
-    local opts=()
-    local ids=()
-    local m idx=0
+    # Tabs: 0=全部 1=已安装 2=未安装（全局变量供 menu_select 子 shell 读取）
+    _MCP_FILTER_TABS=("全部" "已安装" "未安装")
+    local cur_tab=0
+    _MCP_FILTER_TAB=0
     # 按 view_group 分组（与 -m 只读查看同一套分组体系），HEADER 头可用空格批量勾选整组。
     local -A gmap=()
     while IFS='|' read -r _k _v; do
@@ -4177,48 +4178,55 @@ manage_mcp_servers_menu() {
     for g in "${!members[@]}"; do
         [[ " $_placed " == *" $g "* ]] || ordered+=("$g")
     done
-    # 状态过滤：全部 / 已安装 / 未安装（菜单选择，默认全部）
-    local -A match=()
-    local _fres _filtered=0
-    _fres=$(menu_select "过滤显示（↑↓选择，回车确认）" "false" "false" "" "" "" "全部" "已安装" "未安装")
-    [[ -z "$_fres" ]] && return 0
-    case "$_fres" in
-        0) for m in "${mcp_servers[@]}"; do id="${m%%:*}"; match["$id"]=1; done ;;
-        1) for m in "${mcp_servers[@]}"; do id="${m%%:*}"; is_mcp_server_installed "$id" && match["$id"]=1; done ;;
-        2) for m in "${mcp_servers[@]}"; do id="${m%%:*}"; is_mcp_server_installed "$id" || match["$id"]=1; done ;;
-    esac
-        for g in "${ordered[@]}"; do
-        opts+=("HEADER:${g}")
-        ids+=("")
-        while IFS= read -r m; do
-            [[ -z "$m" ]] && continue
-            id="${m%%:*}"
-            [[ -z "${match[$id]:-}" ]] && continue
-            _filtered=$((_filtered + 1))
-            local rest="${m#*:}"
-            local name="${rest%%:*}"
-            # 用途 = description 首句截断（比裸 id 有用得多）
-            local sd_short="${dmap[$id]:-}"
-            if [[ ${#sd_short} -gt 26 ]]; then
-                sd_short="${sd_short:0:26}…"
-            fi
-            local status_text="${YELLOW}未安装${NC}"
-            if is_mcp_server_installed "$id"; then
-                status_text="${GREEN}已安装${NC}"
-            fi
-            opts+=("${name} (${id}) — ${sd_short} - ${status_text}")
-            ids+=("$id")
-            idx=$((idx + 1))
-        done <<< "${members[$g]}"
-    done
-    [[ $_filtered -eq 0 ]] && { warn_log "没有匹配的 MCP 服务器"; return 0; }
-    [[ ${#opts[@]} -eq 0 ]] && { warn_log "没有可用的 MCP 服务器配置"; return 0; }
 
-    local res
-    _MENU_ALT_SCREEN=true
-    res=$(menu_select " MCP 服务器（按需勾选）" "true" "true" "" "" "" "${opts[@]}")
-    _MENU_ALT_SCREEN=false
-    [[ "$res" == "EXIT" || -z "$res" ]] && return 0
+    while true; do
+        # 按当前 Tab 过滤
+        local -A match=()
+        case "$cur_tab" in
+            0) for m in "${mcp_servers[@]}"; do id="${m%%:*}"; match["$id"]=1; done ;;
+            1) for m in "${mcp_servers[@]}"; do id="${m%%:*}"; is_mcp_server_installed "$id" && match["$id"]=1; done ;;
+            2) for m in "${mcp_servers[@]}"; do id="${m%%:*}"; is_mcp_server_installed "$id" || match["$id"]=1; done ;;
+        esac
+        # 构建过滤后的分组列表
+        local opts=() ids=() idx=0 _filtered=0
+        for g in "${ordered[@]}"; do
+            opts+=("HEADER:${g}")
+            ids+=("")
+            while IFS= read -r m; do
+                [[ -z "$m" ]] && continue
+                id="${m%%:*}"
+                [[ -z "${match[$id]:-}" ]] && continue
+                _filtered=$((_filtered + 1))
+                local rest="${m#*:}"
+                local name="${rest%%:*}"
+                # 用途 = description 首句截断（比裸 id 有用得多）
+                local sd_short="${dmap[$id]:-}"
+                if [[ ${#sd_short} -gt 26 ]]; then
+                    sd_short="${sd_short:0:26}…"
+                fi
+                local status_text="${YELLOW}未安装${NC}"
+                if is_mcp_server_installed "$id"; then
+                    status_text="${GREEN}已安装${NC}"
+                fi
+                opts+=("${name} (${id}) — ${sd_short} - ${status_text}")
+                ids+=("$id")
+                idx=$((idx + 1))
+            done <<< "${members[$g]}"
+        done
+        [[ $_filtered -eq 0 ]] && { warn_log "没有匹配的 MCP 服务器"; return 0; }
+
+        _MCP_FILTER_TAB=$cur_tab
+        local res
+        _MENU_ALT_SCREEN=true
+        res=$(menu_select " MCP 服务器（按需勾选）" "true" "true" "" "_MCP_FILTER_TABS" "_MCP_FILTER_TAB" "${opts[@]}")
+        _MENU_ALT_SCREEN=false
+
+        if [[ "$res" == TAB:* ]]; then
+            IFS=':' read -r _ _tab_idx _tab_sel _tab_cur _tab_focus <<< "$res"
+            cur_tab=$_tab_idx
+            continue
+        fi
+        [[ "$res" == "EXIT" || -z "$res" ]] && return 0
 
     local targets=()
     local names=()
@@ -4264,6 +4272,7 @@ manage_mcp_servers_menu() {
         add_all_mcp_configs_to_file "${targets[$i]}" "${selected_configs[@]}" && echo "成功" || echo "失败"
     done
     for id in "${selected_ids[@]}"; do install_mcp_server_package "$id"; done
+    done
 }
 
 manage_mcp_servers() {
@@ -4391,7 +4400,10 @@ remove_mcp_servers_cli() {
 }
 manage_skills() {
     echo -e "\n${CYAN} Skills 技能管理${NC}"
-    local opts=() ids=() idx=0
+    # Tabs: 0=全部 1=已安装 2=未安装（全局变量供 menu_select 子 shell 读取）
+    _SKILLS_FILTER_TABS=("全部" "已安装" "未安装")
+    local cur_tab=0
+    _SKILLS_FILTER_TAB=0
     # 按 view_group 分组（与 -s 只读查看同一套分组体系），HEADER 头可用空格批量勾选整组。
     local -A gmap=()
     while IFS='|' read -r _k _v; do
@@ -4413,53 +4425,61 @@ manage_skills() {
     for g in "${!members[@]}"; do
         [[ " $_placed " == *" $g "* ]] || ordered+=("$g")
     done
-    # 状态过滤：全部 / 已安装 / 未安装（菜单选择，默认全部）
-    local -A match=()
-    local _fres _filtered=0
-    _fres=$(menu_select "过滤显示（↑↓选择，回车确认）" "false" "false" "" "" "" "全部" "已安装" "未安装")
-    [[ -z "$_fres" ]] && return 0
-    case "$_fres" in
-        0) for s in "${SKILLS[@]}"; do IFS='|' read -r sid _r1 _r2 _r3 <<< "$s"; match["$sid"]=1; done ;;
-        1) for s in "${SKILLS[@]}"; do IFS='|' read -r sid _r1 _r2 _r3 <<< "$s"; is_skill_installed "$sid" && match["$sid"]=1; done ;;
-        2) for s in "${SKILLS[@]}"; do IFS='|' read -r sid _r1 _r2 _r3 <<< "$s"; is_skill_installed "$sid" || match["$sid"]=1; done ;;
-    esac
-    for g in "${ordered[@]}"; do
-        opts+=("HEADER:${g}")
-        ids+=("")
-        while IFS= read -r s; do
-            [[ -z "$s" ]] && continue
-            IFS='|' read -r sid sname sd sc <<< "$s"
-            [[ -z "${match[$sid]:-}" ]] && continue
-            _filtered=$((_filtered + 1))
-            ids+=("$sid")
-            # 用途 = description 首句截断（比 [shared] 有用得多）
-            local sd_short="${sd}"
-            if [[ ${#sd_short} -gt 26 ]]; then
-                sd_short="${sd_short:0:26}…"
-            fi
-            if is_skill_installed "$sid"; then
-                local missing_ext
-                missing_ext=$(skill_missing_recommended_extension_count "$sid")
-                if [[ "$missing_ext" -gt 0 ]]; then
-                    opts+=("${sname} — ${sd_short} - ${GREEN}已安装${NC}，推荐扩展缺失: ${missing_ext}")
-                else
-                    opts+=("${sname} — ${sd_short} - ${GREEN}已安装${NC}")
+
+    while true; do
+        # 按当前 Tab 过滤
+        local -A match=()
+        case "$cur_tab" in
+            0) for s in "${SKILLS[@]}"; do IFS='|' read -r sid _r1 _r2 _r3 <<< "$s"; match["$sid"]=1; done ;;
+            1) for s in "${SKILLS[@]}"; do IFS='|' read -r sid _r1 _r2 _r3 <<< "$s"; is_skill_installed "$sid" && match["$sid"]=1; done ;;
+            2) for s in "${SKILLS[@]}"; do IFS='|' read -r sid _r1 _r2 _r3 <<< "$s"; is_skill_installed "$sid" || match["$sid"]=1; done ;;
+        esac
+        # 构建过滤后的分组列表
+        local opts=() ids=() idx=0 _filtered=0
+        for g in "${ordered[@]}"; do
+            opts+=("HEADER:${g}")
+            ids+=("")
+            while IFS= read -r s; do
+                [[ -z "$s" ]] && continue
+                IFS='|' read -r sid sname sd sc <<< "$s"
+                [[ -z "${match[$sid]:-}" ]] && continue
+                _filtered=$((_filtered + 1))
+                ids+=("$sid")
+                # 用途 = description 首句截断（比 [shared] 有用得多）
+                local sd_short="${sd}"
+                if [[ ${#sd_short} -gt 26 ]]; then
+                    sd_short="${sd_short:0:26}…"
                 fi
-            else
-                local ext_hint=""
-                [[ "$(skill_missing_recommended_extension_count "$sid")" -gt 0 ]] && ext_hint="，含推荐扩展命令"
-                opts+=("${sname} — ${sd_short} - ${YELLOW}未安装${NC}${ext_hint}")
-            fi
-            idx=$((idx + 1))
-        done <<< "${members[$g]}"
-    done
-    [[ $_filtered -eq 0 ]] && { warn_log "没有匹配的技能"; return 0; }
-    [[ ${#opts[@]} -eq 0 ]] && { warn_log "没有可用技能"; return 0; }
-    local res
-    _MENU_ALT_SCREEN=true
-    res=$(menu_select "可用技能（按需勾选）" "true" "true" "" "" "" "${opts[@]}")
-    _MENU_ALT_SCREEN=false
-    [[ "$res" == "EXIT" || -z "$res" ]] && return
+                if is_skill_installed "$sid"; then
+                    local missing_ext
+                    missing_ext=$(skill_missing_recommended_extension_count "$sid")
+                    if [[ "$missing_ext" -gt 0 ]]; then
+                        opts+=("${sname} — ${sd_short} - ${GREEN}已安装${NC}，推荐扩展缺失: ${missing_ext}")
+                    else
+                        opts+=("${sname} — ${sd_short} - ${GREEN}已安装${NC}")
+                    fi
+                else
+                    local ext_hint=""
+                    [[ "$(skill_missing_recommended_extension_count "$sid")" -gt 0 ]] && ext_hint="，含推荐扩展命令"
+                    opts+=("${sname} — ${sd_short} - ${YELLOW}未安装${NC}${ext_hint}")
+                fi
+                idx=$((idx + 1))
+            done <<< "${members[$g]}"
+        done
+        [[ $_filtered -eq 0 ]] && { warn_log "没有匹配的技能"; return 0; }
+
+        _SKILLS_FILTER_TAB=$cur_tab
+        local res
+        _MENU_ALT_SCREEN=true
+        res=$(menu_select "可用技能（按需勾选）" "true" "true" "" "_SKILLS_FILTER_TABS" "_SKILLS_FILTER_TAB" "${opts[@]}")
+        _MENU_ALT_SCREEN=false
+
+        if [[ "$res" == TAB:* ]]; then
+            IFS=':' read -r _ _tab_idx _tab_sel _tab_cur _tab_focus <<< "$res"
+            cur_tab=$_tab_idx
+            continue
+        fi
+        [[ "$res" == "EXIT" || -z "$res" ]] && return
     local selected
     for selected in $res; do
         sid="${ids[$selected]}"
@@ -4473,6 +4493,7 @@ manage_skills() {
         install_skill "$sid" "prompt" && success_log "已安装" || error_log "失败"
     done
     read -p "按回车返回..."
+    done
 }
 
 # 输出格式: 首行 = JSON 里的 group 字段名，之后每行 = 一个组名（按显示顺序）。
