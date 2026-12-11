@@ -1682,7 +1682,9 @@ execute_build() {
     local maven_exit_code
 
     CMD_ARRAY=("$BUILD_COMMAND" "${MAVEN_BUILD_ARGS[@]}")
-    log_info "执行构建命令: ${CMD_ARRAY[*]}"
+    # 精简输出：INFO 只提示开始执行；完整命令过长，降级为 DEBUG 供排查。
+    log_debug "构建命令: ${CMD_ARRAY[*]}"
+    log_info "执行"
     set +e
     if [[ "$VERBOSE_MODE" == true ]]; then
         "${CMD_ARRAY[@]}" 2>&1 | tee -a "$BUILD_LOG_FILE"
