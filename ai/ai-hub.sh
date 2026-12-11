@@ -4177,15 +4177,15 @@ manage_mcp_servers_menu() {
     for g in "${!members[@]}"; do
         [[ " $_placed " == *" $g "* ]] || ordered+=("$g")
     done
-    # 状态过滤：全部 / 已安装 / 未安装（横向显示，默认全部）
+    # 状态过滤：全部 / 已安装 / 未安装（菜单选择，默认全部）
     local -A match=()
     local _fres _filtered=0
-    read -p "过滤显示 [1]全部 [2]已安装 [3]未安装 (默认1): " _fres
-    _fres="${_fres:-1}"
+    _fres=$(menu_select "过滤显示（↑↓选择，回车确认）" "false" "false" "" "" "" "全部" "已安装" "未安装")
+    [[ -z "$_fres" ]] && return 0
     case "$_fres" in
-        2) for m in "${mcp_servers[@]}"; do id="${m%%:*}"; is_mcp_server_installed "$id" && match["$id"]=1; done ;;
-        3) for m in "${mcp_servers[@]}"; do id="${m%%:*}"; is_mcp_server_installed "$id" || match["$id"]=1; done ;;
-        *) for m in "${mcp_servers[@]}"; do id="${m%%:*}"; match["$id"]=1; done ;;
+        0) for m in "${mcp_servers[@]}"; do id="${m%%:*}"; match["$id"]=1; done ;;
+        1) for m in "${mcp_servers[@]}"; do id="${m%%:*}"; is_mcp_server_installed "$id" && match["$id"]=1; done ;;
+        2) for m in "${mcp_servers[@]}"; do id="${m%%:*}"; is_mcp_server_installed "$id" || match["$id"]=1; done ;;
     esac
         for g in "${ordered[@]}"; do
         opts+=("HEADER:${g}")
@@ -4413,15 +4413,15 @@ manage_skills() {
     for g in "${!members[@]}"; do
         [[ " $_placed " == *" $g "* ]] || ordered+=("$g")
     done
-    # 状态过滤：全部 / 已安装 / 未安装（横向显示，默认全部）
+    # 状态过滤：全部 / 已安装 / 未安装（菜单选择，默认全部）
     local -A match=()
     local _fres _filtered=0
-    read -p "过滤显示 [1]全部 [2]已安装 [3]未安装 (默认1): " _fres
-    _fres="${_fres:-1}"
+    _fres=$(menu_select "过滤显示（↑↓选择，回车确认）" "false" "false" "" "" "" "全部" "已安装" "未安装")
+    [[ -z "$_fres" ]] && return 0
     case "$_fres" in
-        2) for s in "${SKILLS[@]}"; do IFS='|' read -r sid _r1 _r2 _r3 <<< "$s"; is_skill_installed "$sid" && match["$sid"]=1; done ;;
-        3) for s in "${SKILLS[@]}"; do IFS='|' read -r sid _r1 _r2 _r3 <<< "$s"; is_skill_installed "$sid" || match["$sid"]=1; done ;;
-        *) for s in "${SKILLS[@]}"; do IFS='|' read -r sid _r1 _r2 _r3 <<< "$s"; match["$sid"]=1; done ;;
+        0) for s in "${SKILLS[@]}"; do IFS='|' read -r sid _r1 _r2 _r3 <<< "$s"; match["$sid"]=1; done ;;
+        1) for s in "${SKILLS[@]}"; do IFS='|' read -r sid _r1 _r2 _r3 <<< "$s"; is_skill_installed "$sid" && match["$sid"]=1; done ;;
+        2) for s in "${SKILLS[@]}"; do IFS='|' read -r sid _r1 _r2 _r3 <<< "$s"; is_skill_installed "$sid" || match["$sid"]=1; done ;;
     esac
     for g in "${ordered[@]}"; do
         opts+=("HEADER:${g}")
