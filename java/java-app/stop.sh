@@ -427,16 +427,59 @@ pid_belongs_to_app() {
     [[ -n "$state" && "$state" != *Z* && "$command_line" == *"$BASE_DIR/"* && "$command_line" =~ $java_pattern ]]
 }
 
+# 常见 pid 文件位置：项目可能用不同命名/位置记录运行进程
+# （start.sh 约定 ${APP_NAME}.pid；runner 类脚本常用 logs/java.pid 等）。
+pid_file_candidates() {
+    printf '%s\n' "${BASE_DIR}/${APP_NAME}.pid" "${BASE_DIR}/logs/${APP_NAME}.pid" "${BASE_DIR}/logs/java.pid" "${BASE_DIR}/logs/app.pid"
+    find "${BASE_DIR}/logs" -maxdepth 1 -name '*.pid' -type f 2>/dev/null || true
+}
+
+# 构建包装进程（maven spring-boot:run / gradle bootJar 等）：命令行引用项目目录。
+pid_is_build_wrapper() {
+    local pid="$1" command_line state
+    [[ "$pid" =~ ^[0-9]+$ && "$pid" -gt 1 ]] || return 1
+    command_line=$(ps -p "$pid" -o command= 2>/dev/null || true)
+    state=$(ps -p "$pid" -o stat= 2>/dev/null || true)
+    [[ -z "$state" || "$state" == *Z* ]] && return 1
+    [[ "$command_line" == *"$BASE_DIR/"* ]] || return 1
+    [[ "$command_line" == *"spring-boot:run"* || "$command_line" == *"bootJar"* || "$command_line" == *"/target/classes"* ]]
+}
+
 get_application_pid() {
-    local pid=""
-    if [ -f "$PID_FILE" ]; then
-        pid=$(cat "$PID_FILE")
-        if pid_belongs_to_app "$pid"; then printf '%s|PID文件\n' "$pid"; return 0; fi
-    fi
+    local pid="" pid_file
+    while IFS= read -r pid_file; do
+        [ -f "$pid_file" ] || continue
+        pid=$(cat "$pid_file" 2>/dev/null || true)
+        if pid_belongs_to_app "$pid"; then printf '%s|PID文件(%s)\n' "$pid" "${pid_file#"$BASE_DIR"/}"; return 0; fi
+    done < <(pid_file_candidates)
+    # 排除自身与父 shell：调用方命令行若引用项目路径（如调试命令含 java 关键字），
+    # pgrep -f java 会误匹配终端进程，将终端当作应用进程停止。
+    local self_pids=" $$ $PPID"
     while IFS= read -r pid; do
+        case "$self_pids" in *" $pid "*) continue ;; esac
         if pid_belongs_to_app "$pid"; then printf '%s|应用路径\n' "$pid"; return 0; fi
     done < <(pgrep -f java 2>/dev/null || true)
+    # 构建包装进程兜底：spring-boot:run / bootJar 包装器（maven/gradle 自身也是 java 进程）
+    while IFS= read -r pid; do
+        if pid_is_build_wrapper "$pid"; then printf '%s|构建包装进程\n' "$pid"; return 0; fi
+    done < <(ps -axo pid=,command= 2>/dev/null | awk -v root="$BASE_DIR" 'index($0, root) > 0 { print $1 }')
     return 1
+}
+
+# 停止辅助端口监听进程（Appium、前端 dev server 等）：端口由项目 .env 的
+# APP_PORTS 声明（空格分隔），脚本不硬编码任何项目端口。
+stop_aux_port_listeners() {
+    [ -n "${APP_PORTS:-}" ] || return 0
+    local port pids
+    for port in $APP_PORTS; do
+        [[ "$port" =~ ^[0-9]+$ ]] || continue
+        pids=$(lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null | sort -u || true)
+        [ -n "$pids" ] || continue
+        log_info "停止端口 $port 监听进程: PIDs=$pids"
+        kill -TERM $pids 2>/dev/null || true
+        sleep 2
+        kill -KILL $pids 2>/dev/null || true
+    done
 }
 
 # 检查进程是否存在
@@ -838,6 +881,7 @@ stop_application() {
     if ! pid_info=$(get_application_pid); then
         log_info "应用未运行或已停止"
         [ -f "$PID_FILE" ] && rm -f "$PID_FILE"
+        stop_aux_port_listeners
         return 0
     fi
 
@@ -888,6 +932,8 @@ stop_application() {
     else
         log_error "应用停止失败"
     fi
+
+    stop_aux_port_listeners
 
     # generate_stop_report $stop_result "$pid" "$stop_method"
     return $stop_result
