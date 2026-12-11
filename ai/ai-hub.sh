@@ -1218,7 +1218,7 @@ select_tool_interactive() {
                     ;;
                 *"操作"*) tool_operations_select ;;
                 *"MCP"*) manage_mcp_servers ;;
-                *"技能"*) manage_skills ;;
+                *"Skills"*|*"技能"*) manage_skills ;;
                 *"批量"*) 
                     local batch_opts=()
                     batch_opts+=(" 按推荐场景配置")
@@ -4156,6 +4156,11 @@ manage_mcp_servers_menu() {
     while IFS='|' read -r _k _v; do
         [[ -n "$_k" ]] && gmap["$_k"]="${_v:-其他}"
     done < <(view_group_map "${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/mcp")
+    # 一次 jq 预取 id→description（与 view_group_map 同技巧），显示用途
+    local -A dmap=()
+    while IFS=$'\t' read -r _k _v; do
+        [[ -n "$_k" ]] && dmap["$_k"]="${_v:-}"
+    done < <(jq -r '[.id//"", .description//""] | join("\t")' "${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/mcp"/*.json 2>/dev/null)
     local -A members=()
     local m id g
     for m in "${mcp_servers[@]}"; do
@@ -4172,7 +4177,7 @@ manage_mcp_servers_menu() {
     for g in "${!members[@]}"; do
         [[ " $_placed " == *" $g "* ]] || ordered+=("$g")
     done
-    for g in "${ordered[@]}"; do
+        for g in "${ordered[@]}"; do
         opts+=("HEADER:${g}")
         ids+=("")
         while IFS= read -r m; do
@@ -4180,11 +4185,16 @@ manage_mcp_servers_menu() {
             id="${m%%:*}"
             local rest="${m#*:}"
             local name="${rest%%:*}"
+            # 用途 = description 首句截断（比裸 id 有用得多）
+            local sd_short="${dmap[$id]:-}"
+            if [[ ${#sd_short} -gt 26 ]]; then
+                sd_short="${sd_short:0:26}…"
+            fi
             local status_text="${YELLOW}未安装${NC}"
             if is_mcp_server_installed "$id"; then
                 status_text="${GREEN}已安装${NC}"
             fi
-            opts+=("${name} ($id) - ${status_text}")
+            opts+=("${name} (${id}) — ${sd_short} - ${status_text}")
             ids+=("$id")
             idx=$((idx + 1))
         done <<< "${members[$g]}"
@@ -4397,18 +4407,23 @@ manage_skills() {
             [[ -z "$s" ]] && continue
             IFS='|' read -r sid sname sd sc <<< "$s"
             ids+=("$sid")
+            # 用途 = description 首句截断（比 [shared] 有用得多）
+            local sd_short="${sd}"
+            if [[ ${#sd_short} -gt 26 ]]; then
+                sd_short="${sd_short:0:26}…"
+            fi
             if is_skill_installed "$sid"; then
                 local missing_ext
                 missing_ext=$(skill_missing_recommended_extension_count "$sid")
                 if [[ "$missing_ext" -gt 0 ]]; then
-                    opts+=("${sname} [$sc] - ${GREEN}已安装${NC}，推荐扩展缺失: ${missing_ext}")
+                    opts+=("${sname} — ${sd_short} - ${GREEN}已安装${NC}，推荐扩展缺失: ${missing_ext}")
                 else
-                    opts+=("${sname} [$sc] - ${GREEN}已安装${NC}")
+                    opts+=("${sname} — ${sd_short} - ${GREEN}已安装${NC}")
                 fi
             else
                 local ext_hint=""
                 [[ "$(skill_missing_recommended_extension_count "$sid")" -gt 0 ]] && ext_hint="，含推荐扩展命令"
-                opts+=("${sname} [$sc] - ${YELLOW}未安装${NC}${ext_hint}")
+                opts+=("${sname} — ${sd_short} - ${YELLOW}未安装${NC}${ext_hint}")
             fi
             idx=$((idx + 1))
         done <<< "${members[$g]}"
