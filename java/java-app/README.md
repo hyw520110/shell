@@ -8,7 +8,7 @@
 
 CI 使用 `--list-modules --format=tsv` 时，stdout 只输出四列模块数据；INFO、WARN、DEBUG 和 ERROR 诊断统一写入 stderr。调用方应检查退出码并严格校验清单，不从日志中筛选模块行。
 
-构建入口只随项目分发 `package.sh`，纯 Bash 实现，无 Python 依赖。服务顺序由 Bash 静态排序：排除 `dependencyManagement`、插件依赖与 `test`/`provided` scope，识别 `${service}-api` 和同坐标服务 jar，依赖传递展开交给 Maven `-am` 处理；依赖环会明确报错中止。`--package-format` 通过解析根 POM 的 profile 声明激活，未声明时告警并回退默认格式。
+构建入口只随项目分发 `package.sh`，纯 Bash 实现，无 Python 依赖。自动检测构建系统：项目根存在 `build.gradle` / `settings.gradle` / `gradlew` 走 Gradle（`bootJar` 产出可执行 jar，`-x test` 对应跳过测试，`--max-workers` 对应并行），否则走 Maven。Gradle 项目的 `-m` 映射到子项目任务 `:path:bootJar`，Maven 专属参数（`--builder`、`--settings`、profile）不适用并明确报错。服务顺序由 Bash 静态排序：排除 `dependencyManagement`、插件依赖与 `test`/`provided` scope，识别 `${service}-api` 和同坐标服务 jar，依赖传递展开交给 Maven `-am` 处理；依赖环会明确报错中止。`--package-format` 通过解析根 POM 的 profile 声明激活，未声明时告警并回退默认格式。
 
 公共 POM 和公共库保留 Maven `install`；部署应用模块可在 POM 设置 `maven.install.skip=true`，分发归档的 Assembly 设置 `attach=false`，避免把应用包和大型 ZIP/tar.gz 重复安装进本地仓库。
 

@@ -64,6 +64,7 @@ CHANGE_BASE="${GIT_PREVIOUS_SUCCESSFUL_COMMIT:-}"
 MAVEN_SETTINGS="${MAVEN_SETTINGS:-}"
 MAVEN_EXTRA_PROFILES="${MAVEN_EXTRA_PROFILES:-}"
 OS=$(uname -s)
+BUILD_SYSTEM=""  # maven 或 gradle，由 detect_build_system 填充
 cpu_cores=2  # 默认值
 
 # 获取CPU核心数的函数
@@ -90,10 +91,93 @@ get_cpu_cores() {
 # 初始化CPU核心数
 cpu_cores=$(get_cpu_cores)
 
+# 检测项目构建系统：Gradle 标志文件优先，否则 Maven。
+detect_build_system() {
+    if [ -f "$PROJECT_ROOT_DIR/build.gradle" ] || [ -f "$PROJECT_ROOT_DIR/build.gradle.kts" ] \
+        || [ -f "$PROJECT_ROOT_DIR/settings.gradle" ] || [ -f "$PROJECT_ROOT_DIR/settings.gradle.kts" ] \
+        || [ -f "$PROJECT_ROOT_DIR/gradlew" ]; then
+        echo gradle
+    else
+        echo maven
+    fi
+}
+
+# Gradle 模块发现：根项目（有 build.gradle）+ 一级子目录中的 Gradle 子项目。
+gradle_module_dirs() {
+    if [ -f "$PROJECT_ROOT_DIR/build.gradle" ] || [ -f "$PROJECT_ROOT_DIR/build.gradle.kts" ]; then
+        echo "."
+    fi
+    local dir
+    for dir in "$PROJECT_ROOT_DIR"/*/; do
+        [ -d "$dir" ] || continue
+        if [ -f "${dir}build.gradle" ] || [ -f "${dir}build.gradle.kts" ]; then
+            printf '%s\n' "${dir##*/}"
+        fi
+    done
+}
+
+# Gradle 项目名：根项目读 settings.gradle 的 rootProject.name，子模块用目录名。
+gradle_project_name() {
+    local module_dir=${1:-$PROJECT_ROOT_DIR}
+    case "$module_dir" in
+        "$PROJECT_ROOT_DIR"|"$PROJECT_ROOT_DIR/.") ;;
+        *)
+            printf '%s' "$(basename "$module_dir")"
+            return 0
+            ;;
+    esac
+    local name=""
+    local f
+    for f in "$PROJECT_ROOT_DIR/settings.gradle" "$PROJECT_ROOT_DIR/settings.gradle.kts"; do
+        [ -f "$f" ] || continue
+        name=$(sed -n "s/.*rootProject\\.name[[:space:]]*=[[:space:]]*['\"]\\{0,1\\}\\([A-Za-z0-9_.-]*\\)['\"]\\{0,1\\}.*/\\1/p" "$f" | head -1)
+        [ -n "$name" ] && break
+    done
+    printf '%s' "${name:-$(basename "$PROJECT_ROOT_DIR")}"
+}
+
+# Gradle 模块路径解析：-m 参数映射到子项目（空串=根项目）。
+find_gradle_module_path() {
+    local pattern=$1
+    local root_name
+    root_name=$(gradle_project_name)
+    if [ "$pattern" = "$root_name" ] || [ "$pattern" = "." ] || [ "$pattern" = "./" ]; then
+        return 0
+    fi
+    local dir match_found=""
+    for dir in "$PROJECT_ROOT_DIR"/*/; do
+        [ -d "$dir" ] || continue
+        if [ -f "${dir}build.gradle" ] || [ -f "${dir}build.gradle.kts" ]; then
+            dir="${dir%/}"; dir="${dir##*/}"
+            if [ "$dir" = "$pattern" ]; then match_found="$dir"; break; fi
+        fi
+    done
+    if [ -z "$match_found" ]; then
+        for dir in "$PROJECT_ROOT_DIR"/*/; do
+            [ -d "$dir" ] || continue
+            if [ -f "${dir}build.gradle" ] || [ -f "${dir}build.gradle.kts" ]; then
+                dir="${dir%/}"; dir="${dir##*/}"
+                case "$dir" in
+                    *"$pattern"*) match_found="$dir"; break ;;
+                esac
+            fi
+        done
+    fi
+    if [ -z "$match_found" ]; then
+        log_error "未找到 Gradle 模块: $pattern"
+        log_error "   可使用 --list-modules 查看所有可用模块"
+        return 1
+    fi
+    printf '%s' "$match_found"
+}
+
 # 显示帮助信息
 show_help() {
     cat << EOF
 用法: $0 [选项] [Maven Profile]
+
+  Gradle 项目（build.gradle / settings.gradle / gradlew）自动走 Gradle 构建（bootJar）；
+  Maven 专属参数（--builder、--settings、profile）在 Gradle 项目不适用。
 
 参数:
   Maven Profile        Maven 构建配置文件 (默认: dev)
@@ -236,6 +320,9 @@ trap 'exit 143' TERM
 
 # 解析命令行参数
 parse_arguments() {
+    # --list-modules / --gen-deps 会在 setup_build_environment 之前退出，
+    # 构建系统需提前确定，供模块发现使用。
+    BUILD_SYSTEM=$(detect_build_system)
     local dry_run=false
     local list_modules=false
     local generate_dep_file=false
@@ -470,6 +557,16 @@ collect_reactor_pom_files() {
 
 # 统计可部署模块数量
 count_deployable_modules() {
+    if [ "$BUILD_SYSTEM" = gradle ]; then
+        local count=0 rel module_path
+        while IFS= read -r rel; do
+            [ -z "$rel" ] && continue
+            module_path="$PROJECT_ROOT_DIR/$rel"
+            is_deployable_module "$module_path" && count=$((count + 1))
+        done < <(gradle_module_dirs)
+        echo $count
+        return
+    fi
     eval "local -a pom_files_ref=(\"\${${1}[@]:-}\")"
     local count=0
     local temp_file=$(mktemp)
@@ -513,6 +610,24 @@ count_deployable_modules() {
 # format=tsv：输出可部署模块 TSV（供 CI 解析）
 list_available_modules() {
     local output_format="${1:-}"
+
+    if [ "$BUILD_SYSTEM" = gradle ]; then
+        log_info "应用服务模块列表:"
+        local rel module_path
+        while IFS= read -r rel; do
+            [ -z "$rel" ] && continue
+            module_path="$PROJECT_ROOT_DIR/$rel"
+            if is_deployable_module "$module_path"; then
+                printf "  %-40s [✓]\n" "$rel"
+            else
+                printf "  %-40s [ ]\n" "$rel"
+            fi
+        done < <(gradle_module_dirs)
+        local deployable_count
+        deployable_count=$(count_deployable_modules)
+        echo "说明: [✓] = 可部署模块（$deployable_count 个可部署）"
+        return
+    fi
 
     # 指定 format 时只输出可部署模块
     if [ -n "$output_format" ]; then
@@ -596,6 +711,19 @@ module_path_from_dir() {
 }
 
 collect_deployable_module_rows_unsorted() {
+    if [ "$BUILD_SYSTEM" = gradle ]; then
+        local order=0 rel module_path service_name
+        while IFS= read -r rel; do
+            [ -z "$rel" ] && continue
+            module_path="$PROJECT_ROOT_DIR/$rel"
+            if is_deployable_module "$module_path"; then
+                service_name=$(gradle_project_name "$module_path")
+                order=$((order + 1))
+                printf '%s\t%s\t%s\t%s\n' "$order" "$rel" "$service_name" "$service_name"
+            fi
+        done < <(gradle_module_dirs)
+        return 0
+    fi
     local pom_files=()
     find_pom_files_with_modules pom_files
 
@@ -1105,6 +1233,15 @@ has_application_entrypoint() {
 
 is_deployable_module() {
     local module_dir=$1
+    if [ "$BUILD_SYSTEM" = gradle ]; then
+        local gradle_file="$module_dir/build.gradle"
+        if [ ! -f "$gradle_file" ] && [ ! -f "$module_dir/build.gradle.kts" ]; then return 1; fi
+        [ -f "$gradle_file" ] || gradle_file="$module_dir/build.gradle.kts"
+        # 可部署判定：声明 bootJar 任务或应用 Spring Boot 插件，且存在源码目录
+        grep -qE "bootJar|org\.springframework\.boot" "$gradle_file" 2>/dev/null || return 1
+        [ -d "$module_dir/src/main/java" ] || [ -d "$module_dir/src/main/kotlin" ] || return 1
+        return 0
+    fi
     local pom_file="$module_dir/pom.xml"
     if [ ! -f "$pom_file" ]; then
         return 1
@@ -1158,6 +1295,11 @@ project_has_common_modules() {
 }
 
 get_artifact_id_from_pom() {
+    local pom_file=$1
+    if [ "$BUILD_SYSTEM" = gradle ]; then
+        gradle_project_name "$(dirname "$pom_file")"
+        return 0
+    fi
     awk 'BEGIN {RS="<"; FS=">"} $1=="parent" {parent=1} $1=="/parent" {parent=0; next} !parent && $1=="artifactId" {print $2; exit}' "$1"
 }
 
@@ -1330,8 +1472,46 @@ find_matching_modules() {
     echo "$joined_modules"
 }
 
+# 构建 Gradle 命令：bootJar 产出可执行 jar，等价于 Maven package + spring-boot repackage。
+build_gradle_command() {
+    local gradle_args=()
+    if [[ "$CLEAN_BUILD" == true ]]; then
+        gradle_args+=("clean")
+    fi
+    gradle_args+=("bootJar")
+    if [[ "$SKIP_TESTS" == true ]]; then
+        gradle_args+=("-x" "test")
+    fi
+    if [[ "$OFFLINE_MODE" == true ]]; then
+        gradle_args+=("--offline")
+    fi
+    if [ -n "$PARALLEL_THREADS" ]; then
+        gradle_args+=("--max-workers" "${PARALLEL_THREADS%C}")
+    fi
+    # 模块选择：映射到子项目任务 :path:bootJar（空路径=根项目）
+    if [ -n "$TARGET_MODULE" ]; then
+        local module_path
+        module_path=$(find_gradle_module_path "$TARGET_MODULE") || return 1
+        if [ -n "$module_path" ]; then
+            gradle_args+=(":$module_path:bootJar")
+            log_debug "Gradle 子项目: :$module_path:bootJar"
+        fi
+    fi
+    # Gradle 与 Maven 参数语义不同项：明确告警而非静默忽略。
+    if [ "$INSTALL_MODE" = true ]; then log_warn "Gradle 无 install 语义，bootJar 直接产出可执行 jar"; fi
+    if [ "$UPDATE_SNAPSHOTS" = true ]; then log_warn "Gradle 忽略 --update-snapshots"; fi
+    if [ "$MAVEN_PROFILE" != "$DEFAULT_MAVEN_PROFILE" ]; then log_warn "Gradle 项目忽略 Maven profile: $MAVEN_PROFILE"; fi
+    MAVEN_BUILD_ARGS=("${gradle_args[@]}")
+    printf '%q ' "$BUILD_COMMAND" "${gradle_args[@]}"
+    printf '\n'
+}
+
 # 构建 Maven 命令
 build_maven_command() {
+    if [ "$BUILD_SYSTEM" = gradle ]; then
+        build_gradle_command
+        return
+    fi
     local maven_args=()
 
     # 模块选择需要先于 goal 判定：公共库模块参与构建时只能用 install 刷新本地仓库。
@@ -1426,9 +1606,28 @@ setup_build_environment() {
     if [ "$OFFLINE_MODE" = true ] && [ "$UPDATE_SNAPSHOTS" = true ]; then die '--offline 不能与 --update-snapshots 同用'; fi
     local quiet_config="${1:-false}"
 
-    # 检查项目根目录
-    if [ ! -f "$PROJECT_ROOT_DIR/pom.xml" ]; then
-        die "未找到根 pom.xml 文件: $PROJECT_ROOT_DIR/pom.xml"
+    # 检测构建系统并检查项目根目录
+    BUILD_SYSTEM=$(detect_build_system)
+    log_debug "构建系统: $BUILD_SYSTEM"
+    if [ "$BUILD_SYSTEM" = gradle ]; then
+        [ -f "$PROJECT_ROOT_DIR/build.gradle" ] || [ -f "$PROJECT_ROOT_DIR/build.gradle.kts" ] || [ -f "$PROJECT_ROOT_DIR/settings.gradle" ] || [ -f "$PROJECT_ROOT_DIR/settings.gradle.kts" ] || [ -f "$PROJECT_ROOT_DIR/gradlew" ] || die "未找到 Gradle 构建文件（build.gradle / settings.gradle / gradlew）: $PROJECT_ROOT_DIR"
+        if [ -n "$BUILDER_CHOICE" ] || [ -n "${MAVEN_COMMAND:-}" ] || [ -n "$MAVEN_SETTINGS" ] || [ -n "${MAVEN_GLOBAL_SETTINGS:-}" ]; then
+            die "Gradle 项目不支持 --builder / MAVEN_COMMAND / Maven settings 参数"
+        fi
+        if [ -x "$PROJECT_ROOT_DIR/gradlew" ]; then
+            BUILD_COMMAND="$PROJECT_ROOT_DIR/gradlew"
+            log_debug "使用项目 gradlew"
+        elif command -v gradle >/dev/null 2>&1; then
+            BUILD_COMMAND="gradle"
+            log_debug "使用系统 gradle"
+        else
+            die "未找到 Gradle：请在项目根放置 gradlew 或安装 gradle"
+        fi
+    else
+        if [ ! -f "$PROJECT_ROOT_DIR/pom.xml" ]; then
+            die "未找到根 pom.xml 文件: $PROJECT_ROOT_DIR/pom.xml"
+        fi
+        setup_maven_daemon
     fi
     if [ -n "$MAVEN_SETTINGS" ]; then
         [ -f "$MAVEN_SETTINGS" ] || die 'Maven settings 文件不存在'
@@ -1440,8 +1639,6 @@ setup_build_environment() {
     fi
     # 检查 Java 环境
     check_java_version
-    # 配置 Maven 工具
-    setup_maven_daemon
     # 重新获取CPU核心数以确保准确性
     cpu_cores=$(get_cpu_cores)
 	# 计算推荐线程数：1C 是最安全的选择，避免OOM
@@ -1506,8 +1703,48 @@ detect_changed_modules() {
     DYNAMIC_CHANGES_DETECTED=true
     DYNAMIC_CHANGED_MODULES=()
     DYNAMIC_CHANGES_RESULT=1
-    detect_changed_modules_bash
+    if [ "$BUILD_SYSTEM" = gradle ]; then
+        detect_gradle_changed_modules
+    else
+        detect_changed_modules_bash
+    fi
     return 0
+}
+
+# Gradle 版变更模块检测：各模块 src 内容指纹，Gradle 自身增量编译处理依赖展开。
+detect_gradle_changed_modules() {
+    local project_hash
+    project_hash=$(printf '%s' "$PROJECT_ROOT_DIR" | shasum -a 256 | awk '{print substr($1,1,16)}')
+    local snapshot_file="$HOME/.cache/gradle-build-snapshot-${project_hash}.txt"
+    mkdir -p "$(dirname "$snapshot_file")" 2>/dev/null || true
+    declare -A prev_fingerprints=()
+    if [ -f "$snapshot_file" ]; then
+        while IFS=: read -r m fp; do
+            [ -n "$m" ] && prev_fingerprints["$m"]="$fp"
+        done < "$snapshot_file"
+    fi
+    declare -A curr_fingerprints=()
+    local changed_modules=() all_modules=() module module_dir fingerprint
+    while IFS= read -r module; do
+        [ -n "$module" ] || continue
+        all_modules+=("$module")
+        if [ "$module" = "." ]; then module_dir="$PROJECT_ROOT_DIR"; else module_dir="$PROJECT_ROOT_DIR/$module"; fi
+        fingerprint=$( { find "$module_dir/src" -type f -exec shasum -a 256 {} + 2>/dev/null; } | sort | shasum -a 256 | awk '{print $1}')
+        curr_fingerprints["$module"]="$fingerprint"
+        if [ "${prev_fingerprints[$module]+x}" != x ] || [ "${prev_fingerprints[$module]}" != "$fingerprint" ]; then
+            changed_modules+=("$module")
+        fi
+    done < <(gradle_module_dirs)
+    if [ "${#changed_modules[@]}" -eq 0 ]; then
+        DYNAMIC_CHANGES_RESULT=0
+    else
+        DYNAMIC_CHANGED_MODULES=("${changed_modules[@]}")
+        DYNAMIC_CHANGES_RESULT=1
+    fi
+    : > "$snapshot_file"
+    for module in "${!curr_fingerprints[@]}"; do
+        printf '%s:%s\n' "$module" "${curr_fingerprints[$module]}" >> "$snapshot_file"
+    done
 }
 
 # bash 版变更模块检测：基于文件内容 hash（与 python fingerprint 逻辑一致），
@@ -1734,12 +1971,14 @@ compute_input_signature() {
             [ -f "$f" ] || continue
             printf '%s\0' "$f"; cat "$f" 2>/dev/null; printf '\0'
         done
-        for f in "$module_dir"/target/classes/*.yaml "$module_dir"/target/classes/*.yml \
-                 "$module_dir"/target/classes/*.xml "$module_dir"/target/classes/*.properties; do
+        local classes_root="$module_dir/target/classes"
+        [ "$BUILD_SYSTEM" = gradle ] && classes_root="$module_dir/build/classes"
+        for f in "$classes_root"/*.yaml "$classes_root"/*.yml \
+                 "$classes_root"/*.xml "$classes_root"/*.properties; do
             [ -f "$f" ] || continue
             printf '%s\0' "$f"; cat "$f" 2>/dev/null; printf '\0'
         done
-        find "$module_dir"/target/classes/mapper "$module_dir"/src/main/resources/fonts \
+        find "$classes_root"/mapper "$module_dir"/src/main/resources/fonts \
              "$module_dir"/src/main/resources/images "$module_dir"/src/main/resources/defaultImages \
              -type f 2>/dev/null | sort | while IFS= read -r f; do
             printf '%s\0' "$f"; cat "$f" 2>/dev/null; printf '\0'
@@ -1811,6 +2050,24 @@ collect_selected_deployable_module_rows() {
 find_boot_jar_for_module() {
     local module_dir=$1
     local artifact_id=$2
+    if [ "$BUILD_SYSTEM" = gradle ]; then
+        local candidates=() candidate
+        for candidate in "$module_dir/build/libs/"*.jar; do
+            [ -f "$candidate" ] || continue
+            case "$(basename "$candidate")" in *-sources.jar|*-javadoc.jar) continue ;; esac
+            candidates+=("$candidate")
+        done
+        if [ "${#candidates[@]}" -eq 0 ]; then
+            log_error "未找到 $artifact_id 的 JAR（build/libs），请检查 Gradle 产物或执行干净构建"
+            return 1
+        fi
+        if [ "${#candidates[@]}" -eq 1 ]; then
+            printf '%s\n' "${candidates[0]}"
+            return 0
+        fi
+        log_error "build/libs 存在多个 JAR 候选，无法唯一确认 $artifact_id，请执行干净构建"
+        return 1
+    fi
 
     local properties="$module_dir/target/maven-archiver/pom.properties" version="" candidate
     if [ -f "$properties" ]; then
@@ -1858,6 +2115,8 @@ create_boot_deploy_package() {
     local service_name=$1
     local module_dir=$2
     local jar_file=$3
+    # 归一化路径（根模块传入 "." 时消除 ./ 前缀）
+    module_dir=$(cd "$module_dir" 2>/dev/null && pwd -P) || module_dir="$PROJECT_ROOT_DIR"
     local jar_base version stage_dir package_root package_name package_file
 
     jar_base=$(basename "$jar_file" .jar)
@@ -1868,7 +2127,11 @@ create_boot_deploy_package() {
         [ -z "$maven_version" ] || version="$maven_version"
     fi
     package_name="${service_name}-${version}-bin"
-    package_file="${module_dir}/target/${package_name}.tar.gz"
+    # Gradle 产物目录为 build/（Maven 为 target/）
+    local artifact_dir="$module_dir/target"
+    if [ "$BUILD_SYSTEM" = gradle ]; then artifact_dir="$module_dir/build/package"; fi
+    mkdir -p "$artifact_dir" 2>/dev/null || true
+    package_file="${artifact_dir}/${package_name}.tar.gz"
     local input_signature="" receipt="${package_file}.inputs.sha256" runtime_inputs=() script_name runtime_script
     for script_name in start.sh stop.sh status.sh skywalking-agent.sh; do
         runtime_script=$(find_runtime_script "$script_name")
@@ -1901,7 +2164,8 @@ create_boot_deploy_package() {
         log_info "已将 ${module_dir}/.env 打包进部署包"
     fi
 
-    local classes_dir="${module_dir}/target/classes"
+    local classes_dir="$module_dir/target/classes"
+    [ "$BUILD_SYSTEM" = gradle ] && classes_dir="$module_dir/build/classes"
     if [ -d "$classes_dir" ]; then
         mkdir -p "${package_root}/conf"
         find "$classes_dir" -maxdepth 1 -type f \( -name "*.yml" -o -name "*.yaml" -o -name "*.xml" -o -name '*.properties' \) \
@@ -1920,7 +2184,7 @@ create_boot_deploy_package() {
     fi
 
     local pending_package
-    pending_package=$(mktemp "${module_dir}/target/.package.XXXXXX") || { rm -rf "$stage_dir"; return 1; }
+    pending_package=$(mktemp "${artifact_dir}/.package.XXXXXX") || { rm -rf "$stage_dir"; return 1; }
     if ! tar -czf "$pending_package" -C "$stage_dir" "$package_name" || ! mv "$pending_package" "$package_file"; then
         rm -f "$pending_package"; rm -rf "$stage_dir"; return 1
     fi
@@ -1959,10 +2223,17 @@ structure_fingerprint() {
             printf '\n--- algorithm: %s ---\n' "$(basename "$f")"
             cat "$f" 2>/dev/null
         done
-        find "$PROJECT_ROOT_DIR" -type f -name pom.xml ! -path '*/target/*' -print 2>/dev/null | sort | while IFS= read -r f; do
-            printf '\n--- %s ---\n' "${f#"$PROJECT_ROOT_DIR"/}"
-            cat "$f" 2>/dev/null
-        done
+        if [ "$BUILD_SYSTEM" = gradle ]; then
+            find "$PROJECT_ROOT_DIR" -maxdepth 2 -type f \( -name "build.gradle" -o -name "build.gradle.kts" -o -name "settings.gradle" -o -name "settings.gradle.kts" \) ! -path '*/build/*' -print 2>/dev/null | sort | while IFS= read -r f; do
+                printf '\n--- %s ---\n' "${f#"$PROJECT_ROOT_DIR"/}"
+                cat "$f" 2>/dev/null
+            done
+        else
+            find "$PROJECT_ROOT_DIR" -type f -name pom.xml ! -path '*/target/*' -print 2>/dev/null | sort | while IFS= read -r f; do
+                printf '\n--- %s ---\n' "${f#"$PROJECT_ROOT_DIR"/}"
+                cat "$f" 2>/dev/null
+            done
+        fi
         find "$PROJECT_ROOT_DIR" -mindepth 1 -maxdepth 3 -type d ! -path '*/target*' ! -path '*/.git*' -print 2>/dev/null | sort
     } | "${hash_cmd[@]}" | awk '{print $1}')
     printf '%s\n' "$STRUCTURE_FINGERPRINT_CACHE"
