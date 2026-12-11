@@ -209,7 +209,7 @@ maven2gradle() {
         content+="}\n\n"
         content+="group = '$m_group'\nversion = '$m_version'\n"
         [ -n "$m_java" ] && content+="java {\n    sourceCompatibility = '${m_java}'\n}\n\n"
-        [ -n "$m_java" ] || WARNINGS+=("$mod_rel：未解析到 java.version/maven.compiler.source，需人工设置 sourceCompatibility")
+        [ -n "$m_java" ] || WARNINGS+=("${mod_rel}：未解析到 java.version/maven.compiler.source，需人工设置 sourceCompatibility")
 
         # 依赖 scope 映射
         content+="dependencies {\n"
@@ -381,7 +381,7 @@ read_gradle_dependencies() {
         g="${coord%%:*}"; rest="${coord#*:}"; a="${rest%%:*}"
         v=""
         case "$rest" in *:*) v="${rest#*:}" ;; esac
-        [ -n "$v" ] || WARNINGS+=("依赖无版本号（原由 BOM/dependencyManagement 管理）: $g:$a，需人工补版本或加 import BOM")
+        [ -n "$v" ] || WARNINGS+=("依赖无版本号（原由 BOM/dependencyManagement 管理）: $g:${a}，需人工补版本或加 import BOM")
         prefix=$(echo "$line" | sed "s/^[[:space:]]*\\([A-Za-z]*\\).*/\\1/" | head -1)
         case "$prefix" in
             testImplementation|testRuntimeOnly|testCompileOnly) mapped="test" ;;
@@ -567,7 +567,7 @@ main() {
 
     if [ "$APPLY" = true ]; then
         apply_writes
-        log_info "完成。原件备份在 $BACKUP_DIR；转换后建议跑 package.sh --dry-run 验证构建命令。"
+        log_info "完成。原件备份在 ${BACKUP_DIR}；转换后建议跑 package.sh --dry-run 验证构建命令。"
     else
         log_info "dry-run 结束：未写入任何文件。确认内容无误后加 --apply 执行。"
     fi

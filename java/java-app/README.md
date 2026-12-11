@@ -78,7 +78,10 @@ JAR 文件名支持字母、数字、下划线、点和连字符，必须指定�
 
 远端部署目录和备份目录由目标机解析、校验，保留 `/home/...` 等目标系统路径；客户端用户主目录前缀按远端 `$HOME` 解释。目录校验通过后才写入环境配置。发布前检查压缩包是否可读取；停止命令及强制停止均失败时中止替换，保留当前服务。`GRACEFUL_TIMEOUT`、`FORCE_TIMEOUT` 等停止参数可通过应用或全局 `.env` 配置。
 
-运行脚本支持应用根目录和 `bin/` 两种位置，`--base-dir` 可明确应用目录。进程发现兼容多种 pid 文件约定（`<应用名>.pid`、`logs/<应用名>.pid`、`logs/java.pid`、`logs/*.pid`），并兜底扫描命令行引用项目目录的构建包装进程（spring-boot:run / bootJar），同时排除调用方终端自身，避免调试命令误匹配。辅助端口进程（Appium、前端 dev server 等）由项目 `.env` 的 `APP_PORTS`（空格分隔端口）声明停止，脚本不硬编码任何项目端口。停止前核对 PID 对应的 Java 命令和目录；批量停止使用反向依赖顺序。优雅停止默认使用 `nacos-server:8848` 预摘流；可通过 `NACOS_SERVER` 覆盖地址，`NACOS_DRAIN_ENABLED=false` 关闭预摘流，登录凭据只从 `NACOS_USERNAME`、`NACOS_PASSWORD` 读取。`SKYWALKING_ENABLED=false` 明确关闭 Agent；启用时优先使用显式后端地址。
+运行脚本支持应用根目录和 `bin/` 两种位置，`--base-dir` 可明确应用目录。进程发现兼容多种 pid 文件约定（`<应用名>.pid`、`logs/<应用名>.pid`、`logs/java.pid`、`logs/*.pid`），并兜底扫描命令行引用项目目录的构建包装进程（spring-boot:run / bootJar），同时排除调用方终端自身，避免调试命令误匹配。辅助端口进程（Appium、前端 dev server 等）由项目 `.env` 的 `APP_PORTS`（空格分隔端口）声明停止，脚本不硬编码任何项目端口。
+停止后还会二次收敛残留的应用家族进程（TERM 发送到包装 shell 不会传播到 fork 出的 java 子进程，如 maven spring-boot:run / gradle bootJar 包装器），最多 3 轮扫描。
+
+脚本约定：在 UTF-8 locale（zh_CN.UTF-8）下，`$var` 紧跟全角标点或汉字会被 bash 解析为变量名的一部分（如 `$pid，一并停止` 展开为未绑定的「pid，一并停止」），`set -u` 下直接报错。因此变量后紧跟中文时必须写成 `${var}` 定界。停止前核对 PID 对应的 Java 命令和目录；批量停止使用反向依赖顺序。优雅停止默认使用 `nacos-server:8848` 预摘流；可通过 `NACOS_SERVER` 覆盖地址，`NACOS_DRAIN_ENABLED=false` 关闭预摘流，登录凭据只从 `NACOS_USERNAME`、`NACOS_PASSWORD` 读取。`SKYWALKING_ENABLED=false` 明确关闭 Agent；启用时优先使用显式后端地址。
 
 部署与备份目标拒绝根目录、用户主目录、运维仓库及其祖先目录；目录解析包含已有软链接，脚本独立分发后也会识别位于目标路径中的运维仓库。
 

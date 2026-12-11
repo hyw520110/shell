@@ -2066,7 +2066,7 @@ find_boot_jar_for_module() {
             printf '%s\n' "${candidates[0]}"
             return 0
         fi
-        log_error "build/libs 存在多个 JAR 候选，无法唯一确认 $artifact_id，请执行干净构建"
+        log_error "build/libs 存在多个 JAR 候选，无法唯一确认 ${artifact_id}，请执行干净构建"
         return 1
     fi
 

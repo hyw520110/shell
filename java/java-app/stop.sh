@@ -454,7 +454,7 @@ get_application_pid() {
     done < <(pid_file_candidates)
     # 排除自身与父 shell：调用方命令行若引用项目路径（如调试命令含 java 关键字），
     # pgrep -f java 会误匹配终端进程，将终端当作应用进程停止。
-    local self_pids=" $$ $PPID"
+    local self_pids=" $$ $PPID "
     while IFS= read -r pid; do
         case "$self_pids" in *" $pid "*) continue ;; esac
         if pid_belongs_to_app "$pid"; then printf '%s|应用路径\n' "$pid"; return 0; fi
@@ -479,6 +479,29 @@ stop_aux_port_listeners() {
         kill -TERM $pids 2>/dev/null || true
         sleep 2
         kill -KILL $pids 2>/dev/null || true
+    done
+}
+
+# 主进程停止后收敛残留的应用家族进程：TERM 发送到包装 shell 不会传播到
+# fork 出的 java 子进程（maven spring-boot:run / gradle bootJar 包装器），
+# stop.sh 停掉包装 shell 后子进程仍存活。按构建包装特征二次扫描并停止，
+# 优雅停止失败再强制；最多 3 轮（子进程退出有延迟）。
+stop_app_family_stragglers() {
+    local pid attempts=0
+    # 排除自身与父 shell：调用方命令行若同时引用项目路径与 spring-boot:run
+    # 字样（如调试命令），ps 扫描会误匹配终端进程。
+    local self_pids=" $$ $PPID "
+    while [ "$attempts" -lt 3 ]; do
+        pid=""
+        while IFS= read -r pid; do
+            case "$self_pids" in *" $pid "*) continue ;; esac
+            if pid_is_build_wrapper "$pid"; then break; fi
+        done < <(ps -axo pid=,command= 2>/dev/null | awk -v root="$BASE_DIR" 'index($0, root) > 0 { print $1 }')
+        [ -n "$pid" ] || return 0
+        log_warn "仍有构建包装进程存活: PID=${pid}，一并停止"
+        if graceful_stop "$pid"; then :; else force_stop "$pid"; fi
+        attempts=$((attempts + 1))
+        sleep 1
     done
 }
 
@@ -934,6 +957,7 @@ stop_application() {
     fi
 
     stop_aux_port_listeners
+    stop_app_family_stragglers
 
     # generate_stop_report $stop_result "$pid" "$stop_method"
     return $stop_result

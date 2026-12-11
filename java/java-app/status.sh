@@ -1328,7 +1328,7 @@ main() {
             [ "$health_ok" = true ] && log_info "所有服务健康检查通过" || die "部分服务健康检查未通过"
             ;;
         *)
-            die "未知命令: $command。使用 -h 查看帮助。"
+            die "未知命令: ${command}。使用 -h 查看帮助。"
             ;;
     esac
 }
