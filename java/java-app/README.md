@@ -8,11 +8,11 @@
 
 CI 使用 `--list-modules --format=tsv` 时，stdout 只输出四列模块数据；INFO、WARN、DEBUG 和 ERROR 诊断统一写入 stderr。调用方应检查退出码并严格校验清单，不从日志中筛选模块行。
 
-构建入口随项目分发 `package.sh` 与 `build-metadata.py`。Bash 负责参数、外部命令、进度及清理；独立 Python 配套负责 XML、依赖图和成功快照，不在 Bash 中内嵌 Python。**缺少元数据配套（无 `python3` 或 `build-metadata.py`）时脚本仍可完整执行**：保守地执行全量构建，服务顺序降级为 Bash 静态排序并告警一次；回退会排除 `dependencyManagement`、插件依赖与 `test`/`provided` scope，识别 `${service}-api` 和同坐标服务 jar，但不计算传递闭包、不解析动态 profile 与属性，能力弱于 Python 版。`--package-format` 在缺少配套时告警并回退默认格式，不再中断。
+构建入口只随项目分发 `package.sh`，纯 Bash 实现，无 Python 依赖。服务顺序由 Bash 静态排序：排除 `dependencyManagement`、插件依赖与 `test`/`provided` scope，识别 `${service}-api` 和同坐标服务 jar，依赖传递展开交给 Maven `-am` 处理；依赖环会明确报错中止。`--package-format` 通过解析根 POM 的 profile 声明激活，未声明时告警并回退默认格式。
 
 公共 POM 和公共库保留 Maven `install`；部署应用模块可在 POM 设置 `maven.install.skip=true`，分发归档的 Assembly 设置 `attach=false`，避免把应用包和大型 ZIP/tar.gz 重复安装进本地仓库。
 
-构建与部署配套包含 `package.sh`、`build-metadata.py`、`deploy.sh`、`start.sh`、`stop.sh`、`status.sh`、`skywalking-agent.sh`。普通 Java 服务项目建议整套放在项目根目录；已有专用启停入口的项目保留业务入口，将通用运行配套放在 `scripts/java-app/`，避免同名覆盖。蓝绿编排仅保留在运维仓库。打包后采用 `bin/`、`lib/`、`conf/` 布局；`conf/` 支持 properties、yml、yaml，已有 `config/` 运行目录仍可读取。
+构建与部署配套包含 `package.sh`、`deploy.sh`、`start.sh`、`stop.sh`、`status.sh`、`skywalking-agent.sh`。普通 Java 服务项目建议整套放在项目根目录；已有专用启停入口的项目保留业务入口，将通用运行配套放在 `scripts/java-app/`，避免同名覆盖。蓝绿编排仅保留在运维仓库。打包后采用 `bin/`、`lib/`、`conf/` 布局；`conf/` 支持 properties、yml、yaml，已有 `config/` 运行目录仍可读取。
 
 所有项目路径从入口位置或显式参数解析；部署目录、服务根目录、工具、SSH 用户和后端地址由参数、环境变量或 SSH 配置提供。配套复制后不查找运维仓库，也不写入其绝对路径。标准用户缓存和默认部署目录可以覆盖，不作为项目绑定。
 
@@ -32,17 +32,17 @@ bash ./package.sh --package-format=all
 
 构建失败时保留原退出码并显示完整输出，Maven 使用 `-e` 显示异常原因链。`--verbose` 实时输出；安静模式定期显示进度，失败时完整回放。临时输出在退出时删除，不在项目 `logs/` 中累积构建日志。
 
-默认不强制 Maven 更新远程依赖；需要刷新依赖时显式使用 `--update-snapshots`，该选项会执行 Maven 而不会复用无变更快照，不能与 `--offline` 同用。Spring Boot 及编译版本由项目 POM 决定；有 Python 3 时检查本地 POM、显式 profile 和属性中可解析的最低 JDK 要求，复杂动态激活及远程父 POM 仍由 Maven 最终校验。
+默认不强制 Maven 更新远程依赖；需要刷新依赖时显式使用 `--update-snapshots`，该选项会执行 Maven 而不会复用无变更快照，不能与 `--offline` 同用。Spring Boot 及编译版本由项目 POM 决定；Bash 解析本地 POM（含显式 profile 属性）中的最低 JDK 要求并校验当前 JDK，复杂动态激活及远程父 POM 仍由 Maven 最终校验。
 
 `--package-format` 可选 `default`、`fatjar`、`zip`、`tar.gz`、`all`。默认沿用项目构建配置；显式选择分别激活项目根 POM 的 `package-fatjar`、`package-zip`、`package-tar-gz`、`package-all` profile，未声明时明确失败。fat JAR 由项目的 Spring Boot repackage 或其他对应插件生成；分发包使用项目 Assembly 配置，保留其依赖、静态资源和目录布局。
 
-有 Python 3 时，构建计划比较源文件、POM、工具链及构建参数，并展开公共库的下游依赖。成功快照同时记录 JAR、WAR、ZIP、tar.gz 制品的大小和修改时间；缺失或被替换会触发所属模块重建。失败不更新成功快照。成功快照位于 `~/.cache/ops/java-build/`，不在源码仓库中。没有 Python 3 时保守地执行全量构建。显式模块构建不更新全量成功快照。`--change-base COMMIT` 可额外检查本地 Git 变更；不自动拉取远程引用。
+构建计划比较各模块源文件与 POM 的内容指纹，并展开变更模块的下游依赖者；全部模块变更时回退全量构建。成功快照位于 `~/.cache/java-build-snapshot-<项目哈希>.txt`，不在源码仓库中。失败不更新快照。没有快照时保守地执行全量构建。显式模块构建不更新全量快照。`--change-base COMMIT` 可额外检查本地 Git 变更；不自动拉取远程引用。
 
-构建模块顺序交给 Maven reactor。服务启停顺序由 POM 中的实际 compile/runtime 依赖及公共模块传递关系生成，保留已有的 `*-api` 服务映射约定，不把 dependencyManagement 或测试依赖当成运行时依赖。缺少 Python 或元数据脚本时使用 Bash 静态排序；元数据工具可用时，依赖环、坐标冲突和解析错误会中止构建，不降级掩盖错误，也不更新成功快照。
+构建模块顺序交给 Maven reactor。服务启停顺序由 POM 中的实际 compile/runtime 依赖生成，保留已有的 `*-api` 服务映射约定，不把 dependencyManagement 或测试依赖当成运行时依赖。Bash 静态排序遇到依赖环会中止构建，不降级掩盖错误。
 
 ### 服务启动顺序文件
 
-`package.sh` 把顺序写入项目根目录 `.service-order.conf`（`start.sh` 正序启动、`stop.sh` 反序停止）。顺序只由 POM 决定，与 Maven 是否并行（`-T`/mvnd）、是否增量（`-m`/`-pl`）以及构建日志行序无关；命中成功快照或复用 `target/` 而跳过 Maven 时也会校验并刷新。文件头记录项目结构指纹（全部 POM 内容、模块目录清单，以及排序算法版本和 `package.sh`/`build-metadata.py` 内容），结构或脚本未变则跳过重写，文件被删、模块增删或升级脚本后会重新生成。可部署服务收敛到 0/1 个时会删除旧文件，避免 `start.sh --all` 遍历到已不存在的服务名。排序失败（依赖环、POM 无法解析）会明确报错并保留现有文件，不会静默当作「0 个服务」。
+`package.sh` 把顺序写入项目根目录 `.service-order.conf`（`start.sh` 正序启动、`stop.sh` 反序停止）。顺序只由 POM 决定，与 Maven 是否并行（`-T`/mvnd）、是否增量（`-m`/`-pl`）以及构建日志行序无关；命中成功快照或复用 `target/` 而跳过 Maven 时也会校验并刷新。文件头记录项目结构指纹（全部 POM 内容、模块目录清单，以及排序算法版本和 `package.sh` 内容），结构或脚本未变则跳过重写，文件被删、模块增删或升级脚本后会重新生成。可部署服务收敛到 0/1 个时会删除旧文件，避免 `start.sh --all` 遍历到已不存在的服务名。排序失败（依赖环、POM 无法解析）会明确报错并保留现有文件，不会静默当作「0 个服务」。
 
 静态分析的边界：只能识别 POM 里声明的编译/运行依赖。服务间通过 HTTP、网关或注册中心发生的运行时调用不会出现在 POM 中，此时顺序会退回模块声明顺序。需要人工固定时，在项目根目录创建 `.service-order.override`，格式与生成文件一致：
 

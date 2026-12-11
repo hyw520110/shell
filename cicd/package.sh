@@ -20,7 +20,6 @@ readonly DEFAULT_MAVEN_PROFILE="dev"
 readonly TOOLS_DIR="${PROJECT_ROOT_DIR}/.tools"
 readonly MVND_DIR="${TOOLS_DIR}/mvnd"
 readonly MVND_INSTALL_SCRIPT="${MVND_INSTALL_SCRIPT:-$PROJECT_ROOT_DIR/build-tools/mvnd/mvnd.sh}"
-readonly BUILD_METADATA_SCRIPT="${BUILD_METADATA_SCRIPT:-$SCRIPT_DIR/build-metadata.py}"
 readonly DEP_FILE="$PROJECT_ROOT_DIR/.service-order.conf"
 readonly DEP_FILE_OVERRIDE="$PROJECT_ROOT_DIR/.service-order.override"
 readonly DEP_FILE_IGNORE_ENTRY=".service-order.conf"
@@ -56,8 +55,6 @@ DYNAMIC_CHANGES_RESULT=0
 BUILD_EXECUTED=false
 BUILD_FORCE=false
 PREVIEW_MODE=false
-BUILD_STATE_FILE=""
-BUILD_PENDING_SNAPSHOT=""
 BUILD_JAVA_VERSION=""
 # 部署包生成统计，用于在无实际产出时给出明确提示
 DEPLOY_PACKAGE_CREATED=0
@@ -217,18 +214,6 @@ die() {
     log_error "$*"
     FAILURE_REPORTED=true
     exit 1
-}
-metadata_available() { command -v python3 >/dev/null 2>&1 && [ -f "$BUILD_METADATA_SCRIPT" ]; }
-
-# 缺少 Python 3 或 build-metadata.py 时只降级、不中断；提示一次避免静默退化。
-warn_metadata_fallback() {
-    [ "${METADATA_FALLBACK_NOTIFIED:-false}" = true ] && return 0
-    METADATA_FALLBACK_NOTIFIED=true
-    if ! command -v python3 >/dev/null 2>&1; then
-        log_debug "未找到 python3，已降级为 Bash 依赖排序与全量构建"
-    elif [ ! -f "$BUILD_METADATA_SCRIPT" ]; then
-        log_debug "未找到构建元数据脚本 ${BUILD_METADATA_SCRIPT}，已降级为 Bash 依赖排序与全量构建"
-    fi
 }
 
 # 清理函数
@@ -834,25 +819,6 @@ sort_deployable_module_rows_bash() {
 }
 
 collect_deployable_module_rows() {
-    if metadata_available; then
-        local unsorted sorted sort_err
-        unsorted=$(collect_deployable_module_rows_unsorted) || return 1
-        sort_err=$(mktemp)
-        if sorted=$(printf '%s\n' "$unsorted" | python3 -B "$BUILD_METADATA_SCRIPT" sort "$PROJECT_ROOT_DIR" "$MAVEN_PROFILE" "$MAVEN_EXTRA_PROFILES" 2>"$sort_err"); then
-            rm -f "$sort_err"
-            printf '%s\n' "$sorted"
-            return 0
-        fi
-        # Python 的 traceback 对用户没有价值，只保留最后一条错误信息用于排查。
-        local sort_reason
-        sort_reason=$(grep -v '^[[:space:]]*$' "$sort_err" | tail -n 1 || true)
-        rm -f "$sort_err"
-        # 工具可用时，数据与排序错误必须中止，避免降级掩盖依赖环或坐标冲突。
-        log_error "无法计算服务依赖顺序: ${sort_reason:-元数据排序失败}"
-        return 1
-    fi
-
-    warn_metadata_fallback
     collect_deployable_module_rows_unsorted | sort_deployable_module_rows_bash
 }
 
@@ -914,7 +880,7 @@ check_java_version() {
 
     local required_version=""
     local required_version_property=""
-    if ! metadata_available && [ -f "$PROJECT_ROOT_DIR/pom.xml" ]; then
+    if [ -f "$PROJECT_ROOT_DIR/pom.xml" ]; then
         # 同时支持 Spring Boot 常用的 java.version 和 Maven 编译属性。
         # 不使用 grep 管道：未匹配时 grep 返回 1，在 pipefail + set -e 下
         # 会让打包在真正执行 Maven 前异常退出。
@@ -951,13 +917,40 @@ check_java_version() {
     fi
 
     if [[ "$required_version" = 1.* ]]; then required_version="${required_version#*.}"; fi
-    if metadata_available && [ -f "$PROJECT_ROOT_DIR/pom.xml" ]; then
-        local requirements boot_version
-        requirements=$(python3 -B "$BUILD_METADATA_SCRIPT" java-requirements "$PROJECT_ROOT_DIR/pom.xml" "$MAVEN_PROFILE" "$MAVEN_EXTRA_PROFILES" "$MAVEN_SETTINGS") || die '无法解析项目的 Java / Spring Boot 兼容性配置'
-        IFS=$'\t' read -r required_version boot_version <<< "$requirements"
-        [ "$required_version" != 0 ] || required_version=""
-        required_version_property='POM / Spring Boot 最低 JDK'
-        [ "$boot_version" = - ] || log_debug "Spring Boot: ${boot_version}；构建 JDK: ${current_raw}"
+    # 激活 profile 中声明的 java.version（profile 属性优先于根属性）
+    if [ -z "$required_version" ] && [ -f "$PROJECT_ROOT_DIR/pom.xml" ]; then
+        local active=","${MAVEN_PROFILE}",${MAVEN_EXTRA_PROFILES:-},"
+        required_version=$(strip_xml_comments "$PROJECT_ROOT_DIR/pom.xml" | awk -v active="$active" '
+            {
+                if ($0 ~ /<profile>/) {
+                    id=""
+                    if (match($0, /<id>[^<]*</)) id=substr($0, RSTART+4, RLENGTH-5)
+                    if (index(active, "," id ",") > 0) {
+                        v=$0
+                        sub(/.*<java.version>/, "", v)
+                        sub(/<\/java.version>.*/, "", v)
+                        if (v != "") print v
+                    }
+                }
+            }
+        ')
+        if [ -n "$required_version" ]; then required_version_property="profile java.version"; fi
+    fi
+    # Spring Boot 版本（仅用于日志提示）
+    if [ -f "$PROJECT_ROOT_DIR/pom.xml" ]; then
+        local boot_version
+        boot_version=$(strip_xml_comments "$PROJECT_ROOT_DIR/pom.xml" | awk '
+            /<spring-boot.version>/ { v=$0; sub(/.*<spring-boot.version>/, "", v); sub(/<\/spring-boot.version>.*/, "", v); print v; exit }
+        ')
+        if [ -z "$boot_version" ]; then
+            boot_version=$(strip_xml_comments "$PROJECT_ROOT_DIR/pom.xml" | awk '
+                /<parent>/ { in_parent=1 }
+                in_parent && /<artifactId>[[:space:]]*spring-boot-starter-parent/ { is_sb=1 }
+                in_parent && /<\/parent>/ { in_parent=0 }
+                is_sb && /<version>/ { v=$0; sub(/.*<version>/, "", v); sub(/<\/version>.*/, "", v); print v; exit }
+            ')
+        fi
+        [ -n "$boot_version" ] && log_debug "Spring Boot: ${boot_version}；构建 JDK: ${current_raw}"
     fi
     if [[ -n "$required_version" && ! "$required_version" =~ ^[0-9]+$ ]]; then
         log_warn "POM Java 版本需要 Maven 解析，交由构建器校验"
@@ -1627,17 +1620,7 @@ detect_changed_modules_bash() {
     done
 }
 
-commit_build_snapshot() {
-    metadata_available || return 0
-    [ "$BUILD_EXECUTED" = true ] && [ -z "$TARGET_MODULE" ] && [ -n "$BUILD_PENDING_SNAPSHOT" ] && [ -n "$BUILD_STATE_FILE" ] || return 0
-    local state_dir temp
-    state_dir=$(dirname "$BUILD_STATE_FILE")
-    mkdir -p "$state_dir" || return 1
-    temp=$(mktemp "$state_dir/.snapshot.XXXXXX") || return 1
-    if ! printf '%s\n' "$BUILD_PENDING_SNAPSHOT" | python3 -B "$BUILD_METADATA_SCRIPT" snapshot "$PROJECT_ROOT_DIR" > "$temp" || ! mv "$temp" "$BUILD_STATE_FILE"; then
-        rm -f "$temp"; return 1
-    fi
-}
+
 
 # 执行构建
 execute_build() {
@@ -1736,6 +1719,34 @@ execute_build() {
     return 0
 }
 
+# 部署包输入签名：jar 内容 + .env + classes 资源 + mapper/字体/图片目录，
+# 与 python 版语义一致（路径\0内容\0 逐文件哈希），bash shasum 实现。
+compute_input_signature() {
+    local jar_file=$1 module_dir=$2
+    shift 2
+    local hash_cmd=() f
+    if command -v shasum >/dev/null 2>&1; then hash_cmd=(shasum -a 256)
+    elif command -v sha256sum >/dev/null 2>&1; then hash_cmd=(sha256sum)
+    else hash_cmd=(cksum); fi
+    {
+        printf '%s\0' "$jar_file"; cat "$jar_file" 2>/dev/null; printf '\0'
+        for f in "$module_dir/.env" "$@"; do
+            [ -f "$f" ] || continue
+            printf '%s\0' "$f"; cat "$f" 2>/dev/null; printf '\0'
+        done
+        for f in "$module_dir"/target/classes/*.yaml "$module_dir"/target/classes/*.yml \
+                 "$module_dir"/target/classes/*.xml "$module_dir"/target/classes/*.properties; do
+            [ -f "$f" ] || continue
+            printf '%s\0' "$f"; cat "$f" 2>/dev/null; printf '\0'
+        done
+        find "$module_dir"/target/classes/mapper "$module_dir"/src/main/resources/fonts \
+             "$module_dir"/src/main/resources/images "$module_dir"/src/main/resources/defaultImages \
+             -type f 2>/dev/null | sort | while IFS= read -r f; do
+            printf '%s\0' "$f"; cat "$f" 2>/dev/null; printf '\0'
+        done
+    } | "${hash_cmd[@]}" | awk '{print $1}'
+}
+
 # 分析构建输出并更新依赖配置文件
 analyze_build_output() {
     # 服务顺序只由项目结构决定，与本次是否真正执行 Maven、是否指定模块无关：
@@ -1815,11 +1826,6 @@ find_boot_jar_for_module() {
         case "$(basename "$candidate")" in original-*|*-sources.jar|*-javadoc.jar|*-tests.jar) continue ;; esac
         candidates+=("$candidate")
     done
-    if [ -n "$version" ] && metadata_available; then
-        local confirmed
-        confirmed=$(python3 -B "$BUILD_METADATA_SCRIPT" jar "$artifact_id" "$version" "${candidates[@]+"${candidates[@]}"}") || return 1
-        if [ -n "$confirmed" ]; then printf '%s\n' "$confirmed"; return 0; fi
-    fi
     # 不猜版本或使用文件时间选择旧包；标准构建优先采用 Maven 写出的坐标。
     if [ ${#candidates[@]} -eq 1 ]; then
         if [ -z "$version" ]; then
@@ -1868,13 +1874,11 @@ create_boot_deploy_package() {
         runtime_script=$(find_runtime_script "$script_name")
         [ -z "$runtime_script" ] || runtime_inputs+=("$runtime_script")
     done
-    if metadata_available; then
-        input_signature=$(python3 -B "$BUILD_METADATA_SCRIPT" signature "$jar_file" "$module_dir" "${runtime_inputs[@]+"${runtime_inputs[@]}"}") || return 1
-        if [ -f "$package_file" ] && [ -f "$receipt" ] && [ "$(cat "$receipt")" = "$input_signature" ]; then
-            DEPLOY_PACKAGE_REUSED=$((DEPLOY_PACKAGE_REUSED + 1))
-            log_debug "部署包输入未变化，复用现有产物: ${package_file#"$PROJECT_ROOT_DIR"/}"
-            return 0
-        fi
+    input_signature=$(compute_input_signature "$jar_file" "$module_dir" "${runtime_inputs[@]+"${runtime_inputs[@]}"}")
+    if [ -f "$package_file" ] && [ -f "$receipt" ] && [ "$(cat "$receipt")" = "$input_signature" ]; then
+        DEPLOY_PACKAGE_REUSED=$((DEPLOY_PACKAGE_REUSED + 1))
+        log_debug "部署包输入未变化，复用现有产物: ${package_file#"$PROJECT_ROOT_DIR"/}"
+        return 0
     fi
 
     stage_dir=$(mktemp -d)
@@ -1950,7 +1954,7 @@ structure_fingerprint() {
     else hash_cmd=(cksum); fi
     STRUCTURE_FINGERPRINT_CACHE=$({
         printf '\n--- order-format: %s ---\n' "$SERVICE_ORDER_FORMAT_VERSION"
-        for f in "$SCRIPT_SELF" "$BUILD_METADATA_SCRIPT"; do
+        for f in "$SCRIPT_SELF"; do
             [ -f "$f" ] || continue
             printf '\n--- algorithm: %s ---\n' "$(basename "$f")"
             cat "$f" 2>/dev/null
@@ -2281,7 +2285,9 @@ main() {
 }
 
 resolve_package_profile() {
-    python3 -B "$BUILD_METADATA_SCRIPT" profile "$PROJECT_ROOT_DIR/pom.xml" "$@"
+    local profile_id=$1
+    strip_xml_comments "$PROJECT_ROOT_DIR/pom.xml" 2>/dev/null | grep -qE "<id>[[:space:]]*${profile_id}[[:space:]]*</id>" || return 1
+    printf '%s\n' "$profile_id"
 }
 
 # 版本由项目 POM 定义；格式选择只激活项目已声明的打包 profile。
@@ -2300,13 +2306,11 @@ package_main() {
     case "$format" in default|fatjar|zip|tar.gz|all) ;; *) die "无效的打包格式: $format" ;; esac
     if [ "$help" = true ]; then main ${args[@]+"${args[@]}"}; return; fi
     if [ "$format" != default ]; then
-        if metadata_available; then
-            profile=$(resolve_package_profile "package-${format//./-}") || return 1
-            export MAVEN_EXTRA_PROFILES="${MAVEN_EXTRA_PROFILES:+$MAVEN_EXTRA_PROFILES,}$profile"
-        else
-            warn_metadata_fallback
-            log_warn "缺少构建元数据配套，无法解析 package-${format//./-} profile，已回退到默认打包格式"
-        fi
+        profile=$(resolve_package_profile "package-${format//./-}") || {
+            log_warn "POM 未声明 package-${format//./-} profile，已回退到默认打包格式"
+            return 0
+        }
+        export MAVEN_EXTRA_PROFILES="${MAVEN_EXTRA_PROFILES:+$MAVEN_EXTRA_PROFILES,}$profile"
     fi
     main ${args[@]+"${args[@]}"}
 }
