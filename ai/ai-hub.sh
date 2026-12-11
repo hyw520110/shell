@@ -4177,12 +4177,24 @@ manage_mcp_servers_menu() {
     for g in "${!members[@]}"; do
         [[ " $_placed " == *" $g "* ]] || ordered+=("$g")
     done
+    # 状态过滤：全部 / 已安装 / 未安装（横向显示，默认全部）
+    local -A match=()
+    local _fres _filtered=0
+    read -p "过滤显示 [1]全部 [2]已安装 [3]未安装 (默认1): " _fres
+    _fres="${_fres:-1}"
+    case "$_fres" in
+        2) for m in "${mcp_servers[@]}"; do id="${m%%:*}"; is_mcp_server_installed "$id" && match["$id"]=1; done ;;
+        3) for m in "${mcp_servers[@]}"; do id="${m%%:*}"; is_mcp_server_installed "$id" || match["$id"]=1; done ;;
+        *) for m in "${mcp_servers[@]}"; do id="${m%%:*}"; match["$id"]=1; done ;;
+    esac
         for g in "${ordered[@]}"; do
         opts+=("HEADER:${g}")
         ids+=("")
         while IFS= read -r m; do
             [[ -z "$m" ]] && continue
             id="${m%%:*}"
+            [[ -z "${match[$id]:-}" ]] && continue
+            _filtered=$((_filtered + 1))
             local rest="${m#*:}"
             local name="${rest%%:*}"
             # 用途 = description 首句截断（比裸 id 有用得多）
@@ -4199,6 +4211,7 @@ manage_mcp_servers_menu() {
             idx=$((idx + 1))
         done <<< "${members[$g]}"
     done
+    [[ $_filtered -eq 0 ]] && { warn_log "没有匹配的 MCP 服务器"; return 0; }
     [[ ${#opts[@]} -eq 0 ]] && { warn_log "没有可用的 MCP 服务器配置"; return 0; }
 
     local res
@@ -4400,12 +4413,24 @@ manage_skills() {
     for g in "${!members[@]}"; do
         [[ " $_placed " == *" $g "* ]] || ordered+=("$g")
     done
+    # 状态过滤：全部 / 已安装 / 未安装（横向显示，默认全部）
+    local -A match=()
+    local _fres _filtered=0
+    read -p "过滤显示 [1]全部 [2]已安装 [3]未安装 (默认1): " _fres
+    _fres="${_fres:-1}"
+    case "$_fres" in
+        2) for s in "${SKILLS[@]}"; do IFS='|' read -r sid _r1 _r2 _r3 <<< "$s"; is_skill_installed "$sid" && match["$sid"]=1; done ;;
+        3) for s in "${SKILLS[@]}"; do IFS='|' read -r sid _r1 _r2 _r3 <<< "$s"; is_skill_installed "$sid" || match["$sid"]=1; done ;;
+        *) for s in "${SKILLS[@]}"; do IFS='|' read -r sid _r1 _r2 _r3 <<< "$s"; match["$sid"]=1; done ;;
+    esac
     for g in "${ordered[@]}"; do
         opts+=("HEADER:${g}")
         ids+=("")
         while IFS= read -r s; do
             [[ -z "$s" ]] && continue
             IFS='|' read -r sid sname sd sc <<< "$s"
+            [[ -z "${match[$sid]:-}" ]] && continue
+            _filtered=$((_filtered + 1))
             ids+=("$sid")
             # 用途 = description 首句截断（比 [shared] 有用得多）
             local sd_short="${sd}"
@@ -4428,6 +4453,7 @@ manage_skills() {
             idx=$((idx + 1))
         done <<< "${members[$g]}"
     done
+    [[ $_filtered -eq 0 ]] && { warn_log "没有匹配的技能"; return 0; }
     [[ ${#opts[@]} -eq 0 ]] && { warn_log "没有可用技能"; return 0; }
     local res
     _MENU_ALT_SCREEN=true
