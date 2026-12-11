@@ -90,6 +90,8 @@ JAR 文件名支持字母、数字、下划线、点和连字符，必须指定�
 
 ## 配套与同步
 
+构建系统迁移用独立工具 `build-convert.sh`（不与 package.sh 混在一起）：`--to gradle` / `--to maven` 转换单模块与一级多模块项目，覆盖坐标、依赖 scope 映射（compile→implementation、provided→compileOnly、test→testImplementation 等）、Spring Boot 插件、编译版本与属性。默认 dry-run 预览，--apply 写入并将源 pom.xml/settings.gradle 留档到 `.build-convert-backup/`。profiles、assembly、flatten、BOM、version catalog、Kotlin DSL 等不支持项明确列入"需人工核对"清单，不静默丢弃。
+
 分发部署入口时同时分发 `start.sh`、`stop.sh`、`status.sh` 和需要的 Agent 辅助脚本，保持同一项目版本的参数约定。CI 使用已构建产物和 `--skip-build`，应用顺序通过 `.service-order.conf` 提供，不在通用脚本中固化项目名称。
 
 同步前逐项比较已有功能、参数与配套调用，只合并需要的改动，保留独立业务入口和本地修改。构建与运行配套建议放在源码根目录；已有专用入口时，可放在独立子目录，通过相对路径调用。

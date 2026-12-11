@@ -111,6 +111,7 @@ gradle_module_dirs() {
     for dir in "$PROJECT_ROOT_DIR"/*/; do
         [ -d "$dir" ] || continue
         if [ -f "${dir}build.gradle" ] || [ -f "${dir}build.gradle.kts" ]; then
+            dir="${dir%/}"          # 去掉 glob 尾斜杠，否则 ${dir##*/} 会删空
             printf '%s\n' "${dir##*/}"
         fi
     done
