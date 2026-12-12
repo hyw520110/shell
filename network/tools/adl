@@ -411,7 +411,7 @@ measure_download_speed() {
     local mode="$2"
     local proxy_var="${3:-}"
     local timeout="${ADL_SPEED_TEST_SECONDS:-8}"
-    local bytes="${ADL_SPEED_TEST_BYTES:-1048576}"
+    local bytes="${ADL_SPEED_TEST_BYTES:-4194304}"
     local include_size="${4:-0}"
     local speed=""
     local header_file=""
@@ -419,7 +419,7 @@ measure_download_speed() {
     local -a proxy_args
 
     [[ "$timeout" =~ ^[1-9][0-9]*$ ]] || timeout=8
-    [[ "$bytes" =~ ^[1-9][0-9]*$ ]] || bytes=1048576
+    [[ "$bytes" =~ ^[1-9][0-9]*$ ]] || bytes=4194304
 
     command -v curl >/dev/null 2>&1 || {
         [[ "$include_size" == "1" ]] && echo '0 0' || echo 0
@@ -2226,7 +2226,7 @@ adl - Aria2 Downloader 并行下载加速工具
     ADL_PROXY_SPEED_TEST=0       关闭测速；检测到代理时直接使用代理
     ADL_PROXY_SPEED_TEST_ALLOW_SKIP=1 启用小文件跳过测速（默认始终对比测速）
     ADL_SPEED_TEST_SECONDS=8     单次测速超时时间
-    ADL_SPEED_TEST_BYTES=1048576 测速读取字节数
+    ADL_SPEED_TEST_BYTES=4194304 测速读取字节数（4MiB 测持续吞吐；小文件场景可降回 1MiB）
     ADL_PROXY_SPEED_TEST_SKIP_BYTES=67108864 剩余小于该字节数时跳过测速
     ADL_PROXY_SPEED_TEST_SKIP_SECONDS=30 预计下载时间小于该秒数时跳过测速
     ADL_PROXY_SPEED_TEST_ASSUME_BPS=5242880 估算下载时间使用的保守速度
