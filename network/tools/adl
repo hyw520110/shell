@@ -1946,9 +1946,9 @@ do_download() {
                 if [[ "${ADL_PROGRESS:-0}" == "1" || "${ADL_SHOW_PROGRESS:-0}" == "1" ]]; then
                     show_output=1
                     if [[ "${ADL_PROGRESS_LOG:-0}" == "1" ]]; then
-                        aria2_opts+=(--show-console-readout=false --summary-interval="${ADL_SUMMARY_INTERVAL:-5}")
+                        aria2_opts+=(--show-console-readout=false --summary-interval="${ADL_SUMMARY_INTERVAL:-3}")
                     else
-                        aria2_opts+=(--show-console-readout=true --summary-interval="${ADL_SUMMARY_INTERVAL:-5}")
+                        aria2_opts+=(--show-console-readout=true --summary-interval="${ADL_SUMMARY_INTERVAL:-3}")
                     fi
                 else
                     aria2_opts+=(--show-console-readout=false --summary-interval=0)
@@ -2238,6 +2238,7 @@ adl - Aria2 Downloader 并行下载加速工具
     ADL_MIN_SPLIT_SIZE=1M        aria2 最小切分大小（默认 1M，确保中小文件多线程）
     ADL_ASYNC_DNS=true           aria2 异步 DNS（默认开启）
     ADL_PROGRESS=1               显示下载进度（等同于 --progress）
+    ADL_SUMMARY_INTERVAL=3       aria2 进度输出间隔秒数（默认 3）
     ADL_AUTO_MIRROR=1            自动为 Hugging Face/GitHub 添加镜像（默认开启）
     ADL_AUTO_INSTALL=1           缺失时自动安装 aria2（macOS 用 Homebrew，Linux 用 apt/yum/dnf；ADL_AUTO_INSTALL=0 可关闭）
     ADL_INSECURE=1               禁用 HTTPS 证书校验（不推荐）
