@@ -93,9 +93,9 @@ JAR 文件名支持字母、数字、下划线、点和连字符，必须指定�
 
 ## 配套与同步
 
-前端项目（SPA / uni-app）通用脚本：`web-build.sh`（从 tshop/web 提炼的通用版，可复制到任意 Vite SPA 或 uni-app 项目根目录）。一个脚本覆盖三个职责：`--mode build`（默认）执行生产构建并校验产物；`--mode dev` / `--mode preview` 以 exec 前台直跑开发/预览服务器（输出流式、可直接 Ctrl+C）；`--deploy <本地目录或 user@host:/绝对路径>` 构建后部署（rsync+SSH，支持 --delete-deploy 与备份），`--docker` 构建镜像，`--cloud-pack` 走 HBuilderX 云打包，`--embed <目录>` 把产物复制到指定目录（SPA 嵌入 Spring Boot 静态资源的本地交付，如 `src/main/resources/static`）。包管理器（npm/yarn/pnpm/bun）与项目类型（Vite/uni-app）自动检测，Node 主版本下限可用 MIN_NODE_MAJOR 覆盖。部署/嵌入参数全部显式传入，脚本不硬编码任何项目目标。lhp/web、cmp-platform/web 已替换为该通用版（cmp-platform 原自动 rsync 到 /opt/nginx/html 的行为改为显式 `--deploy /opt/nginx/html`，无 CI 依赖）。
+前端项目（SPA / uni-app）通用脚本：`web-build.sh`（从 tshop/web 提炼的通用版，可复制到任意 Vite SPA 或 uni-app 项目根目录）。一个脚本覆盖三个职责：`--mode build`（默认）执行生产构建并校验产物；`--mode dev` / `--mode preview` 以 exec 前台直跑开发/预览服务器（输出流式、可直接 Ctrl+C）；`--deploy <本地目录或 user@host:/绝对路径>` 构建后部署（rsync+SSH，支持 --delete-deploy 与备份），`--docker` 构建镜像，`--cloud-pack` 走 HBuilderX 云打包。包管理器（npm/yarn/pnpm/bun）与项目类型（Vite/uni-app）自动检测，Node 主版本下限可用 MIN_NODE_MAJOR 覆盖。部署参数全部显式传入，脚本不硬编码任何项目目标。lhp/web、cmp-platform/web 已替换为该通用版（cmp-platform 原自动 rsync 到 /opt/nginx/html 的行为改为显式 `--deploy /opt/nginx/html`，无 CI 依赖）。注：`--output` 只覆盖产物目录的解析/校验/部署源位置，不改变构建工具自身的写盘位置（vite outDir 由其配置决定）。
 
-前后端集成项目（如 generator/web：SPA 与 Java 同模块）的编排顺序是项目自己的知识，不进通用脚本：项目侧串联两条命令即可——`./web-build.sh --embed src/main/resources/static` 交付前端产物，再 `./package.sh` 完成 Java 打包（generator/web/package.sh 即为这样一个薄包装）。
+前后端集成项目（如 generator/web：SPA 与 Java 同模块）的编排顺序与交付目标是项目自己的知识，不进通用脚本：项目侧薄包装串联即可——`./web-build.sh` 构建到 dist，复制进 `src/main/resources/static`，再 `./package.sh` 完成 Java 打包（generator/web/package.sh 即为这样一个薄包装）。
 
 
 构建系统迁移用独立工具 `build-convert.sh`（不与 package.sh 混在一起）：`--to gradle` / `--to maven` 转换单模块与一级多模块项目，覆盖坐标、依赖 scope 映射（compile→implementation、provided→compileOnly、test→testImplementation 等）、Spring Boot 插件、编译版本与属性。默认 dry-run 预览，--apply 写入并将源 pom.xml/settings.gradle 留档到 `.build-convert-backup/`。profiles、assembly、flatten、BOM、version catalog、Kotlin DSL 等不支持项明确列入"需人工核对"清单，不静默丢弃。

@@ -21,7 +21,6 @@ skip_verify=false
 dry_run=false
 allow_external_output=false
 deploy_targets=()
-embed_dir=""
 backup_dir=""
 deploy_delete=false
 ssh_port=""
@@ -64,7 +63,6 @@ usage() {
   -n, --no-verify                 跳过产物校验
       --dry-run                   只输出将执行的命令
       --deploy <目标[,目标...]>   构建后部署；本地目录或 user@host:/绝对路径
-      --embed <目录>             构建后把产物复制到指定目录（如 Java 模块 src/main/resources/static）
       --delete-deploy             部署时删除目标中的陈旧文件，必须同时指定备份目录
       --backup-dir <目录>         本地或远程备份根目录
       --ssh-port <端口>           远程部署 SSH 端口
@@ -204,15 +202,7 @@ while [ "$#" -gt 0 ]; do
       IFS=',' read -r -a deploy_targets <<< "${1#*=}"
       shift
       ;;
-    --embed)
-      need_value "$@"
-      embed_dir="$2"
-      shift 2
-      ;;
-    --embed=*)
-      embed_dir="${1#*=}"
-      shift
-      ;;
+
     --delete-deploy)
       deploy_delete=true
       shift
@@ -521,6 +511,9 @@ resolve_output() {
 
 output_dir="$(resolve_output)"
 output_abs="$(node -e 'console.log(require("path").resolve(process.argv[1]))' "$output_dir")"
+# 产物目录缺失时自动创建：--output 可指向尚不存在的目录（如 Java 模块
+# src/main/resources/static，首次嵌入场景），构建工具会写入该目录。
+mkdir -p "$output_abs"
 
 run_command() {
   if [ "$dry_run" = true ]; then
@@ -651,9 +644,9 @@ normalize_android_pack_type() {
 }
 
 validate_delivery_options() {
-  if [ "${#deploy_targets[@]}" -gt 0 ] || [ "$docker_enabled" = true ] || [ -n "$embed_dir" ]; then
+  if [ "${#deploy_targets[@]}" -gt 0 ] || [ "$docker_enabled" = true ]; then
     if [ "$mode" != "build" ] || [ "$target" != "h5" ]; then
-      log_error "部署、Docker 和嵌入仅支持 H5 build 模式"
+      log_error "部署和 Docker 仅支持 H5 build 模式"
       return 1
     fi
   fi
@@ -822,18 +815,6 @@ deploy_remote() {
   run_command ssh "${ssh_args[@]}" "$remote_host" "test -f '$remote_path/index.html'"
 }
 
-# 嵌入交付：产物复制到指定目录（Java 模块 static 资源目录等本地交付）。
-embed_build() {
-  local dest_abs
-  dest_abs=$(node -e 'console.log(require("path").resolve(process.argv[1]))' "$embed_dir") || {
-    log_error "无法解析嵌入目录: $embed_dir"
-    return 1
-  }
-  mkdir -p "$dest_abs"
-  cp -R "$output_abs"/. "$dest_abs"/
-  log_info "产物已嵌入: ${output_abs} -> ${dest_abs}"
-}
-
 deploy_build() {
   local destination
   for destination in "${deploy_targets[@]}"; do
@@ -965,9 +946,6 @@ fi
 
 if [ "$cloud_pack" = true ]; then
   run_cloud_pack
-fi
-if [ -n "$embed_dir" ]; then
-  embed_build
 fi
 if [ "${#deploy_targets[@]}" -gt 0 ]; then
   deploy_build
