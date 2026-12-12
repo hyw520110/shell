@@ -68,6 +68,9 @@ usage() {
   --proxy MODE                auto（默认）/direct/proxy
   --max-retries N             显式覆盖 adl 大文件尝试轮数，0 为不限；默认继承 adl
   -h, --help                  显示帮助
+
+环境变量:
+  ISO_UPDATE_VERBOSE=1        显示下载器 [INFO] 过程日志（默认精简，仅保留进度/警告/错误）
 USAGE
 }
 
@@ -259,7 +262,7 @@ find_running_owner() {
 }
 
 format_download_output() {
-    LC_ALL=C awk '
+    LC_ALL=C awk -v verbose="${ISO_UPDATE_VERBOSE:-0}" '
         {
             sub(/\r$/, "")
             if ($0 ~ /^\[#/) {
@@ -283,6 +286,18 @@ format_download_output() {
             if ($0 ~ /^[[:space:]]*$/ ||
                 $0 ~ /^[[:space:]]*\*\*\* Download Progress Summary/ ||
                 $0 ~ /^=+$/ || $0 ~ /^-+$/ || $0 ~ /^FILE: /) next
+            # 无条件丢弃：文件大小/下载源（噪音），开始下载（脚本自带带大小版本）
+            if ($0 ~ /^\[INFO\] 文件大小/ || $0 ~ /^\[INFO\] 下载源/ || $0 ~ /^\[INFO\] 开始下载/) next
+            # adl 的 [INFO] 过程日志默认丢弃；仅保留测速与「选择代理/直连」
+            # （去掉重复的代理地址）；[WARN]/[ERROR] 与下载结果必须保留。
+            if (verbose != "1" && $0 ~ /^\[INFO\]/) {
+                if ($0 ~ /测速/ || $0 ~ /^选择代理下载/ || $0 ~ /^选择直连下载/ || $0 ~ /aria2 已安装/) {
+                    sub(/: http[^[:space:]]*[[:space:]]*$/, "")
+                    print
+                    fflush()
+                }
+                next
+            }
             print
             fflush()
         }'
@@ -409,6 +424,7 @@ ISO_TAGS=(
     [manjaro]="live,os,desktop,linux"
     [openeuler]="os,server,linux"
     [ubuntu]="live,os,desktop,linux"
+    [ubuntu-2404]="live,os,desktop,linux"
     [gparted]="live,tools,disk,partition"
     [supergrub2]="tools,rescue,boot"
     [netboot]="tools,boot"
@@ -426,6 +442,7 @@ DISTRO_KEYWORDS=(
     [manjaro]="manjaro"
     [openeuler]="openeuler"
     [ubuntu]="ubuntu"
+    [ubuntu-2404]="ubuntu-24.04"
     [gparted]="gparted"
     [supergrub2]="supergrub"
     [netboot]="netboot"
@@ -515,25 +532,24 @@ verify_existing() {
     actual_size=$(file_size "$target" || printf '0')
     # aria2 的逻辑文件长度可能提前达到目标，断点记录才表示仍有待下载分块。
     if [[ "$MODE" == "download" && -f "$target.aria2" ]]; then
-        log INFO "${label} 存在断点记录，直接续传；实际进度以下载器为准"
         return 1
     fi
     if [[ "$expected_size" != "0" ]]; then
         if [[ "$MODE" == "check" ]]; then
-            log INFO "正在校验文件大小: ${label}（$(human_bytes "$actual_size") / $(human_bytes "$expected_size")，$(percent_of "$actual_size" "$expected_size")）"
+            log INFO "正在校验文件大小（$(human_bytes "$actual_size") / $(human_bytes "$expected_size")，$(percent_of "$actual_size" "$expected_size")）"
         else
-            log INFO "正在校验哈希: ${label}（文件大小 $(human_bytes "$actual_size") / $(human_bytes "$expected_size")，$(percent_of "$actual_size" "$expected_size")）"
+            log INFO "正在校验哈希（文件大小 $(human_bytes "$actual_size") / $(human_bytes "$expected_size")，$(percent_of "$actual_size" "$expected_size")）"
         fi
         if [[ "$actual_size" -lt "$expected_size" ]]; then
             if [[ "$MODE" == "check" ]]; then
                 log WARN "${label} 文件大小不足（当前 $(human_bytes "$actual_size") / 期望 $(human_bytes "$expected_size")）"
             else
-                log INFO "${label} 文件尚未达到目标大小，跳过本轮 SHA256，直接继续断点续传"
+                log INFO "文件尚未达到目标大小，跳过本轮 SHA256，直接继续断点续传"
             fi
             return 1
         fi
     else
-        log INFO "正在校验 SHA256: ${label}（文件大小 $(human_bytes "$actual_size")）"
+        log INFO "正在校验 SHA256（文件大小 $(human_bytes "$actual_size")）"
     fi
     # --check 模式：只验证文件大小，跳过 SHA256（秒级完成）
     if [[ "$MODE" == "check" ]]; then
@@ -697,7 +713,16 @@ download_one() {
 
     is_selected "$id" "$filename" || return 0
     DOWNLOAD_OK=0
-    log INFO "${label} | 文件: ${filename}"
+    # bash 3.2 + set -u 下 `local existing=""` 声明会被视为未绑定，
+    # 必须先声明、后在分支内赋值。
+    # 已下载/待下载大小用于「开始下载」行展示；ISO 名称行不再单独输出。
+    local existing
+    existing=""
+    if [[ -f "$target" ]]; then
+        existing="（已下载 $(human_bytes "$(file_size "$target")")"
+        [[ "$expected_size" != "0" ]] && existing="$existing / $(human_bytes "$expected_size")"
+        existing="${existing}）"
+    fi
 
     if [[ "$MODE" == "dry-run" ]]; then
         log INFO "计划下载: ${label} | ${url}"
@@ -706,6 +731,7 @@ download_one() {
 
     if verify_existing "$label" "$target" "$expected_sha" "$expected_size"; then
         DOWNLOAD_OK=1
+        log OK "已存在（$(human_bytes "$(file_size "$target")")），跳过下载"
         # 新 ISO 校验通过后，清理同名旧版本
         if [[ "$MODE" == "download" && -n "$old_glob" ]]; then
             cleanup_old_versions "$label" "$old_glob" "$filename"
@@ -738,7 +764,16 @@ download_one() {
         env_args+=("ADL_EXPECTED_SIZE_BYTES=$expected_size")
     fi
 
-    log INFO "开始下载 ${label}（支持断点续传）"
+    # 「开始下载」行由脚本输出（带已下载/待下载大小）；adl 自身的该行在输出过滤中丢弃。
+    local start_info
+    if [[ -n "$existing" ]]; then
+        start_info="$existing"
+    elif [[ "$expected_size" != "0" ]]; then
+        start_info="（待下载 $(human_bytes "$expected_size")）"
+    else
+        start_info="（大小未知）"
+    fi
+    log INFO "开始下载: ${filename}${start_info}"
     if env "${env_args[@]}" "$ADL_BIN" --progress "$url" "$DEST" "$filename" "${mirrors[@]}" 2>&1 | format_download_output | render_download_output; then
         DOWNLOAD_OK=1 # 成功结果由 adl 统一输出。
     else
@@ -916,6 +951,19 @@ download_one \
     "https://mirrors.aliyun.com/ubuntu-releases/26.04.1/ubuntu-26.04.1-desktop-amd64.iso" \
     "https://mirrors.tuna.tsinghua.edu.cn/ubuntu-releases/26.04.1/ubuntu-26.04.1-desktop-amd64.iso" \
     "https://mirrors.ustc.edu.cn/ubuntu-releases/26.04.1/ubuntu-26.04.1-desktop-amd64.iso"
+
+download_one \
+    "ubuntu-2404" \
+    "Ubuntu 24.04.5.1 LTS Desktop" \
+    "https://releases.ubuntu.com/24.04/ubuntu-24.04.5.1-desktop-amd64.iso" \
+    "ubuntu-24.04.5.1-desktop-amd64.iso" \
+    "4da4a0c9035da8e68a59a838674f403f0a54472c78a83b4fb7f78d03588f85a7" \
+    "6250332160" \
+    "live,os,desktop,linux" \
+    "ubuntu-24.04*-desktop-amd64.iso" \
+    "https://mirrors.aliyun.com/ubuntu-releases/24.04/ubuntu-24.04.5.1-desktop-amd64.iso" \
+    "https://mirrors.tuna.tsinghua.edu.cn/ubuntu-releases/24.04/ubuntu-24.04.5.1-desktop-amd64.iso" \
+    "https://mirrors.ustc.edu.cn/ubuntu-releases/24.04/ubuntu-24.04.5.1-desktop-amd64.iso"
 
 download_one \
     "gparted" \
