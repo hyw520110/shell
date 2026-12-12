@@ -93,6 +93,8 @@ JAR 文件名支持字母、数字、下划线、点和连字符，必须指定�
 
 ## 配套与同步
 
+前端项目（SPA / uni-app）通用脚本：`build.sh`（从 tshop/web 提炼的通用版，可复制到任意 Vite SPA 或 uni-app 项目根目录）。一个脚本覆盖三个职责：`--mode build`（默认）执行生产构建并校验产物；`--mode dev` / `--mode preview` 以 exec 前台直跑开发/预览服务器（输出流式、可直接 Ctrl+C）；`--deploy <本地目录或 user@host:/绝对路径>` 构建后部署（rsync+SSH，支持 --delete-deploy 与备份），`--docker` 构建镜像，`--cloud-pack` 走 HBuilderX 云打包。包管理器（npm/yarn/pnpm/bun）与项目类型（Vite/uni-app）自动检测，Node 主版本下限可用 MIN_NODE_MAJOR 覆盖。部署参数全部显式传入，脚本不硬编码任何项目目标。lhp/web、cmp-platform/web 已替换为该通用版（cmp-platform 原自动 rsync 到 /opt/nginx/html 的行为改为显式 `--deploy /opt/nginx/html`，无 CI 依赖）。
+
 构建系统迁移用独立工具 `build-convert.sh`（不与 package.sh 混在一起）：`--to gradle` / `--to maven` 转换单模块与一级多模块项目，覆盖坐标、依赖 scope 映射（compile→implementation、provided→compileOnly、test→testImplementation 等）、Spring Boot 插件、编译版本与属性。默认 dry-run 预览，--apply 写入并将源 pom.xml/settings.gradle 留档到 `.build-convert-backup/`。profiles、assembly、flatten、BOM、version catalog、Kotlin DSL 等不支持项明确列入"需人工核对"清单，不静默丢弃。
 
 分发部署入口时同时分发 `start.sh`、`stop.sh`、`status.sh` 和需要的 Agent 辅助脚本，保持同一项目版本的参数约定。CI 使用已构建产物和 `--skip-build`，应用顺序通过 `.service-order.conf` 提供，不在通用脚本中固化项目名称。
