@@ -286,18 +286,35 @@ format_download_output() {
             if ($0 ~ /^[[:space:]]*$/ ||
                 $0 ~ /^[[:space:]]*\*\*\* Download Progress Summary/ ||
                 $0 ~ /^=+$/ || $0 ~ /^-+$/ || $0 ~ /^FILE: /) next
-            # 无条件丢弃：文件大小/下载源（噪音），开始下载（脚本自带带大小版本）
-            if ($0 ~ /^\[INFO\] 文件大小/ || $0 ~ /^\[INFO\] 下载源/ || $0 ~ /^\[INFO\] 开始下载/) next
-            # adl 的 [INFO] 过程日志默认丢弃；仅保留测速与「选择代理/直连」
-            # （去掉重复的代理地址）；[WARN]/[ERROR] 与下载结果必须保留。
-            if (verbose != "1" && $0 ~ /^\[INFO\]/) {
-                if ($0 ~ /测速/ || $0 ~ /^选择代理下载/ || $0 ~ /^选择直连下载/ || $0 ~ /aria2 已安装/) {
-                    sub(/: http[^[:space:]]*[[:space:]]*$/, "")
-                    print
-                    fflush()
-                }
+            # 无条件丢弃（不依赖 verbose，任何模式都生效）：
+            # - aria2 重试噪音：每次镜像失败固定输出（CUID#/Exception/->/will resume/If there are），
+            #   最终失败仍由脚本 [WARN] 报告；其他 [ERROR] 保留。
+            # - 文件大小/大文件策略/下载源/开始下载/环境变量代理：脚本或测速行已覆盖。
+            if ($0 ~ /CUID#[0-9]+ - Download aborted/ ||
+                $0 ~ /^Exception: \[AbstractCommand/ ||
+                $0 ~ /^ *-> \[[A-Za-z]+\.cc:/ ||
+                $0 ~ /^aria2 will resume download/ ||
+                $0 ~ /^If there are any errors, then see the log file/ ||
+                $0 ~ /^\[INFO\] 下载源/ ||
+                $0 ~ /^\[INFO\] 开始下载/ ||
+                $0 ~ /^\[INFO\] 文件大小/ ||
+                $0 ~ /^\[INFO\] 检测到大文件策略/ ||
+                $0 ~ /^\[INFO\] 检测到环境变量代理/) next
+            # 保留行加工：选择代理/直连去掉重复的代理地址；aria2 只输出版本号。
+            if ($0 ~ /^选择代理下载/ || $0 ~ /^选择直连下载/) {
+                sub(/: http[^[:space:]]*$/, "")
+                print
+                fflush()
                 next
             }
+            if ($0 ~ /aria2 已安装/) {
+                sub(/aria2 已安装: /, "")
+                print
+                fflush()
+                next
+            }
+            # adl 的 [INFO] 过程日志默认丢弃（verbose=1 保留其余过程日志）
+            if (verbose != "1" && $0 ~ /^\[INFO\]/) next
             print
             fflush()
         }'
