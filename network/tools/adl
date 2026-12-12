@@ -457,6 +457,194 @@ get_file_size_bytes() {
     fi
 }
 
+
+# 实际分配块数（512B/块）：aria2 稀疏占位不分配块，块数差分只反映真实下载量。
+# stat 逻辑大小会被 ftruncate 占位污染（启动即撑满完整大小），不能用于速度差分。
+file_alloc_blocks() {
+    local p="$1"
+    case "$(uname -s)" in
+        Darwin*) stat -f %b "$p" 2>/dev/null || echo 0 ;;
+        *) stat -c %b "$p" 2>/dev/null || echo 0 ;;
+    esac
+}
+
+# 双路顺序采样（ADL_DUAL_PATH=1 显式开启）：直连、代理各实测
+# ADL_DUAL_SAMPLE_SECONDS 秒（aria2 -c 续传同一文件），选持续更快者继续下载。
+# 每文件一次决策（防抖）；文件小于 ADL_DUAL_MIN_SIZE_BYTES 或无可用代理时自动跳过。
+# 偏好缓存文件：domain -> direct|proxy（同一镜像历史上更快的路径）
+matrix_pref_file="${ADL_MATRIX_PREFS_FILE:-$HOME/.adl-mirror-prefs}"
+matrix_pref_get() { # $1=domain -> 输出 direct|proxy 或空
+    local d="$1"
+    [[ -f "$matrix_pref_file" ]] || return 0
+    awk -v d="$d" '$1 == d { print $2; found = 1 } END { exit !found }' "$matrix_pref_file" 2>/dev/null || true
+}
+
+matrix_pref_set() { # $1=domain $2=direct|proxy
+    local d="$1" p="$2" tmp found=0 k v
+    tmp=$(mktemp "${TMPDIR:-/tmp}/adl-prefs.XXXXXX") || return 0
+    touch "$matrix_pref_file" 2>/dev/null || true
+    while IFS=' ' read -r k v; do
+        if [[ "$k" == "$d" ]]; then printf '%s %s\n' "$d" "$p" >> "$tmp"; found=1
+        else printf '%s %s\n' "$k" "$v" >> "$tmp"; fi
+    done < "$matrix_pref_file" 2>/dev/null || true
+    [[ "$found" -eq 0 ]] && printf '%s %s\n' "$d" "$p" >> "$tmp"
+    mv "$tmp" "$matrix_pref_file"
+}
+
+# 单路径采样：$1=url $2=direct|proxy $3=秒 -> 输出 "speed exit_code"
+sample_one_path() {
+    local url="$1" path="$2" seconds="$3"
+    if [[ "$path" == proxy ]]; then set_proxy_env "$ADL_ACTIVE_PROXY"; else clear_proxy_env; fi
+    local cert_opt="--check-certificate=true"
+    [[ "${ADL_INSECURE:-0}" == "1" ]] && cert_opt="--check-certificate=false"
+    local before after start elapsed pid watcher exit_code speed
+    before=$(file_alloc_blocks "$dir/$filename" 2>/dev/null || echo 0)
+    start=$(date +%s)
+    LC_ALL=C aria2c -c -s "${ADL_ARIA2_SPLIT:-16}" -x "${ADL_ARIA2_CONNECTIONS:-16}" \
+        --max-tries=1 --console-log-level=warn --disk-cache=64M --async-dns=true \
+        --file-allocation=none \
+        "$cert_opt" --user-agent="$ua" -d "$dir" -o "$filename" "$url" >/dev/null 2>&1 &
+    pid=$!
+    ( sleep "$seconds"; kill -TERM "$pid" 2>/dev/null ) &
+    watcher=$!
+    wait "$pid"; exit_code=$?
+    kill "$watcher" 2>/dev/null || true
+    wait "$watcher" 2>/dev/null || true
+    elapsed=$(( $(date +%s) - start )); [[ "$elapsed" -lt 1 ]] && elapsed=1
+    after=$(file_alloc_blocks "$dir/$filename" 2>/dev/null || echo 0)
+    speed=$(( (after - before) * 512 / elapsed ))
+    [[ "$speed" -lt 0 ]] && speed=0
+    printf '%s %s' "$speed" "$exit_code"
+}
+
+# 镜像 x 路径矩阵采样：每个镜像实测直连/代理（缓存命中只测缓存路径），
+# 全局最快组合优先下载；偏好写入 ~/.adl-mirror-prefs。
+mirror_matrix_sample() {
+    local sample_seconds="${ADL_DUAL_SAMPLE_SECONDS:-60}"
+    local best_speed=-1 best_url="" best_path=""
+    local u domain path result speed exit_code other_speed other_exit other_path
+    local -a rest=()
+    for u in "${all_urls[@]}"; do
+        [[ -n "$u" ]] || continue
+        domain=$(echo "$u" | sed -E 's|https?://([^/]+).*|\1|')
+        result=$(sample_one_path "$u" direct "$sample_seconds")
+        speed=${result%% *}; exit_code=${result##* }
+        if [[ -n "$(matrix_pref_get "$domain")" ]]; then
+            # 缓存命中：只测缓存路径；失败（0 速度且未完成）则测另一路径
+            path=$(matrix_pref_get "$domain")
+            if [[ "$speed" -eq 0 && "$exit_code" -ne 0 ]]; then
+                other_path=$([[ "$path" == direct ]] && echo proxy || echo direct)
+                result=$(sample_one_path "$u" "$other_path" "$sample_seconds")
+                other_speed=${result%% *}; other_exit=${result##* }
+                if [[ "$other_speed" -gt "$speed" || "$other_exit" -eq 0 ]]; then
+                    matrix_pref_set "$domain" "$other_path"
+                    log_info "镜像 ${domain}: 缓存路径 ${path} 失效，改选 ${other_path}（$(format_speed "$other_speed")）"
+                    path="$other_path"; speed="$other_speed"; exit_code="$other_exit"
+                fi
+            fi
+            log_info "镜像 ${domain}: ${path} $(format_speed "$speed")（命中缓存）"
+        else
+            result=$(sample_one_path "$u" proxy "$sample_seconds")
+            other_speed=${result%% *}; other_exit=${result##* }
+            if [[ "$other_exit" -eq 0 || ( "$other_speed" -gt 0 && "$other_speed" -ge "$speed" ) ]]; then
+                path=proxy; speed="$other_speed"; exit_code="$other_exit"
+            else
+                path=direct
+            fi
+            matrix_pref_set "$domain" "$path"
+            log_info "镜像 ${domain}: 直连 $(format_speed "$speed") vs 代理 $(format_speed "$other_speed") -> ${path}（已缓存）"
+        fi
+        # 全局最快：完成优先，其次速度
+        if [[ "$exit_code" -eq 0 ]] || [[ "$speed" -gt "$best_speed" ]]; then
+            best_speed="$speed"; best_url="$u"; best_path="$path"
+        fi
+        rest+=("$u")
+    done
+    [[ -n "$best_url" ]] || return 0
+    # 最快组合排到镜像列表首位（失败时按原顺序回退）
+    local -a ordered=("$best_url")
+    local r
+    for r in "${rest[@]}"; do [[ "$r" != "$best_url" ]] && ordered+=("$r"); done
+    all_urls=("${ordered[@]}")
+    if [[ "$best_path" == proxy ]]; then set_proxy_env "$ADL_ACTIVE_PROXY"; else clear_proxy_env; fi
+    log_info "矩阵采样完成: 最快 ${best_url##*/}（${best_path}，$(format_speed "$best_speed")）"
+    return 0
+}
+
+dual_path_sample() {
+    [[ "${ADL_DUAL_PATH:-0}" == "1" ]] || return 0
+    command -v aria2c >/dev/null 2>&1 || return 0
+    [[ -n "${ADL_ACTIVE_PROXY:-}" ]] || return 0
+    # 已知大小：低于门槛跳过（小文件采样开销占比高）；未知大小（-1）：
+    # 采样成本时间有界（每路 sample_seconds 秒），显式开启即放行。
+    local rs="${retry_size:--1}"
+    if [[ "$rs" -gt 0 && "$rs" -lt "${ADL_DUAL_MIN_SIZE_BYTES:-1073741824}" ]]; then return 0; fi
+    [[ "${#all_urls[@]}" -gt 0 && -n "${all_urls[0]}" ]] || return 0
+
+    if [[ "${#all_urls[@]}" -gt 1 ]]; then
+        mirror_matrix_sample
+        return 0
+    fi
+
+    local sample_seconds="${ADL_DUAL_SAMPLE_SECONDS:-60}"
+    local first_url="${all_urls[0]}"
+    local cert_opt="--check-certificate=true"
+    [[ "${ADL_INSECURE:-0}" == "1" ]] && cert_opt="--check-certificate=false"
+    local -a sample_opts=(-c -s "${ADL_ARIA2_SPLIT:-16}" -x "${ADL_ARIA2_CONNECTIONS:-16}"
+        --max-tries=1 --console-log-level=warn --disk-cache=64M --async-dns=true
+        --file-allocation=none
+        "$cert_opt" --user-agent="$ua")
+
+    local phase before after elapsed exit_code pid watcher start
+    local speed_a=0 speed_b=0 completed_a=0 completed_b=0
+    for phase in direct proxy; do
+        if [[ "$phase" == direct ]]; then
+            clear_proxy_env
+        else
+            set_proxy_env "$ADL_ACTIVE_PROXY"
+        fi
+        log_info "双路采样（${phase}）: 实测 ${sample_seconds}s ..."
+        before=$(file_alloc_blocks "$dir/$filename" 2>/dev/null || echo 0)
+        start=$(date +%s)
+        LC_ALL=C aria2c "${sample_opts[@]}" -d "$dir" -o "$filename" "$first_url" >/dev/null 2>&1 &
+        pid=$!
+        ( sleep "$sample_seconds"; kill -TERM "$pid" 2>/dev/null ) &
+        watcher=$!
+        wait "$pid"; exit_code=$?
+        kill "$watcher" 2>/dev/null || true
+        wait "$watcher" 2>/dev/null || true
+        elapsed=$(( $(date +%s) - start )); [[ "$elapsed" -lt 1 ]] && elapsed=1
+        after=$(file_alloc_blocks "$dir/$filename" 2>/dev/null || echo 0)
+        local speed=$(( (after - before) * 512 / elapsed ))
+        [[ "$speed" -lt 0 ]] && speed=0
+        local done_flag=0
+        [[ "$exit_code" -eq 0 ]] && done_flag=1
+        if [[ "$phase" == direct ]]; then
+            speed_a=$speed; completed_a=$done_flag
+        else
+            speed_b=$speed; completed_b=$done_flag
+        fi
+        log_info "双路采样（${phase}）: $(format_speed "$speed")/s$([[ $done_flag -eq 1 ]] && printf '（采样期内完成）')"
+    done
+
+    local winner=""
+    if [[ "$completed_a" -eq 1 ]]; then
+        winner="direct"
+    elif [[ "$completed_b" -eq 1 ]]; then
+        winner="proxy"
+    elif [[ "$speed_a" -ge "$speed_b" ]]; then
+        winner="direct"
+    else
+        winner="proxy"
+    fi
+    if [[ "$winner" == direct ]]; then
+        clear_proxy_env
+    else
+        set_proxy_env "$ADL_ACTIVE_PROXY"
+    fi
+    log_info "双路采样完成: 直连 $(format_speed "$speed_a")/s vs 代理 $(format_speed "$speed_b")/s -> 选择${winner}继续下载"
+    return 0
+}
 parse_remote_size_headers() {
     LC_ALL=C awk '
         {
@@ -654,12 +842,14 @@ detect_and_config_proxy() {
 
     if [[ "${ADL_PROXY_MODE:-auto}" == "proxy" ]]; then
         set_proxy_env "$proxy_var"
+        ADL_ACTIVE_PROXY="$proxy_var"
         log_info "已按 ADL_PROXY_MODE=proxy 强制使用代理: $proxy_var"
         return 0
     fi
 
     if [[ -z "$url" || "${ADL_PROXY_SPEED_TEST:-1}" == "0" ]]; then
         set_proxy_env "$proxy_var"
+        ADL_ACTIVE_PROXY="$proxy_var"
         log_info "代理已配置: $proxy_var"
         return 0
     fi
@@ -668,6 +858,7 @@ detect_and_config_proxy() {
         && should_skip_proxy_speed_test "$url" "$dir" "$filename" "$proxy_var"; then
         # 跳过测速时默认使用代理（未测速无法证明直连可用）
         set_proxy_env "$proxy_var"
+        ADL_ACTIVE_PROXY="$proxy_var"
         log_info "跳过测速，使用代理下载: $proxy_var"
         return 0
     fi
@@ -682,9 +873,11 @@ detect_and_config_proxy() {
 
     if [[ "$direct_speed" -gt 0 && "$direct_speed" -ge "$proxy_speed" ]]; then
         clear_proxy_env
+        # 保留 ADL_ACTIVE_PROXY：ADL_DUAL_PATH 的双路/矩阵实测仍需代理变量采样。
         log_info "选择直连下载"
     elif [[ "$proxy_speed" -gt 0 ]]; then
         set_proxy_env "$proxy_var"
+        ADL_ACTIVE_PROXY="$proxy_var"
         if [[ "$direct_speed" -eq 0 ]]; then
             log_info "直连不可用，选择代理下载: $proxy_var"
         else
@@ -692,6 +885,9 @@ detect_and_config_proxy() {
         fi
     else
         clear_proxy_env
+        # 测速均失败：默认直连尝试，但保留代理变量——ADL_DUAL_PATH 的
+        # 双路实测会重新证明两条路径（比单次测速更可靠）。
+        [[ -n "$proxy_var" ]] && ADL_ACTIVE_PROXY="$proxy_var"
         log_debug "直连和代理测速均失败，先尝试直连下载"
     fi
 }
@@ -1862,6 +2058,10 @@ do_download() {
     local -a retired_urls=()
     local retired_url action
 
+    # 双路实测选型（ADL_DUAL_PATH=1）：在重试/镜像循环前一次性决策，
+    # 采样产生的部分进度由后续 aria2c -c 无缝续传。
+    dual_path_sample
+
     while true; do
         attempt=$((attempt + 1))
 
@@ -2239,6 +2439,10 @@ adl - Aria2 Downloader 并行下载加速工具
     ADL_ASYNC_DNS=true           aria2 异步 DNS（默认开启）
     ADL_PROGRESS=1               显示下载进度（等同于 --progress）
     ADL_SUMMARY_INTERVAL=3       aria2 进度输出间隔秒数（默认 3）
+    ADL_DUAL_PATH=1               双路实测：大文件下载前直连/代理各实测采样择优（多镜像时逐镜像矩阵采样，偏好缓存于 ~/.adl-mirror-prefs）
+    ADL_DUAL_SAMPLE_SECONDS=60   双路/矩阵每路采样秒数
+    ADL_DUAL_MIN_SIZE_BYTES=1073741824 双路实测的最小文件字节数（小于则跳过）
+    ADL_MATRIX_PREFS_FILE=<路径> 镜像路径偏好缓存文件（默认 ~/.adl-mirror-prefs）
     ADL_AUTO_MIRROR=1            自动为 Hugging Face/GitHub 添加镜像（默认开启）
     ADL_AUTO_INSTALL=1           缺失时自动安装 aria2（macOS 用 Homebrew，Linux 用 apt/yum/dnf；ADL_AUTO_INSTALL=0 可关闭）
     ADL_INSECURE=1               禁用 HTTPS 证书校验（不推荐）
