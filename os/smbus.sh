@@ -26,7 +26,7 @@ warn()  { echo -e "${YELLOW}[WARN]${NC} $1"; }
 fail()  { echo -e "${RED}[FAIL]${NC} $1"; }
 
 #===============================================================================
-# 0. 定位脚本自身路径 + 检查 root 权限 (合并，避免 sudo re-exec 重复输出)
+# 0. 定位脚本自身路径 + 检查 root 权限
 #===============================================================================
 SCRIPT_PATH="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 [ -f "$SCRIPT_PATH" ] || SCRIPT_PATH="$0"
@@ -35,27 +35,13 @@ if [ "$(id -u)" -ne 0 ]; then
     exec sudo bash "$SCRIPT_PATH" "$@"
 fi
 
-# macOS 检测：SMBus 用户空间接口 (/dev/i2c-*) 仅 Linux 提供，macOS 无此设备节点
+# macOS 检测：SMBus 用户空间接口 (/dev/i2c-*) 仅 Linux 提供
 if [ "$(uname -s)" = "Darwin" ]; then
-    echo ""
-    echo "============================================================"
-    echo "  SMBus 协议层主动探测"
-    echo "  $(date '+%Y-%m-%d %H:%M:%S')"
-    echo "============================================================"
-    echo ""
     fail "此脚本需在 Linux Live USB 环境中运行"
     info "macOS 不提供 /dev/i2c-* 用户空间 SMBus 接口，无法探测"
     info "请从 Ventoy U 盘启动 Linux Live ISO 后再运行此脚本"
     exit 1
 fi
-
-# Linux 环境：输出头部（仅一次）
-echo ""
-echo "============================================================"
-echo "  SMBus 协议层主动探测"
-echo "  $(date '+%Y-%m-%d %H:%M:%S')"
-echo "============================================================"
-echo ""
 
 #===============================================================================
 # 1. 检测发行版并安装 i2c-tools
@@ -129,7 +115,6 @@ BATTERY_DATA=""
 if [ "$I2C_AVAILABLE" = true ]; then
     i2cdetect -y "$I2C_BUS_NUM" 2>/dev/null || warn "i2cdetect 执行失败"
 
-    # 向 0x0B 发事务（读字节/读字/ManufacturerName/DeviceName/SerialNumber/ManufactureDate/FirmwareVersion）
     for desc in "0x01:字节:电池状态" "0x01:w:电池状态word" "0x20:ManufacturerName" "0x21:DeviceName" "0x22:SerialNumber" "0x1B:ManufactureDate" "0x1C:FirmwareVersion"; do
         cmd="${desc%%:*}"; rest="${desc#*:}"; label="${rest#*:}"; mode="${rest%%:*}"
         [ "$mode" = "字节" ] && mode="" || { [ "$mode" = "w" ] && mode="w"; mode=""; }
@@ -197,11 +182,6 @@ fi
 # 6. 总结
 #===============================================================================
 echo ""
-echo "============================================================"
-echo "  探测总结"
-echo "============================================================"
-echo "  SMBus 总线: $I2C_BUS  |  电池 BMS: 0x0B"
-echo ""
 
 if [ "$BATTERY_RESPOND" = true ]; then
     ok "电池 BMS (0x0B) 有应答! 数据: $BATTERY_DATA"
@@ -218,8 +198,3 @@ else
     echo "  建议: 万用表排查供电电压 (10~12.6V)"
     echo "        有电压无应答 = 数据线断；无电压 = 电池没电或供电断"
 fi
-
-echo ""
-echo "============================================================"
-echo "  探测完成 - $(date '+%Y-%m-%d %H:%M:%S')"
-echo "============================================================"
