@@ -265,6 +265,9 @@ format_download_output() {
     LC_ALL=C awk -v verbose="${ISO_UPDATE_VERBOSE:-0}" '
         {
             sub(/\r$/, "")
+            # adl 的日志无条件带 ANSI 颜色码（\033[0;32m[INFO]\033[0m ...），
+            # 行首是转义序列而非 [INFO]，先剥离颜色码再匹配。
+            gsub(/\033\[[0-9;]*m/, "")
             if ($0 ~ /^\[#/) {
                 amount = $2
                 percent = ""
@@ -299,16 +302,11 @@ format_download_output() {
                 $0 ~ /^\[INFO\] 开始下载/ ||
                 $0 ~ /^\[INFO\] 文件大小/ ||
                 $0 ~ /^\[INFO\] 检测到大文件策略/ ||
-                $0 ~ /^\[INFO\] 检测到环境变量代理/) next
-            # 保留行加工：选择代理/直连去掉重复的代理地址；aria2 只输出版本号。
-            if ($0 ~ /^选择代理下载/ || $0 ~ /^选择直连下载/) {
+                $0 ~ /^\[INFO\] 检测到环境变量代理/ ||
+                $0 ~ /aria2 已安装/) next
+            # 保留行加工：测速与「选择代理/直连」（选择行去掉重复的代理地址）。
+            if ($0 ~ /测速/ || $0 ~ /选择代理下载/ || $0 ~ /选择直连下载/) {
                 sub(/: http[^[:space:]]*$/, "")
-                print
-                fflush()
-                next
-            }
-            if ($0 ~ /aria2 已安装/) {
-                sub(/aria2 已安装: /, "")
                 print
                 fflush()
                 next
@@ -730,17 +728,6 @@ download_one() {
 
     is_selected "$id" "$filename" || return 0
     DOWNLOAD_OK=0
-    # bash 3.2 + set -u 下 `local existing=""` 声明会被视为未绑定，
-    # 必须先声明、后在分支内赋值。
-    # 已下载/待下载大小用于「开始下载」行展示；ISO 名称行不再单独输出。
-    local existing
-    existing=""
-    if [[ -f "$target" ]]; then
-        existing="（已下载 $(human_bytes "$(file_size "$target")")"
-        [[ "$expected_size" != "0" ]] && existing="$existing / $(human_bytes "$expected_size")"
-        existing="${existing}）"
-    fi
-
     if [[ "$MODE" == "dry-run" ]]; then
         log INFO "计划下载: ${label} | ${url}"
         return 0
@@ -781,16 +768,6 @@ download_one() {
         env_args+=("ADL_EXPECTED_SIZE_BYTES=$expected_size")
     fi
 
-    # 「开始下载」行由脚本输出（带已下载/待下载大小）；adl 自身的该行在输出过滤中丢弃。
-    local start_info
-    if [[ -n "$existing" ]]; then
-        start_info="$existing"
-    elif [[ "$expected_size" != "0" ]]; then
-        start_info="（待下载 $(human_bytes "$expected_size")）"
-    else
-        start_info="（大小未知）"
-    fi
-    log INFO "开始下载: ${filename}${start_info}"
     if env "${env_args[@]}" "$ADL_BIN" --progress "$url" "$DEST" "$filename" "${mirrors[@]}" 2>&1 | format_download_output | render_download_output; then
         DOWNLOAD_OK=1 # 成功结果由 adl 统一输出。
     else
