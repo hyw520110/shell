@@ -728,10 +728,12 @@ download_one() {
     local expected_size="${6:-0}"
     local tags="${7:-}"
     local old_glob="${8:-}"
+    # 统一 shift 8：old_glob 是第 8 个参数；此前恰好 8 参数（无镜像）的条目
+    # 会残留 old_glob 进 mirrors，aria2 收到 "TinyCore-*.iso" 报 Unrecognized URI。
     if [[ $# -gt 8 ]]; then
         shift 8
     else
-        shift 7
+        shift "${#}"
     fi
     local target="$DEST/$filename"
     local -a mirrors=("$@")
@@ -764,7 +766,7 @@ download_one() {
         "ADL_SHA256=$expected_sha"
         "ADL_PROGRESS=1"
         "ADL_PROGRESS_LOG=1"
-        "ADL_SUMMARY_INTERVAL=5"
+        "ADL_SUMMARY_INTERVAL=3"
         "ADL_AUTO_MIRROR=0"
         "ADL_PROXY_MODE=$PROXY_MODE"
         "ADL_FILE_ALLOCATION=none"
