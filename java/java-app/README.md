@@ -93,9 +93,10 @@ JAR 文件名支持字母、数字、下划线、点和连字符，必须指定�
 
 ## 配套与同步
 
-前端项目（SPA / uni-app）通用脚本：`web-build.sh`（从 tshop/web 提炼的通用版，可复制到任意 Vite SPA 或 uni-app 项目根目录）。一个脚本覆盖三个职责：`--mode build`（默认）执行生产构建并校验产物；`--mode dev` / `--mode preview` 以 exec 前台直跑开发/预览服务器（输出流式、可直接 Ctrl+C）；`--deploy <本地目录或 user@host:/绝对路径>` 构建后部署（rsync+SSH，支持 --delete-deploy 与备份），`--docker` 构建镜像，`--cloud-pack` 走 HBuilderX 云打包。包管理器（npm/yarn/pnpm/bun）与项目类型（Vite/uni-app）自动检测，Node 主版本下限可用 MIN_NODE_MAJOR 覆盖。部署参数全部显式传入，脚本不硬编码任何项目目标。lhp/web、cmp-platform/web 已替换为该通用版（cmp-platform 原自动 rsync 到 /opt/nginx/html 的行为改为显式 `--deploy /opt/nginx/html`，无 CI 依赖）。
+前端项目（SPA / uni-app）通用脚本：`web-build.sh`（从 tshop/web 提炼的通用版，可复制到任意 Vite SPA 或 uni-app 项目根目录）。一个脚本覆盖三个职责：`--mode build`（默认）执行生产构建并校验产物；`--mode dev` / `--mode preview` 以 exec 前台直跑开发/预览服务器（输出流式、可直接 Ctrl+C）；`--deploy <本地目录或 user@host:/绝对路径>` 构建后部署（rsync+SSH，支持 --delete-deploy 与备份），`--docker` 构建镜像，`--cloud-pack` 走 HBuilderX 云打包，`--embed <目录>` 把产物复制到指定目录（SPA 嵌入 Spring Boot 静态资源的本地交付，如 `src/main/resources/static`）。包管理器（npm/yarn/pnpm/bun）与项目类型（Vite/uni-app）自动检测，Node 主版本下限可用 MIN_NODE_MAJOR 覆盖。部署/嵌入参数全部显式传入，脚本不硬编码任何项目目标。lhp/web、cmp-platform/web 已替换为该通用版（cmp-platform 原自动 rsync 到 /opt/nginx/html 的行为改为显式 `--deploy /opt/nginx/html`，无 CI 依赖）。
 
-Java 侧集成模式（SPA 嵌入 Spring Boot 静态资源，如 generator/web）：`package.sh` 自动检测目标模块目录（或全量构建时扫描 pom `<modules>`）中含 `package.json` 且有 `src/main/resources` 的目录，调用同目录 `web-build.sh --mode build` 构建前端并把产物复制进 `src/main/resources/static`（目录不存在自动创建），再走正常 Maven 打包；纯前端项目（有 package.json 无 src/main/resources）给出警告并跳过。纯 Java 项目零影响（检测不到 package.json 即静默跳过）。前端目录可用 `FRONTEND_DIR`（环境变量或项目 `.env`）覆盖，前端脚本路径可用 `WEB_BUILD_SCRIPT` 覆盖。
+前后端集成项目（如 generator/web：SPA 与 Java 同模块）的编排顺序是项目自己的知识，不进通用脚本：项目侧串联两条命令即可——`./web-build.sh --embed src/main/resources/static` 交付前端产物，再 `./package.sh` 完成 Java 打包（generator/web/package.sh 即为这样一个薄包装）。
+
 
 构建系统迁移用独立工具 `build-convert.sh`（不与 package.sh 混在一起）：`--to gradle` / `--to maven` 转换单模块与一级多模块项目，覆盖坐标、依赖 scope 映射（compile→implementation、provided→compileOnly、test→testImplementation 等）、Spring Boot 插件、编译版本与属性。默认 dry-run 预览，--apply 写入并将源 pom.xml/settings.gradle 留档到 `.build-convert-backup/`。profiles、assembly、flatten、BOM、version catalog、Kotlin DSL 等不支持项明确列入"需人工核对"清单，不静默丢弃。
 
