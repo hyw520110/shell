@@ -2210,8 +2210,9 @@ do_download() {
                 esac
             fi
 
-            # 回退到 wget（带断点续传）
-            if command -v wget &> /dev/null; then
+            # 回退到 wget（带断点续传）；先探测二进制可用性
+            # （Homebrew 卸载 openssl 后 wget 可能 dyld 崩溃，command -v 识别不出）
+            if command -v wget &> /dev/null && wget --version >/dev/null 2>&1; then
                 log_info "下载源: $domain (wget + 断点续传)"
 
                 local wget_opts=(-c --tries=1 "--user-agent=$ua" --timeout=60 -O "$dir/$filename")

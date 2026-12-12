@@ -303,7 +303,18 @@ format_download_output() {
                 $0 ~ /^\[INFO\] 文件大小/ ||
                 $0 ~ /^\[INFO\] 检测到大文件策略/ ||
                 $0 ~ /^\[INFO\] 检测到环境变量代理/ ||
-                $0 ~ /aria2 已安装/) next
+                $0 ~ /aria2 已安装/ ||
+                # curl/wget 回退噪音：curl 进度行（% Total/Dload/--:--:--）、
+                # curl 错误行、wget dyld 崩溃块（dyld[/Referenced from/Reason/Abort trap/tee）
+                $0 ~ /^[[:space:]]*% Total/ ||
+                $0 ~ /^[[:space:]]*Dload/ ||
+                $0 ~ /--:--:--/ ||
+                $0 ~ /^curl: \([0-9]+\)/ ||
+                $0 ~ /^dyld\[[0-9]+\]:/ ||
+                $0 ~ /^[[:space:]]*Referenced from: / ||
+                $0 ~ /^[[:space:]]*Reason: tried:/ ||
+                $0 ~ /Abort trap:/ ||
+                $0 ~ /\| tee \"/) next
             # 保留行加工：测速与「选择代理/直连」（选择行去掉重复的代理地址）。
             if ($0 ~ /测速/ || $0 ~ /选择代理下载/ || $0 ~ /选择直连下载/) {
                 sub(/: http[^[:space:]]*$/, "")
