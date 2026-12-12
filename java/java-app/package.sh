@@ -1882,13 +1882,13 @@ embed_frontend_if_present() {
     if [ -z "$fe_dir" ]; then
         if [ -n "$TARGET_MODULE" ]; then
             fe_dir="$PROJECT_ROOT_DIR/$TARGET_MODULE"
-        elif [ -f "$PROJECT_ROOT_DIR/package.json" ] && [ -d "$PROJECT_ROOT_DIR/src/main/resources/static" ]; then
+        elif [ -f "$PROJECT_ROOT_DIR/package.json" ]; then
             fe_dir="$PROJECT_ROOT_DIR"
         else
-            # 全量构建：扫描子模块找前端嵌入工程（SPA 与 Java 同模块，如 generator/web）
+            # 全量构建：扫描 pom <modules> 找前端嵌入工程（SPA 与 Java 同模块，如 generator/web）
             local mod
-            for mod in $(maven_module_dirs); do
-                if [ -f "$PROJECT_ROOT_DIR/$mod/package.json" ] && [ -d "$PROJECT_ROOT_DIR/$mod/src/main/resources/static" ]; then
+            for mod in $(extract_modules_from_pom "$PROJECT_ROOT_DIR/pom.xml" 2>/dev/null); do
+                if [ -f "$PROJECT_ROOT_DIR/$mod/package.json" ] && [ -d "$PROJECT_ROOT_DIR/$mod/src/main/resources" ]; then
                     fe_dir="$PROJECT_ROOT_DIR/$mod"
                     break
                 fi
@@ -1896,11 +1896,10 @@ embed_frontend_if_present() {
         fi
     fi
     [ -f "$fe_dir/package.json" ] || return 0
+    # 需要 Java 模块结构（src/main/resources 才需要嵌入）；纯前端项目无此目录则跳过。
+    [ -d "$fe_dir/src/main/resources" ] || { log_warn "目录有 package.json 但无 src/main/resources（纯前端项目？），跳过嵌入: ${fe_dir#"$PROJECT_ROOT_DIR"/}"; return 0; }
     local static_dir="$fe_dir/src/main/resources/static"
-    if [ ! -d "$static_dir" ]; then
-        log_warn "目录有 package.json 但无 src/main/resources/static（纯前端项目？），跳过嵌入: ${fe_dir#"$PROJECT_ROOT_DIR"/}"
-        return 0
-    fi
+    mkdir -p "$static_dir"
     local script="${WEB_BUILD_SCRIPT:-$(dirname "$0")/web-build.sh}"
     if [ ! -f "$script" ]; then
         log_warn "未找到前端构建脚本 web-build.sh，跳过嵌入: $script"
