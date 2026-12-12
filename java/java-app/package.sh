@@ -1860,6 +1860,71 @@ detect_changed_modules_bash() {
 
 
 
+# 前端嵌入构建：目标模块目录含 package.json（SPA/uni-app 嵌入 Spring Boot
+# 静态资源的集成模式，如 generator/web）。构建前端后把 dist 复制到
+# src/main/resources/static，再走正常 Maven 打包。前端脚本与 package.sh
+# 同目录（web-build.sh），可用 WEB_BUILD_SCRIPT 覆盖；前端目录可用
+# FRONTEND_DIR 覆盖（默认目标模块目录或项目根）。
+embed_frontend_if_present() {
+    [ "$BUILD_SYSTEM" = maven ] || return 0
+    # FRONTEND_DIR 可由环境变量或项目 .env 指定（与 stop.sh 同一约定）。
+    if [ -z "${FRONTEND_DIR:-}" ]; then
+        for env_file in "$PROJECT_ROOT_DIR/.env" "$PROJECT_ROOT_DIR/$TARGET_MODULE/.env"; do
+            [ -f "$env_file" ] || continue
+            set -a
+            # shellcheck disable=SC1090
+            . "$env_file"
+            set +a
+            [ -n "${FRONTEND_DIR:-}" ] && break
+        done
+    fi
+    local fe_dir="${FRONTEND_DIR:-}"
+    if [ -z "$fe_dir" ]; then
+        if [ -n "$TARGET_MODULE" ]; then
+            fe_dir="$PROJECT_ROOT_DIR/$TARGET_MODULE"
+        elif [ -f "$PROJECT_ROOT_DIR/package.json" ] && [ -d "$PROJECT_ROOT_DIR/src/main/resources/static" ]; then
+            fe_dir="$PROJECT_ROOT_DIR"
+        else
+            # 全量构建：扫描子模块找前端嵌入工程（SPA 与 Java 同模块，如 generator/web）
+            local mod
+            for mod in $(maven_module_dirs); do
+                if [ -f "$PROJECT_ROOT_DIR/$mod/package.json" ] && [ -d "$PROJECT_ROOT_DIR/$mod/src/main/resources/static" ]; then
+                    fe_dir="$PROJECT_ROOT_DIR/$mod"
+                    break
+                fi
+            done
+        fi
+    fi
+    [ -f "$fe_dir/package.json" ] || return 0
+    local static_dir="$fe_dir/src/main/resources/static"
+    if [ ! -d "$static_dir" ]; then
+        log_warn "目录有 package.json 但无 src/main/resources/static（纯前端项目？），跳过嵌入: ${fe_dir#"$PROJECT_ROOT_DIR"/}"
+        return 0
+    fi
+    local script="${WEB_BUILD_SCRIPT:-$(dirname "$0")/web-build.sh}"
+    if [ ! -f "$script" ]; then
+        log_warn "未找到前端构建脚本 web-build.sh，跳过嵌入: $script"
+        return 0
+    fi
+    log_info "检测到前端工程，构建并嵌入静态资源: ${fe_dir#"$PROJECT_ROOT_DIR"/}"
+    local fe_log fe_out dist_dir
+    fe_log=$(mktemp "${TMPDIR:-/tmp}/web-build.XXXXXX") || die '无法创建前端构建临时文件'
+    if ( cd "$fe_dir" && bash "$script" --mode build ) > "$fe_log" 2>&1; then
+        dist_dir=$(sed -n 's/.*output=\([^[:space:]]*\).*/\1/p' "$fe_log" | head -1)
+        [ -n "$dist_dir" ] || dist_dir="$fe_dir/dist"
+        if [ ! -d "$dist_dir" ]; then
+            die "前端构建完成但未找到产物目录: $dist_dir"
+        fi
+        mkdir -p "$static_dir"
+        cp -R "$dist_dir"/. "$static_dir"/
+        log_info "前端产物已嵌入: ${dist_dir#"$fe_dir"/} -> src/main/resources/static"
+    else
+        cat "$fe_log" >&2
+        die "前端构建失败: ${fe_dir#"$PROJECT_ROOT_DIR"/}"
+    fi
+    rm -f "$fe_log"
+}
+
 # 执行构建
 execute_build() {
     [[ "$BUILD_PROGRESS_INTERVAL_SECONDS" =~ ^[1-9][0-9]*$ ]] || die "BUILD_PROGRESS_INTERVAL_SECONDS 必须为正整数"
@@ -1885,6 +1950,10 @@ execute_build() {
         log_info "源码无变更，无需构建"
         return 0
     fi
+
+    # 前端嵌入：SPA/uni-app 嵌入 Spring Boot 静态资源的集成模式。
+    # Java 无变更时上面已跳过，前端仅在实际构建时执行。
+    embed_frontend_if_present
 
     local maven_command
     # 在当前 shell 组装参数数组，避免路径含空格时字符串拆分破坏命令。
