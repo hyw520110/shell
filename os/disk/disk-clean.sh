@@ -1371,7 +1371,7 @@ cleanup_app_data_cache() {
 # 清理 Linux 专用文件
 cleanup_linux_specific() {
     if [[ "$OS_TYPE" == "Linux" ]]; then
-        echo -e "\\n正在清理 Linux 专用缓存..."
+        echo -e "\\n正在清理系统缓存 (Linux)..."
         ensure_sudo || return 1
         
         # 清理系统缓存目录
@@ -2459,21 +2459,21 @@ if [[ "$OS_TYPE" == "macOS" ]]; then
         "0|退出|false|both|exit_script"
     )
 else
-    # Linux 专用菜单项
+    # Linux 专用菜单项（通用名称，按系统/依赖自动隐藏不适用项）
     MENU_ITEMS+=(
-        "4|清理 Linux 系统缓存 (/var/cache)|true|linux|cleanup_linux_system_cache"
-        "5|清理包管理器缓存 (APT/DNF/YUM/Pacman/Zypper)|true|linux|cleanup_package_manager_cache"
-        "6|清理系统日志与崩溃转储 (journald/rotated/crash)|true|linux|cleanup_linux_logs_crash"
-        "7|清理用户缓存 (~/.cache/缩略图/字体/浏览器/Electron)|true|linux|cleanup_linux_user_caches"
-        "8|清理开发工具缓存 (NPM/PNPM/Yarn/pip/uv/Go/Cargo/Docker)|true|both|cleanup_npm_docker"
-        "9|清理 Homebrew 缓存|true|both|cleanup_homebrew"
-        "10|清理应用残留与旧配置 (~/.config/~/.local/share)|false|linux|cleanup_linux_app_residue"
+        "4|清理系统缓存 (/var/cache 等)|true|linux|cleanup_linux_system_cache"
+        "5|清理包管理器缓存 (APT/DNF/YUM/Pacman 等)|true|linux|cleanup_package_manager_cache"
+        "6|清理系统日志与崩溃转储 (journald/旧日志/crash)|true|linux|cleanup_linux_logs_crash"
+        "7|清理用户缓存 (缩略图/字体/浏览器/Electron/回收站提示)|true|linux|cleanup_linux_user_caches"
+        "8|清理开发工具缓存 (npm/pnpm/yarn/pip/uv/go/cargo/docker)|true|both|cleanup_npm_docker"
+        "9|清理临时目录 (/var/tmp/临时文件)|true|linux|cleanup_system_tmp_linux"
+        "10|清理应用残留缓存 (IDE/AI 客户端/旧缓存目录)|false|linux|cleanup_linux_app_residue"
         "11|清理 Snap/Flatpak 残留|false|linux|cleanup_snap_flatpak_residue"
         "12|扫描大文件 (>100MB)|false|both|scan_large_files"
         "13|检测重复文件|false|both|detect_duplicate_files"
         "14|清理空目录|false|both|cleanup_empty_dirs"
         "15|清理 Git 仓库 (gc/prune)|false|both|cleanup_git_repos"
-        "24|清废纸篓与大型开发缓存 (Trash/Playwright/Ollama/Rustup)|false|both|cleanup_trash_dev_caches"
+        "24|清理回收站与大型开发缓存 (Trash/Playwright/Ollama/Rustup)|false|both|cleanup_trash_dev_caches"
         "23|清理指定 Jenkins 任务历史与闲置生成目录|false|both|cleanup_jenkins"
         "16|清理所有 (执行所有清理项目)|false|both|cleanup_all_linux"
         "0|退出|false|both|exit_script"
@@ -2594,6 +2594,42 @@ cleanup_temp_menu() {
     cleanup "/tmp" "系统临时文件"
 }
 
+# Linux: 清理 /var/tmp 与 /opt/var/tmp 等临时目录（保留目录结构，按天清理旧文件）
+cleanup_system_tmp_linux() {
+    echo -e "\n${YELLOW}正在清理系统临时目录...${NC}"
+    local -a tmp_dirs=()
+    for d in /var/tmp /opt/var/tmp /tmp; do
+        [[ -d "$d" ]] && tmp_dirs+=("$d")
+    done
+    # 去重（/tmp 已在 menu 2 处理，但这里允许单独调用时安全清理）
+    local cleaned=0
+    for d in "${tmp_dirs[@]}"; do
+        local sz
+        sz=$(du -sh "$d" 2>/dev/null | awk '{print $1}')
+        echo -e "  - ${GREEN}$d${NC} 大小: ${YELLOW}${sz:-unknown}${NC}"
+        local count
+        count=$(find "$d" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l)
+        [[ $count -eq 0 ]] && { echo -e "  ${YELLOW}-${NC} $d 为空"; continue; }
+        if [[ $BATCH_MODE -eq 0 ]]; then
+            if ! confirm_action "清理 $d 中 7 天前的临时文件"; then
+                echo -e "  ${YELLOW}-${NC} 已跳过 $d"
+                continue
+            fi
+        fi
+        if [[ "$d" == "/tmp" || "$d" == "/var/tmp" || "$d" == "/opt/var/tmp" ]]; then
+            # 系统 tmp：清理 7 天前文件，避免影响正在使用的 socket/lock
+            if [[ -w "$d" ]]; then
+                find "$d" -mindepth 1 -mtime +7 -not -type s -exec rm -rf {} + 2>/dev/null && cleaned=1
+            else
+                ensure_sudo "find $d -mindepth 1 -mtime +7 -exec rm -rf {} +" &&                     sudo find "$d" -mindepth 1 -mtime +7 -not -type s -exec rm -rf {} + 2>/dev/null && cleaned=1
+            fi
+            echo -e "  ${GREEN}✓${NC} 已清理 $d 中 7 天前文件（保留近期/套接字）"
+        fi
+    done
+    [[ $cleaned -eq 0 ]] && echo -e "  ${YELLOW}-${NC} 无可清理的旧临时文件"
+    return 0
+}
+
 # 3. 清理下载文件夹
 cleanup_downloads() {
     echo -e "\n${YELLOW}正在清理下载文件夹...${NC}"
@@ -2661,7 +2697,7 @@ cleanup_safari_history() {
 }
 
 cleanup_linux_system_cache() {
-    echo -e "\n${YELLOW}正在清理 Linux 系统缓存 (/var/cache, /opt/var/cache)...${NC}"
+    echo -e "\n${YELLOW}正在清理系统缓存 (/var/cache, /opt/var/cache)...${NC}"
     local -a cache_dirs=()
     [[ -d "/var/cache" ]] && cache_dirs+=("/var/cache")
     [[ -d "/opt/var/cache" && "/opt/var/cache" != "/var/cache" ]] && cache_dirs+=("/opt/var/cache")
@@ -2713,6 +2749,28 @@ cleanup_package_manager_cache() {
             fi
         else
             ensure_sudo "apt-get clean" && sudo apt-get clean -y >/dev/null 2>&1 && { echo -e "  ${GREEN}✓${NC} 已清理 APT 缓存"; cleaned=1; }
+        fi
+
+        # apt lists 索引（可重建：sudo apt-get update）
+        if [[ -d /var/lib/apt/lists ]]; then
+            local alists_size
+            alists_size=$(du -sh /var/lib/apt/lists 2>/dev/null | awk '{print $1}')
+            if [[ -n "$alists_size" && "$alists_size" != "0" ]]; then
+                echo -e "  - APT 软件源索引: ${YELLOW}${alists_size}${NC} (/var/lib/apt/lists，可重建)"
+                if [[ $BATCH_MODE -eq 0 ]]; then
+                    if confirm_action "清理 APT 软件源索引 (清理后需 apt-get update)" "$alists_size"; then
+                        ensure_sudo "rm -rf /var/lib/apt/lists/*" && {
+                            sudo rm -rf /var/lib/apt/lists/* 2>/dev/null
+                            echo -e "  ${GREEN}✓${NC} 已清理 APT 软件源索引（下次安装软件前请执行 sudo apt-get update）"
+                            cleaned=1
+                        }
+                    else
+                        echo -e "  ${YELLOW}-${NC} 已跳过 APT 软件源索引"
+                    fi
+                else
+                    echo -e "  ${YELLOW}-${NC} 非交互模式跳过 APT 软件源索引（需手动确认）"
+                fi
+            fi
         fi
     fi
 
@@ -2899,24 +2957,71 @@ cleanup_npm_docker() {
             _yarn_do=1
         fi
         if [[ $_yarn_do -eq 1 ]]; then
-            local _yout _yrc
-            _yout=$(mktemp 2>/dev/null || echo "/tmp/yarn_clean.$$")
-            echo -e "  - 正在执行 yarn cache clean（最多等待 60 秒）..."
-            run_with_timeout 60 env COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 yarn cache clean >"$_yout" 2>&1
-            _yrc=$?
+            local _yout _yrc _ylog
+            _ylog="${HOME}/.cache/disk-clean-yarn.log"
+            mkdir -p "$(dirname "$_ylog")" 2>/dev/null || _ylog="/tmp/disk-clean-yarn.log"
+            : > "$_ylog" 2>/dev/null || true
+            echo -e "  - 正在执行 yarn cache clean..."
+            echo -e "    日志: $_ylog"
+            [[ "${DISK_CLEAN_DEBUG:-0}" == "1" ]] && echo -e "    命令: env COREPACK_ENABLE_DOWNLOAD_PROMPT=0 yarn cache clean"
+            # 记录关键诊断信息（便于卡住/失败时排查）
+            {
+                echo "=== disk-clean yarn debug ==="
+                echo "date: $(date '+%F %T')"
+                echo "pwd: $(pwd)"
+                echo "yarn: $(command -v yarn 2>&1)"
+                echo "yarn_real: $(readlink -f "$(command -v yarn)" 2>&1)"
+                echo "corepack: $(command -v corepack 2>&1)"
+                echo "node: $(command -v node 2>&1)"
+                echo "COREPACK_HOME=${COREPACK_HOME:-}"
+                echo "YARN_CACHE_FOLDER=${YARN_CACHE_FOLDER:-}"
+                echo "npm_config_cache=${npm_config_cache:-}"
+                echo "==="
+            } >>"$_ylog" 2>/dev/null || true
+            # 默认禁用 corepack 下载提示，避免交互/网络导致挂起；不强行禁网(避免误伤未安装的yarn)
+            if [[ "${DISK_CLEAN_DEBUG:-0}" == "1" ]]; then
+                env COREPACK_ENABLE_DOWNLOAD_PROMPT=0 yarn cache clean >>"$_ylog" 2>&1
+                _yrc=$?
+            else
+                env COREPACK_ENABLE_DOWNLOAD_PROMPT=0 yarn cache clean >>"$_ylog" 2>&1 &
+                local _ypid=$!
+                local _waited=0 _ytimeout=${DISK_CLEAN_YARN_TIMEOUT:-60}
+                while kill -0 "$_ypid" 2>/dev/null; do
+                    if [[ "$_ytimeout" -gt 0 && $_waited -ge $_ytimeout ]]; then
+                        echo -e "  ${YELLOW}⚠${NC} yarn cache clean 超过 ${_ytimeout}s 仍在运行（可能卡住）"
+                        echo -e "     PID: $_ypid  日志: $_ylog"
+                        echo -e "     诊断: ps -p $_ypid -o pid,etime,stat,args; ls -l /proc/$_ypid/fd"
+                        echo -e "     手动重试: env COREPACK_ENABLE_DOWNLOAD_PROMPT=0 yarn cache clean --verbose"
+                        echo -e "     如需跳过等待: kill $_ypid"
+                        # 不强杀：让用户决定；继续等待一小段后若仍在则后台脱离
+                        sleep 5
+                        _waited=$((_waited+5))
+                        if kill -0 "$_ypid" 2>/dev/null; then
+                            echo -e "  ${YELLOW}-${NC} 已跳过等待（yarn 仍在后台），请根据日志排查"
+                            _yrc=124
+                            _ypid=""
+                            break
+                        fi
+                    fi
+                    sleep 1
+                    _waited=$((_waited+1))
+                done
+                if [[ -n "${_ypid:-}" ]]; then
+                    wait "$_ypid" 2>/dev/null
+                    _yrc=$?
+                fi
+            fi
             if [[ $_yrc -eq 0 ]]; then
                 echo -e "  ${GREEN}✓${NC} 已清理 Yarn 缓存"
             elif [[ $_yrc -eq 124 ]]; then
-                echo -e "  ${YELLOW}⚠${NC} Yarn cache clean 超时（60s），已跳过"
-                echo -e "     可手动执行: yarn cache clean"
-            elif grep -qiE 'corepack|registry\.|fetch failed|ECONN|ENOTFOUND|ETIMEDOUT|ConnectTimeout' "$_yout" 2>/dev/null; then
-                echo -e "  ${YELLOW}⚠${NC} yarn 由 corepack 代理且网络不可用，已跳过"
-                echo -e "     可手动执行: yarn cache clean"
+                tail -n 5 "$_ylog" 2>/dev/null | sed 's/^/     /'
+            elif grep -qiE 'corepack|registry\.|fetch failed|ECONN|ENOTFOUND|ETIMEDOUT|ConnectTimeout' "$_ylog" 2>/dev/null; then
+                echo -e "  ${YELLOW}⚠${NC} yarn 执行失败（可能是 corepack/网络问题），已跳过"
+                tail -n 3 "$_ylog" 2>/dev/null | sed 's/^/     /'
             else
                 echo -e "  ${RED}✗${NC} 清理 Yarn 缓存失败 (exit=$_yrc)"
-                tail -n 1 "$_yout" 2>/dev/null | sed 's/^/     /'
+                tail -n 5 "$_ylog" 2>/dev/null | sed 's/^/     /'
             fi
-            rm -f "$_yout"
         fi
     fi
 
@@ -3054,7 +3159,7 @@ cleanup_logs_autosave() {
 
 # Linux: 用户缓存清理（缩略图、字体缓存、浏览器/Electron Cache、最近文件、回收站）
 cleanup_linux_user_caches() {
-    echo -e "\n${YELLOW}正在清理 Linux 用户缓存...${NC}"
+    echo -e "\n${YELLOW}正在清理用户缓存 (缩略图/字体/浏览器/Electron/回收站提示)...${NC}"
 
     # ~/.cache 常规清理（保留隐藏结构）
     local cache_dir="$HOME/.cache"
@@ -3323,17 +3428,17 @@ cleanup_containers_cache() {
 }
 
 cleanup_all_linux() {
-    echo -e "\n${YELLOW}正在执行全部 Linux 清理（安全项）...${NC}"
+    echo -e "\n${YELLOW}正在执行全部安全清理...${NC}"
     echo -e "将依次执行:"
-    echo "  1. 系统缓存 (/var/cache)"
+    echo "  1. 系统缓存 (/var/cache 等)"
     echo "  2. 包管理器缓存 (apt/dnf/pacman/zypper)"
-    echo "  3. 系统日志与崩溃转储 (journald/rotated/crash)"
-    echo "  4. 用户缓存 (thumbnails/字体/浏览器/Electron)"
-    echo "  5. 开发工具缓存 (npm/pnpm/yarn/pip/uv/go/docker)"
-    echo "  6. Homebrew 缓存"
-    echo "  7. 废纸篓与大型开发缓存(Playwright/Ollama/rustup)"
+    echo "  3. 系统日志与崩溃转储 (journald/旧日志/crash)"
+    echo "  4. 用户缓存 (缩略图/字体/浏览器/Electron)"
+    echo "  5. 开发工具缓存 (npm/pnpm/yarn/pip/uv/go/cargo/docker)"
+    echo "  6. 临时目录 (/var/tmp 等)"
+    echo "  7. 回收站与大型开发缓存(Playwright/Ollama/rustup)"
     if [[ $BATCH_MODE -eq 0 ]]; then
-        if ! confirm_action "执行全部 Linux 安全清理"; then
+        if ! confirm_action "执行全部安全清理"; then
             echo -e "${YELLOW}已取消全部清理${NC}"
             return 0
         fi
@@ -3343,9 +3448,9 @@ cleanup_all_linux() {
     cleanup_linux_logs_crash
     cleanup_linux_user_caches
     cleanup_npm_docker
-    cleanup_homebrew
+    cleanup_system_tmp_linux
     cleanup_trash_dev_caches
-    echo -e "${GREEN}✓ 全部 Linux 清理完成${NC}"
+    echo -e "${GREEN}✓ 全部清理完成${NC}"
 }
 
 # 11. macOS: 邮件和 QuickLook 缓存 / Linux: 退出
@@ -6629,9 +6734,23 @@ scan_item() {
             while IFS= read -r -d '' _d; do
                 _k=$(du -sk "$_d" 2>/dev/null | cut -f1)
                 [[ "$_k" =~ ^[0-9]+$ ]] && _kb=$((_kb + _k))
-            done < <(find "$HOME/.config" -maxdepth 2 -type d \( -name "Cache" -o -name "Code Cache" -o -name "GPUCache" -o -name "CachedData" -o -name "CacheStorage" \) -print0 2>/dev/null)
+            done < <(find "$HOME/.config" -maxdepth 2 -type d \( -name "Cache" -o -name "Code Cache" -o -name "GPUCache" -o -name "CachedData" -o -name "CacheStorage" -o -name "DawnCache" -o -name "DawnWebGPUCache" \) -print0 2>/dev/null)
             # browser caches
-            for _d in "$HOME/.cache/mozilla" "$HOME/.cache/google-chrome" "$HOME/.cache/chromium" "$HOME/.cache/microsoft-edge"; do
+            for _d in "$HOME/.cache/mozilla" "$HOME/.cache/google-chrome" "$HOME/.cache/chromium" "$HOME/.cache/microsoft-edge" "$HOME/.cache/BraveSoftware"; do
+                [[ -d "$_d" ]] || continue
+                _k=$(du -sk "$_d" 2>/dev/null | cut -f1)
+                [[ "$_k" =~ ^[0-9]+$ ]] && _kb=$((_kb + _k))
+            done
+            # Trash
+            if [[ -d "$HOME/.local/share/Trash" ]]; then
+                _k=$(du -sk "$HOME/.local/share/Trash" 2>/dev/null | cut -f1)
+                [[ "$_k" =~ ^[0-9]+$ ]] && _kb=$((_kb + _k))
+            fi
+            SCAN_RESULT_SIZES[$idx]=$(format_size_kb "$_kb")
+            ;;
+        "cleanup_system_tmp_linux")
+            local _kb=0 _k _d
+            for _d in /var/tmp /opt/var/tmp; do
                 [[ -d "$_d" ]] || continue
                 _k=$(du -sk "$_d" 2>/dev/null | cut -f1)
                 [[ "$_k" =~ ^[0-9]+$ ]] && _kb=$((_kb + _k))
