@@ -58,6 +58,22 @@ cd network/clashx-meta
 ./clashx-meta.sh purge        # 完全卸载
 ```
 
+### 前端代理与后端切换
+
+`proxy-server.sh` 管理本机前端 `127.0.0.1:7890`，按 Verge Rev（7891）、独立 mihomo（7894）、ClashX Meta（7892）的顺序选择健康后端。
+
+```bash
+./network/proxy-server.sh detect  # 只读检测
+./network/proxy-server.sh status  # 状态及真实代理请求检查
+./network/proxy-server.sh start   # 复用已有实例，缺失时启动
+```
+
+启动遇到其他进程占用前端端口会报错退出，请先调整对应软件端口；不会自动终止占用进程或修改其配置。端口检测只匹配 TCP LISTEN，并结合进程身份确认，避免把已连接客户端或 GUI 控制端口当成代理内核。
+
+默认每 15 秒检查 Google 的 204 响应和 ChatGPT 的 200 响应，均通过才选用该后端。每个请求超时 3 秒，HTTPS 校验证书。可通过 `PROXY_HEALTH_URL` 替换为单个检查目标，`PROXY_HEALTH_STATUS` 指定预期状态码（默认 204）。健康检查不能保证所有业务域名均可访问；切换影响新连接，进行中的请求不会自动重放。
+
+更新 Python 文件后，已有前端进程仍运行加载时的代码。`restart` 会中断现有连接，且执行当前 `stop` 的客户端接管流程；应在可接受断连时执行。`stop` 默认保留一个代理接管 7890，`stop -f` 则退出所有代理客户端，执行前应确认用途。
+
 ### 免费代理节点维护
 
 ```bash

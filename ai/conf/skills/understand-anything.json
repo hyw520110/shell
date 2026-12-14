@@ -1,35 +1,31 @@
 {
   "id": "understand-anything",
   "name": "Understand Anything",
-  "description": "用于快速理解陌生主题、文档或代码库的通用研究与解释 Skill。",
-  "category": "research",
-  "prompts": {
-    "explain": "请解释这个主题/文件/项目的核心概念、结构和关键风险。",
-    "summarize": "请总结这份材料的要点、背景、结论和后续问题。"
+  "description": "Egonex-AI 的代码知识图谱与交互式架构导览。注册官方 understand 系列技能，按需调用 AI 客户端分析指定项目，并启动本地可视化。",
+  "category": "coding",
+  "native_installer": {
+    "script": "understand-anything/understand-anything.sh",
+    "hosts": ["codex", "opencode"]
   },
-  "dependencies": {
-    "mcp_servers": [],
-    "system_commands": []
-  },
-  "install_check": "true",
-  "tips": "适合快速理解陌生资料、代码库、概念或业务背景。",
-  "view_group": "研究/知识",
+  "dependencies": {"system_commands": ["git", "bash"]},
+  "tips": "安装仅下载源码并注册技能，不自动分析项目、启动 MCP 或安装提交钩子。首次分析可能消耗较多 Token；分析与可视化须显式传 --project。",
+  "view_group": "研发/代码",
   "tags": [
-    "研究",
     "知识管理",
-    "文档",
-    "代码分析"
+    "代码分析",
+    "代码可视化"
   ],
   "scenarios": [
-    "productivity",
     "coding",
     "research"
   ],
-  "default_enabled": true,
-  "optional": false,
+  "default_enabled": false,
+  "optional": true,
   "experimental": false,
-  "homepage": "https://github.com/anthropics/skills",
-  "repository": "https://github.com/anthropics/skills",
-  "recommended_scenarios": "根据该工具特性适用的最佳场景（待补充）",
-  "unsuitable_scenarios": "不推荐使用该工具的场景或局限性（待补充）"
+  "homepage": "https://github.com/Egonex-AI/Understand-Anything",
+  "repository": "https://github.com/Egonex-AI/Understand-Anything",
+  "documentation": "https://github.com/Egonex-AI/Understand-Anything#readme",
+  "capabilities": ["安装、更新、检查与卸载客户端技能链接", "通过 Codex / OpenCode 编排官方分析流程", "构建本地工具并读取已有项目图谱启动仪表盘"],
+  "recommended_scenarios": "明确需要理解陌生代码库、梳理业务流程、生成可视化架构或交接导览时，选择一个项目或子目录分析。",
+  "unsuitable_scenarios": "简单文本搜索、已有图谱足够解决的符号查询、未经授权的全库分析；不要在同一任务重复启用多套代码图谱。"
 }

@@ -31,6 +31,18 @@
 仅查看状态或帮助不会触发 Node 安装。可通过 `AI_HUB_NODE_VERSION` 指定安装版本，
 不指定时继承 `node/node.sh` 的默认版本；安装失败会停止该工具安装并保留错误信息。
 
+## gstack 工作流
+
+运行 `./ai/ai-hub.sh`，按 `s` 进入 Skills，在 **Agent平台** 中选择 **gstack**，再选择 Codex / OpenCode。也可执行 `./ai/ai-hub.sh -s -i gstack codex opencode`，加 `--dry-run` 可预览。
+
+gstack 使用官方 setup 编译并注册原生技能，源码默认放在 `~/gstack`，首次下载优先使用 `giter clone`；在项目目录启动客户端后使用，无需逐项目复制。Codex 完整支持，OpenCode 为实验性支持。默认不预下载浏览器。安装、更新、状态与卸载范围见 [Skills 说明](conf/skills/README.md#gstack)。
+
+## Understand Anything 代码图谱
+
+AI Hub 的 Skills → **研发/代码 → Understand Anything** 会调用原生 Bash 安装脚本，为 Codex / OpenCode 注册 Egonex-AI 官方技能。源码安装在用户目录，安装时不自动分析项目或启动 MCP。
+
+独立入口为 `bash ai/understand-anything/understand-anything.sh`，支持 `install/update/uninstall/status/build/analyze/dashboard`；分析和仪表盘须显式指定 `--project`。安装、分析范围、资源要求与使用示例见 [Skills 说明](conf/skills/README.md#understand-anything)。
+
 ## 多版本工具与安装包清理
 
 所有菜单初次进入均不默认勾选，包括工具安装、版本卸载、MCP、Skills、场景和配置目标。切换标签页时只保留用户手动勾选的条目。

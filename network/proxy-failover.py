@@ -31,8 +31,10 @@ HEALTH_URLS = [
     ("https://chatgpt.com", "200"),
 ]
 
-HEALTH_URL = os.environ.get("PROXY_HEALTH_URL", "https://www.google.com/generate_204")
-HEALTH_STATUS = int(os.environ.get("PROXY_HEALTH_STATUS", "204"))
+# 显式设置地址时替换默认目标；状态码由 CLI 校验，避免导入时报 traceback。
+if "PROXY_HEALTH_URL" in os.environ or "PROXY_HEALTH_STATUS" in os.environ:
+    HEALTH_URLS = [(os.environ.get("PROXY_HEALTH_URL", HEALTH_URLS[0][0]),
+                    os.environ.get("PROXY_HEALTH_STATUS", "204"))]
 healthy_backend = None
 healthy_backends = []
 last_health_check = 0.0
@@ -162,10 +164,12 @@ def cli():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", nargs=2, metavar=("HOST", "PORT"), help="仅检查指定后端的真实代理请求")
     args = parser.parse_args()
-    for url, _ in HEALTH_URLS:
+    for url, status in HEALTH_URLS:
         parsed = urlsplit(url)
         if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
             parser.error(f"健康检查 URL 无效: {url}")
+        if not status.isascii() or not status.isdigit() or not 100 <= int(status) <= 599:
+            parser.error("健康检查 HTTP 状态码必须为 100–599")
     if not shutil.which("curl"):
         parser.error("需要 curl 执行代理请求检查")
     if args.check:

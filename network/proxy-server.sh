@@ -75,9 +75,10 @@ listener_pids() {
     pids=$(lsof -nP -a -t -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | sort -u || true)
     if [ -z "$pids" ]; then
         # macOS lsof 已知问题：某些 LISTEN socket 抓不到，用 netstat -anv 兜底找 PID
-        pids=$(netstat -anv 2>/dev/null | grep -E "127\.0\.0\.1\.${1}\s" | grep LISTEN | awk '{print $NF}' | sort -u || true)
-        # 过滤掉非数字（netstat 最后一列可能是 PID 也可能不是）
-        pids=$(echo "$pids" | grep -E '^[0-9]+$' || true)
+        if [[ "$(uname -s)" == Darwin ]]; then
+            pids=$(netstat -anv -p tcp 2>/dev/null | awk -v port="$1" \
+                '$1 ~ /^tcp/ && $6 == "LISTEN" && $4 ~ ("[.]" port "$") && $9 ~ /^[0-9]+$/ && $9 > 0 {print $9}' | sort -u || true)
+        fi
     fi
     echo "$pids"
 }
@@ -204,26 +205,6 @@ app_proxy_port() {
         printf '%s\n' "$port"
         return 0
     done < <(listener_pids "$port")
-    # lsof 找不到（root 进程），用 netstat -anv 兜底：端口+PID 对应
-    local net_port net_pid command
-    while IFS= read -r net_port; do
-        [[ "$net_port" =~ ^[0-9]+$ ]] || continue
-        # netstat -anv 第 9 列是 PID
-        local port_pids
-        port_pids=$(netstat -anv 2>/dev/null | grep "127.0.0.1.${net_port}\s" | grep LISTEN | awk '{print $9}' | grep -E '^[0-9]+$' | sort -u || true)
-        [[ -n "$port_pids" ]] || continue
-        while IFS= read -r net_pid; do
-            [[ -n "$net_pid" ]] || continue
-            command=$(ps -p "$net_pid" -o command= 2>/dev/null) || continue
-            # 只匹配内核进程
-            case "$kind" in
-                clashx) [[ "$command" == *"com.metacubex.ClashX"* ]] || continue ;;
-                verge) [[ "$command" == *"verge-mihomo"* ]] || continue ;;
-            esac
-            printf '%s\n' "$net_port"
-            return 0
-        done <<< "$port_pids"
-    done < <(netstat -an 2>/dev/null | grep LISTEN | awk '{split($4,a,"."); print a[5]}' | grep -E '^[0-9]+$' | sort -u || true)
     return 1
 }
 
@@ -237,12 +218,11 @@ detect_clashx_meta() {
         [[ "$port" =~ ^[0-9]+$ ]] && ((port > 0)) || port=7892
         # GUI 的控制端口不是代理端口；配置端口须由对应内核实际监听。
         local verified_port
-        verified_port=$(app_proxy_port clashx "$port" || true)
+        verified_port=$(app_proxy_port clashx "$port" || app_proxy_port clashx "$FRONT_PORT" || true)
         if [ -n "$verified_port" ]; then
             echo "running:${verified_port}"
         else
-            # 无法验证（root 内核），但 GUI 在运行，信任 defaults
-            echo "running:${port}*"
+            echo "running:?"
         fi
     else
         echo "stopped:"
@@ -262,12 +242,9 @@ detect_verge_rev() {
         fi
         # 验证内核进程是否实际监听（root 进程 lsof 可能抓不到）
         local verified_port
-        verified_port=$(app_proxy_port verge "$port" || true)
+        verified_port=$(app_proxy_port verge "$port" || app_proxy_port verge "$FRONT_PORT" || true)
         if [ -n "$verified_port" ]; then
             echo "running:${verified_port}"
-        elif [ -n "$port" ]; then
-            # 无法验证但配置有端口，信任配置（内核可能是 root 进程）
-            echo "running:${port}*"
         else
             echo "running:?"
         fi
@@ -540,72 +517,23 @@ rehome_proxy_port() {
 
 # === 启动前端代理 ===
 start_front_proxy() {
-    local port_pids pid child attempt software=""
+    local port_pids pid child attempt
     command -v python3 >/dev/null 2>&1 && [ -f "$FRONT_PROXY" ] || { error '需要 Python 3 和 proxy-failover.py'; return 1; }
     port_pids=$(listener_pids "$FRONT_PORT")
     if [ -n "$port_pids" ]; then
-        # 先检查是否已有前端代理在监听 7890
         while IFS= read -r pid; do
             [[ -n "$pid" ]] || continue
-            if pid_is_owned front "$pid"; then
-                info "前端代理已在运行（端口 ${FRONT_PORT}，PID: ${pid}），退出"
-                return 0
+            if ! pid_is_owned front "$pid"; then
+                error "端口 ${FRONT_PORT} 被其他进程占用（PID: ${pid}），请先调整对应软件的代理端口"
+                return 1
             fi
         done <<< "$port_pids"
-        # 7890 被非前端代理进程占用：修改对应软件端口、停止占用进程、启动前端代理，再重启对应软件
-        while IFS= read -r pid; do
-            [[ -n "$pid" ]] || continue
-            local cmd comm
-            cmd=$(ps -p "$pid" -o command= 2>/dev/null || true)
-            comm=$(ps -p "$pid" -o comm= 2>/dev/null || true)
-            case "$cmd" in
-                *ClashX*|*clash.meta*|*com.metacubex.ClashX*) software="clashx" ;;
-                *Clash*Verge*|*clash-verge*|*verge-mihomo*) software="verge" ;;
-                *mihomo*) software="mihomo" ;;
-            esac
-            error "端口 ${FRONT_PORT} 被非前端代理进程占用 (PID: ${pid}, ${comm})，将改端口并接管 ${FRONT_PORT}"
-            if [ -n "$software" ]; then
-                rehome_proxy_port "$software"
-            else
-                warn "无法识别 PID ${pid} 对应的软件，仅停止进程后启动前端代理（不会自动重启该进程）"
-            fi
-            info "停止占用进程 (PID: ${pid})..."
-            kill -TERM "$pid" 2>/dev/null || true
-            sleep 1
-            # 验证是否真的停了
-            if kill -0 "$pid" 2>/dev/null; then
-                warn "普通 kill 无效（可能为 root 进程），使用管理员权限..."
-                kill_with_admin "$pid"
-                sleep 1
-            fi
-        done <<< "$port_pids"
-    else
-        # lsof/netstat 检测不到但端口可能被 root 内核占用（ClashX Meta / Verge）
-        local clashx_kernel_pids verge_kernel_pids
-        clashx_kernel_pids=$(pgrep -f 'com.metacubex.ClashX\|ProxyConfigHelper.meta' 2>/dev/null || true)
-        if [ -n "$clashx_kernel_pids" ]; then
-            error "检测到 ClashX Meta 内核进程占用 ${FRONT_PORT}（root 进程，lsof 无法检测）..."
-            software="clashx"
-            rehome_proxy_port "$software"
-            while IFS= read -r pid; do
-                [ -n "$pid" ] || continue
-                info "使用管理员权限停止 ClashX Meta 内核 (PID: ${pid})..."
-                kill_with_admin "$pid"
-            done <<< "$clashx_kernel_pids"
-            sleep 2
-        fi
-        verge_kernel_pids=$(pgrep -f 'verge-mihomo|clash-verge-service' 2>/dev/null || true)
-        if [ -z "$software" ] && [ -n "$verge_kernel_pids" ] && app_proxy_port verge "$FRONT_PORT" >/dev/null 2>&1; then
-            error "检测到 Clash Verge 内核进程占用 ${FRONT_PORT}（root 进程，lsof 无法检测）..."
-            software="verge"
-            rehome_proxy_port "$software"
-            while IFS= read -r pid; do
-                [ -n "$pid" ] || continue
-                info "使用管理员权限停止 Clash Verge 内核 (PID: ${pid})..."
-                kill_with_admin "$pid"
-            done <<< "$verge_kernel_pids"
-            sleep 2
-        fi
+        info "前端代理已在运行（端口 ${FRONT_PORT}），复用现有实例"
+        return 0
+    fi
+    if [ -n "$(owned_pids front)" ]; then
+        error "前端进程存在但未监听 ${FRONT_PORT}，请检查日志或执行 restart"
+        return 1
     fi
     info "启动前端代理（端口 ${FRONT_PORT}）..."
     nohup python3 "$FRONT_PROXY" >/tmp/proxy-failover.log 2>&1 &
@@ -614,27 +542,10 @@ start_front_proxy() {
         if listener_pids "$FRONT_PORT" | grep -qxF "$child"; then
             if probe_proxy "$FRONT_PORT"; then
                 success '前端代理已就绪'
-                # 端口已让出后再重启被占用的软件
-                if [ -n "$software" ]; then
-                    info "重启 ${software}（端口已调整，不再占用 ${FRONT_PORT}）..."
-                    case "$software" in
-                        clashx) open -a "ClashX Meta" 2>/dev/null || true ;;
-                        verge)  open -a "Clash Verge" 2>/dev/null || true ;;
-                        mihomo) start_mihomo ;;
-                    esac
-                fi
                 return 0
             fi
             warn '前端已监听，但尚无通过代理请求检查的后端（后端启动后会自动接入）'
-            if [ -n "$software" ]; then
-                info "重启 ${software}（端口已调整，不再占用 ${FRONT_PORT}）..."
-                case "$software" in
-                    clashx) open -a "ClashX Meta" 2>/dev/null || true ;;
-                    verge)  open -a "Clash Verge" 2>/dev/null || true ;;
-                    mihomo) start_mihomo ;;
-                esac
-            fi
-            return 0
+            return 1
         fi
         kill -0 "$child" 2>/dev/null || break
         sleep 0.2
@@ -659,11 +570,11 @@ ensure_all_running() {
         warn "mihomo 未安装，跳过（执行 setup 安装）"
     fi
 
-    # 3. 前端代理（必须，失败不退出）
-    start_front_proxy || true
-
-    # 4. ClashX Meta（最后启动，避免端口冲突）
+    # 3. ClashX Meta（可选后端）
     start_clashx_meta || warn 'ClashX Meta 未启动'
+
+    # 前端失败必须向调用方返回，避免输出启动成功。
+    start_front_proxy
 }
 
 # === 停止 ===
@@ -853,8 +764,7 @@ detect_only() {
         status="运行中"
     fi
     printf "  %-22s %-8s %s\n" "前端代理" "(7890)" "$status"
-    echo '  * 表示配置端口（内核为 root 进程，无法验证实际监听）。'
-    echo '  ? 表示未找到配置端口。'
+    echo '  ? 表示尚未确认对应内核的代理监听端口，GUI 控制端口不作为代理端口。'
 }
 
 # === 开机自启管理 ===
@@ -967,7 +877,7 @@ case "${1:-}" in
         echo "用法: $0 [start|stop|restart|status|detect|setup|update|autostart {on|off|status}]"
         echo 'start 复用已运行实例；restart 会断开现有代理连接。'
         echo 'stop 停止冗余保留一个代理；stop -f 全部退出释放资源。'
-        echo 'PROXY_HEALTH_URL 设置检查地址，默认 https://www.google.com/generate_204。'
+        echo '默认检查 Google 204 和 ChatGPT 200；PROXY_HEALTH_URL 可替换为单个检查地址。'
         echo 'PROXY_HEALTH_STATUS 设置预期 HTTP 状态码，默认 204。'
         ;;
     *) error "未知命令: $1"; return 2 ;;

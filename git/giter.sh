@@ -486,7 +486,7 @@ Git 批量更新推送脚本 (增强版)
   未通过 -b/--branch 指定分支时，交互终端会显示本地和远程分支列表，默认使用当前分支。
   如果选择的分支与原分支不同，操作完成后会询问是否切回原分支；非交互终端默认不切回，可用 GITER_RETURN_ORIGINAL_BRANCH=1 启用。
   交互终端使用 -d/--dir 指定目录时，指定目录所属 Git 仓库会优先作为第一个候选仓库。
-  如果从另一个 Git 仓库目录执行本脚本，会同时识别“执行目录仓库”和“脚本所属仓库”，并让用户选择处理哪个仓库或多个仓库。
+  执行目录已属于某 Git 仓库时，只处理该仓库；仅当执行目录不属于任何 Git 仓库时，才额外纳入“脚本所属仓库”并让用户选择。
   自动发现会识别根目录下的嵌套 Git 仓库；未知嵌套仓库会在交互终端询问策略，非交互终端只提示和跳过。
   建议使用 GITER_NESTED_POLICIES 声明策略：vendor-copy 由父仓库提交目录内容但跳过子仓库 .git，vendor-copy-push 还会把子仓库纳入独立推送候选，reference 忽略不推送，independent-push 独立提交推送，update-only 只同步不提交推送，submodule 只提交指针。
   .gitignore 只用于推导 reference 和维护父仓库忽略项；无法仅凭 .gitignore 判断是否需要 independent-push。
@@ -562,7 +562,7 @@ setup_main_network_proxy() {
         if [[ -n "$proxy_endpoint" ]]; then
             if connector="$(clone_socks_connector "$proxy_endpoint")"; then
                 export GIT_SSH_COMMAND="ssh -o ProxyCommand='${connector}' -o BatchMode=yes -o ConnectTimeout=${GITER_SSH_CONNECT_TIMEOUT} -o ServerAliveInterval=5 -o ServerAliveCountMax=1"
-                log_info "主流程 SSH 经 SOCKS5 代理: $proxy_endpoint"
+                log_debug "主流程 SSH 经 SOCKS5 代理: $proxy_endpoint"
             fi
         fi
     fi
@@ -574,7 +574,7 @@ setup_main_network_proxy() {
     export GIT_CONFIG_KEY_0="http.proxy"      GIT_CONFIG_VALUE_0="$proxy"
     export GIT_CONFIG_KEY_1="https.proxy"     GIT_CONFIG_VALUE_1="$proxy"
     export GIT_CONFIG_KEY_2="http.version"    GIT_CONFIG_VALUE_2="${GITER_NETWORK_HTTP_VERSION:-HTTP/1.1}"
-    log_info "主流程网络加速已启用，代理: $proxy (http.version=${GITER_NETWORK_HTTP_VERSION:-默认})"
+    log_debug "主流程网络加速已启用，代理: $proxy (http.version=${GITER_NETWORK_HTTP_VERSION:-默认})"
 }
 
 run_command_with_timeout() {
@@ -2108,14 +2108,20 @@ build_auto_repo_candidates() {
     fi
 
     # 交互终端下额外纳入执行目录和脚本所属仓库；显式 -d 时指定目录始终排在前面。
+    # 执行目录已属于某 Git 仓库时不再纳入脚本所属仓库：脚本仓库需要推送时
+    # 直接在脚本仓库目录下执行即可，避免每次运行都弹多仓库选择。
     if [[ -t 0 && ( "$TARGET_DIR_EXPLICIT" -eq 0 || "$explicit_candidate_count" -gt 0 ) ]]; then
         add_auto_repo_context "$ORIGINAL_PWD" "执行目录仓库" "执行目录发现"
-        add_auto_repo_context "$SCRIPT_DIR" "脚本所属仓库" "脚本目录发现"
+        if ! git_root_for "$ORIGINAL_PWD" >/dev/null 2>&1; then
+            add_auto_repo_context "$SCRIPT_DIR" "脚本所属仓库" "脚本目录发现"
+        fi
     fi
 
     if [[ "$TARGET_DIR_EXPLICIT" -eq 0 && ! -t 0 ]]; then
         add_auto_repo_context "$ORIGINAL_PWD" "执行目录仓库" "执行目录发现"
-        add_auto_repo_context "$SCRIPT_DIR" "脚本所属仓库" "脚本目录发现"
+        if ! git_root_for "$ORIGINAL_PWD" >/dev/null 2>&1; then
+            add_auto_repo_context "$SCRIPT_DIR" "脚本所属仓库" "脚本目录发现"
+        fi
     fi
 }
 
@@ -3851,7 +3857,7 @@ validate_extra_remote_before_push() {
 
     base="$(git merge-base "$local_commit" "$remote_ref" 2>/dev/null || true)"
     if [[ "$base" == "$remote_commit" ]]; then
-        log_info "额外远程 ${remote_ref} 落后于本地，将执行快进推送。"
+        log_debug "额外远程 ${remote_ref} 落后于本地，将执行快进推送。"
         return 0
     fi
 

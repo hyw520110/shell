@@ -1,0 +1,22 @@
+{
+  "id": "gstack",
+  "name": "gstack",
+  "description": "面向编码客户端的规划、代码审查、QA 与交付工作流；通过官方 setup 安装完整技能及本地工具。Codex 完整支持，OpenCode 实验性支持。",
+  "category": "development",
+  "view_group": "Agent平台",
+  "tags": ["AI 增强", "生产力"],
+  "scenarios": ["coding", "productivity"],
+  "homepage": "https://github.com/garrytan/gstack",
+  "repository": "https://github.com/garrytan/gstack",
+  "native_installer": {
+    "script": "gstack/gstack.sh",
+    "hosts": ["codex", "opencode"]
+  },
+  "dependencies": {"system_commands": ["git", "bash"]},
+  "default_enabled": false,
+  "optional": true,
+  "experimental": false,
+  "recommended_scenarios": "用户明确要求 gstack 的规划、审查、QA 或发布工作流，且目标客户端已安装官方技能。",
+  "unsuitable_scenarios": "普通问答、简单修改、不需要工作流的任务，或未经授权的发布、推送与外部数据访问。",
+  "tips": "安装到客户端后，在具体项目目录使用。默认 Core 技能、gstack- 前缀，不预下载浏览器；不会向项目复制官方源码。"
+}

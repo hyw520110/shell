@@ -1,0 +1,50 @@
+{
+  "id": "deveco-code",
+  "name": "DevEco Code",
+  "description": "面向 HarmonyOS 开发场景的 AI Agent 工具（基于 OpenCode 扩展），支持代码编写、编译构建、设备运行、文档查阅、运行时调试及 ArkTS 问题修复",
+  "tags": ["ai", "coding", "harmonyos", "npm"],
+  "install": {
+    "methods": [
+      {
+        "name": "npm 全局安装",
+        "type": "npm",
+        "command": "npm install -g @deveco/deveco-code --registry {{npm_registry}}",
+        "check": "command -v deveco",
+        "uninstall": [
+          "npm uninstall -g @deveco/deveco-code"
+        ]
+      }
+    ],
+    "default_method": 0
+  },
+  "update": {
+    "command": "npm install -g @deveco/deveco-code --registry {{npm_registry}} --force",
+    "check": "command -v deveco"
+  },
+  "post_install": [
+    {"description": "运行环境提示", "command": "echo 'DevEco Code 需要 Node.js 22+，请执行 node -v 确认；编译构建/设备运行需 DevEco Studio 6.1+ 并配置 DEVECO_HOME'"}
+  ],
+  "post_uninstall": [
+    {"description": "清理残留配置", "command": "rm -rf $HOME/.config/deveco-code 2>/dev/null || true"}
+  ],
+  "config": {
+    "path": "$HOME/.config/deveco-code/config.json",
+    "operations": {
+      "view": "cat $HOME/.config/deveco-code/config.json 2>/dev/null || echo '配置文件不存在'",
+      "edit": "${EDITOR:-vim} $HOME/.config/deveco-code/config.json",
+      "reset": [
+        "cp $HOME/.config/deveco-code/config.json $HOME/.config/deveco-code/config.json.backup.$(date +%Y%m%d_%H%M%S) 2>/dev/null || true",
+        "rm -f $HOME/.config/deveco-code/config.json"
+      ]
+    }
+  },
+  "commands": {
+    "start": "deveco",
+    "version": "deveco --version"
+  },
+  "status_check": [
+    {"name": "检查版本", "command": "deveco --version 2>/dev/null || echo '未安装'"},
+    {"name": "检查 DevEco Studio 环境", "command": "[[ -n \"${DEVECO_HOME:-}\" ]] && echo \"DEVECO_HOME=$DEVECO_HOME\" || echo 'DEVECO_HOME 未配置（编译构建/设备运行能力不可用）'"}
+  ],
+  "notes": "华为开源（gitcode.com/openharmony-sig/deveco-code，MIT），npm 包 @deveco/deveco-code，bin 命令 deveco。基于 OpenCode 扩展，保留 OpenCode 的终端交互与 Provider/MCP/Skill/Plugin 体系，并集成 DevEco Studio、Hvigor、HDC、HarmonyOS 知识库与 ArkTS 检查。【前置】Node.js 22+（旧版本会安装失败或行为异常）；macOS arm64/x64 与 Windows x64，暂不支持 Linux。【可选能力】编译构建、推包、模拟器/真机调试依赖 DevEco Studio 6.1+，需配置 DEVECO_HOME（macOS 默认 /Applications/DevEco-Studio.app）；不装 DevEco Studio 仍可进行对话与代码编辑。【网络】建议 npm 官方源或淘宝镜像源安装，其他镜像可能因同步延迟失败。"
+}

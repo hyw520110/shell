@@ -1,0 +1,41 @@
+{
+  "id": "joyclaw",
+  "name": "JoyClaw",
+  "description": "京东 JoyAgent+ 旗下 AI Native 工作台（满血龙虾智能体），支持复杂任务自动规划执行、5000+ Skills 技能生态、IM 指挥塔（微信/QQ/企微/飞书）接入，京东账号登录",
+  "tags": ["AI工作台", "Agent", "桌面客户端", "京东云", "Skills", "IM接入"],
+  "platform_support": "macos-arm64,windows",
+  "install": {
+    "methods": [
+      {
+        "name": "官网下载客户端 (macOS Apple 芯片)",
+        "type": "bash",
+        "command": "open https://joyclaw.jdcloud.com/ && echo '已在浏览器打开 JoyClaw 官网，请下载 macOS（Apple 芯片）客户端并安装到 Applications'",
+        "check": "[ -d '/Applications/JoyClaw.app' ] || [ -d '/Applications/joyclaw.app' ] || ls /Applications/*[Jj]oy[Cc]law*.app >/dev/null 2>&1",
+        "uninstall": [
+          "osascript -e 'quit app \"JoyClaw\"' 2>/dev/null || true",
+          "rm -rf /Applications/JoyClaw.app 2>/dev/null || sudo rm -rf /Applications/JoyClaw.app",
+          "rm -rf \"$HOME/Library/Application Support/JoyClaw\" \"$HOME/.joyclaw\" 2>/dev/null || true"
+        ]
+      }
+    ],
+    "default_method": 0
+  },
+  "update": {
+    "command": "open 'https://joyclaw.jdcloud.com/' && echo '请在官网查看客户端最新版本；应用内通常也提供更新入口'"
+  },
+  "commands": {
+    "start": "open -a JoyClaw 2>/dev/null || open 'https://joyclaw.jdcloud.com/'",
+    "version": "defaults read /Applications/JoyClaw.app/Contents/Info.plist CFBundleShortVersionString 2>/dev/null || echo '未安装'",
+    "website": "open 'https://joyclaw.jdcloud.com/'"
+  },
+  "status_check": [
+    {"name": "检查客户端", "command": "[ -d '/Applications/JoyClaw.app' ] && echo '已安装' || echo '未安装（官网下载: https://joyclaw.jdcloud.com/）'"}
+  ],
+  "references": {
+    "homepage": "https://joyclaw.jdcloud.com/",
+    "user_agreement": "https://joyclaw.jdcloud.com/userAgreement",
+    "privacy_policy": "https://joyclaw.jdcloud.com/privacyPolicy",
+    "llms_txt": "https://joyclaw.jdcloud.com/llms.txt"
+  },
+  "notes": "京东科技开发、京东云运营的 AI Native 工作台客户端（macOS Apple 芯片 / Windows；macOS Intel 版开发中）。登录用京东账号，非 API Key 体系——不提供公开 OpenAI-compatible API 端点（/v1/models 等路径均为官网 SPA 回退页），因此 setup-ai-provider.sh 不适用，编码客户端（opencode/codex 等）无法直接接入 JoyClaw。能力：满血龙虾智能体（复杂任务自动规划与执行）、5000+ Skills、移动指挥塔接入微信/QQ/企微/飞书、每日资源额度与积分体系。售前 400-098-8505 转 1，售后转 2，邮箱 joyclaw@jd.com。安装方式：官网无公开直链（SPA 页面），脚本打开官网供手动下载 dmg/pkg；安装后 check 检测 /Applications 下 JoyClaw.app。"
+}

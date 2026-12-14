@@ -51,6 +51,8 @@ METADATA_FALLBACK_NOTIFIED=false
 DYNAMIC_CHANGED_MODULES=()
 DYNAMIC_CHANGES_DETECTED=false
 DYNAMIC_CHANGES_RESULT=0
+# IDE 损坏 class 所在模块（强制 clean 重编范围）
+BAD_CLASS_MODULES=()
 # 本次是否真正执行了 Maven 构建（false=跳过构建复用产物）
 BUILD_EXECUTED=false
 BUILD_FORCE=false
@@ -1148,6 +1150,7 @@ setup_maven_daemon() {
     if [ -n "${MAVEN_COMMAND:-}" ] && [ "$MAVEN_COMMAND" != auto ]; then
         BUILD_COMMAND=$(command -v "$MAVEN_COMMAND" 2>/dev/null || true)
         [ -n "$BUILD_COMMAND" ] && [ -x "$BUILD_COMMAND" ] || die "MAVEN_COMMAND 不可执行"
+        log_debug "使用调用方指定构建工具: $BUILD_COMMAND"
         return 0
     fi
     # 优先探测已安装的 mvnd；显式 Maven 选择已在上方处理。
@@ -1167,7 +1170,7 @@ setup_maven_daemon() {
 
     # Maven 可用时不自动安装 mvnd，避免默认打包触发额外下载；显式 USE_MVND=true 时才尝试安装。
     if [[ "${USE_MVND:-false}" == "true" && "$PREVIEW_MODE" != true ]] && [ -f "$MVND_INSTALL_SCRIPT" ]; then
-        log_info "尝试安装 mvnd..."
+        log_debug "尝试安装 mvnd..."
         if bash "$MVND_INSTALL_SCRIPT" --dir "$MVND_DIR" --skip-shell-config --non-interactive; then
             # 重新检查
             if [ -x "$MVND_DIR/bin/mvnd" ]; then
@@ -1175,23 +1178,23 @@ setup_maven_daemon() {
                 return 0
             elif command -v mvnd >/dev/null 2>&1; then
                 BUILD_COMMAND="mvnd"
-                log_info "mvnd 安装成功"
+                log_debug "mvnd 安装成功"
                 return 0
             fi
         fi
     fi
 
-    # 回退到 Maven
+    # 回退到 Maven（mvnd 未安装或不可用时）
     if command -v mvn >/dev/null 2>&1; then
         BUILD_COMMAND="mvn"
-        log_debug "使用 Maven: $(which mvn)"
+        log_debug "未检测到可用 mvnd，回退使用 Maven: $(which mvn)"
         return 0
     fi
 
     # 终端 PATH 可能只导出了 MAVEN_HOME 而未把 bin 加入 PATH。
     if [ -n "${MAVEN_HOME:-}" ] && [ -x "$MAVEN_HOME/bin/mvn" ]; then
         BUILD_COMMAND="$MAVEN_HOME/bin/mvn"
-        log_debug "使用 MAVEN_HOME Maven: $BUILD_COMMAND"
+        log_debug "未检测到可用 mvnd，回退使用 MAVEN_HOME Maven: $BUILD_COMMAND"
         return 0
     fi
 
@@ -1258,22 +1261,6 @@ is_deployable_module() {
         return 1
     fi
     has_application_entrypoint "$module_dir"
-}
-
-# 变更集合包含公共库模块时必须 install：服务进程可能在另一个 reactor 之外
-# 解析 ~/.m2 里的公共库 jar，只跑 package 会让服务继续用旧版本。
-build_set_requires_install() {
-    local modules_csv=$1
-    local module_path
-    local module_items=()
-    IFS=',' read -ra module_items <<< "$modules_csv"
-    for module_path in "${module_items[@]}"; do
-        [ -z "$module_path" ] && continue
-        if ! is_deployable_module "$PROJECT_ROOT_DIR/$module_path"; then
-            return 0
-        fi
-    done
-    return 1
 }
 
 # 项目是否存在公共（不可部署）模块：全量构建时若存在，必须 install 才能让
@@ -1524,26 +1511,37 @@ build_maven_command() {
         # 动态变更模块检测：仅当未显式指定模块时启用。
         # detect_changed_modules 幂等，可安全调用；结果为全局 DYNAMIC_CHANGED_MODULES。
         detect_changed_modules
-        if [ "${#DYNAMIC_CHANGED_MODULES[@]}" -gt 0 ]; then
-            modules_to_build=$(IFS=,; echo "${DYNAMIC_CHANGED_MODULES[*]}")
-            log_debug "检测到变更模块，增量构建: $modules_to_build"
+        # 构建集合 = 变更模块 ∪ 损坏 class 模块（IDE 写入坏 class 的模块即使
+        # 源码未变更也必须 clean 重编），避免退化为全 reactor 构建。
+        local build_set="" m
+        for m in "${DYNAMIC_CHANGED_MODULES[@]+"${DYNAMIC_CHANGED_MODULES[@]}"}"; do
+            build_set+="${build_set:+,}$m"
+        done
+        for m in "${BAD_CLASS_MODULES[@]+"${BAD_CLASS_MODULES[@]}"}"; do
+            case ",$build_set," in *",$m,"*) ;; *) build_set+="${build_set:+,}$m" ;; esac
+        done
+        if [ -n "$build_set" ]; then
+            modules_to_build="$build_set"
+            log_debug "构建集合: $modules_to_build"
         else
             # 首次运行或无变更：detect_changed_modules 返回 1 表示首次（全量），
             # 返回 0 表示无变更。无变更时 build_maven_command 仍生成全量命令，
-            # 由 execute_build 根据 DYNAMIC_CHANGES_SKIP_BUILD 决定是否实际执行。
+            # 由 execute_build 决定是否实际执行。
             if [ "${DYNAMIC_CHANGES_RESULT:-0}" = "0" ]; then
                 log_debug "无变更模块，由 execute_build 决定是否跳过构建"
             fi
         fi
     fi
 
+    # goal 用 package 即可：运行目标以 spring-boot:run 从项目根启动时，
+    # Maven workspace 解析直接从兄弟模块 target/classes 取依赖，无需 install。
     # 基础命令
     if [[ "$CLEAN_BUILD" == true ]]; then
         maven_args+=("clean")
     fi
     if [[ "$INSTALL_MODE" == true ]]; then
         maven_args+=("install")
-        log_debug "显式指定 --install"
+        log_debug "使用 install goal（产物同时刷新 ~/.m2）"
     else
         maven_args+=("package")
     fi
@@ -1709,6 +1707,10 @@ detect_changed_modules() {
     else
         detect_changed_modules_bash
     fi
+    # 检测到模块变更即 clean 重建，避免增量编译残留旧 .class（引用已删依赖等）。
+    if [ "${#DYNAMIC_CHANGED_MODULES[@]}" -gt 0 ]; then
+        CLEAN_BUILD=true
+    fi
     return 0
 }
 
@@ -1865,13 +1867,32 @@ execute_build() {
     [[ "$BUILD_PROGRESS_INTERVAL_SECONDS" =~ ^[1-9][0-9]*$ ]] || die "BUILD_PROGRESS_INTERVAL_SECONDS 必须为正整数"
     # 检测 IDE(Eclipse 编译器)写入 target/classes 的损坏 class：
     # jdt.ls 编译失败时会生成内嵌 "Unresolved compilation problems" 的 class，
-    # Maven 增量编译判定其比源码新而跳过重编，坏 class 会被打进 ~/.m2 的 jar，
-    # 运行时抛 java.lang.Error 导致应用加载失败。发现即强制 clean 全量重编。
-    local bad_class
+    # Maven 增量编译判定其比源码新而跳过重编，坏 class 会被打进 jar，
+    # 运行时抛 java.lang.Error 导致应用加载失败。发现即强制 clean 重编。
+    local bad_class bad_module bad_state_file bad_sig bad_prev project_hash
     bad_class=$(grep -rl "Unresolved compilation" --include="*.class" "$PROJECT_ROOT_DIR"/*/target/classes 2>/dev/null | head -1)
     if [ -n "$bad_class" ]; then
         CLEAN_BUILD=true
-        log_warn "检测到损坏 class: ${bad_class}，强制 clean 全量重编"
+        # 损坏 class 所在模块加入构建集合：clean 只作用于该模块及其上游(-am)，
+        # 避免全 reactor 重建。
+        bad_module="${bad_class#"$PROJECT_ROOT_DIR"/}"
+        bad_module="${bad_module%%/target/classes/*}"
+        if [ -n "$bad_module" ] && [ -d "$PROJECT_ROOT_DIR/$bad_module" ]; then
+            BAD_CLASS_MODULES+=("$bad_module")
+        fi
+        # 同一坏 class（路径+mtime 未变）只告警一次：若残留的 IDE 语言服务器
+        # 进程反复重写坏 class，mtime 变化说明它又活跃了，需再次告警；未变则
+        # 说明上次 clean 后已无进展，降级 DEBUG 避免每次运行刷屏。
+        project_hash=$(printf '%s' "$PROJECT_ROOT_DIR" | shasum -a 256 | awk '{print substr($1,1,16)}')
+        bad_state_file="$HOME/.cache/java-bad-class-${project_hash}.txt"
+        bad_sig=$(stat -f %m "$bad_class" 2>/dev/null || stat -c %Y "$bad_class" 2>/dev/null || echo 0)
+        bad_prev=$(grep -F "$bad_class " "$bad_state_file" 2>/dev/null | awk '{print $2}')
+        if [ "$bad_sig" != "$bad_prev" ]; then
+            log_warn "检测到损坏 class: ${bad_class}，强制 clean 重编模块: ${BAD_CLASS_MODULES[*]:-未知}"
+            printf '%s %s\n' "$bad_class" "$bad_sig" >> "$bad_state_file"
+        else
+            log_debug "损坏 class 未变化（上次已告警并 clean，未见重写）: ${bad_class}"
+        fi
     fi
 
     # 动态变更检测先行：detect_changed_modules 幂等，此处首次调用会真正检测。
@@ -1881,8 +1902,14 @@ execute_build() {
 
     # 无变更模块（DYNAMIC_CHANGES_RESULT=0 且数组空）→ 跳过 Maven 构建，直接复用现有产物。
     # 首次运行（DYNAMIC_CHANGES_RESULT=1）或变更模块存在时正常构建。
-    if [ -z "$TARGET_MODULE" ] && [ "$INSTALL_MODE" != true ] && [ -z "$bad_class" ] && [ "${DYNAMIC_CHANGES_RESULT:-0}" = "0" ] && [ "${#DYNAMIC_CHANGED_MODULES[@]}" -eq 0 ]; then
-        log_info "源码无变更，无需构建"
+    if [ -z "$TARGET_MODULE" ] && [ -z "$bad_class" ] && [ "${DYNAMIC_CHANGES_RESULT:-0}" = "0" ] && [ "${#DYNAMIC_CHANGED_MODULES[@]}" -eq 0 ]; then
+        # install 模式下无变更同样跳过：本地仓库已是上次 install 的产物，
+        # 全量 install 只会重复构建整个 reactor（此前 --install 会退化为根目录全量 install）。
+        if [ "$INSTALL_MODE" = true ]; then
+            log_info "源码无变更，无需重新 install（本地仓库已是最新）"
+        else
+            log_info "源码无变更，无需构建"
+        fi
         return 0
     fi
 
@@ -1903,9 +1930,11 @@ execute_build() {
     local maven_exit_code
 
     CMD_ARRAY=("$BUILD_COMMAND" "${MAVEN_BUILD_ARGS[@]}")
-    # 精简输出：INFO 只提示开始执行；完整命令过长，降级为 DEBUG 供排查。
-    log_debug "构建命令: ${CMD_ARRAY[*]}"
-    log_info "执行"
+    # 执行前明确工作目录与完整命令：此前命令仅 DEBUG 可见，失败回放时
+    # 无法判断 mvnd/mvn 实际在哪个目录、以什么参数执行。
+    log_info "使用构建工具: $BUILD_COMMAND"
+    log_info "执行目录: $(pwd)"
+    log_info "执行命令: ${CMD_ARRAY[*]}"
     set +e
     if [[ "$VERBOSE_MODE" == true ]]; then
         "${CMD_ARRAY[@]}" 2>&1 | tee -a "$BUILD_LOG_FILE"
@@ -1920,7 +1949,8 @@ execute_build() {
                 kill -0 "$BUILD_PID" 2>/dev/null || exit 0
                 progress_ticks=$((progress_ticks + 1))
                 if [ "$progress_ticks" -ge "$BUILD_PROGRESS_INTERVAL_SECONDS" ]; then
-                    log_info "Maven 构建进行中，已耗时 $(($(date +%s) - build_start_time))s"
+                    # 进度行不带时间戳/日志级别：构建期终端唯一可见输出，保持单行简洁。
+                    printf 'Maven 构建进行中，已耗时 %ds\n' "$(( $(date +%s) - build_start_time ))"
                     progress_ticks=0
                 fi
             done

@@ -1071,6 +1071,13 @@ _load_mcp_pkg_map() {
 
 is_skill_installed() {
     local skill_id="$1"
+    local file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/skills/${skill_id}.json" host
+    if [[ -f "$file" ]] && jq -e '.native_installer' "$file" >/dev/null 2>&1; then
+        while IFS= read -r host; do
+            native_skill_command "$file" status "$host" >/dev/null 2>&1 && return 0
+        done < <(jq -r '.native_installer.hosts[]' "$file")
+        return 1
+    fi
     local dest="${AI_HUB_SKILLS_DIR:-$HOME/.ai-hub/skills}"
     [[ -f "$dest/${skill_id}.json" || -d "$HOME/.claude/skills/$skill_id" || -f "$HOME/.claude/skills/$skill_id/SKILL.md" ]]
 }
@@ -2750,6 +2757,15 @@ validate_shared_configs() {
             done)
             jq -e '.scenarios and (.scenarios | type == "array") and (.scenarios | length > 0)' "$f" >/dev/null 2>&1 || \
                 _config_issue "ERROR" "$f" "缺少 scenarios 数组，无法进入场景批量配置"
+            if [[ "$type" == skills ]] && jq -e '.native_installer' "$f" >/dev/null 2>&1; then
+                local native_script
+                native_script=$(jq -r '.native_installer.script // empty' "$f")
+                if [[ ! "$native_script" =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+\.sh$ || ! -f "$SCRIPT_DIR/$native_script" ]]; then
+                    _config_issue "ERROR" "$f" "native_installer.script 必须指向 ai/ 内已有的安装脚本"
+                fi
+                jq -e '.native_installer.hosts | type == "array" and length > 0 and all(.[]; type == "string" and length > 0)' "$f" >/dev/null 2>&1 || \
+                    _config_issue "ERROR" "$f" "native_installer.hosts 必须为非空客户端数组"
+            fi
             jq -e '(.homepage // .repository // .references.github // .docs // "") | tostring | length > 0' "$f" >/dev/null 2>&1 || \
                 _config_issue "WARN" "$f" "缺少 homepage/repository/references.github 链接"
 
@@ -3846,6 +3862,46 @@ prompt_extension_commands_for_skills() {
     done
 }
 
+# 原生技能包必须运行上游安装器，不能仅渲染一份 SKILL.md 冒充完整安装。
+native_skill_command() {
+    local file="$1" action="$2" host="$3" dest="${4:-}" installer cmd
+    installer=$(jq -r '.native_installer.script // empty' "$file")
+    [[ "$installer" =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+\.sh$ && -f "$SCRIPT_DIR/$installer" ]] || {
+        error_log "原生 Skill 安装脚本无效: $installer"; return 1;
+    }
+    jq -e --arg host "$host" '.native_installer.hosts | index($host) != null' "$file" >/dev/null || {
+        error_log "该 Skill 不支持客户端: $host"; return 1;
+    }
+    local args=("$action" --host "$host")
+    [[ -z "$dest" ]] || args+=(--skills-dir "$dest")
+    if [[ "$action" == status ]]; then
+        bash "$SCRIPT_DIR/$installer" "${args[@]}"
+    else
+        dry_run_skip "安装原生 Skill 到 $host ${dest}" && return 0
+        printf -v cmd 'bash %q' "$installer"
+        local arg
+        for arg in "${args[@]}"; do printf -v cmd '%s %q' "$cmd" "$arg"; done
+        run_configured_command "$cmd" "安装原生 Skill: $(basename "$file" .json) ($host)"
+    fi
+}
+
+select_native_skill_host() {
+    local sid="$1" file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/skills/$1.json" host res name
+    name=$(jq -r '.name // .id' "$file")
+    local hosts=() opts=()
+    while IFS= read -r host; do
+        hosts+=("$host"); opts+=("$host")
+    done < <(jq -r '.native_installer.hosts[]' "$file")
+    res=$(menu_select "选择 ${name} 目标客户端（可多选）" "true" "true" "" "" "" "${opts[@]}")
+    [[ "$res" != EXIT && -n "$res" ]] || return 0
+    local index
+    for index in $res; do
+        [[ "$index" =~ ^[0-9]+$ && -n "${hosts[$index]:-}" ]] || return 1
+        native_skill_command "$file" install "${hosts[$index]}" || return 1
+    done
+    install_skill "$sid"
+}
+
 install_skill() {
     local skill_id="$1"
     local prompt_extensions="${2:-false}"
@@ -3856,7 +3912,9 @@ install_skill() {
     mkdir -p "$dest" || return 1
     cp "$file" "$dest/${skill_id}.json" || return 1
 
-    install_hermes_skill_from_aihub_json "$file" || return 1
+    if ! jq -e '.native_installer' "$file" >/dev/null 2>&1; then
+        install_hermes_skill_from_aihub_json "$file" || return 1
+    fi
     if [[ "$prompt_extensions" == "true" || "$prompt_extensions" == "prompt" ]]; then
         prompt_skill_extension_commands "$skill_id" || return 1
     fi
@@ -4046,6 +4104,7 @@ sync_skills_cli() {
         for file in "$SCRIPT_DIR"/conf/skills/*.json; do
             [[ -f "$file" ]] || continue
             sid="${file##*/}"; sid="${sid%.json}"
+            jq -e '.native_installer' "$file" >/dev/null 2>&1 && continue
             [[ "$sid" == _* ]] || ids+=("$sid")
         done
     fi
@@ -4067,6 +4126,11 @@ install_skill_for_target() {
     local custom_dest_root="${3:-}"
     local file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/skills/${skill_id}.json"
     [[ -f "$file" ]] || return 1
+
+    if jq -e '.native_installer' "$file" >/dev/null 2>&1; then
+        native_skill_command "$file" install "$kind" "$custom_dest_root"
+        return $?
+    fi
 
     local dest_root dest_dir dest_file
     if [[ -n "$custom_dest_root" ]]; then
@@ -4105,6 +4169,11 @@ skill_config_exists_for_profile_target() {
     local kind="$1"
     local dest_root="$2"
     local skill_id="$3"
+    local file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/skills/${skill_id}.json"
+    if [[ -f "$file" ]] && jq -e '.native_installer' "$file" >/dev/null 2>&1; then
+        native_skill_command "$file" status "$kind" "$dest_root" >/dev/null 2>&1
+        return $?
+    fi
     [[ -n "$kind" && "$kind" != "fallback" ]] || kind="fallback"
     [[ "$kind" == "fallback" ]] && return 1
     if [[ -n "$dest_root" ]]; then
@@ -4484,6 +4553,10 @@ manage_skills() {
     for selected in $res; do
         sid="${ids[$selected]}"
         [[ -z "$sid" ]] && continue
+        if jq -e '.native_installer' "${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/skills/${sid}.json" >/dev/null 2>&1; then
+            select_native_skill_host "$sid" || error_log "原生技能安装失败: $sid"
+            continue
+        fi
         if is_skill_installed "$sid"; then
             info_log "跳过已安装技能: $sid"
             prompt_skill_extension_commands "$sid"
@@ -4717,6 +4790,7 @@ install_skill_by_name() {
     fi
 
     install_skill "$found_id" || { echo -e "${RED}[失败] Skill '$found_name' 安装失败。${NC}" >&2; return 1; }
+    local native_file="${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/skills/${found_id}.json"
 
     # 确定目标：默认写入所有支持 Skill 的已安装客户端；若无法判定状态则回退为所有支持客户端
     local target_ids=() target_names=() target_kinds=() target_skill_dirs=()
@@ -4729,6 +4803,9 @@ install_skill_by_name() {
         local tkind tdir
         tkind=$(skill_target_kind "$SBT_id" "$SBT_name")
         [[ "$tkind" == "fallback" ]] && continue
+        if jq -e '.native_installer' "$native_file" >/dev/null 2>&1; then
+            jq -e --arg host "$tkind" '.native_installer.hosts | index($host) != null' "$native_file" >/dev/null || continue
+        fi
         if [[ "$any_installed" == "true" && -z "$requested_targets_raw" ]]; then
             [[ "${TOOL_STATUS[$i]}" == "true" ]] || continue
         fi
@@ -4747,6 +4824,9 @@ install_skill_by_name() {
         [[ -n "$_pid" ]] || continue
         local pk="${_pkind:-$(skill_target_kind "$_pid" "$_pname")}"
         [[ "$pk" == "fallback" ]] && continue
+        if jq -e '.native_installer' "$native_file" >/dev/null 2>&1; then
+            jq -e --arg host "$pk" '.native_installer.hosts | index($host) != null' "$native_file" >/dev/null || continue
+        fi
         local dup=false j
         for j in "${!target_kinds[@]}"; do
             [[ "${target_kinds[$j]}" == "$pk" && "${target_skill_dirs[$j]}" == "${_pskills:-$(skill_target_dir "$pk")}" ]] && dup=true && break
@@ -4776,7 +4856,14 @@ install_skill_by_name() {
         target_ids=("${f_ids[@]}"); target_names=("${f_names[@]}"); target_kinds=("${f_kinds[@]}"); target_skill_dirs=("${f_dirs[@]}")
     fi
 
-    [[ ${#target_ids[@]} -eq 0 ]] && { echo -e "${YELLOW}[提示] 未发现匹配的支持 Skill 的客户端目标；Skill 已安装到 ai-hub 本地存储。${NC}"; return 0; }
+    if [[ ${#target_ids[@]} -eq 0 ]]; then
+        if jq -e '.native_installer' "${CONFIG_DIR_PATH:-$SCRIPT_DIR/conf}/skills/${found_id}.json" >/dev/null 2>&1; then
+            error_log "未发现匹配的原生 Skill 客户端；未执行官方安装。请明确指定支持的目标。"
+            return 1
+        fi
+        echo -e "${YELLOW}[提示] 未发现匹配的支持 Skill 的客户端目标；Skill 已安装到 ai-hub 本地存储。${NC}"
+        return 0
+    fi
 
     local ok_count=0 fail_count=0 i
     for i in "${!target_ids[@]}"; do
@@ -4787,7 +4874,11 @@ install_skill_by_name() {
             echo "失败"; fail_count=$((fail_count+1))
         fi
     done
-    echo -e "${GREEN}[已安装] Skill '$found_name' 写入完成（成功 ${ok_count}，失败 ${fail_count}）。${NC}"
+    if [[ "${AI_HUB_DRY_RUN:-0}" == 1 ]]; then
+        echo "[dry-run] Skill '$found_name' 目标预览完成，未执行安装。"
+    else
+        echo -e "${GREEN}[已安装] Skill '$found_name' 写入完成（成功 ${ok_count}，失败 ${fail_count}）。${NC}"
+    fi
     [[ $fail_count -eq 0 ]]
 }
 
@@ -4888,6 +4979,36 @@ append_csv_value() {
     [[ -n "$current" ]] && printf '%s,%s' "$current" "$value" || printf '%s' "$value"
 }
 
+# 当前操作系统的友好名称（用于提示输出）
+friendly_platform_name() {
+    case "$(uname -s)-$(uname -m)" in
+        Darwin-arm64)   printf 'macOS Apple 芯片' ;;
+        Darwin-x86_64)  printf 'macOS Intel' ;;
+        MINGW*|MSYS*|CYGWIN*) printf 'Windows' ;;
+        *)              printf '%s %s' "$(uname -s)" "$(uname -m)" ;;
+    esac
+}
+
+# 检查工具安装包是否支持当前操作系统（配置声明 platform_support 时生效）
+# 支持列表格式: "macos-arm64,macos-x86_64,windows"；返回 0=支持，1=不支持
+check_platform_support() {
+    local conf_file="$1"
+    local support_list
+    support_list=$(jq -r '.platform_support // empty' "$conf_file" 2>/dev/null)
+    [[ -n "$support_list" ]] || return 0   # 未声明平台限制，视为支持
+    local cur=""
+    case "$(uname -s)" in
+        Darwin)  cur="macos-$(uname -m)" ;;
+        MINGW*|MSYS*|CYGWIN*) cur="windows" ;;
+        *)       cur="$(uname -s)-$(uname -m)" ;;
+    esac
+    local token
+    for token in ${support_list//,/ }; do
+        [[ "$token" == "$cur" ]] && return 0
+    done
+    return 1
+}
+
 non_interactive_install_tools() {
     local targets_raw="$1"
     [[ -n "$targets_raw" ]] || {
@@ -4935,6 +5056,32 @@ non_interactive_install_tools() {
         [[ "$found" == "true" ]] || unknown_targets+=("$requested")
     done
 
+    # 预检：安装包不支持当前操作系统时，只输出提示并正常退出；
+    # 全部目标均为"仅下载页"类型（无自动化安装能力）时，同样只输出提示退出
+    if [[ ${#resolved_indices[@]} -gt 0 && ${#resolved_mcps[@]} -eq 0 ]]; then
+        local all_manual=true idx_pre def_pre
+        for idx_pre in "${resolved_indices[@]}"; do
+            parse_tool_data "${TOOLS[$idx_pre]}" "NIP"
+            def_pre=""
+            [[ -n "$NIP_file" && -f "$NIP_file" ]] && def_pre=$(jq -r '.install.methods[0].command // empty' "$NIP_file" 2>/dev/null)
+            # 平台支持检查（配置声明 platform_support 时）
+            if [[ -f "$NIP_file" ]] && ! check_platform_support "$NIP_file"; then
+                parse_tool_data "${TOOLS[$idx_pre]}" "NIM"
+                echo -e "${YELLOW}${NIM_name} 安装包不支持当前操作系统（$(friendly_platform_name)），请查看官网支持列表。${NC}"
+                return 0
+            fi
+            if [[ "$def_pre" != *"open http"* || "$def_pre" == *"curl "* || "$def_pre" == *"wget "* || "$def_pre" == *"brew "* || "$def_pre" == *"hdiutil "* ]]; then
+                all_manual=false
+                break
+            fi
+        done
+        if [[ "$all_manual" == true ]]; then
+            parse_tool_data "${TOOLS[${resolved_indices[0]}]}" "NIM"
+            echo -e "${YELLOW}${NIM_name} 不支持自动安装，请手动访问官网下载。${NC}"
+            return 0
+        fi
+    fi
+
     echo -e "${CYAN} 开始非交互式安装 AI 工具...${NC}"
     echo "   请求目标: ${#requested_targets[@]}"
     echo "   有效目标: $(( ${#resolved_indices[@]} + ${#resolved_mcps[@]} )) (CLI/Agent: ${#resolved_indices[@]}, MCP: ${#resolved_mcps[@]})"
@@ -4949,8 +5096,17 @@ non_interactive_install_tools() {
         echo -e "\n${BLUE}[$current/$total] ${NII_name} (${NII_id}, ${NII_cat:-其他})${NC}"
         local install_definition=""
         [[ -n "$NII_file" && -f "$NII_file" ]] && install_definition=$(jq -r '.install.methods[0].command // empty' "$NII_file" 2>/dev/null)
+        # 平台支持检查（配置声明 platform_support 时）：不支持当前系统则提示并跳过
+        if [[ -f "$NII_file" ]] && ! check_platform_support "$NII_file"; then
+            echo -e "${YELLOW}${NII_name} 安装包不支持当前操作系统（$(friendly_platform_name)），请查看官网支持列表。${NC}"
+            install_manual=$((install_manual + 1))
+            manual_ids+=("$NII_id")
+            continue
+        fi
         if [[ "$install_definition" == *"open http"* && "$install_definition" != *"curl "* && "$install_definition" != *"wget "* && "$install_definition" != *"brew "* && "$install_definition" != *"hdiutil "* ]]; then
-            warn_log "$NII_name 仅提供下载页面，非交互模式无法确认安装完成，已跳过。"
+            # 提示直出（echo）：批处理模式 LOG_LEVEL=ERROR 会抑制 warn_log，
+            # 而"需手动"场景用户必须看到提示才知如何完成安装
+            echo -e "${YELLOW}${NII_name} 不支持自动安装，请手动访问官网下载。${NC}"
             install_manual=$((install_manual + 1))
             manual_ids+=("$NII_id")
             continue
@@ -5222,8 +5378,12 @@ main() {
                 fi ;;
             "docs") manage_ai_docs ;;
         esac
-    elif [[ "$dm_select" == true && -z "$install_name" ]]; then
-        # -i 无 -m/-s：保持原 --install 语义（装工具）
+    elif [[ "$dm_select" == true ]]; then
+        # -i [名称]：带名称时非交互安装该工具；不带名称时保持 --install 语义
+        if [[ -n "$install_name" ]]; then
+            non_interactive_install_tools "$install_name"
+            exit $?
+        fi
         do_install=true
         if [[ "$do_install" == true ]]; then
             non_interactive_install_tools "$targets_raw"

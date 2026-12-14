@@ -6,10 +6,11 @@
 # 功能：
 #   install    下载 Kiri dmg（adl 优先），安装到 /Applications，配置 docker context + LaunchAgent，启动 daemon
 #   update     检测最新版本（GitHub API 限流回退 URL 探测），下载新版，staging 验证后安全替换
-#   uninstall  用 kiri setup --uninstall 清理（LaunchAgent/context/PATH），删 app + 数据
+#   uninstall  停止 daemon，删除 app 与数据，清理 PATH/LaunchAgent，最后检测镜像容器（--clean 停止前清理）
 #   status     显示当前版本与运行状态
 #   restart    重启 daemon + 虚拟机，并打印重启前后内存对比（--kill-vm 可强制结束残留 VM）
 #   mem        分析当前进程内存，列出可结束的目标（只读，不杀进程）
+#   clean      清理全部容器与镜像，释放磁盘（交互确认，--yes 跳过）
 #   --print-url   打印下载 URL（不下载）
 #   --version     打印版本
 #
@@ -17,6 +18,8 @@
 #   ./kiri.sh install
 #   ./kiri.sh update
 #   ./kiri.sh uninstall
+#   ./kiri.sh uninstall --clean
+#   ./kiri.sh clean
 #   ./kiri.sh status
 #   ./kiri.sh --print-url
 #
@@ -589,14 +592,137 @@ action_update() {
     print_success "Kiri 已升级到 $latest"
 }
 
+# === 镜像/容器清理 ===
+# 解析可用 docker CLI（系统 PATH 或 Kiri 自带），找不到返回 1
+resolve_docker_bin() {
+    if command -v docker >/dev/null 2>&1; then
+        echo "docker"
+        return 0
+    fi
+    local kiri_docker="$INSTALL_DIR/bin/docker"
+    if [[ -x "$kiri_docker" ]]; then
+        echo "$kiri_docker"
+        return 0
+    fi
+    return 1
+}
+
+# 统计当前容器/镜像数量（docker CLI 不可用或 daemon 未运行时输出 "0 0"）。
+# 供卸载前预检（没有可清理项时不询问）与清理函数共用。
+count_images_containers() {
+    local docker_bin="${1:-}"
+    [[ -n "$docker_bin" ]] || docker_bin=$(resolve_docker_bin) || { echo "0 0"; return 0; }
+    "$docker_bin" info >/dev/null 2>&1 || { echo "0 0"; return 0; }
+    local n_containers n_images
+    n_containers=$("$docker_bin" ps -aq 2>/dev/null | wc -l | tr -d ' ')
+    n_images=$("$docker_bin" images -q 2>/dev/null | wc -l | tr -d ' ')
+    [[ "$n_containers" =~ ^[0-9]+$ ]] || n_containers=0
+    [[ "$n_images" =~ ^[0-9]+$ ]] || n_images=0
+    echo "$n_containers $n_images"
+}
+
+# 清理全部容器与镜像（释放磁盘）。$1=1 跳过交互确认
+# 容器与镜像都在 VM 磁盘内：daemon 必须在运行才能经 CLI 清理；
+# 未保留数据目录时，卸载删目录即可释放空间，此函数用于保留数据或立即释放的场景。
+clean_images_containers() {
+    local skip_confirm="${1:-0}"
+    local docker_bin
+    docker_bin=$(resolve_docker_bin) || {
+        print_warn "未找到 docker CLI，跳过镜像/容器清理"
+        return 0
+    }
+    if ! "$docker_bin" info >/dev/null 2>&1; then
+        print_warn "docker daemon 未运行，无法清理镜像/容器（镜像数据在 VM 磁盘内，删除数据目录后即释放空间）"
+        return 0
+    fi
+    local n_containers n_images
+    read -r n_containers n_images <<< "$(count_images_containers "$docker_bin")"
+    (( n_containers == 0 && n_images == 0 )) && { print_info "没有需要清理的容器或镜像"; return 0; }
+
+    print_info "将清理: ${n_containers} 个容器, ${n_images} 个镜像（不可恢复）"
+    if (( skip_confirm == 0 )) && [[ -t 0 ]]; then
+        local ans=""
+        print_warn "确认清理全部容器与镜像? [y/N]: "
+        read -r -p "  " ans || true
+        [[ "$ans" =~ ^[Yy]$ ]] || { print_warn "已取消清理"; return 0; }
+    fi
+    # 先删容器（含运行中，强制），再删镜像（依赖容器删除后才能删）
+    if (( n_containers > 0 )); then
+        "$docker_bin" rm -f $("$docker_bin" ps -aq) >/dev/null 2>&1 || true
+    fi
+    if (( n_images > 0 )); then
+        "$docker_bin" rmi -f $("$docker_bin" images -q) >/dev/null 2>&1 || true
+    fi
+    print_success "已清理 ${n_containers} 个容器与 ${n_images} 个镜像"
+    return 0
+}
+
+action_clean() {
+    clean_images_containers "${CLEAN_YES:-0}"
+    return 0
+}
+
+# 卸载后验证：逐项确认清理结果与 PATH 环境变量清理是否正确（统一日志格式，无 emoji/分割线）
+verify_uninstall() {
+    local ok=1 rc found_context=0
+    print_info "卸载验证"
+    if [[ -e "$APP_PATH" ]]; then
+        print_error "Kiri 仍存在: $APP_PATH"; ok=0
+    else
+        print_info "Kiri 已删除: /Applications/Kiri.app"
+    fi
+    if [[ -d "$INSTALL_DIR" || -d "$HOME/Library/Application Support/Kiri" ]]; then
+        local leftover=""
+        [[ -d "$INSTALL_DIR" ]] && leftover="$INSTALL_DIR"
+        [[ -d "$HOME/Library/Application Support/Kiri" ]] && leftover="${leftover:+$leftover, }$HOME/Library/Application Support/Kiri"
+        print_error "数据目录仍存在: $leftover"; ok=0
+    else
+        print_info "数据目录已删除: ~/.kiri、~/Library/Application Support/Kiri"
+    fi
+    if pgrep -f "$DAEMON_PATTERN" >/dev/null 2>&1; then
+        print_error "Kiri daemon 仍在运行"; ok=0
+    else
+        print_info "Kiri daemon 已停止"
+    fi
+    if [[ -f "$HOME/Library/LaunchAgents/dev.kiri.daemon.plist" ]]; then
+        print_warn "LaunchAgent 仍存在: $HOME/Library/LaunchAgents/dev.kiri.daemon.plist"
+    else
+        print_info "LaunchAgent plist 已清理: ~/Library/LaunchAgents/dev.kiri.daemon.plist"
+    fi
+    # 环境变量（PATH）清理验证：rc 文件不应再含 .kiri/bin
+    local path_ok=1 rc
+    for rc in "$HOME/.zshrc" "$HOME/.bash_profile"; do
+        if [[ -f "$rc" ]] && grep -q '\.kiri/bin' "$rc" 2>/dev/null; then
+            print_warn "$rc 仍含 .kiri/bin PATH 条目（未清理干净）"; path_ok=0
+        fi
+    done
+    (( path_ok == 1 )) && print_info "PATH 配置已移除: ~/.zshrc 与 ~/.bash_profile 无 .kiri/bin 残留"
+    # docker context 由 Kiri setup 创建，卸载时保留无害，仅提示
+    if command -v docker >/dev/null 2>&1 && docker context ls 2>/dev/null | grep -qw "kiri"; then
+        print_info "docker context "kiri" 仍存在（如不再使用 Kiri，可执行: docker context rm kiri）"
+        found_context=1
+    fi
+    if (( ok == 1 )); then
+        print_info "卸载验证通过：已清理干净${found_context:+（docker context 保留，见上方提示）}"
+    else
+        print_error "卸载验证未通过，见上方 ERROR/WARN 项"
+        return 1
+    fi
+    return 0
+}
+
 action_uninstall() {
     print_info "卸载 Kiri..."
     validate_app_path || return 1
     validate_install_dir || return 1
+    # 清理镜像/容器：仅 --clean 显式指定时在停止 daemon 前执行（清理经 docker
+    # CLI 需要 daemon 运行，是唯一可行时机）；默认不询问——停止 daemon 后
+    # 镜像无法再清理，改为卸载完成后的最终检测确认。
+    (( UNINSTALL_CLEAN == 1 )) && clean_images_containers 1
     # 停止 daemon
     if pgrep -f "$DAEMON_PATTERN" >/dev/null 2>&1; then
         pkill -f "$DAEMON_PATTERN" 2>/dev/null || true
-        print_info "已停止 daemon"
+        print_info "Kiri daemon 已停止"
     fi
     # Kiri 自带清理命令会挂起, 改为跳过: PATH 残留指向已删目录无害, LaunchAgent 由下方统一清理
     print_warn "跳过 kiri setup --uninstall (该命令会挂起), 直接清理 PATH 与残留"
@@ -608,18 +734,39 @@ action_uninstall() {
     # 删除 app（已校验精确路径）
     if [[ -d "$APP_PATH" ]]; then
         rm -rf "$APP_PATH"
-        print_success "已删除 $APP_PATH"
+        print_info "Kiri 已删除: $APP_PATH"
     fi
     # 删除数据目录（提示保留选项）—— 路径已校验在 $HOME 下
     if [[ "${KEEP_DATA:-0}" != "1" ]]; then
         rm -rf "$INSTALL_DIR" "$HOME/Kiri" "$HOME/Library/Application Support/Kiri" "$HOME/Library/Application Support/kiri" 2>/dev/null || true
-        print_info "已删除数据目录"
+        print_info "数据目录已删除: ~/.kiri、~/Library/Application Support/Kiri"
     else
         print_warn "KEEP_DATA=1，保留 ~/.kiri 与 ~/Library/Application Support/Kiri"
     fi
     # 清理 LaunchAgent 文件（保险）
     rm -f "$HOME/Library/LaunchAgents/dev.kiri.daemon.plist" 2>/dev/null || true
-    print_success "Kiri 卸载完成"
+    # 统一验证：清理结果与 PATH 环境变量逐项确认
+    verify_uninstall || true
+    # 镜像/容器最终检测（卸载完成后）：daemon 已停止，无法经 docker CLI
+    # 枚举/清理。镜像与容器数据存放在 VM 磁盘内，VM 磁盘随数据目录删除而
+    # 释放：数据目录已删 → 无残留；数据保留（KEEP_DATA=1）→ 镜像仍占用
+    # 空间，唯一释放方式是删除数据目录（此时交互询问）。
+    if [[ "${KEEP_DATA:-0}" == "1" && -d "$INSTALL_DIR" ]]; then
+        print_warn "镜像/容器: 数据目录保留（~/.kiri），镜像与容器仍占用 VM 磁盘空间；daemon 已停止，无法经 docker CLI 清理"
+        local ans=""
+        if [[ -t 0 ]]; then
+            read -r -p "  是否现在删除数据目录释放空间? [y/N]: " ans || true
+            if [[ "$ans" =~ ^[Yy]$ ]]; then
+                rm -rf "$INSTALL_DIR" "$HOME/Kiri" 2>/dev/null || true
+                print_info "数据目录已删除: ~/.kiri（镜像空间已释放）"
+            else
+                print_info "保留数据目录，镜像空间继续占用"
+            fi
+        fi
+    else
+        print_info "镜像/容器: 无残留（数据目录已删除，VM 磁盘空间已释放）"
+    fi
+    print_info "Kiri 卸载完成"
 }
 
 action_status() {
@@ -705,7 +852,7 @@ print_memory_report() {
     local b_total="$1" b_vm="$2" b_daemon="$3" a_total="$4" a_vm="$5" a_daemon="$6"
     local freed=$(( b_total - a_total ))
     echo ""
-    print_info "=== Kiri 重启前后内存对比 ==="
+    print_info "Kiri 重启前后内存对比"
     printf "  %-12s %-14s %-14s\n" "项目" "重启前" "重启后"
     printf "  %-12s %-14s %-14s\n" "虚拟机 VM" "$(format_kb "$b_vm")" "$(format_kb "$a_vm")"
     printf "  %-12s %-14s %-14s\n" "daemon" "$(format_kb "$b_daemon")" "$(format_kb "$a_daemon")"
@@ -790,7 +937,7 @@ action_restart() {
 # action_mem：分析当前进程内存，找出可结束的目标（只读，不杀进程）
 action_mem() {
     echo ""
-    print_info "=== 系统内存概况 ==="
+    print_info "系统内存概况"
     local mem_total
     mem_total=$(sysctl -n hw.memsize 2>/dev/null || echo 0)
     printf "  物理内存: %s\n" "$(format_kb "$(( mem_total / 1024 ))")"
@@ -812,7 +959,7 @@ action_mem() {
     sysctl vm.swapusage 2>/dev/null | awk '{print "  swap: 总计 "$4, " 已用 "$7, " 可用 "$10}'
     echo ""
 
-    print_info "=== Kiri 相关内存 ==="
+    print_info "Kiri 相关内存"
     IFS=' ' read -r kt kd kv kvp <<< "$(kiri_memory_snapshot)"
     printf "  daemon: %s   VM: %s (pid %s)   合计: %s\n" \
         "$(format_kb "$kd")" "$(format_kb "$kv")" "${kvp:-无}" "$(format_kb "$kt")"
@@ -820,7 +967,7 @@ action_mem() {
         print_info "  Kiri 虚拟机是最大单一占用，重启 Kiri 可释放累积内存"
     echo ""
 
-    print_info "=== 内存占用 TOP 15 进程 ==="
+    print_info "内存占用 TOP 15 进程"
     # 用 awk 内部计数限行数，避免 head 截断管道触发 SIGPIPE（set -e/pipefail 下会中断函数）
     local ps_top
     ps_top=$(ps -axo rss,pid,ppid,comm -m 2>/dev/null || true)
@@ -831,7 +978,7 @@ action_mem() {
         }'
     echo ""
 
-    print_info "=== 按命令聚合内存（含实例数，取前 12） ==="
+    print_info "按命令聚合内存（含实例数，取前 12）"
     local ps_agg
     ps_agg=$(ps -axo rss,comm 2>/dev/null || true)
     printf "%s\n" "$ps_agg" | awk '{a[$2]+=$1; c[$2]++}
@@ -839,7 +986,7 @@ action_mem() {
         | sort -rn | awk 'NR<=12'
     echo ""
 
-    print_info "=== 疑似可结束进程（需你确认） ==="
+    print_info "疑似可结束进程（需你确认）"
     # 1) 孤儿 node 进程（父进程已死，ppid=1 且命令行含 mcp/npm）
     local found=0
     while IFS=$' ' read -r pid ppid rss comm; do
@@ -871,24 +1018,28 @@ show_help() {
     cat << EOF
 Kiri 管理脚本 — 轻量容器运行时（Docker Desktop 替代）
 
-用法: ./$SCRIPT_NAME [install|update|uninstall|status|restart|mem] [选项]
+用法: ./$SCRIPT_NAME [install|update|uninstall|status|restart|mem|clean] [选项]
 
 命令:
     install     安装 Kiri（下载 dmg，装到 /Applications，配置并启动）
     update      升级到最新版本（自动检测，staging 验证后安全替换）
-    uninstall   卸载（kiri setup --uninstall 清理 + 删除 app/数据）
+    uninstall   卸载（停止 daemon，删除 app/数据，清理 PATH，最后检测镜像容器）
+                 KEEP_DATA=1 时保留数据目录，最终检测会询问是否删除以释放镜像空间
     status      显示版本与运行状态
     images      显示镜像列表（已下载标记），选编号下载；images 3 直接下载第 3 个
     restart     重启 Kiri daemon + 虚拟机，并打印重启前后内存对比（判断重启是否有效）
     mem         分析当前进程内存，列出可结束的目标（只读，不杀进程）
+    clean       清理全部容器与镜像，释放磁盘（交互确认；磁盘紧张时优先用此命令）
 
 选项:
     -h, --help         显示此帮助
     --print-url        打印下载 URL（不下载）
     --version          打印版本
     --kill-vm          配合 restart：停止 daemon 后同时结束残留虚拟机（强制释放 VM 内存）
+    --clean            配合 uninstall：停止 daemon 前清理镜像/容器（默认不清理）
+    --yes, -y          配合 clean：跳过交互确认
     KEEP_PACKAGE=1     保留安装包（默认装后删）
-    KEEP_DATA=1        卸载时保留数据目录
+    KEEP_DATA=1        卸载时保留数据目录（镜像数据随之保留，卸载末尾会询问是否删除释放空间）
     KIRI_REGISTRY_MIRROR=xxx  镜像加速源（默认 docker.m.daocloud.io）
     KIRI_RESTART_YES=1       跳过 restart 的交互确认
 
@@ -907,6 +1058,8 @@ EOF
 # === 主流程 ===
 ACTION=""
 KILL_VM=0
+CLEAN_YES=0
+UNINSTALL_CLEAN=0
 ver=""
 IMAGE_ARGS=()
 while [[ $# -gt 0 ]]; do
@@ -917,6 +1070,7 @@ while [[ $# -gt 0 ]]; do
         status)    ACTION="status" ; shift ;;
         restart)   ACTION="restart" ; shift ;;
         mem)       ACTION="mem" ; shift ;;
+        clean)     ACTION="clean" ; shift ;;
         images|--images)
             ACTION="images"
             shift
@@ -925,6 +1079,14 @@ while [[ $# -gt 0 ]]; do
             ;;
         --kill-vm)
             KILL_VM=1
+            shift
+            ;;
+        --clean)
+            UNINSTALL_CLEAN=1
+            shift
+            ;;
+        --yes|-y)
+            CLEAN_YES=1
             shift
             ;;
         --print-url)
@@ -957,6 +1119,7 @@ case "$ACTION" in
     uninstall) action_uninstall ;;
     status)    action_status ;;
     images)    action_images ${IMAGE_ARGS[@]+"${IMAGE_ARGS[@]}"} ;;
+    clean)     action_clean ;;
     restart)   action_restart "$KILL_VM" ;;
     mem)       action_mem ;;
 esac

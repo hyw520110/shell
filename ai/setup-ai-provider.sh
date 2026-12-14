@@ -326,7 +326,7 @@ validate_clients() {
             codex|claude|aider|qwen|hermes|opencode)
                 ;;
             *)
-                error "不支持的 client: $client；可选值: codex, claude, aider, qwen, hermes, opencode"
+                error "不支持的 client: ${client}；可选值: codex, claude, aider, qwen, hermes, opencode"
                 exit 1
                 ;;
         esac
@@ -376,6 +376,7 @@ sambanova|SambaNova Cloud|https://api.sambanova.ai/v1|gpt-oss-120b|aider,qwen,he
 siliconflow|SiliconFlow|https://api.siliconflow.com/v1|Qwen/Qwen2.5-7B-Instruct|aider,qwen,hermes,opencode|https://cloud.siliconflow.com/account/ak|OpenAI-compatible；新用户通常有免费额度/部分免费模型，额度与模型以控制台为准
 cloudflare|Cloudflare Workers AI|https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1|@cf/meta/llama-3.1-8b-instruct|aider,qwen,hermes,opencode|https://dash.cloudflare.com/profile/api-tokens|OpenAI-compatible；需将 <ACCOUNT_ID> 替换为你的账号ID，免费每日额度以 Cloudflare 当前政策为准
 teleai|中国电信天翼AI星辰|https://api-maas.teleai.com.cn/v1|Xing4.1-Preview|aider,qwen,hermes,opencode|https://www.teleai.com.cn/doc/gWIMlX7SG3URnprakWGF/zBu7z5IBYuEJwcDsFB8g|OpenAI-compatible Chat Completions（无 /responses）；编程与 Agent 推荐 Xing4.1-Preview（预览版），可选 Xing4.0-29B-A4B/TeleChat3-438B-A24B；需订阅对应模型并获取 API Key，实际权限以控制台为准
+agnes|Agnes AI|https://api.agnes-ai.cn/v1|agnes-2.5-flash|aider,qwen,hermes,opencode|https://agnes-ai.com/|免费多模态聚合 API（文本/图像/视频模型），OpenAI-compatible；编码推荐 agnes-2.5-flash，复杂任务可用 agnes-3.0-pro；模型列表以控制台为准
 opencode|OpenCode Free|| |opencode|https://opencode.ai/|OpenCode 内置免费模型（opencode/*-free），无需在本脚本写入 provider；使用 opencode models 查看
 PRESETS
 }
@@ -1396,7 +1397,7 @@ else:
 PY
     then
         rm -f "$tmp_file" "$env_tmp_file"
-        error "写入 Hermes 配置失败: $config_file（需要 python3 + PyYAML）"
+        error "写入 Hermes 配置失败: ${config_file}（需要 python3 + PyYAML）"
         exit 1
     fi
 
@@ -2625,7 +2626,7 @@ main() {
 
     if [[ -n "$preset" ]]; then
         local preset_line preset_name preset_base_url preset_model preset_clients
-        preset_line=$(find_preset "$preset") || { error "未知推荐预设: $preset；使用 --ls 查看"; exit 1; }
+        preset_line=$(find_preset "$preset") || { error "未知推荐预设: ${preset}；使用 --ls 查看"; exit 1; }
         preset_name=$(preset_field "$preset_line" 1)
         preset_base_url=$(preset_field "$preset_line" 3)
         preset_model=$(preset_field "$preset_line" 4)
