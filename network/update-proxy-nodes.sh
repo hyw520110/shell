@@ -42,15 +42,15 @@ log_line() {
         ts="$(date '+%F %T' 2>/dev/null || echo '?') "
     fi
     if [[ "$to_err" == 1 ]]; then
-        echo -e "${ts}${color}[${label}]${NC} ${msg}" >&2
+        echo -e "${ts}${color}[${label}]${NC}  ${msg}" >&2
     else
-        echo -e "${ts}${color}[${label}]${NC} ${msg}"
+        echo -e "${ts}${color}[${label}]${NC}  ${msg}"
     fi
 }
-info()    { log_line "$BLUE"   "信息" 0 "$*"; }
-success() { log_line "$GREEN"  "成功" 0 "$*"; }
-warn()    { log_line "$YELLOW" "警告" 0 "$*"; }
-error()   { log_line "$RED"    "错误" 1 "$*"; }
+info()    { log_line "$BLUE"   "INFO" 0 "$*"; }
+success() { log_line "$GREEN"  " OK " 0 "$*"; }
+warn()    { log_line "$YELLOW" "WARN" 0 "$*"; }
+error()   { log_line "$RED"    "ERR " 1 "$*"; }
 die()     { error "$*"; exit 1; }
 
 # 定时任务跑时给每行加时间戳；交互运行不设，终端输出保持原样
@@ -2301,7 +2301,6 @@ with open(os.path.join(work, 'nodes.probe.jsonl'), 'w', encoding='utf-8') as f:
         f.write(json.dumps(n, ensure_ascii=False) + '\n')
 json.dump({'total': len(nodes), 'probe': len(probe), 'skipped': len(skipped), 'due_only': due_only},
           open(os.path.join(work, 'probe.plan.json'), 'w', encoding='utf-8'))
-print(f"{len(probe)}\t{len(skipped)}\t{len(nodes)}")
 PY
 }
 

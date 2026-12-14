@@ -276,7 +276,13 @@ download_file() {
       ok "adl 下载完成并校验通过"
       return 0
     fi
-    warn "adl 下载失败或产物异常，回退到 curl ..."
+    warn "adl 下载失败或产物异常，尝试直连重试 ..."
+    rm -f "$dest"
+    if ADL_NO_PROXY=1 ADL_PROXY_MODE=direct adl "$url" "$(dirname "$dest")" "$(basename "$dest")" && [ -s "$dest" ]; then
+      ok "adl 直连下载完成并校验通过"
+      return 0
+    fi
+    warn "adl 直连仍失败，回退到 curl ..."
     rm -f "$dest"
     curl -fL --retry 3 --connect-timeout 20 -o "$dest" "$url" || return 1
     validate_archive "$dest" || return 1

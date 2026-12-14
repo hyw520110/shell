@@ -31,23 +31,43 @@ FRONT_PORT=7890
 BACKEND_PORT=7894
 PROXY_URL="http://127.0.0.1:7890"
 
-# ClashX Meta
+OS_NAME="$(uname -s)"
+IS_MACOS=false
+IS_LINUX=false
+case "$OS_NAME" in
+    Darwin) IS_MACOS=true ;;
+    Linux)  IS_LINUX=true ;;
+esac
+
+# ClashX Meta（仅 macOS）
 CLASHX_BUNDLE_ID="com.metacubex.ClashX.meta"
 CLASHX_META_APP="/Applications/ClashX Meta.app"
 
 # Clash Verge Rev
-VERGE_APP="/Applications/Clash Verge.app"
-VERGE_CONFIG_DIR="${HOME}/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev"
+if $IS_MACOS; then
+    VERGE_APP="/Applications/Clash Verge.app"
+    VERGE_CONFIG_DIR="${HOME}/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev"
+else
+    VERGE_APP=""
+    for _p in /usr/bin/clash-verge /usr/local/bin/clash-verge /opt/*/clash-verge; do
+        [ -x "$_p" ] && VERGE_APP="$_p" && break
+    done
+    VERGE_CONFIG_DIR="${HOME}/.local/share/io.github.clash-verge-rev.clash-verge-rev"
+    # 兼容部分发行版/旧版本配置路径
+    if [ ! -d "$VERGE_CONFIG_DIR" ] && [ -d "${HOME}/.config/clash-verge-rev.clash-verge-rev" ]; then
+        VERGE_CONFIG_DIR="${HOME}/.config/clash-verge-rev.clash-verge-rev"
+    fi
+fi
 
 RED=$'\033[0;31m'
 GREEN=$'\033[0;32m'
 YELLOW=$'\033[1;33m'
 BLUE=$'\033[0;34m'
 NC=$'\033[0m'
-info()    { echo -e "${BLUE}[INFO]${NC} $*" >&2; }
-success() { echo -e "${GREEN}[SUCCESS]${NC} $*" >&2; }
-warn()    { echo -e "${YELLOW}[WARN]${NC} $*" >&2; }
-error()   { echo -e "${RED}[ERROR]${NC} $*" >&2; }
+info()    { echo -e "${BLUE}[INFO]${NC}  $*" >&2; }
+success() { echo -e "${GREEN}[ OK ]${NC}  $*" >&2; }
+warn()    { echo -e "${YELLOW}[WARN]${NC}  $*" >&2; }
+error()   { echo -e "${RED}[ERR ]${NC}  $*" >&2; }
 
 # === 通用工具 ===
 get_current_version() {
@@ -61,23 +81,53 @@ get_current_version() {
 # 检测端口是否在监听
 port_listening() {
     local port="$1"
-    lsof -nP -a -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1
+    if command -v lsof >/dev/null 2>&1; then
+        lsof -nP -a -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1 && return 0
+    fi
+    if command -v ss >/dev/null 2>&1; then
+        ss -H -ltn "sport = :$port" 2>/dev/null | grep -q .
+        return $?
+    fi
+    if command -v netstat >/dev/null 2>&1; then
+        netstat -ltn 2>/dev/null | awk -v p=":$port" '$4 ~ p"$" {found=1} END{exit found?0:1}'
+        return $?
+    fi
+    return 1
 }
 
 # 按 PID 与 TCP LISTEN 取交集，不能把其他进程的端口当作代理端口。
 find_listen_port_by_pid() {
     local pid="$1"
-    lsof -nP -a -p "$pid" -iTCP -sTCP:LISTEN -Fn 2>/dev/null | sed -n 's/^n.*:\([0-9][0-9]*\)$/\1/p' | sort -nu
+    if command -v lsof >/dev/null 2>&1; then
+        lsof -nP -a -p "$pid" -iTCP -sTCP:LISTEN -Fn 2>/dev/null | sed -n 's/^n.*:\([0-9][0-9]*\)$/\1/p' | sort -nu
+        return 0
+    fi
+    if command -v ss >/dev/null 2>&1; then
+        ss -H -ltnp 2>/dev/null | awk -v pid="$pid" '
+            $0 ~ "pid=" pid "," {
+                n=split($4,a,":"); if (n>0 && a[n] ~ /^[0-9]+$/) print a[n]
+            }' | sort -nu
+        return 0
+    fi
+    if command -v netstat >/dev/null 2>&1; then
+        netstat -ltnp 2>/dev/null | awk -v pid="$pid" '$7 ~ "^"pid"/" {n=split($4,a,":"); if (n>0 && a[n] ~ /^[0-9]+$/) print a[n]}' | sort -nu
+    fi
 }
 
 listener_pids() {
-    local pids
-    pids=$(lsof -nP -a -t -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | sort -u || true)
+    local pids port="$1"
+    if command -v lsof >/dev/null 2>&1; then
+        pids=$(lsof -nP -a -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null | sort -u || true)
+    fi
     if [ -z "$pids" ]; then
         # macOS lsof 已知问题：某些 LISTEN socket 抓不到，用 netstat -anv 兜底找 PID
-        if [[ "$(uname -s)" == Darwin ]]; then
-            pids=$(netstat -anv -p tcp 2>/dev/null | awk -v port="$1" \
+        if $IS_MACOS && command -v netstat >/dev/null 2>&1; then
+            pids=$(netstat -anv -p tcp 2>/dev/null | awk -v port="$port" \
                 '$1 ~ /^tcp/ && $6 == "LISTEN" && $4 ~ ("[.]" port "$") && $9 ~ /^[0-9]+$/ && $9 > 0 {print $9}' | sort -u || true)
+        elif command -v ss >/dev/null 2>&1; then
+            pids=$(ss -H -ltnp "sport = :$port" 2>/dev/null | sed -n 's/.*pid=\([0-9][0-9]*\).*/\1/p' | sort -u || true)
+        elif command -v netstat >/dev/null 2>&1; then
+            pids=$(netstat -ltnp 2>/dev/null | awk -v port=":$port" '$4 ~ port"$" {sub(/\/.*/,"",$7); if ($7 ~ /^[0-9]+$/) print $7}' | sort -u || true)
         fi
     fi
     echo "$pids"
@@ -143,8 +193,10 @@ proxy_latency() {
 
 # 停止 ClashX Meta（GUI + root 内核）
 stop_clashx_meta() {
+    if ! $IS_MACOS; then return 0; fi
     osascript -e 'tell application "ClashX Meta" to quit' 2>/dev/null || true
     # 等待 GUI 退出
+    local attempt
     for ((attempt=0; attempt<10; attempt++)); do
         pgrep -f "ClashX Meta" >/dev/null 2>&1 || break
         sleep 1
@@ -165,16 +217,22 @@ stop_clashx_meta() {
 
 # 停止 Clash Verge Rev（GUI + root 内核）
 stop_verge_rev() {
-    osascript -e 'tell application "Clash Verge" to quit' 2>/dev/null || true
+    local attempt
+    if $IS_MACOS; then
+        osascript -e 'tell application "Clash Verge" to quit' 2>/dev/null || true
+    else
+        # Linux: 尝试优雅终止 GUI/服务进程
+        pkill -TERM -f 'clash-verge' 2>/dev/null || true
+    fi
     # 等待 GUI 退出
     for ((attempt=0; attempt<10; attempt++)); do
-        pgrep -f "Clash Verge" >/dev/null 2>&1 || break
+        pgrep -f "clash-verge|verge-mihomo" >/dev/null 2>&1 || break
         sleep 1
     done
     # 杀 root 内核进程（verge-mihomo + clash-verge-service）
     local kernel_pids pid
     for ((attempt=0; attempt<3; attempt++)); do
-        kernel_pids=$(pgrep -f 'verge-mihomo\|clash-verge-service' 2>/dev/null || true)
+        kernel_pids=$(pgrep -f 'verge-mihomo|clash-verge-service' 2>/dev/null || true)
         [ -z "$kernel_pids" ] && break
         while IFS= read -r pid; do
             [ -n "$pid" ] || continue
@@ -211,6 +269,10 @@ app_proxy_port() {
 # === ClashX Meta 检测 ===
 detect_clashx_meta() {
     local pid port
+    if ! $IS_MACOS; then
+        echo "stopped:"
+        return 0
+    fi
     pid=$(pgrep -f "ClashX Meta" 2>/dev/null | head -1 || true)
     if [ -n "$pid" ]; then
         port=$(defaults read "${CLASHX_BUNDLE_ID}" proxyPort 2>/dev/null || echo "7890")
@@ -232,21 +294,32 @@ detect_clashx_meta() {
 # === Clash Verge Rev 检测 ===
 detect_verge_rev() {
     local pid port
-    pid=$(pgrep -f "Clash Verge" 2>/dev/null | head -1 || true)
+    pid=$(ps -eo pid=,args= 2>/dev/null | awk '
+        /verge-mihomo|clash-verge-service|[\/]clash-verge([[:space:]]|$)|Clash Verge\.app|Clash Verge$/ {
+            if ($0 ~ /clash-verge\.sh|install-clash-verge|proxy-server\.sh|awk/) next
+            print $1; exit
+        }' || true)
     if [ -n "$pid" ]; then
-        # 尝试从配置文件读取端口
+        # 优先读取运行态配置（config.yaml 可能是 profile 内容）
         port=""
-        local config="${VERGE_CONFIG_DIR}/config.yaml"
-        if [ -f "$config" ]; then
-            port=$(configured_proxy_port "$config")
-        fi
+        local f
+        for f in "${VERGE_CONFIG_DIR}/clash-verge.yaml" "${VERGE_CONFIG_DIR}/config.yaml"; do
+            [ -f "$f" ] || continue
+            port=$(configured_proxy_port "$f")
+            [ -n "$port" ] && break
+        done
         # 验证内核进程是否实际监听（root 进程 lsof 可能抓不到）
         local verified_port
         verified_port=$(app_proxy_port verge "$port" || app_proxy_port verge "$FRONT_PORT" || true)
         if [ -n "$verified_port" ]; then
             echo "running:${verified_port}"
         else
-            echo "running:?"
+            # Linux 下无 lsof/权限受限时，端口已监听则按配置端口兜底展示
+            if [ -n "$port" ] && port_listening "$port"; then
+                echo "running:${port}"
+            else
+                echo "running:?"
+            fi
         fi
     else
         echo "stopped:"
@@ -271,6 +344,9 @@ detect_mihomo() {
 # === 启动 ClashX Meta ===
 start_clashx_meta() {
     local status
+    if ! $IS_MACOS; then
+        return 1
+    fi
     status=$(detect_clashx_meta)
     if [[ "$status" == running:* ]]; then
         local port="${status#running:}"
@@ -322,12 +398,33 @@ start_verge_rev() {
         fi
         return 0
     fi
-    if [ ! -d "$VERGE_APP" ]; then
-        warn "Clash Verge Rev 未安装 (${VERGE_APP})"
-        return 1
+
+    if $IS_MACOS; then
+        if [ ! -d "$VERGE_APP" ]; then
+            warn "Clash Verge Rev 未安装 (${VERGE_APP})"
+            return 1
+        fi
+        info "启动 Clash Verge Rev..."
+        open -a "Clash Verge" 2>/dev/null || { warn 'Clash Verge Rev 启动失败'; return 1; }
+    else
+        if [ -z "$VERGE_APP" ] || [ ! -x "$VERGE_APP" ]; then
+            # 再次探测（安装后可能刚出现）
+            for _p in /usr/bin/clash-verge /usr/local/bin/clash-verge /opt/*/clash-verge; do
+                [ -x "$_p" ] && VERGE_APP="$_p" && break
+            done
+        fi
+        if [ -z "$VERGE_APP" ] || [ ! -x "$VERGE_APP" ]; then
+            warn "Clash Verge Rev 未安装（未找到 clash-verge 可执行文件）"
+            return 1
+        fi
+        if ! command -v nohup >/dev/null 2>&1; then
+            warn '缺少 nohup，无法后台启动 Clash Verge Rev'
+            return 1
+        fi
+        info "启动 Clash Verge Rev..."
+        nohup "$VERGE_APP" >/tmp/clash-verge.log 2>&1 &
     fi
-    info "启动 Clash Verge Rev..."
-    open -a "Clash Verge" 2>/dev/null || { warn 'Clash Verge Rev 启动失败'; return 1; }
+
     sleep 4
     status=$(detect_verge_rev)
     if [[ "$status" == running:* ]]; then
@@ -407,10 +504,10 @@ configure_mihomo() {
     fi
     if [ -n "$import_config" ]; then
         cp "$import_config" "$MIHOMO_CONFIG"
-        sed -i '' "s/mixed-port: [0-9]*/mixed-port: ${BACKEND_PORT}/" "$MIHOMO_CONFIG"
-        sed -i '' 's/9090/9092/g' "$MIHOMO_CONFIG"
+        sed_i "s/mixed-port: [0-9]*/mixed-port: ${BACKEND_PORT}/" "$MIHOMO_CONFIG"
+        sed_i 's/9090/9092/g' "$MIHOMO_CONFIG"
         if ! grep -q "^external-controller:" "$MIHOMO_CONFIG" 2>/dev/null; then
-            sed -i '' "/^log-level:/a external-controller: 127.0.0.1:9092" "$MIHOMO_CONFIG"
+            sed_i "/^log-level:/a external-controller: 127.0.0.1:9092" "$MIHOMO_CONFIG"
         fi
         success "配置导入完成（端口 ${BACKEND_PORT}）"
         return 0
@@ -477,10 +574,27 @@ start_mihomo() {
     return 1
 }
 
+# 兼容 GNU/BSD sed -i
+sed_i() {
+    if sed --version >/dev/null 2>&1; then
+        sed -i "$@"
+    else
+        sed -i '' "$@"
+    fi
+}
+
 # 管理员权限 kill（用于 root 进程如 ClashX Meta 内核）
 kill_with_admin() {
     local pid="$1"
-    osascript -e "do shell script \"kill -9 ${pid}\" with administrator privileges" >/dev/null 2>&1
+    if $IS_MACOS; then
+        osascript -e "do shell script \"kill -9 ${pid}\" with administrator privileges" >/dev/null 2>&1
+    else
+        if command -v sudo >/dev/null 2>&1; then
+            sudo -n kill -9 "$pid" >/dev/null 2>&1 || kill -9 "$pid" >/dev/null 2>&1 || true
+        else
+            kill -9 "$pid" >/dev/null 2>&1 || true
+        fi
+    fi
 }
 
 # 将占用 7890 的已知代理软件配置端口改走，避免重启后再次抢占前端端口。
@@ -488,6 +602,7 @@ rehome_proxy_port() {
     local software="$1"
     case "$software" in
         clashx)
+            if ! $IS_MACOS; then return 0; fi
             info "将 ClashX Meta 代理端口从 ${FRONT_PORT} 调整为 7892..."
             defaults write "${CLASHX_BUNDLE_ID}" proxyPort 7892 2>/dev/null || true
             ;;
@@ -498,18 +613,18 @@ rehome_proxy_port() {
             # 只改其中一个会在 Verge 重启时被另一个覆盖回 7890。
             for f in "${VERGE_CONFIG_DIR}/config.yaml" "${VERGE_CONFIG_DIR}/clash-verge.yaml"; do
                 [ -f "$f" ] || continue
-                sed -i '' "s/^mixed-port:[[:space:]]*[0-9][0-9]*/mixed-port: 7891/" "$f" && changed=true
+                sed_i "s/^mixed-port:[[:space:]]*[0-9][0-9]*/mixed-port: 7891/" "$f" && changed=true
             done
             f="${VERGE_CONFIG_DIR}/verge.yaml"
             if [ -f "$f" ]; then
-                sed -i '' "s/^verge_mixed_port:[[:space:]]*[0-9][0-9]*/verge_mixed_port: 7891/" "$f" && changed=true
+                sed_i "s/^verge_mixed_port:[[:space:]]*[0-9][0-9]*/verge_mixed_port: 7891/" "$f" && changed=true
             fi
             [ "$changed" = true ] || warn "未找到 Clash Verge Rev 端口配置，重启后可能仍占用 ${FRONT_PORT}"
             ;;
         mihomo)
             if [ -f "$MIHOMO_CONFIG" ]; then
                 info "将 mihomo 代理端口从 ${FRONT_PORT} 调整为 ${BACKEND_PORT}..."
-                sed -i '' "s/^mixed-port:[[:space:]]*[0-9][0-9]*/mixed-port: ${BACKEND_PORT}/" "$MIHOMO_CONFIG"
+                sed_i "s/^mixed-port:[[:space:]]*[0-9][0-9]*/mixed-port: ${BACKEND_PORT}/" "$MIHOMO_CONFIG"
             fi
             ;;
     esac
@@ -570,8 +685,10 @@ ensure_all_running() {
         warn "mihomo 未安装，跳过（执行 setup 安装）"
     fi
 
-    # 3. ClashX Meta（可选后端）
-    start_clashx_meta || warn 'ClashX Meta 未启动'
+    # 3. ClashX Meta（可选后端，仅 macOS）
+    if $IS_MACOS; then
+        start_clashx_meta || warn 'ClashX Meta 未启动'
+    fi
 
     # 前端失败必须向调用方返回，避免输出启动成功。
     start_front_proxy
@@ -654,6 +771,10 @@ stop_all() {
 
     # 把选中的端口改为 7890 并重启
     if [ "$best" = "clashx" ]; then
+        if ! $IS_MACOS; then
+            warn "ClashX Meta 仅支持 macOS，无法在当前系统接管 7890"
+            return 1
+        fi
         info "将 ClashX Meta 端口改为 7890 并重启..."
         defaults write "${CLASHX_BUNDLE_ID}" proxyPort "$FRONT_PORT" 2>/dev/null || true
         stop_clashx_meta
@@ -662,10 +783,22 @@ stop_all() {
         info "将 Verge Rev 端口改为 7890 并重启..."
         local config="${VERGE_CONFIG_DIR}/config.yaml"
         if [ -f "$config" ]; then
-            sed -i '' "s/mixed-port: [0-9]*/mixed-port: ${FRONT_PORT}/" "$config"
+            sed_i "s/mixed-port: [0-9]*/mixed-port: ${FRONT_PORT}/" "$config"
+        fi
+        local verge_cfg="${VERGE_CONFIG_DIR}/verge.yaml"
+        if [ -f "$verge_cfg" ]; then
+            sed_i "s/^verge_mixed_port:[[:space:]]*[0-9][0-9]*/verge_mixed_port: ${FRONT_PORT}/" "$verge_cfg"
         fi
         stop_verge_rev
-        open -a "Clash Verge" 2>/dev/null || true
+        if $IS_MACOS; then
+            open -a "Clash Verge" 2>/dev/null || true
+        else
+            if [ -n "${VERGE_APP:-}" ] && [ -x "$VERGE_APP" ]; then
+                nohup "$VERGE_APP" >/tmp/clash-verge.log 2>&1 &
+            else
+                warn "未找到 clash-verge 可执行文件，请手动启动 Clash Verge Rev"
+            fi
+        fi
     fi
     # 等待代理就绪（最多 30 秒）
     local attempt
@@ -705,7 +838,11 @@ show_status() {
     echo ""
     printf "  %-22s %-8s %s\n" "前端代理" "(7890)" "$fp_status"
     echo ""
-    printf "  %-22s %-8s %s\n" "ClashX Meta" "(${cx_port})" "$cx_status"
+    if $IS_MACOS; then
+        printf "  %-22s %-8s %s\n" "ClashX Meta" "(${cx_port})" "$cx_status"
+    else
+        printf "  %-22s %-8s %s\n" "ClashX Meta" "(-)" "macOS only"
+    fi
     printf "  %-22s %-8s %s\n" "Clash Verge Rev" "(${vr_port})" "$vr_status"
     if [ -x "$MIHOMO_BIN" ]; then
         printf "  %-22s %-8s %s\n" "mihomo" "(${mh_port})" "$mh_status"
@@ -719,22 +856,22 @@ show_status() {
     # 可用性检测
     info "可用性检测:"
     if probe_proxy "$FRONT_PORT"; then
-        success "  7890 → 可用"
+        echo -e "  ${GREEN}[ OK ]${NC}  7890 → 可用"
     else
-        error "  7890 → 不可用"
+        echo -e "  ${RED}[ERR ]${NC}  7890 → 不可用"
     fi
     if [[ "$vr_port" =~ ^[0-9]+$ ]]; then
         if probe_proxy "$vr_port"; then
-            success "  ${vr_port} (Verge) → 可用"
+            echo -e "  ${GREEN}[ OK ]${NC}  ${vr_port} (Verge) → 可用"
         else
-            warn "  ${vr_port} (Verge) → 不可用"
+            echo -e "  ${YELLOW}[WARN]${NC}  ${vr_port} (Verge) → 不可用"
         fi
     fi
     if [[ "$mh_port" =~ ^[0-9]+$ ]]; then
         if probe_proxy "$mh_port"; then
-            success "  ${mh_port} (mihomo) → 可用"
+            echo -e "  ${GREEN}[ OK ]${NC}  ${mh_port} (mihomo) → 可用"
         else
-            warn "  ${mh_port} (mihomo) → 不可用"
+            echo -e "  ${YELLOW}[WARN]${NC}  ${mh_port} (mihomo) → 不可用"
         fi
     fi
 }
@@ -744,11 +881,15 @@ detect_only() {
     echo "=== 代理软件检测 ==="
     echo ""
     local status port
-    status=$(detect_clashx_meta)
-    port="${status#*:}"
-    port="${port%\*}"  # 去掉 * 后缀
-    [[ "$status" == "stopped:" ]] && port="-"
-    printf "  %-22s %-8s %s\n" "ClashX Meta" "(${port})" "$status"
+    if $IS_MACOS; then
+        status=$(detect_clashx_meta)
+        port="${status#*:}"
+        port="${port%\*}"  # 去掉 * 后缀
+        [[ "$status" == "stopped:" ]] && port="-"
+        printf "  %-22s %-8s %s\n" "ClashX Meta" "(${port})" "$status"
+    else
+        printf "  %-22s %-8s %s\n" "ClashX Meta" "(-)" "macOS only"
+    fi
     status=$(detect_verge_rev)
     port="${status#*:}"
     port="${port%\*}"  # 去掉 * 后缀
@@ -770,13 +911,16 @@ detect_only() {
 # === 开机自启管理 ===
 AUTOSTART_LABEL="com.hyw.proxy-failover"
 AUTOSTART_PLIST="$HOME/Library/LaunchAgents/${AUTOSTART_LABEL}.plist"
+AUTOSTART_SYSTEMD_DIR="$HOME/.config/systemd/user"
+AUTOSTART_SYSTEMD_UNIT="$AUTOSTART_SYSTEMD_DIR/proxy-failover.service"
 
 autostart_enable() {
-    mkdir -p "$HOME/Library/LaunchAgents"
-    if [ -f "$AUTOSTART_PLIST" ]; then
-        launchctl unload "$AUTOSTART_PLIST" 2>/dev/null || true
-    fi
-    cat > "$AUTOSTART_PLIST" << EOF
+    if $IS_MACOS; then
+        mkdir -p "$HOME/Library/LaunchAgents"
+        if [ -f "$AUTOSTART_PLIST" ]; then
+            launchctl unload "$AUTOSTART_PLIST" 2>/dev/null || true
+        fi
+        cat > "$AUTOSTART_PLIST" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -800,26 +944,82 @@ autostart_enable() {
 </dict>
 </plist>
 EOF
-    launchctl load "$AUTOSTART_PLIST" 2>/dev/null || true
-    success "开机自启已开启（重启后自动启动 7890 代理）"
+        launchctl load "$AUTOSTART_PLIST" 2>/dev/null || true
+        success "开机自启已开启（重启后自动启动 7890 代理）"
+        return 0
+    fi
+
+    if command -v systemctl >/dev/null 2>&1; then
+        mkdir -p "$AUTOSTART_SYSTEMD_DIR"
+        cat > "$AUTOSTART_SYSTEMD_UNIT" << EOF
+[Unit]
+Description=Proxy Failover (7890 frontend)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash ${SCRIPT_DIR}/proxy-server.sh start
+RemainAfterExit=yes
+
+[Install]
+WantedBy=default.target
+EOF
+        if systemctl --user daemon-reload >/dev/null 2>&1 && systemctl --user enable --now proxy-failover.service >/dev/null 2>&1; then
+            success "开机自启已开启（systemd --user: proxy-failover.service）"
+        else
+            warn "已写入 ${AUTOSTART_SYSTEMD_UNIT}，但启用失败；请检查 systemd --user 环境"
+            return 1
+        fi
+        return 0
+    fi
+
+    warn "当前系统不支持自动配置开机自启（无 launchctl/systemctl --user）"
+    return 1
 }
 
 autostart_disable() {
-    if [ -f "$AUTOSTART_PLIST" ]; then
-        launchctl unload "$AUTOSTART_PLIST" 2>/dev/null || true
-        rm -f "$AUTOSTART_PLIST"
-        success "开机自启已取消"
-    else
-        warn "开机自启未开启，无需取消"
+    if $IS_MACOS; then
+        if [ -f "$AUTOSTART_PLIST" ]; then
+            launchctl unload "$AUTOSTART_PLIST" 2>/dev/null || true
+            rm -f "$AUTOSTART_PLIST"
+            success "开机自启已取消"
+        else
+            warn "开机自启未开启，无需取消"
+        fi
+        return 0
     fi
+
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl --user disable --now proxy-failover.service >/dev/null 2>&1 || true
+        if [ -f "$AUTOSTART_SYSTEMD_UNIT" ]; then
+            rm -f "$AUTOSTART_SYSTEMD_UNIT"
+            systemctl --user daemon-reload >/dev/null 2>&1 || true
+        fi
+        success "开机自启已取消（systemd --user）"
+        return 0
+    fi
+    warn "当前系统不支持自动取消开机自启"
 }
 
 autostart_status() {
-    if [ -f "$AUTOSTART_PLIST" ]; then
-        success "开机自启: 已开启"
-    else
-        warn "开机自启: 未开启"
+    if $IS_MACOS; then
+        if [ -f "$AUTOSTART_PLIST" ]; then
+            success "开机自启: 已开启"
+        else
+            warn "开机自启: 未开启"
+        fi
+        return 0
     fi
+    if command -v systemctl >/dev/null 2>&1; then
+        if systemctl --user is-enabled --quiet proxy-failover.service 2>/dev/null; then
+            success "开机自启: 已开启（systemd --user）"
+        else
+            warn "开机自启: 未开启（systemd --user）"
+        fi
+        return 0
+    fi
+    warn "开机自启: 未检测到 launchctl/systemctl --user"
 }
 
 # === 主流程 ===
