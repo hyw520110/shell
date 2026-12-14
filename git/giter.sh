@@ -555,16 +555,23 @@ setup_main_network_proxy() {
     GITER_NETWORK_PROXY_URL="$proxy"
     GITER_NETWORK_PROXY_APPLIED=1
 
-    # SSH 走 SOCKS5（仅在 SSH 命令未由外部自定义时）
+    # SSH 走 SOCKS5（仅在 SSH 命令未由外部自定义时；仅 socks* 代理可作为 SSH SOCKS 端点）
     if [[ -z "${GIT_SSH_COMMAND:-}" ]]; then
         local proxy_endpoint="" connector=""
-        proxy_endpoint="$(clone_proxy_host_port "$proxy" 2>/dev/null || true)"
-        if [[ -n "$proxy_endpoint" ]]; then
-            if connector="$(clone_socks_connector "$proxy_endpoint")"; then
-                export GIT_SSH_COMMAND="ssh -o ProxyCommand='${connector}' -o BatchMode=yes -o ConnectTimeout=${GITER_SSH_CONNECT_TIMEOUT} -o ServerAliveInterval=5 -o ServerAliveCountMax=1"
-                log_debug "主流程 SSH 经 SOCKS5 代理: $proxy_endpoint"
-            fi
-        fi
+        case "$proxy" in
+            socks5h://*|socks5://*|socks4a://*|socks4://*)
+                proxy_endpoint="$(clone_proxy_host_port "$proxy" 2>/dev/null || true)"
+                if [[ -n "$proxy_endpoint" ]]; then
+                    if connector="$(clone_socks_connector "$proxy_endpoint")"; then
+                        export GIT_SSH_COMMAND="ssh -o ProxyCommand='${connector}' -o BatchMode=yes -o ConnectTimeout=${GITER_SSH_CONNECT_TIMEOUT} -o ServerAliveInterval=5 -o ServerAliveCountMax=1"
+                        log_debug "主流程 SSH 经 SOCKS5 代理: $proxy_endpoint"
+                    fi
+                fi
+                ;;
+            *)
+                log_debug "代理非 SOCKS 协议（$proxy），SSH 保持直连/现有配置"
+                ;;
+        esac
     fi
 
     # HTTP(S) 走代理 + HTTP/1.1：用 git 环境配置（等价 -c），只作用于 git 命令，不污染子进程。
