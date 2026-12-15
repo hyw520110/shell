@@ -4,7 +4,7 @@
 
 ## 逻辑备份与导出
 
-`backup.sh` 和 `export.sh` 是兼容入口，共用 `dump.sh`，参数逐个传递。连接密码优先从 `MYSQL_PWD` 环境变量读取；兼容 `-p`，但不输出密码、不把密码放进 mysql/mysqldump 子进程参数。
+`backup.sh` 为统一备份/导出脚本（支持 `backup|export` 模式）；`export.sh` 是兼容入口，内部转发为 `backup.sh export ...`，参数逐个传递。连接密码优先从 `MYSQL_PWD` 环境变量读取；兼容 `-p`，但不输出密码、不把密码放进 mysql/mysqldump 子进程参数。
 
 ```bash
 # 只预览；不连接数据库、不创建目录

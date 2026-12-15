@@ -1,26 +1,132 @@
 #!/bin/bash
-# 脚本名称：MongoDB安装脚本
+# 脚本名称：MongoDB安装脚本（主机模式，Linux）
 # https://www.mongodb.com/zh-cn/docs/database-tools/installation/installation-linux/
 # https://downloads.mongodb.com/compass/mongodb-mongosh_2.3.3_amd64.deb
 # https://fastdl.mongodb.org/tools/db/mongodb-database-tools-debian10-x86_64-100.10.0.tgz
-# 默认安装目录
-INSTALL_DIR="/opt/mongodb"
+
+# 默认配置（可通过参数/环境变量覆盖；默认目录按运行用户动态选择）
+if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
+    DEFAULT_INSTALL_DIR="${MONGODB_INSTALL_DIR:-/opt/mongodb}"
+    DEFAULT_DOWNLOAD_DIR="${MONGODB_DOWNLOAD_DIR:-/opt/softs}"
+else
+    DEFAULT_INSTALL_DIR="${MONGODB_INSTALL_DIR:-$HOME/mongodb}"
+    DEFAULT_DOWNLOAD_DIR="${MONGODB_DOWNLOAD_DIR:-$HOME/Downloads}"
+fi
+INSTALL_DIR="${INSTALL_DIR:-$DEFAULT_INSTALL_DIR}"
 # 下载目录：本地安装包不存在时，下载安装包的目录
-DOWNLOAD_DIR="/opt/softs"
-# 配置文件路径
-CONF_FILE=${INSTALL_DIR}/mongo/conf/mongodb.conf
-# 自启服务文件
-SERVICE_FILE=/usr/lib/systemd/system/mongodb.service
-# 环境变量文件
-ENV_FILE=/etc/profile.d/mongo.sh
+DOWNLOAD_DIR="${DOWNLOAD_DIR:-$DEFAULT_DOWNLOAD_DIR}"
 # 进程服务及目录所属用户及用户组
 USR=mongodb
 GROUP=mongodb
 # 默认端口
-PORT=27017
-# apt-get install -y libssl1.1
+PORT="${PORT:-27017}"
+# 安装模式: host|docker|auto（默认 host，保持原有行为；docker/auto 复用 mongodb-docker.sh）
+INSTALL_MODE="${INSTALL_MODE:-host}"
+UNINSTALL_MODE=false
+DRY_RUN=false
+# 自启服务文件
+SERVICE_FILE=/usr/lib/systemd/system/mongodb.service
+# 环境变量文件
+ENV_FILE=/etc/profile.d/mongo.sh
+
+show_usage() {
+    cat <<EOF
+MongoDB 安装脚本 (Linux)
+
+用法: $0 [选项]
+
+选项:
+  -h, --help                 显示帮助
+  -m, --mode MODE            安装模式: host|docker|auto (默认: host)
+  -d, --dir DIR              安装目录 (默认: root=/opt/mongodb, 普通用户=$HOME/mongodb)
+  -w, --download-dir DIR     安装包下载/查找目录 (默认: root=/opt/softs, 普通用户=$HOME/Downloads)
+  -p, --port PORT            端口号 (默认: ${PORT})
+  -u, --user USER            运行用户/属主 (host 模式, 默认: ${USR})
+  -g, --group GROUP          运行用户组 (host 模式, 默认: ${GROUP})
+  --dry-run                  试运行（docker/auto 模式）
+  --uninstall                卸载（docker/auto 模式；host 模式请手动清理服务与目录）
+
+环境变量: INSTALL_DIR/DOWNLOAD_DIR/PORT/INSTALL_MODE 也可覆盖；MONGODB_INSTALL_DIR/MONGODB_DOWNLOAD_DIR 可覆盖默认值
+
+示例:
+  $0                                  # host 模式安装（默认，原有行为）
+  sudo $0 -d /data/mongodb -p 27017
+  $0 --mode docker -d ~/mongodb       # Docker 模式（复用 mongodb-docker.sh）
+  $0 --mode auto                      # 自动选择（有 Docker 用 Docker，否则 host）
+EOF
+}
+
+parse_args() {
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -h|--help) show_usage; exit 0 ;;
+            -m|--mode)
+                INSTALL_MODE="$2"; shift 2 ;;
+            -d|--dir)
+                INSTALL_DIR="${2/#\~/$HOME}"; shift 2 ;;
+            -w|--download-dir)
+                DOWNLOAD_DIR="${2/#\~/$HOME}"; shift 2 ;;
+            -p|--port)
+                PORT="$2"; shift 2 ;;
+            -u|--user)
+                USR="$2"; shift 2 ;;
+            -g|--group)
+                GROUP="$2"; shift 2 ;;
+            --dry-run)
+                DRY_RUN=true; shift ;;
+            --uninstall)
+                UNINSTALL_MODE=true; shift ;;
+            *)
+                echo "未知选项: $1" >&2; show_usage; exit 1 ;;
+        esac
+    done
+}
+
+parse_args "$@"
+
+# 路径随安装目录动态计算
+CONF_FILE="${INSTALL_DIR}/mongo/conf/mongodb.conf"
+
+SCRIPT_DIR_SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DOCKER_SCRIPT="$SCRIPT_DIR_SELF/mongodb-docker.sh"
+
+docker_available() {
+    command -v docker &>/dev/null && docker info &>/dev/null 2>&1
+}
+
+# docker/auto 模式委托给 mongodb-docker.sh（保留 host 模式原有安装逻辑）
+if [[ "$INSTALL_MODE" == "auto" ]]; then
+    if docker_available; then
+        INSTALL_MODE="docker"
+    else
+        INSTALL_MODE="host"
+    fi
+fi
+
+if [[ "$INSTALL_MODE" == "docker" ]]; then
+    if [[ ! -f "$DOCKER_SCRIPT" ]]; then
+        echo "错误: 未找到 Docker 模式脚本: $DOCKER_SCRIPT" >&2
+        exit 1
+    fi
+    docker_args=(--mode docker --dir "$INSTALL_DIR" --download-dir "$DOWNLOAD_DIR" --port "$PORT")
+    [[ "$DRY_RUN" == true ]] && docker_args+=(--dry-run)
+    [[ "$UNINSTALL_MODE" == true ]] && docker_args+=(--uninstall)
+    exec bash "$DOCKER_SCRIPT" "${docker_args[@]}"
+fi
+
+if [[ "$INSTALL_MODE" != "host" ]]; then
+    echo "错误: 未知安装模式: $INSTALL_MODE (可选: host|docker|auto)" >&2
+    exit 1
+fi
+
+if [[ "$UNINSTALL_MODE" == true ]]; then
+    echo "host 模式暂不支持 --uninstall 自动卸载（涉及 systemd/数据目录）。" >&2
+    echo "可手动执行: systemctl stop mongodb && systemctl disable mongodb && rm -rf '$INSTALL_DIR/mongo' '$SERVICE_FILE'" >&2
+    exit 1
+fi
+
 # 导入公共脚本
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../os/bin/os_common.sh"
+source "$SCRIPT_DIR_SELF/../../os/bin/os_common.sh"
 
 find_and_extract_mongodb_binary() {
     tgz_files_current=$(ls mongodb*.tgz 2>/dev/null)
@@ -78,7 +184,7 @@ download_binary() {
     wget -O $tgz_files "https://fastdl.mongodb.org/linux/mongodb-linux-${arch}-${distro}-6.0.16.tgz" && echo "$tgz_files" || echo ""
 }
 configure_env_var() {
-    [ ! -f $ENV_FILE ] && echo 'export PATH=$PATH:${INSTALL_DIR}/mongo/bin' >> $ENV_FILE
+    [ ! -f $ENV_FILE ] && echo "export PATH=\$PATH:${INSTALL_DIR}/mongo/bin" >> $ENV_FILE
     source $ENV_FILE
 }
 

@@ -588,7 +588,7 @@ DEV_APPS=(
     "Git:../git/setup_git.sh:Git版本控制:必需"
     "Maven:build-tools/maven/maven.sh:Maven构建工具:推荐"
     "Gradle:build-tools/gradle/gradle.sh:Gradle构建工具:推荐"
-    "Arthas:arthas/install-arthas.sh:Java诊断工具:推荐"
+    "Arthas:arthas/arthas.sh:Java诊断工具:推荐"
     "mvnd:build-tools/mvnd/mvnd.sh:mvnd守护进程:可选"
 )
 
@@ -606,7 +606,7 @@ IDE_APPS=(
 SERVER_APPS=(
     "JDK:jdk/install-jdk.sh:Java运行环境:必需"
     "Maven:build-tools/maven/maven.sh:Maven构建工具:推荐"
-    "Arthas:arthas/install-arthas.sh:Java诊断工具:推荐"
+    "Arthas:arthas/arthas.sh:Java诊断工具:推荐"
     "MySQL:../database/mysql/bin/install.sh:关系型数据库:推荐"
     "Nacos:nacos/install-nacos.sh:配置中心和服务发现:推荐"
     "Sentinel:sentinel-dashboard/sentinel.sh:流量控制:推荐"

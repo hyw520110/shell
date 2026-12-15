@@ -1,4 +1,61 @@
 // Java 项目流水线：使用项目内通用脚本构建、归档并发布。
+// 动态参数使用 properties([...parameters...])（Active Choices / Git Parameter 等插件参数需顶层注册）。
+final String DEPLOY_NODE_LABEL_DEFAULT = 'deploy-app'
+def profileChoices = ['dev', 'test', 'staging', 'prod']
+def deployTargetScript = '''
+if (binding.hasVariable('deploy_action') && deploy_action?.toString() == 'build_only') return []
+def profileName = binding.hasVariable('profile') ? (profile?.toString()?.trim() ?: '') : ''
+def baseLabel = binding.hasVariable('deploy_node_label') ? (deploy_node_label?.toString()?.trim() ?: 'deploy-app') : 'deploy-app'
+def nodes = jenkins.model.Jenkins.get().nodes.findAll { node ->
+  def computer = node.toComputer()
+  if (computer == null || !computer.online) return false
+  def labels = node.assignedLabels.collect { it.name } as Set
+  if (!labels.contains(baseLabel)) return false
+  if (!profileName) return true
+  return labels.contains(profileName) || labels.contains('env-' + profileName) || labels.contains(baseLabel + '-' + profileName)
+}.collect { it.nodeName }.unique().sort()
+return nodes ?: ['（无匹配在线节点，请用 deploy_remote 手填）']
+'''.stripIndent().trim()
+
+properties([
+    parameters([
+        string(name: 'git_url', defaultValue: '', description: '留空使用任务 SCM；填写时按 branch 检出指定仓库'),
+        string(name: 'git_credentials_id', defaultValue: '', description: 'Git 凭据 ID（git_url 非空时使用）'),
+        string(name: 'branch', defaultValue: 'master', description: '构建分支/Tag（git_url 模式使用；SCM 模式由任务 SCM 配置决定）'),
+        choice(name: 'profile', choices: profileChoices, description: '构建与部署环境（同时作为节点联动标签：profile / env-<profile> / <label>-<profile>）'),
+        choice(name: 'builder', choices: ['auto', 'mvn', 'mvnd'], description: '构建工具（使用 Agent 已安装工具）'),
+        string(name: 'services', defaultValue: '', description: '服务名列表，逗号分隔；留空自动发现'),
+        booleanParam(name: 'run_tests', defaultValue: true, description: '执行项目测试'),
+        choice(name: 'deploy_action', choices: ['build_only', 'deploy_host'], description: 'build_only=仅构建归档；deploy_host=发布到选中节点/手填目标'),
+        string(name: 'deploy_node_label', defaultValue: DEPLOY_NODE_LABEL_DEFAULT, description: '部署节点基础标签；动态候选=在线节点且带该标签，并按 profile 联动'),
+        [$class: 'CascadeChoiceParameter', name: 'deploy_nodes', choiceType: 'PT_CHECKBOX', referencedParameters: 'profile,deploy_action,deploy_node_label',
+            description: "动态列出带基础标签的在线节点，并按 profile 联动；仅 deploy_host 生效（需管理员批准 Jenkins 节点查询脚本）",
+            script: [$class: 'GroovyScript',
+                fallbackScript: [classpath: [], sandbox: true, script: 'return ["（无可用节点/无权限，请使用 deploy_remote 手填）"]'],
+                script: [classpath: [], sandbox: false, script: deployTargetScript]
+            ]
+        ],
+        string(name: 'deploy_remote', defaultValue: '', description: '手动补充目标 user@host 或 SSH 别名，逗号分隔；与 deploy_nodes 合并（都为空则仅构建）'),
+        string(name: 'deploy_directory', defaultValue: '', description: '留空使用目标用户 ~/webapps'),
+        string(name: 'ssh_credentials_id', defaultValue: '', description: 'SSH 私钥凭据 ID；留空使用 Agent SSH 配置'),
+        booleanParam(name: 'rollback_on_failure', defaultValue: true, description: '发布失败时恢复备份'),
+        string(name: 'notification_robot', defaultValue: '', description: '可选钉钉机器人配置名；留空不发送')
+    ])
+])
+
+def selectedDeployRemotes() {
+    def targets = []
+    def nodeParam = (params.deploy_nodes ?: '').toString().trim()
+    if (nodeParam) {
+        targets.addAll(nodeParam.split(',').collect { it.trim() }.findAll { it && !it.startsWith('（') })
+    }
+    def manual = (params.deploy_remote ?: '').toString().trim()
+    if (manual) {
+        targets.addAll(manual.split(',').collect { it.trim() }.findAll { it })
+    }
+    return targets.unique().join(',')
+}
+
 pipeline {
     agent any
     options {
@@ -8,26 +65,11 @@ pipeline {
         timeout(time: 30, unit: 'MINUTES')
         buildDiscarder(logRotator(numToKeepStr: '10', artifactNumToKeepStr: '10'))
     }
-    parameters {
-        string(name: 'git_url', defaultValue: '', description: '留空使用任务 SCM；填写时使用 branch 检出')
-        string(name: 'git_credentials_id', defaultValue: '', description: 'Git 凭据 ID')
-        string(name: 'branch', defaultValue: 'master', description: '构建分支')
-        choice(name: 'profile', choices: ['dev', 'test', 'prod'], description: '构建与部署环境')
-        choice(name: 'builder', choices: ['auto', 'mvn', 'mvnd'], description: '使用 Agent 已安装工具')
-        string(name: 'services', defaultValue: '', description: '服务名列表，逗号分隔；留空自动发现')
-        booleanParam(name: 'run_tests', defaultValue: true, description: '执行项目测试')
-        string(name: 'deploy_remote', defaultValue: '', description: 'user@host 或 user@SSH别名，多个用逗号分隔；留空只构建')
-        string(name: 'deploy_directory', defaultValue: '', description: '留空使用目标用户 ~/webapps')
-        string(name: 'ssh_credentials_id', defaultValue: '', description: 'SSH 私钥凭据 ID；留空使用 Agent SSH 配置')
-        booleanParam(name: 'rollback_on_failure', defaultValue: true, description: '发布失败时恢复备份')
-        string(name: 'notification_robot', defaultValue: '', description: '可选钉钉机器人配置名；留空不发送')
-    }
     environment {
         MAVEN_COMMAND = "${params.builder}"
         BUILD_PROFILE = "${params.profile}"
         BUILD_SERVICES = "${params.services}"
         RUN_PROJECT_TESTS = "${params.run_tests}"
-        TARGET_REMOTE = "${params.deploy_remote}"
         TARGET_DIRECTORY = "${params.deploy_directory}"
         AUTO_ROLLBACK = "${params.rollback_on_failure}"
     }
@@ -37,9 +79,15 @@ pipeline {
                 script {
                     if (params.git_url?.trim()) {
                         checkout([$class: 'GitSCM', branches: [[name: params.branch]], userRemoteConfigs: [[url: params.git_url, credentialsId: params.git_credentials_id]]])
-                    } else { checkout scm }
+                    } else {
+                        checkout scm
+                    }
                     env.COMMIT_ID = sh(returnStdout: true, script: 'git rev-parse HEAD').trim()
                     env.ARTIFACT_DIRECTORY = "${env.WORKSPACE}/.ci-artifacts/${env.BUILD_NUMBER}"
+                    env.TARGET_REMOTE = selectedDeployRemotes()
+                    if (params.deploy_action == 'deploy_host' && !env.TARGET_REMOTE?.trim()) {
+                        echo 'deploy_host 已选择，但未选中节点且未填写 deploy_remote；将仅构建归档，不执行发布。'
+                    }
                 }
             }
         }
@@ -85,7 +133,7 @@ while IFS=$'\t' read -r order module service helm; do
     [[ ! -f "$destination" ]] || { echo "制品名称重复: $(basename "$newest")"; exit 1; }
     cp "$newest" "$destination"
 done < "$ARTIFACT_DIRECTORY/services.tsv"
-if [[ -n "$TARGET_REMOTE" ]] && ! find "$ARTIFACT_DIRECTORY" -name '*.tar.gz' -print -quit | grep -q .; then
+if [[ -n "${TARGET_REMOTE:-}" ]] && ! find "$ARTIFACT_DIRECTORY" -name '*.tar.gz' -print -quit | grep -q .; then
     echo '没有可发布的服务包'; exit 1
 fi
 cd "$ARTIFACT_DIRECTORY"
@@ -99,7 +147,9 @@ fi
             }
         }
         stage('发布') {
-            when { expression { params.deploy_remote?.trim() } }
+            when {
+                expression { params.deploy_action == 'deploy_host' && env.TARGET_REMOTE?.trim() }
+            }
             steps {
                 script {
                     def publish = {
@@ -117,7 +167,9 @@ bash "$entry" "${args[@]}"
                     }
                     if (params.ssh_credentials_id?.trim()) {
                         withCredentials([sshUserPrivateKey(credentialsId: params.ssh_credentials_id, keyFileVariable: 'DEPLOY_SSH_KEY')]) { publish() }
-                    } else { publish() }
+                    } else {
+                        publish()
+                    }
                 }
             }
         }
@@ -130,7 +182,9 @@ bash "$entry" "${args[@]}"
                 if (params.notification_robot?.trim()) {
                     try {
                         dingtalk(robot: params.notification_robot, type: 'MARKDOWN', title: "${env.JOB_NAME}: ${currentBuild.currentResult}", text: ["任务: ${env.JOB_NAME} #${env.BUILD_NUMBER}", "结果: ${currentBuild.currentResult}", "环境: ${params.profile}", "详情: ${env.BUILD_URL}"])
-                    } catch (Exception ignored) { echo '通知发送失败；保留原构建结果' }
+                    } catch (Exception ignored) {
+                        echo '通知发送失败；保留原构建结果'
+                    }
                 }
             }
         }

@@ -112,12 +112,13 @@ list_dir_jdks() {
     local prefix="$1"
     [ -d "$prefix" ] || return 0
 
-    # 列出 jdk-* 目录和符号链接
+    # 列出 jdk-*/java-* 目录和符号链接（兼容多种命名）
     local item
-    for item in "$prefix"/jdk-*; do
+    for item in "$prefix"/jdk-* "$prefix"/java-* "$prefix"/*jdk* "$prefix"/*java*; do
         [ -e "$item" ] || continue
+        # 避免重复
         echo "$item"
-    done
+    done | awk '!seen[$0]++'
 
     # current 符号链接
     if [ -L "$prefix/current" ]; then
@@ -249,6 +250,12 @@ uninstall_package_jdk() {
     return 0
 }
 
+# 判断目录是否像 JDK 安装（有 bin/java）
+is_jdk_dir() {
+    local dir="$1"
+    [ -x "$dir/bin/java" ] || [ -x "$dir/Contents/Home/bin/java" ]
+}
+
 # 在指定 prefix 下查找并卸载
 # 参数: prefix, version(可选)
 uninstall_from_prefix() {
@@ -258,28 +265,49 @@ uninstall_from_prefix() {
     [ -d "$prefix" ] || return 1
 
     if [ -n "$version" ]; then
-        # 精确匹配 jdk-XX
-        local jdk_dir="$prefix/jdk-$version"
-        if [ -d "$jdk_dir" ] || [ -L "$jdk_dir" ]; then
-            uninstall_dir_jdk "$jdk_dir"
+        # 精确匹配常见命名
+        local cand
+        for cand in "$prefix/jdk-$version" "$prefix/jdk$version" "$prefix/java-$version" "$prefix/jdk-${version}."* "$prefix/jdk-${version}-"*; do
+            [ -e "$cand" ] || continue
+            uninstall_dir_jdk "$cand"
             return $?
-        fi
-        # 模糊匹配 jdk-XX.*
+        done
+        # 模糊匹配：目录名包含版本号且像 JDK
         local matched
-        matched="$(find "$prefix" -maxdepth 1 -name "jdk-$version*" 2>/dev/null | head -1)"
-        if [ -n "$matched" ]; then
-            uninstall_dir_jdk "$matched"
-            return $?
-        fi
+        matched="$(find "$prefix" -mindepth 1 -maxdepth 1 \( -type d -o -type l \) \( -name "jdk*${version}*" -o -name "java*${version}*" -o -name "*-${version}*" -o -name "*${version}.*" \) 2>/dev/null | sort)"
+        local item
+        while IFS= read -r item; do
+            [ -n "$item" ] || continue
+            if is_jdk_dir "$item"; then
+                uninstall_dir_jdk "$item"
+                return $?
+            fi
+        done <<< "$matched"
+        # 兜底：探测目录内 java -version（适配非常规命名）
+        while IFS= read -r item; do
+            [ -n "$item" ] || continue
+            [ -d "$item" ] || [ -L "$item" ] || continue
+            local jbin=""
+            if [ -x "$item/bin/java" ]; then jbin="$item/bin/java"; fi
+            if [ -x "$item/Contents/Home/bin/java" ]; then jbin="$item/Contents/Home/bin/java"; fi
+            if [ -n "$jbin" ]; then
+                if "$jbin" -version 2>&1 | grep -qE "(\"| )${version}([\". _]|$)"; then
+                    uninstall_dir_jdk "$item"
+                    return $?
+                fi
+            fi
+        done <<< "$(find "$prefix" -mindepth 1 -maxdepth 1 \( -type d -o -type l \) 2>/dev/null | sort)" 
         return 1
     else
-        # 未指定版本：卸载该 prefix 下所有 jdk-* 及 current 符号链接
+        # 未指定版本：卸载该 prefix 下所有看起来像 JDK 的目录/链接
         local found_any=false
         local item
-        for item in "$prefix"/jdk-*; do
+        for item in "$prefix"/jdk-* "$prefix"/java-* "$prefix"/*jdk* "$prefix"/*java*; do
             [ -e "$item" ] || continue
-            uninstall_dir_jdk "$item" || true
-            found_any=true
+            if is_jdk_dir "$item" || [[ "$(basename "$item")" == jdk-* ]] || [[ "$(basename "$item")" == java-* ]]; then
+                uninstall_dir_jdk "$item" || true
+                found_any=true
+            fi
         done
         # 删除 current 符号链接
         if [ -L "$prefix/current" ]; then
@@ -317,26 +345,46 @@ main() {
             warn "在 $USER_INSTALL_DIR 下未找到"
         fi
     else
-        # 自动探测
+        # 自动探测：常见目录 + JAVA_HOME/当前 java 路径推断
+        local prefixes=("${DEFAULT_JDK_PREFIXES[@]}")
         if [ "$OS" == "Darwin" ]; then
-            for prefix in "/opt/jdk" "$HOME/jdk" "/Library/Java/JavaVirtualMachines"; do
-                if uninstall_from_prefix "$prefix" "$JDK_VERSION"; then
-                    overall_success=true
-                fi
-            done
-        else
-            # Linux: 先尝试手动解压安装的目录
-            for prefix in "${DEFAULT_JDK_PREFIXES[@]}"; do
-                if uninstall_from_prefix "$prefix" "$JDK_VERSION"; then
-                    overall_success=true
-                fi
-            done
-            # 再尝试包管理器
-            if [ -n "$JDK_VERSION" ]; then
-                info "尝试卸载包管理器安装的 JDK $JDK_VERSION..."
-                if uninstall_package_jdk "$JDK_VERSION"; then
-                    overall_success=true
-                fi
+            prefixes=("/opt/jdk" "$HOME/jdk" "/Library/Java/JavaVirtualMachines" "${prefixes[@]}")
+        fi
+        # 从 JAVA_HOME / java 可执行文件推断安装前缀
+        local jh="${JAVA_HOME:-}"
+        if [ -n "$jh" ]; then
+            local jh_base="$jh"
+            [[ "$jh_base" == */Contents/Home ]] && jh_base="${jh_base%/Contents/Home}"
+            prefixes+=("$(dirname "$jh_base")")
+        fi
+        local java_bin
+        java_bin="$(command -v java 2>/dev/null || true)"
+        if [ -n "$java_bin" ]; then
+            java_bin="$(readlink -f "$java_bin" 2>/dev/null || echo "$java_bin")"
+            # .../jdk-xx/bin/java -> prefix
+            local jb_base
+            jb_base="$(dirname "$(dirname "$java_bin")")"
+            prefixes+=("$(dirname "$jb_base")")
+        fi
+        # 去重后探测
+        local seen_prefix=""
+        local prefix
+        for prefix in "${prefixes[@]}"; do
+            [ -n "$prefix" ] || continue
+            [ -d "$prefix" ] || continue
+            case " $seen_prefix " in *" $prefix "*) continue;; esac
+            seen_prefix="$seen_prefix $prefix"
+            if uninstall_from_prefix "$prefix" "$JDK_VERSION"; then
+                overall_success=true
+                # 指定版本时命中即止；未指定版本继续扫
+                [ -n "$JDK_VERSION" ] && break
+            fi
+        done
+        # Linux: 仅在未找到手动安装时，才尝试包管理器（避免误删系统JDK）
+        if [ "$OS" != "Darwin" ] && [ -n "$JDK_VERSION" ] && [ "$overall_success" = false ]; then
+            info "未找到手动安装目录中的 JDK $JDK_VERSION，尝试包管理器..."
+            if uninstall_package_jdk "$JDK_VERSION"; then
+                overall_success=true
             fi
         fi
     fi

@@ -54,8 +54,7 @@ cd java
 
 | 脚本文件 | 说明 | 版本检测 | 帮助函数 |
 |---------|------|---------|---------|
-| `arthas/install-arthas.sh` | Arthas诊断工具安装 | ✅ | ✅ |
-| `arthas/arthas.sh` | Arthas工具启动脚本 | ❌ | ❌ |
+| `arthas/arthas.sh` | Arthas安装/启动配置脚本（安装后可用 `as.sh`/`as` 启动） | ✅ | ✅ |
 
 ### 构建工具
 
@@ -144,17 +143,19 @@ cd java
 
 **安装Arthas**：
 ```bash
-./arthas/install-arthas.sh
+./arthas/arthas.sh
 ```
 
 **查看版本**：
 ```bash
-./arthas/install-arthas.sh --version
+./arthas/arthas.sh --version
 ```
 
-**启动Arthas**：
+**启动Arthas**（安装完成后）：
 ```bash
-./arthas/arthas.sh
+as [pid]
+# 或直接运行安装目录下生成的启动脚本
+~/arthas/as.sh [pid]
 ```
 
 ### 构建工具
@@ -251,7 +252,7 @@ cd java-app
 | | PMD | ❌ | - |
 | | SpotBugs | ❌ | - |
 | | SonarQube Scanner | ⚠️ | - |
-| **诊断工具** | Arthas | ✅ | arthas/install-arthas.sh |
+| **诊断工具** | Arthas | ✅ | arthas/arthas.sh |
 | | VisualVM | ❌ | - |
 | | JProfiler | ❌ | - |
 | **测试框架** | JUnit | ❌ | - |
@@ -342,18 +343,19 @@ mvnd clean package
 **A**: Arthas 提供了强大的诊断功能：
 
 ```bash
-# 启动 Arthas
+# 安装/配置 Arthas（首次）
 ./arthas/arthas.sh
 
-# 查看所有Java进程
-./arthas/arthas.sh --select
+# 启动 Arthas（安装后）
+as [pid]
+# 或
+~/arthas/as.sh [pid]
 
-# 常用命令
-# 查看线程信息：thread
-# 查看类加载情况：sc
-# 查看类信息：sm
-# 热更新代码：jad/mc/redefine
+# 查看Java进程（用于选择 PID）
+jps -l
 ```
+
+常用命令：`dashboard`、`thread`、`jvm`、`sc`、`sm`、`watch`、`trace`、`stack`。
 
 ### Q: 如何配置SkyWalking Agent？
 
