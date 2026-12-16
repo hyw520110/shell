@@ -17,6 +17,8 @@
 #   移除定时:    ./disk-clean.sh --remove-cron
 #   查看定时:    ./disk-clean.sh --list-cron
 #   查看帮助:    ./disk-clean.sh --help
+#   启动器清理:  ./disk-clean.sh --run 17    (清理重复/失效 .desktop 入口，自动提权)
+#   Maven 旧缓存: ./disk-clean.sh --run 18    (按引用保护 + 保留最新版本清理，不清空仓库)
 
 set -o pipefail  # 只对管道的返回值进行严格检查，不因单个命令失败退出
 
@@ -2476,6 +2478,8 @@ else
         "24|清理回收站与大型开发缓存 (Trash/Playwright/Ollama/Rustup)|false|both|cleanup_trash_dev_caches"
         "23|清理指定 Jenkins 任务历史与闲置生成目录|false|both|cleanup_jenkins"
         "16|清理所有 (执行所有清理项目)|false|both|cleanup_all_linux"
+        "17|清理重复/失效启动器入口 (.desktop)|false|linux|cleanup_desktop_entries"
+        "18|清理 Maven 旧版本缓存 (保留最新版本/不清空仓库)|false|linux|cleanup_maven_old_versions"
         "0|退出|false|both|exit_script"
     )
 fi
@@ -2497,6 +2501,13 @@ menu_item_available() {
         cleanup_jenkins)
             command -v python3 >/dev/null 2>&1 || return 1
             [[ -f "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/jenkins-clean.py" ]] || return 1
+            ;;
+        cleanup_desktop_entries)
+            command -v python3 >/dev/null 2>&1 || return 1
+            ;;
+        cleanup_maven_old_versions)
+            command -v python3 >/dev/null 2>&1 || return 1
+            [[ -d "${MAVEN_REPO:-$HOME/.m2/repository}" ]] || return 1
             ;;
         cleanup_npm_docker)
             command -v npm >/dev/null 2>&1 || command -v pnpm >/dev/null 2>&1 || \
@@ -3425,6 +3436,278 @@ cleanup_containers_cache() {
     echo ""
     echo -e "  ${GREEN}✓${NC} 已清理应用容器缓存: 删除 $deleted 项"
     log_action "SUCCESS" "清理应用容器缓存: 删除 $deleted 项"
+}
+
+# ============================================
+# 17. 清理重复/失效的启动器入口 (.desktop)
+# - 用户级: ~/.local/share/applications 中与系统同名同内容(重复)或 Exec/TryExec 失效的副本
+# - 系统级: /usr/share/applications 中失效的软链(目标不存在或 Exec 失效)，需提权
+# - 排除: NoDisplay/Hidden/daemon-keybinding-*(系统快捷键守护生成)
+# ============================================
+
+# 输出候选: 每行 "scope<TAB>path<TAB>reason" (scope=user|system)
+desktop_entry_candidates() {
+    local user_dir="${HOME}/.local/share/applications"
+    local sys_dir="/usr/share/applications"
+    command -v python3 >/dev/null 2>&1 || return 0
+    USER_DIR="$user_dir" SYS_DIR="$sys_dir" python3 - <<'PYEOF'
+import os, glob, shlex, shutil, configparser
+user_dir = os.environ['USER_DIR']; sys_dir = os.environ['SYS_DIR']
+
+def parse(path):
+    cp = configparser.ConfigParser(interpolation=None, strict=False)
+    try:
+        cp.read(path)
+    except Exception:
+        cp.read(path, errors='ignore')
+    if not cp.has_section('Desktop Entry'):
+        return None
+    g = lambda k, d='': cp.get('Desktop Entry', k, fallback=d).strip()
+    return {'path': path, 'name': g('Name') or os.path.basename(path),
+            'exec': g('Exec'), 'tryexec': g('TryExec'),
+            'nodisplay': g('NoDisplay').lower() == 'true',
+            'hidden': g('Hidden').lower() == 'true'}
+
+def system_managed(e):
+    return os.path.basename(e['path']).startswith('daemon-keybinding-')
+
+def cmd_ok(cmd):
+    if not cmd: return True
+    if os.path.isabs(cmd): return os.path.exists(cmd)
+    return shutil.which(cmd) is not None
+
+def broken(e):
+    out = []
+    for field in ('tryexec', 'exec'):
+        raw = e.get(field)
+        if not raw: continue
+        try: cmd = shlex.split(raw)[0]
+        except Exception: cmd = raw.split()[0]
+        if cmd and not cmd_ok(cmd): out.append(f'{field}: {cmd}')
+    return '; '.join(out)
+
+if os.path.isdir(user_dir):
+    for p in sorted(glob.glob(os.path.join(user_dir, '*.desktop'))):
+        e = parse(p)
+        if not e or system_managed(e) or e['nodisplay'] or e['hidden']: continue
+        base = os.path.basename(p); sys_p = os.path.join(sys_dir, base); why = []
+        if os.path.isfile(sys_p):
+            try:
+                if open(p, 'rb').read() == open(sys_p, 'rb').read(): why.append('重复(与系统副本一致)')
+            except OSError: pass
+        b = broken(e)
+        if b: why.append('失效(' + b + ')')
+        if why: print('user\t%s\t%s' % (p, '; '.join(why)))
+
+for p in sorted(glob.glob(os.path.join(sys_dir, '*.desktop'))):
+    if not os.path.islink(p): continue
+    e = parse(p)
+    if not e or system_managed(e) or e['nodisplay'] or e['hidden']: continue
+    target = os.path.realpath(p)
+    if not os.path.exists(target):
+        print('system\t%s\t%s' % (p, '失效软链(目标不存在): ' + target))
+    else:
+        te = parse(target)
+        if te and broken(te): print('system\t%s\t%s' % (p, '失效软链(' + broken(te) + ')'))
+PYEOF
+}
+
+cleanup_desktop_entries() {
+    echo -e "\n${YELLOW}正在清理重复/失效的启动器入口 (.desktop)...${NC}"
+    local candidates
+    candidates=$(desktop_entry_candidates)
+    local user_list=() system_list=()
+    local scope path reason
+    while IFS=$'\t' read -r scope path reason; do
+        [[ -z "$scope" ]] && continue
+        echo -e "  ${BLUE}-${NC} ${path}"
+        echo -e "      ${YELLOW}原因:${NC} ${reason}"
+        if [[ "$scope" == "user" ]]; then user_list+=("$path"); else system_list+=("$path"); fi
+    done <<< "$candidates"
+
+    if [[ ${#user_list[@]} -eq 0 && ${#system_list[@]} -eq 0 ]]; then
+        echo -e "  ${GREEN}✓${NC} 未发现重复或失效的启动器入口"
+        return 0
+    fi
+
+    if [[ "${DRY_RUN:-0}" == 1 ]]; then
+        echo -e "  ${GREEN}✓${NC} 预演模式, 未删除任何入口"
+        return 0
+    fi
+
+    if ! confirm_action "删除以上重复/失效启动器入口 (用户级 ${#user_list[@]} 项, 系统级 ${#system_list[@]} 项)"; then
+        echo -e "  ${YELLOW}已取消${NC}"
+        return 0
+    fi
+
+    local removed=0 p
+    for p in "${user_list[@]}"; do
+        if [[ -e "$p" || -L "$p" ]] && rm -f -- "$p" 2>/dev/null; then
+            echo -e "  ${GREEN}✓${NC} 已删除: $p"
+            removed=$((removed + 1))
+        fi
+    done
+
+    if [[ ${#system_list[@]} -gt 0 ]]; then
+        # 自动提权: ensure_sudo 只请求一次密码，非交互模式仅提示不执行
+        if ensure_sudo "rm -f ${system_list[*]}"; then
+            for p in "${system_list[@]}"; do
+                if sudo rm -f -- "$p" 2>/dev/null; then
+                    echo -e "  ${GREEN}✓${NC} 已删除(系统级): $p"
+                    removed=$((removed + 1))
+                fi
+            done
+            update-desktop-database /usr/share/applications 2>/dev/null || true
+        fi
+    fi
+
+    update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
+    echo -e "  ${GREEN}✓${NC} 共删除 $removed 项启动器入口"
+    log_action "SUCCESS" "清理重复/失效启动器入口: 删除 $removed 项"
+}
+
+# ============================================
+# 18. 清理 Maven 旧版本缓存（保守策略，不清空仓库）
+# - 只删"有多版本且非活跃引用、且超过阈值"的旧版本目录；每个 artifact 至少保留最新版本
+# - SNAPSHOT 目录默认跳过；单版本 artifact 一律不动（避免下次构建全量重新下载）
+# - 活跃依赖来自 MAVEN_CLEAN_WORKSPACES（默认 ~/work ~/workspace）下所有 pom.xml 的直接依赖
+# - 同时清理 *.lastUpdated / _remote.repositories 等可重建标记文件
+# 可调: MAVEN_REPO、MAVEN_CLEAN_WORKSPACES、MAVEN_CLEAN_MIN_DAYS(默认 60)
+# ============================================
+
+# 输出候选: 每行 "kind<TAB>path<TAB>size_kb<TAB>reason" (kind=version|junk)
+maven_old_candidates() {
+    local repo="${MAVEN_REPO:-$HOME/.m2/repository}"
+    local ws="${MAVEN_CLEAN_WORKSPACES:-$HOME/work $HOME/workspace}"
+    local days="${MAVEN_CLEAN_MIN_DAYS:-60}"
+    [[ -d "$repo" ]] || return 0
+    command -v python3 >/dev/null 2>&1 || return 0
+    MAVEN_REPO="$repo" MAVEN_WORKSPACES="$ws" MAVEN_MIN_DAYS="$days" python3 - <<'PYMVN'
+import os, re, time
+repo = os.environ['MAVEN_REPO']
+workspaces = os.environ.get('MAVEN_WORKSPACES', '').split()
+min_days = int(os.environ.get('MAVEN_MIN_DAYS', '60'))
+now = time.time()
+
+prop_re = re.compile(r'<([A-Za-z0-9._-]+)>([^<]+)</\1>')
+active = set()
+for root in workspaces:
+    if not os.path.isdir(root):
+        continue
+    for dirpath, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in ('.git', 'node_modules', 'target', 'templates')]
+        if 'pom.xml' not in files:
+            continue
+        try:
+            text = open(os.path.join(dirpath, 'pom.xml'), encoding='utf-8', errors='ignore').read()
+        except OSError:
+            continue
+        props = dict(prop_re.findall(text))
+        for m in re.finditer(r'<(?:dependency|plugin)>(.*?)</(?:dependency|plugin)>', text, re.S):
+            block = m.group(1)
+            a = re.search(r'<artifactId>\s*([^<\s]+)\s*</artifactId>', block)
+            v = re.search(r'<version>\s*([^<\s]+)\s*</version>', block)
+            if not a:
+                continue
+            ver = v.group(1) if v else ''
+            if ver.startswith('${'):
+                ver = props.get(ver[2:-1], '')
+            if ver:
+                active.add(a.group(1) + ':' + ver)
+
+version_dirs = {}
+junk = []
+for dirpath, dirs, files in os.walk(repo):
+    for f in files:
+        if f.endswith('.lastUpdated') or f == '_remote.repositories':
+            p = os.path.join(dirpath, f)
+            try:
+                junk.append((p, os.path.getsize(p) // 1024))
+            except OSError:
+                pass
+    if any(f.endswith('.pom') for f in files):
+        version_dirs.setdefault(os.path.dirname(dirpath), []).append(dirpath)
+
+for art_dir, vdirs in version_dirs.items():
+    if len(vdirs) <= 1:
+        continue  # 单版本 artifact 保留，避免重新下载
+    art = os.path.basename(art_dir)
+    entries = []
+    for vd in vdirs:
+        ver = os.path.basename(vd)
+        if '-SNAPSHOT' in ver:
+            continue  # SNAPSHOT 默认跳过
+        try:
+            names = [os.path.join(vd, f) for f in os.listdir(vd)]
+            files = [p for p in names if os.path.isfile(p)]
+            mt = max((os.path.getmtime(p) for p in files), default=os.path.getmtime(vd))
+            size_kb = sum(os.path.getsize(p) for p in files) // 1024
+        except OSError:
+            continue
+        entries.append((vd, ver, mt, size_kb))
+    if not entries:
+        continue
+    keep = set()
+    for vd, ver, mt, size_kb in entries:
+        if art + ':' + ver in active:
+            keep.add(vd)
+    newest = max(entries, key=lambda e: e[2])  # 每个 artifact 至少保留最新的一版
+    largest = max(entries, key=lambda e: e[3])  # 同时保留体积最大的一版，避免只留 pom 桩而删掉完整 jar
+    keep.add(newest[0]); keep.add(largest[0])
+    for vd, ver, mt, size_kb in entries:
+        if vd in keep or now - mt <= min_days * 86400:
+            continue
+        print('version\t%s\t%d\t%s:%s 超过 %d 天未修改，且非活跃引用/非最新版本' % (vd, size_kb, art, ver, min_days))
+
+for p, size_kb in junk:
+    print('junk\t%s\t%d\t可重建标记文件' % (p, size_kb))
+PYMVN
+}
+
+cleanup_maven_old_versions() {
+    echo -e "\n${YELLOW}正在清理 Maven 旧版本缓存 (保留最新版本，不清空仓库)...${NC}"
+    local candidates
+    candidates=$(maven_old_candidates)
+    local paths=() total_kb=0 shown=0 junk_n=0 version_n=0
+    local kind path size_kb reason
+    while IFS=$'\t' read -r kind path size_kb reason; do
+        [[ -z "$kind" ]] && continue
+        [[ "$kind" == "junk" ]] && junk_n=$((junk_n + 1)) || version_n=$((version_n + 1))
+        paths+=("$path")
+        [[ "$size_kb" =~ ^[0-9]+$ ]] && total_kb=$((total_kb + size_kb))
+        if [[ $shown -lt 20 ]]; then
+            echo -e "  ${BLUE}-${NC} ${path} (${size_kb}KB)"
+            echo -e "      ${YELLOW}原因:${NC} ${reason}"
+            shown=$((shown + 1))
+        fi
+    done <<< "$candidates"
+
+    if [[ ${#paths[@]} -eq 0 ]]; then
+        echo -e "  ${GREEN}✓${NC} 未发现可安全清理的 Maven 旧版本缓存"
+        return 0
+    fi
+    if (( ${#paths[@]} > shown )); then
+        echo -e "  ${BLUE}...${NC} 其余 $(( ${#paths[@]} - shown )) 项已省略"
+    fi
+    echo -e "  ${YELLOW}共 ${#paths[@]} 项 (旧版本目录 ${version_n}, 标记文件 ${junk_n}), 预计 $(format_size_kb "$total_kb")${NC}"
+
+    if [[ "${DRY_RUN:-0}" == 1 ]]; then
+        echo -e "  ${GREEN}✓${NC} 预演模式, 未删除任何文件"
+        return 0
+    fi
+    if ! confirm_action "删除以上 Maven 旧版本缓存 (每个 artifact 保留最新版本)"; then
+        echo -e "  ${YELLOW}已取消${NC}"
+        return 0
+    fi
+
+    local removed=0 p
+    for p in "${paths[@]}"; do
+        if [[ -e "$p" ]] && rm -rf -- "$p" 2>/dev/null; then
+            removed=$((removed + 1))
+        fi
+    done
+    echo -e "  ${GREEN}✓${NC} 共删除 $removed 项, 释放约 $(format_size_kb "$total_kb")"
+    log_action "SUCCESS" "清理 Maven 旧版本缓存: 删除 $removed 项, 约 $(format_size_kb "$total_kb")"
 }
 
 cleanup_all_linux() {
@@ -7084,11 +7367,16 @@ scan_item() {
         "cleanup_custom_rules")
             SCAN_RESULT_SIZES[$idx]=$(format_size_kb "$(custom_rules_total_kb)")
             ;;
-        "scan_large_files"|"detect_duplicate_files"|"cleanup_empty_dirs"|"cleanup_git_repos")
+        "scan_large_files"|"detect_duplicate_files"|"cleanup_empty_dirs"|"cleanup_git_repos"|"cleanup_maven_old_versions")
             SCAN_RESULT_SIZES[$idx]="执行时扫描"
             ;;
         "cleanup_python_versions")
             SCAN_RESULT_SIZES[$idx]=$(python_versions_total_size)
+            ;;
+        "cleanup_desktop_entries")
+            local de_count
+            de_count=$(desktop_entry_candidates | awk -F'\t' 'NF>=3{n++} END{print n+0}')
+            SCAN_RESULT_SIZES[$idx]=$([[ "$de_count" -gt 0 ]] && echo "${de_count} 项" || echo "0KB")
             ;;
         *)
             SCAN_RESULT_SIZES[$idx]="未估算"
@@ -7447,6 +7735,8 @@ show_help() {
   ./disk-clean.sh --safe           仅执行"安全清理区" (所有 default=true 的项, 纯缓存无风险)
   ./disk-clean.sh --all            执行所有菜单项 (含高风险/需提权操作, 不推荐定时使用)
   ./disk-clean.sh --run 1,2,6      按菜单编号执行, 逗号/空格分隔
+  ./disk-clean.sh --run 17         清理重复/失效启动器入口 (.desktop)，系统级失效软链自动提权
+  ./disk-clean.sh --run 18         清理 Maven 旧版本缓存（按引用保护 + 保留最新版本，不清空仓库）
   ./disk-clean.sh --list           列出所有菜单项及编号/风险等级
 
 Jenkins 专项（在线 API，不直接删除数据目录；需要管理员权限和 Python 3）:
@@ -7536,16 +7826,8 @@ run_non_interactive() {
         echo -e "${RED}错误: 没有可执行的清理项${NC}" >&2
         return 2
     fi
-    # 非交互模式: 精简输出 (去分割线), 磁盘信息已在启动 banner 显示, 此处不再重复
-    echo -e "\n${BLUE}${SCRIPT_NAME} (非交互模式: $CLI_MODE)${NC}"
-
-    # 扫描 (无论是否 dry-run 都显示预计)
-    echo -e "\n${YELLOW}扫描可清理项目...${NC}"
-    if [[ "$CLI_QUIET" -eq 1 ]]; then
-        scan_selected_items >/dev/null 2>&1
-    else
-        scan_selected_items
-    fi
+    # 非交互模式: 精简输出；扫描进度不打印，仅输出选中项与最终摘要
+    scan_selected_items >/dev/null 2>&1
     local total_size_str="0 MB"
     local sizes_to_sum=""
     local has_real=0
@@ -7579,14 +7861,14 @@ run_non_interactive() {
             else printf "0 MB";
         }')
     fi
-    echo -e "\n${YELLOW}预计可释放: ${total_size_str}${NC}"
+    [[ "$has_real" -eq 1 ]] && echo -e "${YELLOW}预计可释放: ${total_size_str}${NC}"
 
     if [[ "$DRY_RUN" -eq 1 ]]; then
-        echo -e "\n${GREEN}✓ 预演模式, 未执行任何删除操作${NC}"
+        echo -e "${GREEN}✓ 预演模式, 未执行任何删除操作${NC}"
         return 0
     fi
 
-    echo -e "\n${YELLOW}开始执行清理 (BATCH 模式, 无二次确认)...${NC}"
+    echo -e "${YELLOW}开始执行清理...${NC}"
     BATCH_MODE=1
     local success_count=0 fail_count=0
     local avail_before
@@ -7596,7 +7878,6 @@ run_non_interactive() {
             execute_single_item "$item_num" >/dev/null 2>&1
             local item_ret=$?
         else
-            echo -e "\n${BLUE}--- [${item_num}] ---${NC}"
             execute_single_item "$item_num"
             local item_ret=$?
         fi
@@ -7608,28 +7889,20 @@ run_non_interactive() {
     done
     BATCH_MODE=0
 
-    echo -e "\n${BLUE}================================================${NC}"
-    echo -e "${GREEN}执行完成${NC}: 成功=${success_count}, 失败=${fail_count}"
-    # 计算实际释放空间
+    # 单行摘要：成功/失败 + 实际释放空间（磁盘波动可能为负，仅提示）
+    local freed_str="0"
     local avail_after
     avail_after=$(df -k / 2>/dev/null | awk 'NR==2{print $4}')
     if [[ -n "$avail_before" && -n "$avail_after" ]]; then
         local freed_kb=$((avail_after - avail_before))
         if [[ $freed_kb -gt 0 ]]; then
-            local freed_str
             freed_str=$(format_size_kb "$freed_kb")
-            echo -e "${GREEN}实际释放空间: ${YELLOW}${freed_str}${NC}"
-        elif [[ $freed_kb -eq 0 ]]; then
-            echo -e "${YELLOW}实际释放空间: 0 (磁盘可用空间无变化)${NC}"
-        else
-            echo -e "${YELLOW}注意: 清理后磁盘可用空间减少 ${freed_kb}KB (其他进程可能正在写入)${NC}"
+        elif [[ $freed_kb -lt 0 ]]; then
+            freed_str="减少 $(format_size_kb $((-freed_kb)))"
         fi
-        [[ "$total_size_str" != "0 MB" ]] && echo -e "${BLUE}扫描预计可清理: ${total_size_str} (含部分清理的目录)${NC}"
-    elif [[ "$total_size_str" != "0 MB" ]]; then
-        echo -e "${GREEN}预计可清理: ${YELLOW}${total_size_str}${NC}"
     fi
-    show_disk_usage
-    log_action "INFO" "[非交互] mode=$CLI_MODE success=$success_count fail=$fail_count expected=$total_size_str"
+    echo -e "${GREEN}执行完成${NC}: 成功=${success_count}, 失败=${fail_count}；实际释放: ${YELLOW}${freed_str}${NC}"
+    log_action "INFO" "[非交互] mode=$CLI_MODE success=$success_count fail=$fail_count expected=$total_size_str freed=$freed_str"
     [[ "$fail_count" -eq 0 ]] && return 0 || return 1
 }
 
@@ -8198,11 +8471,6 @@ while true; do
     
     BATCH_MODE=0
     
-    echo -e "\n${GREEN}=================================${NC}"
-    echo -e "${GREEN}执行完成!${NC} 成功: $success_count, 失败: $fail_count"
-    echo -e "${GREEN}=================================${NC}"
-    # 清理完成后自动返回主菜单（不阻塞等待用户回车，避免误以为卡死）
-    echo -e "${BLUE}2 秒后自动返回主菜单...${NC}"
-    sleep 2
+    echo -e "\n${GREEN}执行完成${NC}: 成功=${success_count}, 失败=${fail_count}"
     continue
 done
