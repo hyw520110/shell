@@ -65,9 +65,9 @@ YELLOW=$'\033[1;33m'
 BLUE=$'\033[0;34m'
 NC=$'\033[0m'
 info()    { echo -e "${BLUE}[INFO]${NC}  $*" >&2; }
-success() { echo -e "${GREEN}[ OK ]${NC}  $*" >&2; }
+success() { echo -e "${GREEN}[OK]${NC}  $*" >&2; }
 warn()    { echo -e "${YELLOW}[WARN]${NC}  $*" >&2; }
-error()   { echo -e "${RED}[ERR ]${NC}  $*" >&2; }
+error()   { echo -e "${RED}[ERROR]${NC}  $*" >&2; }
 
 # === 通用工具 ===
 get_current_version() {
@@ -433,6 +433,12 @@ start_verge_rev() {
 
     sleep 4
     status=$(detect_verge_rev)
+    if [[ "$status" != running:* ]]; then
+        # GUI 冷启动可能超过 4s（如后台更新流程），再探测一次
+        info "Verge Rev 尚未就绪，等待启动..."
+        sleep 6
+        status=$(detect_verge_rev)
+    fi
     if [[ "$status" == running:* ]]; then
         success "Clash Verge Rev 已启动 (端口 ${status#running:})"
     else
@@ -737,6 +743,37 @@ ensure_all_running() {
     start_front_proxy
 }
 
+# 释放 7890 端口：处理 root 级 systemd 服务占用（sudo 密码由本地终端交互输入）
+release_front_port() {
+    port_listening "$FRONT_PORT" || return 0
+
+    # pid 可见的占用者（非 root 进程）：直接 kill
+    local pids pid attempt
+    pids=$(listener_pids "$FRONT_PORT")
+    if [ -n "$pids" ]; then
+        while IFS= read -r pid; do
+            [[ -n "$pid" ]] || continue
+            pid_is_owned front "$pid" && continue
+            warn "端口 ${FRONT_PORT} 被进程 ${pid}（$(ps -p "$pid" -o comm= 2>/dev/null || echo '未知')）占用，尝试停止..."
+            kill "$pid" 2>/dev/null || true
+        done <<< "$pids"
+        sleep 1
+        port_listening "$FRONT_PORT" || return 0
+    fi
+
+    # pid 不可见（root 级服务）或 kill 后仍占用：尝试 systemd 服务
+    if systemctl is-active --quiet mihomo 2>/dev/null || [ -f /etc/systemd/system/mihomo.service ]; then
+        info "检测到系统级 mihomo.service，尝试 sudo 停止（本地终端执行时会提示输入密码）..."
+        sudo systemctl stop mihomo 2>/dev/null || true
+        for ((attempt=0; attempt<15; attempt++)); do
+            port_listening "$FRONT_PORT" || { success "系统 mihomo 已停止，端口 ${FRONT_PORT} 已释放"; return 0; }
+            sleep 1
+        done
+    fi
+    warn "端口 ${FRONT_PORT} 仍被外部进程占用且无法自动停止，请手动执行：sudo systemctl disable --now mihomo"
+    return 1
+}
+
 # === 停止 ===
 # 用法: stop_all [-f]
 #   无参数: 停止前端代理 + mihomo，选延迟最低的 ClashX Meta/Verge Rev 接管 7890，停掉另一个（释放冗余）
@@ -755,10 +792,8 @@ stop_all() {
         info "强制停止所有代理软件..."
         stop_clashx_meta
         stop_verge_rev
-        # 检查 7890 是否仍被外部进程占用（如 root 级 systemd 服务，本脚本无法停止）
-        if port_listening "$FRONT_PORT"; then
-            warn "端口 ${FRONT_PORT} 仍被外部进程占用（pid 不可见，常见于 root 级服务），stop 无法停止 root 级服务（如系统 mihomo），需要时执行：sudo systemctl disable --now mihomo"
-        fi
+        # 7890 可能仍被 root 级 systemd 服务占用（如系统 mihomo），尝试自动释放
+        release_front_port || true
         success "已全部退出（释放所有资源）"
         return 0
     fi
@@ -805,6 +840,8 @@ stop_all() {
     fi
 
     if [ -z "$best" ]; then
+        # 无可用后端接管时，也尝试释放被 root 级服务占用的 7890
+        release_front_port || true
         success "已停止"
         return 0
     fi
@@ -815,6 +852,9 @@ stop_all() {
     else
         [[ "$cx_status" == running:* ]] && { info "停止 ClashX Meta..."; stop_clashx_meta; }
     fi
+
+    # 接管 7890 前先释放被 root 级服务占用的端口
+    release_front_port || true
 
     # 把选中的端口改为 7890 并重启
     if [ "$best" = "clashx" ]; then
@@ -883,18 +923,19 @@ show_status() {
 
     echo "=== 代理状态 ==="
     echo ""
-    printf "  %-22s %-8s %s\n" "前端代理" "(7890)" "$fp_status"
+    _st() { case "$1" in running:*|运行中) printf "${GREEN}%s${NC}" "运行中" ;; stopped:*|未运行) printf "${RED}%s${NC}" "未运行" ;; *) printf "%s" "$2" ;; esac; }
+    printf "  %-22s %-8s " "前端代理" "(7890)"; _st "$fp_status" "$fp_status"; echo ""
     echo ""
     if $IS_MACOS; then
-        printf "  %-22s %-8s %s\n" "ClashX Meta" "(${cx_port})" "$cx_status"
+        printf "  %-22s %-8s " "ClashX Meta" "(${cx_port})"; _st "$cx_status" "$cx_status"; echo ""
     else
-        printf "  %-22s %-8s %s\n" "ClashX Meta" "(-)" "macOS only"
+        printf "  %-22s %-8s " "ClashX Meta" "(-)"; printf "${BLUE}%s${NC}" "macOS only"; echo ""
     fi
-    printf "  %-22s %-8s %s\n" "Clash Verge Rev" "(${vr_port})" "$vr_status"
+    printf "  %-22s %-8s " "Clash Verge Rev" "(${vr_port})"; _st "$vr_status" "$vr_status"; echo ""
     if [ -x "$MIHOMO_BIN" ]; then
-        printf "  %-22s %-8s %s\n" "mihomo" "(${mh_port})" "$mh_status"
+        printf "  %-22s %-8s " "mihomo" "(${mh_port})"; _st "$mh_status" "$mh_status"; echo ""
     else
-        printf "  %-22s %-8s %s\n" "mihomo" "(未安装)" "未安装"
+        printf "  %-22s %-8s " "mihomo" "(未安装)"; printf "${YELLOW}%s${NC}" "未安装"; echo ""
     fi
     echo ""
     echo "  应用请使用端口: ${FRONT_PORT}"
@@ -903,20 +944,20 @@ show_status() {
     # 可用性检测
     info "可用性检测:"
     if probe_proxy "$FRONT_PORT"; then
-        echo -e "  ${GREEN}[ OK ]${NC}  7890 → 可用"
+        echo -e "  ${GREEN}[OK]${NC}  7890 → 可用"
     else
-        echo -e "  ${RED}[ERR ]${NC}  7890 → 不可用"
+        echo -e "  ${RED}[ERROR]${NC}  7890 → 不可用"
     fi
     if [[ "$vr_port" =~ ^[0-9]+$ ]]; then
         if probe_proxy "$vr_port"; then
-            echo -e "  ${GREEN}[ OK ]${NC}  ${vr_port} (Verge) → 可用"
+            echo -e "  ${GREEN}[OK]${NC}  ${vr_port} (Verge) → 可用"
         else
             echo -e "  ${YELLOW}[WARN]${NC}  ${vr_port} (Verge) → 不可用"
         fi
     fi
     if [[ "$mh_port" =~ ^[0-9]+$ ]]; then
         if probe_proxy "$mh_port"; then
-            echo -e "  ${GREEN}[ OK ]${NC}  ${mh_port} (mihomo) → 可用"
+            echo -e "  ${GREEN}[OK]${NC}  ${mh_port} (mihomo) → 可用"
         else
             echo -e "  ${YELLOW}[WARN]${NC}  ${mh_port} (mihomo) → 不可用"
         fi
@@ -1117,8 +1158,8 @@ case "${1:-}" in
         echo ""
         success "代理已后台启动 (应用端口 ${FRONT_PORT})"
         echo ""
-        echo "提示: 如需开机自启, 执行 $0 autostart on"
-        echo "查看自启状态: $0 autostart status"
+        info "提示: 如需开机自启, 执行 $0 autostart on"
+        info "查看自启状态: $0 autostart status"
         ;;
     -h|--help|help)
         echo "用法: $0 [start|stop|restart|status|detect|setup|update|autostart {on|off|status}]"

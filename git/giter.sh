@@ -569,7 +569,7 @@ setup_main_network_proxy() {
                 fi
                 ;;
             *)
-                log_debug "代理非 SOCKS 协议（$proxy），SSH 保持直连/现有配置"
+                log_debug "代理非 SOCKS 协议（${proxy}），SSH 保持直连/现有配置"
                 ;;
         esac
     fi
@@ -4738,7 +4738,7 @@ giter_clone() {
     run_git_network_command_with_timeout "$GITER_CLONE_TIMEOUT" "${git_opts[@]+"${git_opts[@]}"}" "${clone_args[@]}" || status=$?
 
     if [[ "$status" -ne 0 ]]; then
-        log_error "克隆失败（退出码 $status）"
+        log_error "克隆失败（退出码 ${status}）"
         if [[ "$kind" == "ssh" ]]; then
             log_error "可尝试: giter clone --ssh-mode https $repo"
         fi
@@ -4923,7 +4923,7 @@ EOF
         local origin_url
         origin_url=$(git remote get-url origin 2>/dev/null || true)
         if [[ -n "$origin_url" ]]; then
-            log_info "空仓库 + --depth $pull_depth，改用浅克隆加速: --depth $pull_depth"
+            log_info "空仓库 + --depth ${pull_depth}，改用浅克隆加速: --depth $pull_depth"
             log_info "来源: $origin_url -> $target_dir"
             local clone_status=0 clone_output=""
             clone_output=$(run_git_network_command_with_timeout "$GITER_PULL_TIMEOUT" clone --depth "$pull_depth" "$origin_url" "$target_dir" 2>&1) || clone_status=$?
@@ -4932,7 +4932,7 @@ EOF
                 if [[ "$clone_status" -eq 124 ]]; then
                     log_error "浅克隆超时（${GITER_PULL_TIMEOUT}s）。可调大: GITER_PULL_TIMEOUT=3600 giter pull --depth 1"
                 else
-                    log_error "浅克隆失败（退出码 $clone_status）。"
+                    log_error "浅克隆失败（退出码 ${clone_status}）。"
                 fi
                 return "$clone_status"
             fi
@@ -4964,7 +4964,7 @@ EOF
             log_error "pull 超时（${GITER_PULL_TIMEOUT}s），远端对象较多或网络较慢。"
             log_error "可调大超时重试，例如: GITER_PULL_TIMEOUT=3600 giter pull -v"
         else
-            log_error "pull 失败（退出码 $pull_status）。"
+            log_error "pull 失败（退出码 ${pull_status}）。"
         fi
         return "$pull_status"
     fi
