@@ -14,7 +14,7 @@ def nodes = jenkins.model.Jenkins.get().nodes.findAll { node ->
   if (!profileName) return true
   return labels.contains(profileName) || labels.contains('env-' + profileName) || labels.contains(baseLabel + '-' + profileName)
 }.collect { it.nodeName }.unique().sort()
-return nodes ?: ['（无匹配在线节点，请用 deploy_remote 手填）']
+return nodes ?: ['（无匹配在线节点，可用 deploy_remote 指定 SSH 目标）']
 '''.stripIndent().trim()
 
 properties([
@@ -26,38 +26,41 @@ properties([
         choice(name: 'builder', choices: ['auto', 'mvn', 'mvnd'], description: '构建工具（使用 Agent 已安装工具）'),
         string(name: 'services', defaultValue: '', description: '服务名列表，逗号分隔；留空自动发现'),
         booleanParam(name: 'run_tests', defaultValue: true, description: '执行项目测试'),
-        choice(name: 'deploy_action', choices: ['build_only', 'deploy_host'], description: 'build_only=仅构建归档；deploy_host=发布到选中节点/手填目标'),
+        choice(name: 'deploy_action', choices: ['deploy', 'build_only'], description: 'deploy=构建后发布；build_only=仅构建归档'),
         string(name: 'deploy_node_label', defaultValue: DEPLOY_NODE_LABEL_DEFAULT, description: '部署节点基础标签；动态候选=在线节点且带该标签，并按 profile 联动'),
         [$class: 'CascadeChoiceParameter', name: 'deploy_nodes', choiceType: 'PT_CHECKBOX', referencedParameters: 'profile,deploy_action,deploy_node_label',
-            description: "动态列出带基础标签的在线节点，并按 profile 联动；仅 deploy_host 生效（需管理员批准 Jenkins 节点查询脚本）",
+            description: "动态列出匹配环境的在线部署节点；通过 Jenkins 传送制品并在节点本机发布（需批准节点查询脚本）",
             script: [$class: 'GroovyScript',
                 fallbackScript: [classpath: [], sandbox: true, script: 'return ["（无可用节点/无权限，请使用 deploy_remote 手填）"]'],
                 script: [classpath: [], sandbox: false, script: deployTargetScript]
             ]
         ],
-        string(name: 'deploy_remote', defaultValue: '', description: '手动补充目标 user@host 或 SSH 别名，逗号分隔；与 deploy_nodes 合并（都为空则仅构建）'),
+        string(name: 'deploy_remote', defaultValue: '', description: '可选 SSH 目标 user@host 或别名，逗号分隔；不将 Jenkins 节点名用作 SSH 地址'),
         string(name: 'deploy_directory', defaultValue: '', description: '留空使用目标用户 ~/webapps'),
         string(name: 'ssh_credentials_id', defaultValue: '', description: 'SSH 私钥凭据 ID；留空使用 Agent SSH 配置'),
-        booleanParam(name: 'rollback_on_failure', defaultValue: true, description: '发布失败时恢复备份'),
+        choice(name: 'rollback_on_failure', choices: ['continue', 'abort', 'rollback'], description: 'continue=失败继续（默认），abort=失败中止，rollback=尝试回滚并中止；任何失败均使任务失败'),
         string(name: 'notification_robot', defaultValue: '', description: '可选钉钉机器人配置名；留空不发送')
     ])
 ])
 
-def selectedDeployRemotes() {
-    def targets = []
+def selectedDeployNodes() {
     def nodeParam = (params.deploy_nodes ?: '').toString().trim()
     if (nodeParam) {
-        targets.addAll(nodeParam.split(',').collect { it.trim() }.findAll { it && !it.startsWith('（') })
+        return nodeParam.split(',').collect { it.trim().replaceFirst(/:selected$/, '') }.findAll { it && !it.startsWith('（') && !it.endsWith(':disabled') }.unique()
     }
+    return []
+}
+
+def selectedDeployRemotes() {
     def manual = (params.deploy_remote ?: '').toString().trim()
     if (manual) {
-        targets.addAll(manual.split(',').collect { it.trim() }.findAll { it })
+        return manual.split(',').collect { it.trim() }.findAll { it }.unique().join(',')
     }
-    return targets.unique().join(',')
+    return ''
 }
 
 pipeline {
-    agent any
+    agent none
     options {
         timestamps()
         skipDefaultCheckout(true)
@@ -66,48 +69,57 @@ pipeline {
         buildDiscarder(logRotator(numToKeepStr: '10', artifactNumToKeepStr: '10'))
     }
     environment {
-        MAVEN_COMMAND = "${params.builder}"
-        BUILD_PROFILE = "${params.profile}"
-        BUILD_SERVICES = "${params.services}"
-        RUN_PROJECT_TESTS = "${params.run_tests}"
-        TARGET_DIRECTORY = "${params.deploy_directory}"
-        AUTO_ROLLBACK = "${params.rollback_on_failure}"
+        MAVEN_COMMAND = "${params.builder ?: 'auto'}"
+        BUILD_PROFILE = "${params.profile ?: 'dev'}"
+        BUILD_SERVICES = "${params.services ?: ''}"
+        RUN_PROJECT_TESTS = "${params.run_tests == null ? true : params.run_tests}"
+        TARGET_DIRECTORY = "${params.deploy_directory ?: ''}"
     }
     stages {
-        stage('检出') {
-            steps {
-                script {
-                    if (params.git_url?.trim()) {
-                        checkout([$class: 'GitSCM', branches: [[name: params.branch]], userRemoteConfigs: [[url: params.git_url, credentialsId: params.git_credentials_id]]])
-                    } else {
-                        checkout scm
-                    }
-                    env.COMMIT_ID = sh(returnStdout: true, script: 'git rev-parse HEAD').trim()
-                    env.ARTIFACT_DIRECTORY = "${env.WORKSPACE}/.ci-artifacts/${env.BUILD_NUMBER}"
-                    env.TARGET_REMOTE = selectedDeployRemotes()
-                    if (params.deploy_action == 'deploy_host' && !env.TARGET_REMOTE?.trim()) {
-                        echo 'deploy_host 已选择，但未选中节点且未填写 deploy_remote；将仅构建归档，不执行发布。'
+        stage('构建与归档') {
+            agent any
+            stages {
+                stage('检出') {
+                    steps {
+                        script {
+                            if (params.git_url?.trim()) {
+                                checkout([$class: 'GitSCM', branches: [[name: params.branch]], userRemoteConfigs: [[url: params.git_url, credentialsId: params.git_credentials_id]]])
+                            } else {
+                                checkout scm
+                            }
+                            env.COMMIT_ID = sh(returnStdout: true, script: 'git rev-parse HEAD').trim()
+                            env.ARTIFACT_DIRECTORY = "${env.WORKSPACE}/.ci-artifacts/${env.BUILD_NUMBER}"
+                            env.BUILD_NODE = env.NODE_NAME
+                            env.TARGET_REMOTE = selectedDeployRemotes()
+                            def policy = (params.rollback_on_failure ?: 'continue').toString()
+                            if (policy == 'true') policy = 'rollback'
+                            if (policy == 'false') policy = 'continue'
+                            if (!(policy in ['continue', 'abort', 'rollback'])) error '无效的失败处理策略'
+                            env.FAILURE_POLICY = policy
+                            if (params.deploy_action != 'build_only' && !selectedDeployNodes() && !env.TARGET_REMOTE?.trim()) {
+                                error '发布必须选择部署节点或填写 SSH 目标；仅构建请选择 build_only'
+                            }
+                        }
                     }
                 }
-            }
-        }
-        stage('构建') {
-            steps {
-                sh '''#!/usr/bin/env bash
+                stage('构建') {
+                    steps {
+                        sh '''#!/usr/bin/env bash
 set -euo pipefail
 entry=package.sh
 [[ -f "$entry" ]] || entry=scripts/java-app/package.sh
 [[ -f "$entry" ]] || { echo '项目缺少 package.sh'; exit 1; }
 args=(-P "$BUILD_PROFILE")
+[[ "$MAVEN_COMMAND" == auto ]] || args+=("--builder=$MAVEN_COMMAND")
 [[ -z "$BUILD_SERVICES" ]] || args+=(--module "$BUILD_SERVICES")
 [[ "$RUN_PROJECT_TESTS" != true ]] || args+=(--with-tests)
 bash "$entry" "${args[@]}"
 '''
-            }
-        }
-        stage('归档制品') {
-            steps {
-                sh '''#!/usr/bin/env bash
+                    }
+                }
+                stage('归档制品') {
+                    steps {
+                        sh '''#!/usr/bin/env bash
 set -euo pipefail
 mkdir -p "$ARTIFACT_DIRECTORY"
 entry=package.sh
@@ -143,40 +155,67 @@ else
     find . -name '*.tar.gz' -exec shasum -a 256 {} + > SHA256SUMS
 fi
 '''
-                archiveArtifacts artifacts: ".ci-artifacts/${env.BUILD_NUMBER}/**", fingerprint: true, allowEmptyArchive: false
+                        archiveArtifacts artifacts: ".ci-artifacts/${env.BUILD_NUMBER}/**", fingerprint: true, allowEmptyArchive: false
+                        stash name: 'publish-files', includes: "deploy.sh,start.sh,stop.sh,status.sh,skywalking-agent.sh,gen_manifest.sh,.service-order.conf,scripts/java-app/**,.ci-artifacts/${env.BUILD_NUMBER}/**", useDefaultExcludes: false
+                    }
+                }
             }
         }
         stage('发布') {
             when {
-                expression { params.deploy_action == 'deploy_host' && env.TARGET_REMOTE?.trim() }
+                expression { params.deploy_action != 'build_only' }
             }
             steps {
                 script {
-                    def publish = {
-                        sh '''#!/usr/bin/env bash
+                    def publishAt = { String worker, boolean localDeploy ->
+                        node(worker) {
+                            ws("${pwd(tmp: true)}/publish-${env.BUILD_NUMBER}") {
+                                try {
+                                    unstash 'publish-files'
+                                    withEnv(["PUBLISH_LOCAL=${localDeploy}"]) {
+                                        def invoke = {
+                                            sh '''#!/usr/bin/env bash
 set -euo pipefail
 entry=deploy.sh
 [[ -f "$entry" ]] || entry=scripts/java-app/deploy.sh
 [[ -f "$entry" ]] || { echo '项目缺少 deploy.sh'; exit 1; }
-args=(--project-dir "$WORKSPACE" --skip-build --src-dir "$ARTIFACT_DIRECTORY" --profile "$BUILD_PROFILE" --remotes "$TARGET_REMOTE" --fail-fast)
+target="$TARGET_REMOTE"
+[[ "$PUBLISH_LOCAL" != true ]] || target=localhost
+args=(--project-dir "$PWD" --skip-build --src-dir "$PWD/.ci-artifacts/$BUILD_NUMBER" --profile "$BUILD_PROFILE" --remotes "$target")
 [[ -z "$BUILD_SERVICES" ]] || args+=(--services "$BUILD_SERVICES")
 [[ -z "$TARGET_DIRECTORY" ]] || args+=(--deploy-dir "$TARGET_DIRECTORY")
-[[ "$AUTO_ROLLBACK" != true ]] || args+=(--rollback)
+[[ "$FAILURE_POLICY" == continue ]] || args+=(--fail-fast)
+[[ "$FAILURE_POLICY" != rollback ]] || args+=(--rollback)
 bash "$entry" "${args[@]}"
 '''
+                                        }
+                                        if (!localDeploy && params.ssh_credentials_id?.trim()) {
+                                            withCredentials([sshUserPrivateKey(credentialsId: params.ssh_credentials_id, keyFileVariable: 'DEPLOY_SSH_KEY')]) { invoke() }
+                                        } else { invoke() }
+                                    }
+                                } finally { deleteDir() }
+                            }
+                        }
                     }
-                    if (params.ssh_credentials_id?.trim()) {
-                        withCredentials([sshUserPrivateKey(credentialsId: params.ssh_credentials_id, keyFileVariable: 'DEPLOY_SSH_KEY')]) { publish() }
-                    } else {
-                        publish()
+                    def failures = []
+                    def attempt = { String worker, boolean localDeploy ->
+                        try { publishAt(worker, localDeploy) }
+                        catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException interrupted) { throw interrupted }
+                        catch (Exception failure) {
+                            echo "发布失败 [${worker}]: ${failure.getMessage()}"
+                            if (env.FAILURE_POLICY != 'continue') throw failure
+                            failures.add(worker)
+                        }
                     }
+                    selectedDeployNodes().each { worker -> attempt(worker, true) }
+                    if (env.TARGET_REMOTE?.trim()) attempt(env.BUILD_NODE, false)
+                    if (failures) error "发布失败节点: ${failures.join(', ')}"
                 }
             }
         }
     }
     post {
         always {
-            archiveArtifacts artifacts: 'logs/build-*', allowEmptyArchive: true
             script {
                 echo "构建结果: ${currentBuild.currentResult}; Profile: ${params.profile}; Commit: ${env.COMMIT_ID ?: '未检出'}"
                 if (params.notification_robot?.trim()) {

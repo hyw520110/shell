@@ -12,6 +12,7 @@ services:
     environment:
       - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
       - discovery.type=single-node
+      - ES_NODE_NAME=${ES_NODE_NAME:-elasticsearch}
       - TAKE_FILE_OWNERSHIP=true
       - bootstrap.memory_lock=true
       - TZ=Asia/Shanghai

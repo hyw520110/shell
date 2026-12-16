@@ -12,14 +12,15 @@ error() { printf '[ERROR] %s\n' "$*" >&2; }
 help() {
     cat <<'EOF'
 用法:
-  container.sh run --image IMAGE [--name NAME] [--port HOST:CONTAINER]
+  docker_deploy.sh run --image IMAGE [--name NAME] [--port HOST:CONTAINER]
       [--jvm OPTS] [--profile PROFILE] [--env-file FILE] [--volume SRC:DST]
       [--health-url URL] [--wait SECONDS] [--dry-run]
-  container.sh compose --dir DIR [build|up|down|restart|status|logs|cleanup]
+  docker_deploy.sh compose --dir DIR [build|up|down|restart|status|logs|cleanup]
       [--wait SECONDS] [--purge] [--dry-run]
 
 普通 down/cleanup 保留数据卷；--purge 明确删除当前 Compose 项目的数据卷。
 私有镜像默认使用 Docker 已有登录；可通过 REGISTRY_USER/REGISTRY_PASSWORD 登录。
+REGISTRY_PASSWORD_FILE 支持凭据文件；兼容 HARBOR_*、DOCKER_* 凭据环境变量。
 发布失败返回非零；单容器发布失败时恢复已保留的旧容器。
 EOF
 }
@@ -171,11 +172,23 @@ cleanup_publish() {
 trap 'cleanup_publish "$?"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-if [[ -n "${REGISTRY_USER:-}" || -n "${REGISTRY_PASSWORD:-}" ]]; then
+REGISTRY_USER="${REGISTRY_USER:-${HARBOR_USERNAME:-${DOCKER_USERNAME:-}}}"
+REGISTRY_PASSWORD="${REGISTRY_PASSWORD:-${HARBOR_PASSWORD:-${DOCKER_PASSWORD:-}}}"
+REGISTRY_PASSWORD_FILE="${REGISTRY_PASSWORD_FILE:-${HARBOR_PASSWORD_FILE:-${DOCKER_PASSWORD_FILE:-}}}"
+if [[ -z "$REGISTRY_PASSWORD" && -n "$REGISTRY_PASSWORD_FILE" ]]; then
+    [[ -f "$REGISTRY_PASSWORD_FILE" && -r "$REGISTRY_PASSWORD_FILE" ]] || { error '凭据文件不存在或不可读'; exit 1; }
+    IFS= read -r REGISTRY_PASSWORD < "$REGISTRY_PASSWORD_FILE" || [[ -n "$REGISTRY_PASSWORD" ]] || { error '凭据文件为空'; exit 1; }
+fi
+if [[ -n "$REGISTRY_USER" && -z "$REGISTRY_PASSWORD" && -t 0 ]]; then
+    read -r -s -p "请输入镜像仓库密码(用户 $REGISTRY_USER): " REGISTRY_PASSWORD || { printf '\n' >&2; exit 1; }
+    printf '\n' >&2
+fi
+if [[ -n "$REGISTRY_USER" || -n "$REGISTRY_PASSWORD" || -n "$REGISTRY_PASSWORD_FILE" ]]; then
     [[ -n "${REGISTRY_USER:-}" && -n "${REGISTRY_PASSWORD:-}" ]] || { error '仓库用户名和密码必须同时提供'; exit 1; }
     registry="${IMAGE%%/*}"
     if [[ "$IMAGE" != */* || ( "$registry" != *.* && "$registry" != *:* && "$registry" != localhost ) ]]; then registry=docker.io; fi
     printf '%s' "$REGISTRY_PASSWORD" | docker login --username "$REGISTRY_USER" --password-stdin "$registry"
+    unset REGISTRY_PASSWORD
 fi
 docker image inspect "$IMAGE" >/dev/null 2>&1 || docker pull "$IMAGE"
 if docker container inspect "$NAME" >/dev/null 2>&1; then

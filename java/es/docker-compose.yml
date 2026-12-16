@@ -12,8 +12,9 @@ services:
     environment:
       - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
       - cluster.name=${CLUSTER_NAME:-es-cluster}
+      - ES_NODE_NAME=${ES_NODE_NAME:-elasticsearch}
       # 对于单机测试，如果是单节点模式，这里可以保持elasticsearch自己作为master
-      - cluster.initial_master_nodes=elasticsearch
+      - cluster.initial_master_nodes=${ES_NODE_NAME:-elasticsearch}
       - bootstrap.memory_lock=true
       - TZ=Asia/Shanghai
     ports:

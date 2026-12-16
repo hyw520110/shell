@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Genymotion(genymobile) 一键安装/更新/卸载（Linux）
 # 用法:
-#   sudo ./genymobile.sh install [version] [--dir /opt/genymobile]
-#   sudo ./genymobile.sh update  [version]
-#   ./genymobile.sh uninstall [--dir /opt/genymobile]
-#   ./genymobile.sh status
+#   sudo ./genymotion.sh install [version]
+#   sudo ./genymotion.sh update  [version]
+#   ./genymotion.sh uninstall [--dir /opt/genymobile]
+#   ./genymotion.sh status
 
 set -euo pipefail
 
@@ -43,12 +43,26 @@ download(){
   local url="$1" out="$2"
   info "下载: $url"
   if have_cmd curl; then
-    curl -fL --retry 3 -o "$out" "$url"
+    curl -fL --connect-timeout 10 --max-time 300 --retry 2 -o "$out" "$url"
   elif have_cmd wget; then
-    wget -O "$out" "$url"
+    wget --timeout=30 --tries=3 -O "$out" "$url"
   else
     err "缺少 curl/wget"; exit 1
   fi
+}
+
+# 命令所在目录不等于安装目录，卸载前必须确认产品文件与目录边界。
+is_genymotion_dir(){
+  local dir real home
+  dir="$1"
+  [[ -d "$dir" ]] || return 1
+  real=$(readlink -f -- "$dir") || return 1
+  home=$(readlink -f -- "$HOME") || return 1
+  case "$real" in
+    /|/opt|/usr|/usr/local|/home|/root|/etc|/var|/tmp|/opt/home|"$home"|*/bin|*/sbin) return 1 ;;
+  esac
+  [[ -x "$real/genymotion" ]] || return 1
+  [[ -f "$real/.genymotion-version" || -x "$real/gmtool" || -x "$real/genymotion-player" ]]
 }
 
 # 自动发现安装目录（支持非默认位置）
@@ -79,13 +93,14 @@ discover_install_dirs(){
   local seen=" " d
   for d in "${dirs[@]:-}"; do
     [[ -z "$d" ]] && continue
+    is_genymotion_dir "$d" || continue
     case "$seen" in *" $d "*) ;; *) echo "$d"; seen="$seen$d ";; esac
   done
 }
 
 installed_version(){
   local dir
-  for dir in $(discover_install_dirs); do
+  while IFS= read -r dir; do
     if [[ -f "$dir/.genymotion-version" ]]; then cat "$dir/.genymotion-version"; return; fi
     # 尝试从 binary 属性/字符串猜测
     if [[ -x "$dir/genymotion" ]]; then
@@ -93,7 +108,7 @@ installed_version(){
       v=$("$dir/genymotion" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)
       if [[ -n "$v" ]]; then echo "$v"; return; fi
     fi
-  done
+  done < <(discover_install_dirs)
   # 从安装包文件名猜测
   local binfile
   for binfile in "$INSTALL_DIR"/genymotion-*-linux_*.bin "$DEFAULT_INSTALL_DIR"/genymotion-*-linux_*.bin; do
@@ -114,7 +129,9 @@ candidate_urls(){
   local v="$1" arch="$2"
   # 官方下载地址格式（可能随版本变动，提供多个候选）
   echo "https://dl.genymotion.com/releases/genymotion-${v}/genymotion-${v}-linux_${arch}.bin"
-  echo "https://dl.genymotion.com/releases/genymotion-${v}/genymotion-${v}-linux_x64.bin"
+  if [[ "$arch" == x86_64 ]]; then
+    echo "https://dl.genymotion.com/releases/genymotion-${v}/genymotion-${v}-linux_x64.bin"
+  fi
 }
 
 pick_url(){
@@ -122,9 +139,9 @@ pick_url(){
   while IFS= read -r url; do
     [[ -z "$url" ]] && continue
     if have_cmd curl; then
-      if curl -fsI -L "$url" >/dev/null 2>&1; then echo "$url"; return 0; fi
+      if curl -fsI -L --connect-timeout 5 --max-time 15 "$url" >/dev/null 2>&1; then echo "$url"; return 0; fi
     else
-      if wget --spider -q "$url" >/dev/null 2>&1; then echo "$url"; return 0; fi
+      if wget --spider -q --timeout=15 --tries=1 "$url" >/dev/null 2>&1; then echo "$url"; return 0; fi
     fi
   done < <(candidate_urls "$v" "$arch")
   return 1
@@ -202,14 +219,14 @@ remove_links_pointing_to(){
     local p="$BIN_DIR/$bin"
     if [[ -L "$p" ]]; then
       local real; real=$(readlink -f "$p" 2>/dev/null || true)
-      if [[ "$real" == "$target_dir"* ]]; then
+      if [[ "$real" == "${target_dir%/}/"* ]]; then
         rm -f "$p"
         info "已移除链接 $p"
       fi
     elif [[ -f "$p" ]]; then
       # 非链接但属于该目录
       local real; real=$(readlink -f "$p" 2>/dev/null || true)
-      if [[ "$real" == "$target_dir"* ]]; then
+      if [[ "$real" == "${target_dir%/}/"* ]]; then
         rm -f "$p"
         info "已移除 $p"
       fi
@@ -218,18 +235,28 @@ remove_links_pointing_to(){
 }
 
 do_uninstall(){
-  local removed=0
-  local dir
+  local removed=0 explicit_dir=0
+  local dir candidates
   # 允许指定 --dir
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      -d|--dir) INSTALL_DIR="$2"; shift 2 ;;
-      *) shift ;;
+      -d|--dir)
+        [[ $# -ge 2 && -n "$2" ]] || { err '--dir 缺少目录'; return 1; }
+        INSTALL_DIR="$2"; explicit_dir=1; shift 2 ;;
+      *) err "未知卸载参数: $1"; return 1 ;;
     esac
   done
 
-  for dir in $(discover_install_dirs); do
-    [[ -d "$dir" ]] || continue
+  if [[ "$explicit_dir" == 1 ]]; then
+    is_genymotion_dir "$INSTALL_DIR" || { err "拒绝卸载未经确认的安装目录: $INSTALL_DIR"; return 1; }
+    candidates="$INSTALL_DIR"
+  else
+    candidates=$(discover_install_dirs)
+  fi
+  while IFS= read -r dir; do
+    [[ -n "$dir" ]] || continue
+    is_genymotion_dir "$dir" || { err "拒绝卸载未经确认的安装目录: $dir"; return 1; }
+    dir=$(readlink -f -- "$dir") || return 1
     info "发现安装目录: $dir"
     remove_links_pointing_to "$dir"
     # 同时清理指向该目录的 /usr/local/bin 链接
@@ -237,7 +264,7 @@ do_uninstall(){
       local p="$BIN_DIR/$bin"
       if [[ -L "$p" ]]; then
         local real; real=$(readlink -f "$p" 2>/dev/null || true)
-        if [[ "$real" == "$dir"* ]]; then rm -f "$p"; info "已移除链接 $p"; fi
+        if [[ "$real" == "${dir%/}/"* ]]; then rm -f "$p"; info "已移除链接 $p"; fi
       fi
     done
 
@@ -257,7 +284,7 @@ do_uninstall(){
         err "无权限删除 $dir，请使用 sudo: sudo $0 uninstall --dir $dir"
       fi
     fi
-  done
+  done <<< "$candidates"
 
   # 清理遗留安装包（如 /opt/genymobile/genymotion-*.bin）
   local parent

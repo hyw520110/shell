@@ -55,9 +55,9 @@ download(){
   local url="$1" out="$2"
   info "下载: $url"
   if have_cmd curl; then
-    curl -fL --retry 3 -o "$out" "$url"
+    curl -fL --connect-timeout 10 --max-time 300 --retry 2 -o "$out" "$url"
   elif have_cmd wget; then
-    wget -O "$out" "$url"
+    wget --timeout=30 --tries=3 -O "$out" "$url"
   else
     err "缺少 curl/wget"; exit 1
   fi
@@ -84,8 +84,9 @@ resolve_version(){
   if [[ -z "$v" ]]; then
     # 回退到一个已知可用版本（pavlobu/deskreen 常见发布）
     v="2.0.4"
-    warn "无法自动获取最新版本，回退到 v${v}（可手动指定版本）"
+    warn "无法自动获取最新版本，回退到 v${v}（可手动指定版本）" >&2
   fi
+  [[ "$v" =~ ^[0-9]+(\.[0-9]+)+([._+-][A-Za-z0-9.-]+)?$ ]] || { err '版本号格式无效'; return 1; }
   echo "$v"
 }
 
@@ -95,13 +96,18 @@ candidate_urls(){
   local base="https://github.com/${REPO}/releases/download/v${v}"
   local base2="https://github.com/${REPO}/releases/download/${v}"
   # 常见命名
-  echo "${base}/Deskreen-${v}.AppImage"
   echo "${base}/Deskreen-${v}-linux-${arch}.AppImage"
-  echo "${base}/Deskreen-${v}-x86_64.AppImage"
-  echo "${base}/deskreen_${v}_amd64.deb"
-  echo "${base2}/Deskreen-${v}.AppImage"
   echo "${base2}/Deskreen-${v}-linux-${arch}.AppImage"
-  echo "${base2}/deskreen_${v}_amd64.deb"
+  if [[ "$arch" == x86_64 ]]; then
+    echo "${base}/Deskreen-${v}.AppImage"
+    echo "${base}/Deskreen-${v}-x86_64.AppImage"
+    echo "${base}/deskreen_${v}_amd64.deb"
+    echo "${base2}/Deskreen-${v}.AppImage"
+    echo "${base2}/deskreen_${v}_amd64.deb"
+  else
+    echo "${base}/deskreen_${v}_arm64.deb"
+    echo "${base2}/deskreen_${v}_arm64.deb"
+  fi
 }
 
 pick_url(){
@@ -110,9 +116,9 @@ pick_url(){
     [[ -z "$url" ]] && continue
     # 用 HEAD 探测
     if have_cmd curl; then
-      if curl -fsI -L "$url" >/dev/null 2>&1; then echo "$url"; return 0; fi
+      if curl -fsI -L --connect-timeout 5 --max-time 15 "$url" >/dev/null 2>&1; then echo "$url"; return 0; fi
     else
-      if wget --spider -q "$url" >/dev/null 2>&1; then echo "$url"; return 0; fi
+      if wget --spider -q --timeout=15 --tries=1 "$url" >/dev/null 2>&1; then echo "$url"; return 0; fi
     fi
   done < <(candidate_urls "$v" "$arch")
   return 1

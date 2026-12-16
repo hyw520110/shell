@@ -38,12 +38,12 @@ MongoDB 安装脚本 (Linux)
 选项:
   -h, --help                 显示帮助
   -m, --mode MODE            安装模式: host|docker|auto (默认: host)
-  -d, --dir DIR              安装目录 (默认: root=/opt/mongodb, 普通用户=$HOME/mongodb)
+  -d, --dir DIR              安装目录 (默认: root=/opt/mongodb, 普通用户=$HOME/mongodb；host 安装需要 root)
   -w, --download-dir DIR     安装包下载/查找目录 (默认: root=/opt/softs, 普通用户=$HOME/Downloads)
   -p, --port PORT            端口号 (默认: ${PORT})
   -u, --user USER            运行用户/属主 (host 模式, 默认: ${USR})
   -g, --group GROUP          运行用户组 (host 模式, 默认: ${GROUP})
-  --dry-run                  试运行（docker/auto 模式）
+  --dry-run                  只读预览，不安装或修改数据
   --uninstall                卸载（docker/auto 模式；host 模式请手动清理服务与目录）
 
 环境变量: INSTALL_DIR/DOWNLOAD_DIR/PORT/INSTALL_MODE 也可覆盖；MONGODB_INSTALL_DIR/MONGODB_DOWNLOAD_DIR 可覆盖默认值
@@ -58,6 +58,10 @@ EOF
 
 parse_args() {
     while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -m|--mode|-d|--dir|-w|--download-dir|-p|--port|-u|--user|-g|--group)
+                [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || { echo "参数缺少值: $1" >&2; exit 1; } ;;
+        esac
         case "$1" in
             -h|--help) show_usage; exit 0 ;;
             -m|--mode)
@@ -83,6 +87,7 @@ parse_args() {
 }
 
 parse_args "$@"
+[[ "$PORT" =~ ^[0-9]{1,5}$ ]] && (( 10#$PORT > 0 && 10#$PORT <= 65535 )) || { echo '端口无效' >&2; exit 1; }
 
 # 路径随安装目录动态计算
 CONF_FILE="${INSTALL_DIR}/mongo/conf/mongodb.conf"
@@ -124,6 +129,23 @@ if [[ "$UNINSTALL_MODE" == true ]]; then
     echo "可手动执行: systemctl stop mongodb && systemctl disable mongodb && rm -rf '$INSTALL_DIR/mongo' '$SERVICE_FILE'" >&2
     exit 1
 fi
+
+if [[ "$DRY_RUN" == true ]]; then
+    printf '预览: 主机安装 MongoDB，目录 %s，端口 %s，运行用户 %s；实际安装需要 root。\n' "$INSTALL_DIR" "$PORT" "$USR"
+    [[ ! -e "$INSTALL_DIR/mongo" ]] || printf '已有安装/数据目录，实际安装将拒绝覆盖。\n'
+    exit 0
+fi
+
+[[ "${EUID:-$(id -u)}" -eq 0 ]] || { echo 'host 安装需要 root；只预览请使用 --dry-run。' >&2; exit 1; }
+[[ "$INSTALL_DIR" == /* && "$INSTALL_DIR" != / && "$INSTALL_DIR" != "$HOME" ]] || { echo '安装目录必须为独立绝对路径' >&2; exit 1; }
+command -v realpath >/dev/null || { echo '需要 realpath 校验安装路径' >&2; exit 1; }
+INSTALL_DIR=$(realpath -m -- "$INSTALL_DIR") || exit 1
+DOWNLOAD_DIR=$(realpath -m -- "$DOWNLOAD_DIR") || exit 1
+OPS_ROOT=$(cd "$SCRIPT_DIR_SELF/../.." && pwd -P)
+for path in "$INSTALL_DIR" "$DOWNLOAD_DIR"; do
+    case "$path" in /|"$HOME"|"$OPS_ROOT"|"$OPS_ROOT"/*) echo '拒绝将运行数据写入根目录、主目录或运维仓库' >&2; exit 1 ;; esac
+done
+[[ ! -e "$INSTALL_DIR/mongo" && ! -L "$INSTALL_DIR/mongo" ]] || { echo '已有 MongoDB 安装/数据目录，拒绝覆盖。' >&2; exit 1; }
 
 # 导入公共脚本
 source "$SCRIPT_DIR_SELF/../../os/bin/os_common.sh"
@@ -408,8 +430,7 @@ detect_mongodb() {
       fi
 }
 check_permission
-# 调试代码，方便脚本重复执行
-rm -rf ${INSTALL_DIR}/mongo
+mkdir -p -- "$INSTALL_DIR" "$DOWNLOAD_DIR"
 if ! command -v "mongosh" &> /dev/null; then
   echo "安装mongosh:https://www.mongodb.com/try/download/shell"
 fi

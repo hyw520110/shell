@@ -225,27 +225,37 @@ uninstall_dir_jdk() {
 
 # 卸载包管理器安装的 JDK（Linux）
 uninstall_package_jdk() {
-    local version="$1"
+    local version="$1" manager="" package
+    local packages=() runner=()
     info "正在卸载包管理器安装的 JDK $version (Linux)..."
-
     if command -v dnf &>/dev/null; then
-        sudo dnf remove -y "java-*openjdk*$version*" "java-*jdk*$version*" 2>/dev/null || true
+        manager=dnf
     elif command -v yum &>/dev/null; then
-        sudo yum remove -y "java-*openjdk*$version*" "java-*jdk*$version*" 2>/dev/null || true
+        manager=yum
     elif command -v apt-get &>/dev/null; then
-        sudo apt-get purge -y "openjdk-*-$version*" "oracle-java*$version*" 2>/dev/null || true
-        sudo apt-get autoremove -y 2>/dev/null || true
+        manager=apt-get
     else
         error "未找到支持的包管理器 (dnf/yum/apt-get)"
         return 1
     fi
-
-    # 清理 /usr/lib/jvm 残留
-    if [ -d "/usr/lib/jvm" ]; then
-        sudo rm -rf "/usr/lib/jvm"/jdk-"$version"* 2>/dev/null || true
-        sudo rm -rf "/usr/lib/jvm"/java-"$version"* 2>/dev/null || true
+    if [ "$manager" = apt-get ]; then
+        command -v dpkg-query >/dev/null || return 1
+        while IFS= read -r package; do
+            case "$package" in openjdk-"$version"-*|oracle-java"$version"-*) packages+=("$package") ;; esac
+        done < <(dpkg-query -W -f='${binary:Package}\n' 2>/dev/null)
+    else
+        command -v rpm >/dev/null || return 1
+        while IFS= read -r package; do
+            case "$package" in java-"$version"-openjdk*|java-1."$version".0-openjdk*|java-"$version"-jdk*) packages+=("$package") ;; esac
+        done < <(rpm -qa --qf '%{NAME}\n')
     fi
-
+    [ "${#packages[@]}" -gt 0 ] || return 1
+    [ "${EUID:-$(id -u)}" -eq 0 ] || runner=(sudo)
+    if [ "$manager" = apt-get ]; then
+        "${runner[@]}" apt-get purge -y -- "${packages[@]}" || return 1
+    else
+        "${runner[@]}" "$manager" remove -y -- "${packages[@]}" || return 1
+    fi
     success "JDK $version 包管理器卸载完成"
     return 0
 }
@@ -254,6 +264,19 @@ uninstall_package_jdk() {
 is_jdk_dir() {
     local dir="$1"
     [ -x "$dir/bin/java" ] || [ -x "$dir/Contents/Home/bin/java" ]
+}
+
+# 读取发行元数据，不执行 Java，也不以目录名中的版本子串决定卸载目标。
+jdk_major_version() {
+    local dir="$1" release version
+    release="$dir/release"
+    [ ! -f "$dir/Contents/Home/release" ] || release="$dir/Contents/Home/release"
+    [ -f "$release" ] || return 1
+    version=$(sed -n 's/^JAVA_VERSION="\([^"]*\)".*/\1/p' "$release" | head -n 1)
+    version="${version#1.}"
+    version="${version%%[!0-9]*}"
+    [[ "$version" =~ ^[1-9][0-9]*$ ]] || return 1
+    printf '%s\n' "$version"
 }
 
 # 在指定 prefix 下查找并卸载
@@ -265,38 +288,15 @@ uninstall_from_prefix() {
     [ -d "$prefix" ] || return 1
 
     if [ -n "$version" ]; then
-        # 精确匹配常见命名
-        local cand
-        for cand in "$prefix/jdk-$version" "$prefix/jdk$version" "$prefix/java-$version" "$prefix/jdk-${version}."* "$prefix/jdk-${version}-"*; do
-            [ -e "$cand" ] || continue
-            uninstall_dir_jdk "$cand"
+        local item major
+        while IFS= read -r item; do
+            [ -n "$item" ] || continue
+            is_jdk_dir "$item" || continue
+            major=$(jdk_major_version "$item") || continue
+            [ "$major" = "$version" ] || continue
+            uninstall_dir_jdk "$item"
             return $?
-        done
-        # 模糊匹配：目录名包含版本号且像 JDK
-        local matched
-        matched="$(find "$prefix" -mindepth 1 -maxdepth 1 \( -type d -o -type l \) \( -name "jdk*${version}*" -o -name "java*${version}*" -o -name "*-${version}*" -o -name "*${version}.*" \) 2>/dev/null | sort)"
-        local item
-        while IFS= read -r item; do
-            [ -n "$item" ] || continue
-            if is_jdk_dir "$item"; then
-                uninstall_dir_jdk "$item"
-                return $?
-            fi
-        done <<< "$matched"
-        # 兜底：探测目录内 java -version（适配非常规命名）
-        while IFS= read -r item; do
-            [ -n "$item" ] || continue
-            [ -d "$item" ] || [ -L "$item" ] || continue
-            local jbin=""
-            if [ -x "$item/bin/java" ]; then jbin="$item/bin/java"; fi
-            if [ -x "$item/Contents/Home/bin/java" ]; then jbin="$item/Contents/Home/bin/java"; fi
-            if [ -n "$jbin" ]; then
-                if "$jbin" -version 2>&1 | grep -qE "(\"| )${version}([\". _]|$)"; then
-                    uninstall_dir_jdk "$item"
-                    return $?
-                fi
-            fi
-        done <<< "$(find "$prefix" -mindepth 1 -maxdepth 1 \( -type d -o -type l \) 2>/dev/null | sort)" 
+        done < <(find "$prefix" -mindepth 1 -maxdepth 1 \( -type d -o -type l \) 2>/dev/null | sort)
         return 1
     else
         # 未指定版本：卸载该 prefix 下所有看起来像 JDK 的目录/链接
@@ -304,7 +304,7 @@ uninstall_from_prefix() {
         local item
         for item in "$prefix"/jdk-* "$prefix"/java-* "$prefix"/*jdk* "$prefix"/*java*; do
             [ -e "$item" ] || continue
-            if is_jdk_dir "$item" || [[ "$(basename "$item")" == jdk-* ]] || [[ "$(basename "$item")" == java-* ]]; then
+            if is_jdk_dir "$item" && jdk_major_version "$item" >/dev/null; then
                 uninstall_dir_jdk "$item" || true
                 found_any=true
             fi

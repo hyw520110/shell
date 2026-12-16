@@ -41,18 +41,21 @@ ops_external_dir() {
     printf '%s\n'  "$target"
 }
 
-MODE="${1:---help}"
-[[ $# == 0 ]] || shift
+MODE=backup
+case "${1:-}" in
+    backup|export) MODE="$1"; shift ;;
+esac
 INSTALL_DIR="${TIDB_INSTALL_DIR:-/opt/tidb}"
 BACKUP_DIR="${TIDB_BACKUP_DIR:-/data/tidb/backup}"
 HOST="${TIDB_HOST:-127.0.0.1}"
 PORT="${TIDB_PORT:-4000}"
 DB_USER="${TIDB_USER:-root}"
 PASSWORD="${MYSQL_PWD:-${TIDB_PASSWORD:-}}"
+PASSWORD_PROVIDED="${MYSQL_PWD+x}${TIDB_PASSWORD+x}"
 DATABASE="${TIDB_DATABASE:-all}"
 TABLE="" COMPRESS=1 DRY_RUN=0 RETENTION_DAYS="${TIDB_RETENTION_DAYS:-7}" CLEANUP=1
 help() {
-    echo "用法: $0 backup|export [-d INSTALL_DIR] [-b OUTPUT_DIR] [-H HOST] [-P PORT] [-u USER] [-p PASSWORD] [-D DATABASE]"
+    echo "用法: $0 [backup|export] [-d INSTALL_DIR] [-b OUTPUT_DIR] [-H HOST] [-P PORT] [-u USER] [-p PASSWORD] [-D DATABASE]"
     echo 'export 另支持 -t TABLE、--no-compress；两种模式支持 --dry-run、--retention-days N、--no-cleanup。'
     echo '建议用 MYSQL_PWD(兼容 TIDB_PASSWORD) 提供密码；不输出密码。默认保留本模式 7 天内的文件。'
     echo '环境变量默认值: TIDB_INSTALL_DIR/TIDB_BACKUP_DIR/TIDB_HOST/TIDB_PORT/TIDB_USER/TIDB_DATABASE/TIDB_RETENTION_DAYS/MYSQL_PWD。'
@@ -72,7 +75,7 @@ while [[ $# -gt 0 ]]; do
                 -H|--host) HOST="$2" ;;
                 -P|--port) PORT="$2" ;;
                 -u|--user) DB_USER="$2" ;;
-                -p|--password) PASSWORD="$2" ;;
+                -p|--password) PASSWORD="$2"; PASSWORD_PROVIDED=1 ;;
                 -D|--database) DATABASE="$2" ;;
                 -t|--table) [[ "$MODE" == export ]] || { echo 'backup 不接受 --table' >&2; exit 1; }; TABLE="$2" ;;
                 --retention-days) RETENTION_DAYS="$2" ;;
@@ -101,6 +104,10 @@ if [[ "$DRY_RUN" == 1 ]]; then
 fi
 for dep in mysql mysqldump; do command -v "$dep" >/dev/null || { echo "缺少命令: $dep" >&2; exit 1; }; done
 if [[ "$COMPRESS" == 1 ]]; then command -v gzip >/dev/null || { echo '缺少 gzip' >&2; exit 1; }; fi
+if [[ -z "$PASSWORD_PROVIDED" && -t 0 ]]; then
+    read -r -s -p "请输入 TiDB/MySQL 密码(用户 $DB_USER，可留空): " PASSWORD || { printf '\n' >&2; exit 1; }
+    printf '\n' >&2
+fi
 mysql_args=(-h "$HOST" -P "$PORT" -u "$DB_USER")
 MYSQL_PWD="$PASSWORD" mysql "${mysql_args[@]}" -e 'SELECT 1' >/dev/null
 if [[ "$DATABASE" == all ]]; then

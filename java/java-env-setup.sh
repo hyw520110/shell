@@ -624,7 +624,7 @@ SERVER_APPS=(
     "SonarQube:../sonarqube/bin/install-sonarqube.sh:代码质量管控:推荐"
     "Dubbo Admin:dubbo-admin/install-dubbo-admin.sh:服务治理:推荐"
     "SkyWalking:../apm/skywalking/bin/install.sh:链路追踪:可选"
-    "Jenkins:../cicd/jenkins/install.sh:持续集成/CI:可选"
+    "Jenkins:../cicd/jenkins/jenkins.sh:持续集成/CI:可选"
     "Spug:../cicd/spug/bin/install-spug.sh:自动化发布/运维平台:可选"
     "ZooKeeper:zookeeper/install-zookeeper.sh:分布式协调服务:可选"
     "ActiveMQ:../mq/activemq/bin/install.sh:传统消息队列:可选"

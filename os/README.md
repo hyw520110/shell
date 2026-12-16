@@ -24,9 +24,9 @@ bash os/disk/disk-clean.sh --jenkins --jenkins-jobs my-job --jenkins-days 0 --je
 
 必须明确指定任务全名；默认仅清理 7 天前且超出最近 2 条的构建，始终保留最近成功和永久保留记录。通过 Jenkins 原生 API 清理，跳过运行中、排队和工作区被占用的任务。`--jenkins-generated` 额外清理闲置 Jenkins 数据目录内的 Maven `target`；不删除源码、任务配置、凭据、外部工作区或部署目录。先预演再执行，历史记录及其制品删除后不可恢复。
 
-启动器入口清理已集成为 `disk-clean.sh` 菜单 17（`--run 17`），用户级重复/失效 `.desktop` 直接删除，系统级失效软链通过 `ensure_sudo` 自动提权后删除；非交互模式仅提示需手动 sudo，不会阻塞。该功能仅保留 `disk-clean.sh` 一份实现，不另设独立脚本。
+Linux 启动器入口清理使用 `disk-clean.sh` 菜单 17（`--run 17`），需要 Python 3。只读预演列出具体候选；无法解析的文件提示后跳过。用户级重复/失效 `.desktop` 在确认后删除；系统级失效软链通过 `ensure_sudo` 提权，非交互模式不等待密码。
 
-Maven 旧版本缓存清理为菜单 18（`--run 18`）：**不清空本地仓库**，每个 artifact 至少保留最新版本与体积最大的版本；SNAPSHOT 默认跳过；仅删除 `MAVEN_CLEAN_WORKSPACES`（默认 `~/work ~/workspace`）中所有 `pom.xml` 未引用、且超过 `MAVEN_CLEAN_MIN_DAYS`（默认 60）未修改的旧版本目录，以及 `*.lastUpdated`/`_remote.repositories` 标记文件。可用 `MAVEN_REPO` 指定仓库。先 `--dry-run` 预览；需要强制全量清理时用 `java/build-tools/maven/clean-maven.sh`（会删除过期 SNAPSHOT 与不活跃 Release）。
+Linux Maven 清理使用菜单 18（`--run 18`），仅删除超过 `MAVEN_CLEAN_MIN_DAYS`（默认 60 天）的 `*.lastUpdated` 失败下载标记，保留所有版本的制品、POM、SNAPSHOT 和 `_remote.repositories`。可用 `MAVEN_REPO` 指定仓库；不依赖 Python，不根据简单 POM 扫描推断依赖是否仍被使用。先执行 `--run 18 --dry-run` 查看具体候选。
 
 ## 目录结构
 
