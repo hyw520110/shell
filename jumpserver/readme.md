@@ -25,13 +25,13 @@ JumpServer 是广受欢迎的开源堡垒机，支持资产管理、权限控制
 cd jumpserver
 
 # 使用默认设置安装
-sudo ./bin/install-jumpserver.sh
+sudo ./bin/jumpserver.sh
 
 # 指定域名和端口
-sudo ./bin/install-jumpserver.sh --domain jump.example.com --port 80
+sudo ./bin/jumpserver.sh --domain jump.example.com --port 80
 
 # 配置自启动
-sudo ./bin/install-jumpserver.sh --auto-start
+sudo ./bin/jumpserver.sh --auto-start
 ```
 
 ### 访问控制台
@@ -48,20 +48,20 @@ sudo ./bin/install-jumpserver.sh --auto-start
 
 ```bash
 # 交互式卸载
-sudo ./bin/uninstall-jumpserver.sh
+sudo ./bin/unjumpserver.sh
 
 # 强制卸载
-sudo ./bin/uninstall-jumpserver.sh --force
+sudo ./bin/unjumpserver.sh --force
 
 # 保留数据文件卸载
-sudo ./bin/uninstall-jumpserver.sh --keep-data
+sudo ./bin/unjumpserver.sh --keep-data
 ```
 
 ---
 
 ## 📝 脚本说明
 
-### install-jumpserver.sh - 安装脚本
+### jumpserver.sh - 安装脚本
 
 | 选项 | 说明 | 默认值 |
 |------|------|--------|
@@ -77,7 +77,7 @@ sudo ./bin/uninstall-jumpserver.sh --keep-data
 | `--dry-run` | 试运行模式 | `false` |
 | `--uninstall` | 卸载模式 | `false` |
 
-### uninstall-jumpserver.sh - 卸载脚本
+### unjumpserver.sh - 卸载脚本
 
 | 选项 | 说明 | 默认值 |
 |------|------|--------|
@@ -253,8 +253,8 @@ docker exec -i jms_mysql mysql -ujumpserver -p jumpserver < jumpserver_backup.sq
 ```
 jumpserver/
 ├── bin/
-│   ├── install-jumpserver.sh  # 安装脚本
-│   ├── uninstall-jumpserver.sh # 卸载脚本
+│   ├── jumpserver.sh  # 安装脚本
+│   ├── unjumpserver.sh # 卸载脚本
 │   ├── startup.sh             # 启动脚本
 │   ├── stop.sh                # 停止脚本
 │   └── status.sh              # 状态检查脚本

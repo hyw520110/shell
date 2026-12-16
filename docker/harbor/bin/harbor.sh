@@ -23,12 +23,11 @@ readonly HARBOR_OFFLINE_PACKAGE="harbor-offline-installer-${HARBOR_VERSION}.tgz"
 readonly HARBOR_DOWNLOAD_URL="https://github.com/goharbor/harbor/releases/download/${HARBOR_VERSION}/${HARBOR_OFFLINE_PACKAGE}"
 readonly DEFAULT_INSTALL_DIR="/data/harbor"
 readonly DEFAULT_HARBOR_DOMAIN="harbor.local"
-readonly DEFAULT_HARBOR_PASSWORD="Harbor12345"
 
 # === 全局变量 ===
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 HARBOR_DOMAIN="$DEFAULT_HARBOR_DOMAIN"
-HARBOR_PASSWORD="$DEFAULT_HARBOR_PASSWORD"
+HARBOR_PASSWORD=""  # 首次安装随机生成，保存至 $INSTALL_DIR/config/.harbor_password
 HARBOR_PORT="80"
 HARBOR_HTTPS_PORT="443"
 WITH_TRIVY="true"  # 是否安装 Trivy 漏洞扫描
@@ -75,7 +74,7 @@ Harbor 是一个开源的容器镜像仓库，支持：
 - 镜像签名（Notary）
 - Web 管理界面
 
-用法：./bin/install-harbor.sh [选项]
+用法：./bin/harbor.sh [选项]
 
 选项:
     -h, --help                  显示此帮助信息
@@ -83,7 +82,7 @@ Harbor 是一个开源的容器镜像仓库，支持：
     --domain DOMAIN             Harbor 访问域名 (默认：harbor.local)
     --port PORT                 HTTP 端口 (默认：80)
     --https-port PORT           HTTPS 端口 (默认：443)
-    --password PWD              admin 初始密码 (默认：Harbor12345)
+    --password PWD              admin 初始密码 (默认：随机生成，保存至安装目录 config/.harbor_password)
     --with-trivy                安装 Trivy 漏洞扫描 (默认：安装)
     --without-trivy             不安装 Trivy 漏洞扫描
     --with-notary               安装 Notary 镜像签名
@@ -94,19 +93,19 @@ Harbor 是一个开源的容器镜像仓库，支持：
 
 示例:
     # 使用默认设置安装
-    sudo ./bin/install-harbor.sh
+    sudo ./bin/harbor.sh
     
     # 指定域名和密码
-    sudo ./bin/install-harbor.sh --domain registry.example.com --password MyPwd123
+    sudo ./bin/harbor.sh --domain registry.example.com --password MyPwd123
     
     # 不安装漏洞扫描
-    sudo ./bin/install-harbor.sh --without-trivy
+    sudo ./bin/harbor.sh --without-trivy
     
     # 配置自启动
-    sudo ./bin/install-harbor.sh --auto-start
+    sudo ./bin/harbor.sh --auto-start
     
     # 卸载
-    sudo ./bin/install-harbor.sh --uninstall
+    sudo ./bin/harbor.sh --uninstall
 
 使用指南:
     1. 访问 Harbor: http://<domain>:<port>
@@ -326,6 +325,29 @@ extract_harbor() {
     print_success "解压完成"
 }
 
+# === 凭据管理 ===
+# 优先命令行传入值；其次从配置目录隐藏文件读取（重装复用）；
+# 均无则随机生成并写入隐藏文件（权限 600），保证首次安装即强随机凭据
+ensure_secret() {
+    local file="$1" varname="$2" desc="$3"
+    local val="${!varname:-}" fval
+    if [[ -f "$file" ]]; then
+        fval="$(tr -d '\r\n' < "$file")"
+        [[ -n "$fval" ]] && val="$fval"
+    fi
+    if [[ -z "$val" ]]; then
+        val="$(openssl rand -base64 18 2>/dev/null | tr -d '/+=\n' | head -c 18)"
+        [[ -n "$val" ]] || val="$(openssl rand -hex 12)"
+        mkdir -p "$(dirname "$file")" 2>/dev/null || true
+        ( umask 077; printf '%s\n' "$val" > "$file" )
+        print_info "已生成随机${desc}，保存至: $file（请妥善保管）"
+    elif [[ ! -f "$file" ]]; then
+        mkdir -p "$(dirname "$file")" 2>/dev/null || true
+        ( umask 077; printf '%s\n' "$val" > "$file" )
+    fi
+    printf -v "$varname" '%s' "$val"
+}
+
 # === 生成 Harbor 配置文件 ===
 generate_harbor_config() {
     print_header "生成 Harbor 配置文件"
@@ -335,6 +357,9 @@ generate_harbor_config() {
         return
     fi
     
+    mkdir -p "$INSTALL_DIR/config"
+    ensure_secret "$INSTALL_DIR/config/.harbor_password" HARBOR_PASSWORD "Harbor管理员密码"
+
     local HARBOR_YML="$INSTALL_DIR/harbor/harbor.yml"
     
     # 备份原文件
@@ -761,6 +786,7 @@ main() {
     echo "  访问域名：$HARBOR_DOMAIN"
     echo "  HTTP 端口：$HARBOR_PORT"
     echo "  管理员密码：$HARBOR_PASSWORD"
+    echo "  凭据文件：$INSTALL_DIR/config/.harbor_password（权限 600，请妥善保管）"
     echo "  安装 Trivy: $WITH_TRIVY"
     echo "  安装 Notary: $WITH_NOTARY"
     echo "  自动启动：$AUTO_START"

@@ -27,8 +27,14 @@ echo 部署成功: %file%
 endlocal
 goto :eof
 
-:: 配置仓库URL
-set "repoUrl=http://maven.shangjinuu.com:8081/nexus/content/repositories"
+:: 配置仓库URL（命令行参数或 NEXUS_URL 环境变量提供，不内置地址）
+if not "%~1"=="" set "repoUrl=%~1"
+if not defined repoUrl if defined NEXUS_URL set "repoUrl=%NEXUS_URL%"
+if not defined repoUrl (
+    echo 错误: 未提供仓库地址。用法: deploy-maven.bat [仓库根URL]，或设置 NEXUS_URL 环境变量
+    pause
+    exit /b 1
+)
 
 :: 定义待部署的文件及配置
 set "deployments=^

@@ -29,8 +29,8 @@ readonly DEFAULT_BOOTSTRAP_TOKEN=$(openssl rand -hex 16)
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 JUMPSERVER_DOMAIN="$DEFAULT_JUMPSERVER_DOMAIN"
 JUMPSERVER_PORT="8080"
-DB_PASSWORD="jumpserver123"
-REDIS_PASSWORD="jumpserver123"
+DB_PASSWORD=""
+REDIS_PASSWORD=""
 SECRET_KEY="$DEFAULT_SECRET_KEY"
 BOOTSTRAP_TOKEN="$DEFAULT_BOOTSTRAP_TOKEN"
 AUTO_START=false
@@ -74,15 +74,15 @@ JumpServer 是广受欢迎的开源堡垒机，支持：
 - 多协议支持：SSH、RDP、VNC、Telnet、MySQL、PostgreSQL 等
 - 自动化运维：批量命令、文件分发、任务执行
 
-用法：./bin/install-jumpserver.sh [选项]
+用法：./bin/jumpserver.sh [选项]
 
 选项:
     -h, --help                  显示此帮助信息
     -d, --dir DIR               安装目录 (默认：/data/jumpserver)
     --domain DOMAIN             JumpServer 访问域名 (默认：jumpserver.local)
     --port PORT                 访问端口 (默认：8080)
-    --db-password PWD           数据库密码 (默认：jumpserver123)
-    --redis-password PWD        Redis 密码 (默认：jumpserver123)
+    --db-password PWD           数据库密码 (默认：随机生成，保存至 $INSTALL_DIR/config/.db_password)
+    --redis-password PWD        Redis 密码 (默认：随机生成，保存至 $INSTALL_DIR/config/.redis_password)
     --secret-key KEY            SECRET_KEY (默认：随机生成)
     --bootstrap-token TOKEN     BOOTSTRAP_TOKEN (默认：随机生成)
     --auto-start                配置自启动服务
@@ -91,22 +91,22 @@ JumpServer 是广受欢迎的开源堡垒机，支持：
 
 示例:
     # 使用默认设置安装
-    sudo ./bin/install-jumpserver.sh
+    sudo ./bin/jumpserver.sh
     
     # 指定域名和端口
-    sudo ./bin/install-jumpserver.sh --domain jump.example.com --port 80
+    sudo ./bin/jumpserver.sh --domain jump.example.com --port 80
     
     # 配置自启动
-    sudo ./bin/install-jumpserver.sh --auto-start
+    sudo ./bin/jumpserver.sh --auto-start
     
     # 卸载
-    sudo ./bin/install-jumpserver.sh --uninstall
+    sudo ./bin/jumpserver.sh --uninstall
 
 使用指南:
     1. 访问 JumpServer: http://<domain>:<port>
     2. 默认账号：admin
-    3. 默认密码：admin123 (首次登录请修改)
-    4. 修改密码后请妥善保管
+    3. 初始凭据由安装脚本随机生成，保存在: $JUMP_CONFIG_DIR/.db_password 与 .redis_password
+    4. Web 管理员账号 admin，首次登录后在界面内修改密码
 
 更多信息：https://www.jumpserver.org/
 EOF
@@ -278,6 +278,29 @@ EOF
     print_success "环境变量配置生成完成"
 }
 
+# === 凭据管理 ===
+# 优先命令行/环境变量传入值；其次从配置目录隐藏文件读取（重装复用）；
+# 均无则随机生成并写入隐藏文件（权限 600），保证首次安装即强随机凭据
+ensure_secret() {
+    local file="$1" varname="$2" desc="$3"
+    local val="${!varname:-}" fval
+    if [[ -f "$file" ]]; then
+        fval="$(tr -d '\r\n' < "$file")"
+        [[ -n "$fval" ]] && val="$fval"
+    fi
+    if [[ -z "$val" ]]; then
+        val="$(openssl rand -base64 18 2>/dev/null | tr -d '/+=\n' | head -c 18)"
+        [[ -n "$val" ]] || val="$(openssl rand -hex 12)"
+        mkdir -p "$(dirname "$file")" 2>/dev/null || true
+        ( umask 077; printf '%s\n' "$val" > "$file" )
+        print_info "已生成随机${desc}，保存至: $file（请妥善保管）"
+    elif [[ ! -f "$file" ]]; then
+        mkdir -p "$(dirname "$file")" 2>/dev/null || true
+        ( umask 077; printf '%s\n' "$val" > "$file" )
+    fi
+    printf -v "$varname" '%s' "$val"
+}
+
 # === 创建 docker-compose.yml ===
 create_docker_compose() {
     print_header "创建 Docker Compose 配置文件"
@@ -287,6 +310,10 @@ create_docker_compose() {
         return
     fi
     
+    JUMP_CONFIG_DIR="$INSTALL_DIR/config"
+    mkdir -p "$JUMP_CONFIG_DIR"
+    ensure_secret "$JUMP_CONFIG_DIR/.db_password" DB_PASSWORD "数据库密码"
+    ensure_secret "$JUMP_CONFIG_DIR/.redis_password" REDIS_PASSWORD "Redis 密码"
     cat > "$INSTALL_DIR/docker-compose.yml" << 'EOF'
 version: '3.8'
 
@@ -522,8 +549,7 @@ fi
 echo ""
 echo "JumpServer 启动完成！"
 echo "访问地址：http://localhost:<PORT>"
-echo "默认账号：admin"
-echo "默认密码：admin123"
+echo "数据库/Redis 凭据: $JUMP_CONFIG_DIR/.db_password、.redis_password"
 echo "查看日志：docker-compose logs -f core"
 EOF
     
@@ -602,8 +628,8 @@ fi
 echo ""
 echo "=== JumpServer 访问信息 ==="
 echo "访问地址：http://${JUMPSERVER_DOMAIN}:${JUMPSERVER_PORT}"
-echo "管理员账号：admin"
-echo "管理员密码：admin123"
+echo "管理员账号：admin（首次登录后在 Web 界面修改密码）"
+echo "数据库/Redis 凭据文件: $JUMP_CONFIG_DIR/.db_password、.redis_password"
 echo ""
 
 echo "=== 资源使用 ==="
@@ -767,8 +793,8 @@ ${GREEN}JumpServer 安装成功！${NC}
 
 ${BOLD}安装目录:${NC} $INSTALL_DIR
 ${BOLD}访问地址:${NC} http://${JUMPSERVER_DOMAIN}:${JUMPSERVER_PORT}
-${BOLD}管理员账号:${NC} admin
-${BOLD}管理员密码:${NC} admin123
+${BOLD}管理员账号:${NC} admin（首次登录后在 Web 界面修改密码）
+${BOLD}凭据文件:${NC} $JUMP_CONFIG_DIR/.db_password、.redis_password
 
 ${BOLD}常用命令:${NC}
   启动服务：cd $INSTALL_DIR && ./bin/startup.sh

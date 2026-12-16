@@ -11,7 +11,7 @@ services:
       - discovery.type=single-node
       - bootstrap.memory_lock=${MEMORY_LOCK:-false}
       - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
-      - ELASTIC_PASSWORD=${ES_PASSWORD:-elastic123}
+      - ELASTIC_PASSWORD=${ES_PASSWORD:?必须通过环境变量 ES_PASSWORD 提供 Elasticsearch 密码}
       - xpack.security.enabled=true
       - xpack.security.enrollment.enabled=false
     ulimits:
@@ -62,7 +62,7 @@ services:
     environment:
       - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
       - ELASTICSEARCH_USERNAME=elastic
-      - ELASTICSEARCH_PASSWORD=${ES_PASSWORD:-elastic123}
+      - ELASTICSEARCH_PASSWORD=${ES_PASSWORD:?必须通过环境变量 ES_PASSWORD 提供 Elasticsearch 密码}
       - xpack.security.enabled=true
       - xpack.security.enrollment.enabled=false
     volumes:

@@ -25,16 +25,16 @@ Nexus Repository 是强大的仓库管理器，支持 Maven、npm、Docker、PyP
 cd nexus
 
 # Docker 模式（推荐）
-sudo ./bin/install-nexus.sh
+sudo ./bin/nexus.sh
 
 # 指定端口和密码
-sudo ./bin/install-nexus.sh --port 8081 --admin-password MyPwd123
+sudo ./bin/nexus.sh --port 8081 --admin-password MyPwd123
 
 # 主机模式
-sudo ./bin/install-nexus.sh --mode host --java-home /usr/lib/jvm/java-11
+sudo ./bin/nexus.sh --mode host --java-home /usr/lib/jvm/java-11
 
 # 配置自启动
-sudo ./bin/install-nexus.sh --auto-start
+sudo ./bin/nexus.sh --auto-start
 ```
 
 ### 访问控制台
@@ -51,20 +51,20 @@ sudo ./bin/install-nexus.sh --auto-start
 
 ```bash
 # 交互式卸载
-sudo ./bin/uninstall-nexus.sh
+sudo ./bin/unnexus.sh
 
 # 强制卸载
-sudo ./bin/uninstall-nexus.sh --force
+sudo ./bin/unnexus.sh --force
 
 # 保留数据文件卸载
-sudo ./bin/uninstall-nexus.sh --keep-data
+sudo ./bin/unnexus.sh --keep-data
 ```
 
 ---
 
 ## 📝 脚本说明
 
-### install-nexus.sh - 安装脚本
+### nexus.sh - 安装脚本
 
 | 选项 | 说明 | 默认值 |
 |------|------|--------|
@@ -78,7 +78,7 @@ sudo ./bin/uninstall-nexus.sh --keep-data
 | `--dry-run` | 试运行模式 | `false` |
 | `--uninstall` | 卸载模式 | `false` |
 
-### uninstall-nexus.sh - 卸载脚本
+### unnexus.sh - 卸载脚本
 
 | 选项 | 说明 | 默认值 |
 |------|------|--------|
@@ -100,7 +100,7 @@ sudo ./bin/uninstall-nexus.sh --keep-data
 使用 Docker 容器化部署：
 
 ```bash
-sudo ./bin/install-nexus.sh --mode docker
+sudo ./bin/nexus.sh --mode docker
 ```
 
 **优点：**
@@ -113,7 +113,7 @@ sudo ./bin/install-nexus.sh --mode docker
 直接在宿主机安装，需要 Java 环境：
 
 ```bash
-sudo ./bin/install-nexus.sh --mode host --java-home /usr/lib/jvm/java-11
+sudo ./bin/nexus.sh --mode host --java-home /usr/lib/jvm/java-11
 ```
 
 **优点：**
@@ -361,8 +361,8 @@ du -sh /data/nexus/data/*
 ```
 nexus/
 ├── bin/
-│   ├── install-nexus.sh     # 安装脚本
-│   ├── uninstall-nexus.sh   # 卸载脚本
+│   ├── nexus.sh     # 安装脚本
+│   ├── unnexus.sh   # 卸载脚本
 │   ├── startup.sh           # 启动脚本
 │   ├── stop.sh              # 停止脚本
 │   ├── status.sh            # 状态检查脚本

@@ -97,9 +97,14 @@ start_minio_service() {
         exit 1
     fi
     
-    # 设置默认凭据
-    export MINIO_ROOT_USER=${MINIO_ROOT_USER:-"minioadmin"}
-    export MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD:-"minioadmin"}
+    # 设置凭据：优先环境变量/命令行，其次安装脚本生成的隐藏凭据文件（~/.minio/.access_key、.secret_key）
+    local cred_dir="${MINIO_CRED_DIR:-$HOME/.minio}"
+    export MINIO_ROOT_USER=${MINIO_ROOT_USER:-$(sed -n '1p' "$cred_dir/.access_key" 2>/dev/null)}
+    export MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD:-$(sed -n '1p' "$cred_dir/.secret_key" 2>/dev/null)}
+    if [[ -z "$MINIO_ROOT_USER" || -z "$MINIO_ROOT_PASSWORD" ]]; then
+        print_error "未找到凭据（可用 -u/-w 指定，或设置 MINIO_CRED_DIR 指向安装生成的凭据目录）"
+        exit 1
+    fi
     
     print_info "正在启动 MinIO 服务器..."
     print_info "数据目录: $data_dir"
@@ -139,8 +144,8 @@ show_help() {
   -d, --data-dir DIR    指定 MinIO 数据目录 (默认: $HOME/minio-data)
   -p, --port PORT       指定 API 端口 (默认: 9000)
   -c, --console-port PORT  指定控制台端口 (默认: 9001)
-  -u, --username USER   指定管理员用户名 (默认: minioadmin)
-  -w, --password PASS   指定管理员密码 (默认: minioadmin)
+  -u, --username USER   指定管理员用户名 (默认: 读取 ~/.minio/.access_key)
+  -w, --password PASS   指定管理员密码 (默认: 读取 ~/.minio/.secret_key)
   -h, --help           显示此帮助信息
 
 示例:

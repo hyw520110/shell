@@ -15,7 +15,7 @@ services:
     container_name: dtrack-pgsql
     environment:
       - POSTGRES_USER=admin
-      - POSTGRES_PASSWORD=@sec#2021
+      - POSTGRES_PASSWORD=${DTRACK_DB_PASSWORD:?必须通过环境变量 DTRACK_DB_PASSWORD 提供数据库密码}
     volumes:
 #      - 'dtrack-pgsql:/var/lib/postgresql/data'
       - ./data/postgresql:/var/lib/postgresql/data
@@ -35,7 +35,7 @@ services:
       - ALPINE_DATABASE_URL=jdbc:postgresql://dtrack-pgsql:5432/dtrack
       - ALPINE_DATABASE_DRIVER=org.postgresql.Driver
       - ALPINE_DATABASE_USERNAME=admin
-      - ALPINE_DATABASE_PASSWORD=@sec#2021
+      - ALPINE_DATABASE_PASSWORD=${ALPINE_DB_PASSWORD:?必须通过环境变量 ALPINE_DB_PASSWORD 提供数据库密码}
       - ALPINE_DATABASE_POOL_ENABLED=true
       - ALPINE_DATABASE_POOL_MAX_SIZE=20
       - ALPINE_DATABASE_POOL_MIN_IDLE=10

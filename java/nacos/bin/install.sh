@@ -420,6 +420,9 @@ create_docker_standalone_compose() {
 
     mkdir -p "$install_dir"/{conf,data,logs}
 
+    # 认证 Token：优先命令行/环境变量，其次隐藏文件，缺失则随机生成（compose 与 conf 共用）
+    ensure_nacos_token "$install_dir/conf/.nacos_token"
+
     cat > "$install_dir/$DOCKER_COMPOSE_FILE" << EOF
 version: '3.8'
 
@@ -443,7 +446,7 @@ services:
       - MYSQL_SERVICE_PASSWORD=root
       - MYSQL_SERVICE_DB_PARAM=characterEncoding=utf8&connectTimeout=1000&socketTimeout=3000&autoReconnect=true&useSSL=false&allowPublicKeyRetrieval=true
       - NACOS_AUTH_ENABLE=true
-      - NACOS_AUTH_TOKEN=SecretKey012345678901234567890123456789012345678901234567890123456789
+      - NACOS_AUTH_TOKEN=${NACOS_AUTH_TOKEN}
       - NACOS_AUTH_IDENTITY_KEY=nacos
       - NACOS_AUTH_IDENTITY_VALUE=nacos
       - TZ=Asia/Shanghai
@@ -1029,8 +1032,16 @@ is_valid_nacos_token_secret() {
 
 ensure_nacos_token_secret() {
     local config_file="$1"
+    local forced="${2:-}"
     local key="nacos.core.auth.plugin.nacos.token.secret.key"
     local current_value
+
+    # 优先使用外部传入的 Token（与 compose 中 NACOS_AUTH_TOKEN 保持一致）
+    if [[ -n "$forced" ]] && is_valid_nacos_token_secret "$forced"; then
+        update_config_value "$config_file" "$key" "$forced"
+        echo "配置文件：$config_file 中配置项 '$key' 已同步外部 Token。"
+        return 0
+    fi
 
     current_value="$(get_config_value "$config_file" "$key" || true)"
     if is_valid_nacos_token_secret "$current_value"; then
@@ -1042,6 +1053,25 @@ ensure_nacos_token_secret() {
         echo "配置文件：$config_file 中配置项 '$key' 不是有效 Base64 密钥，重新生成。"
     fi
     update_config_value "$config_file" "$key" "$(random_base64_secret)"
+}
+
+# Nacos 认证 Token：优先命令行/环境变量，其次 conf/.nacos_token 隐藏文件（重装复用），
+# 均无则随机生成并写入（权限 600），供 compose 与 application.properties 共用
+ensure_nacos_token() {
+    local file="$1"
+    local val="${NACOS_AUTH_TOKEN:-}" fval
+    if [[ -f "$file" ]]; then
+        fval="$(tr -d '\r\n' < "$file")"
+        [[ -n "$fval" ]] && val="$fval"
+    fi
+    if [[ -z "$val" ]]; then
+        val="$(random_base64_secret)"
+        ( umask 077; printf '%s\n' "$val" > "$file" )
+        echo "已生成随机 Nacos 认证 Token，保存至: $file（请妥善保管）"
+    elif [[ ! -f "$file" ]]; then
+        ( umask 077; printf '%s\n' "$val" > "$file" )
+    fi
+    NACOS_AUTH_TOKEN="$val"
 }
 
 normalize_nacos_mysql_url() {
@@ -1451,7 +1481,7 @@ if [ "$INSTALL_MODE" != "docker" ]; then
 
     # 安全配置
     echo "--- 正在配置安全密钥 ---"
-    ensure_nacos_token_secret "$conf_file"
+    ensure_nacos_token_secret "$conf_file" "${NACOS_AUTH_TOKEN:-}"
     ensure_config_value "$conf_file" "nacos.core.auth.server.identity.key" "$(random_ascii_secret 32)"
     ensure_config_value "$conf_file" "nacos.core.auth.server.identity.value" "$(random_ascii_secret 32)"
     # java17的话需要在启动脚本中添加JVM参数不然会启动报错

@@ -76,12 +76,12 @@ parse_arguments() {
 # === 检查是否已安装 ===
 check_installed() {
     if [[ ! -d "$INSTALL_DIR" ]]; then
-        print_error "XXL-JOB 未安装，请先运行 install-xxl-job.sh"
+        print_error "XXL-JOB 未安装，请先运行 xxl-job.sh"
         exit 1
     fi
     
     if [[ ! -f "$INSTALL_DIR/$DOCKER_COMPOSE_FILE" ]]; then
-        print_error "未找到 docker-compose.yml，请先运行 install-xxl-job.sh"
+        print_error "未找到 docker-compose.yml，请先运行 xxl-job.sh"
         exit 1
     fi
 }

@@ -30,16 +30,16 @@ ELK 是 Elasticsearch、Logstash、Kibana 的简称，是目前最流行的开�
 cd elk
 
 # Docker 模式（推荐，自动检测 Docker）
-sudo ./bin/install-elk.sh
+sudo ./bin/elk.sh
 
 # 指定端口和组件
-sudo ./bin/install-elk.sh --es-port 9200 --kibana-port 5601 --components elk+filebeat
+sudo ./bin/elk.sh --es-port 9200 --kibana-port 5601 --components elk+filebeat
 
 # 配置自启动
-sudo ./bin/install-elk.sh --auto-start
+sudo ./bin/elk.sh --auto-start
 
 # 主机模式（需要预先安装 Java 11+）
-sudo ./bin/install-elk.sh --mode host
+sudo ./bin/elk.sh --mode host
 ```
 
 ### 访问控制台
@@ -57,20 +57,20 @@ Kibana: http://localhost:5601
 
 ```bash
 # 交互式卸载
-sudo ./bin/uninstall-elk.sh
+sudo ./bin/unelk.sh
 
 # 强制卸载
-sudo ./bin/uninstall-elk.sh --force
+sudo ./bin/unelk.sh --force
 
 # 保留数据文件卸载
-sudo ./bin/uninstall-elk.sh --keep-data
+sudo ./bin/unelk.sh --keep-data
 ```
 
 ---
 
 ## 📝 脚本说明
 
-### install-elk.sh - 安装脚本
+### elk.sh - 安装脚本
 
 | 选项 | 说明 | 默认值 |
 |------|------|--------|
@@ -88,7 +88,7 @@ sudo ./bin/uninstall-elk.sh --keep-data
 | `--dry-run` | 试运行模式 | `false` |
 | `--uninstall` | 卸载模式 | `false` |
 
-### uninstall-elk.sh - 卸载脚本
+### unelk.sh - 卸载脚本
 
 | 选项 | 说明 | 默认值 |
 |------|------|--------|
@@ -111,10 +111,10 @@ sudo ./bin/uninstall-elk.sh --keep-data
 
 ```bash
 # 自动检测并安装
-sudo ./bin/install-elk.sh
+sudo ./bin/elk.sh
 
 # 强制使用 Docker 模式
-sudo ./bin/install-elk.sh --mode docker
+sudo ./bin/elk.sh --mode docker
 ```
 
 **优点：**
@@ -129,7 +129,7 @@ sudo ./bin/install-elk.sh --mode docker
 - 系统参数优化（vm.max_map_count 等）
 
 ```bash
-sudo ./bin/install-elk.sh --mode host
+sudo ./bin/elk.sh --mode host
 ```
 
 **适用场景：**
@@ -409,8 +409,8 @@ curl -u elastic:elastic123 "http://localhost:9200/_cat/indices?v&s=store.size:de
 ```
 elk/
 ├── bin/
-│   ├── install-elk.sh     # 安装脚本
-│   ├── uninstall-elk.sh   # 卸载脚本
+│   ├── elk.sh     # 安装脚本
+│   ├── unelk.sh   # 卸载脚本
 │   ├── startup.sh         # 启动脚本
 │   ├── stop.sh            # 停止脚本
 │   └── status.sh          # 状态检查脚本

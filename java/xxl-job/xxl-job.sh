@@ -215,7 +215,7 @@ show_usage() {
     cat << 'EOF'
 XXL-JOB一键安装配置脚本
 
-用法: ./install-xxl-job.sh [选项]
+用法: ./xxl-job.sh [选项]
 
 选项:
     -h, --help                  显示此帮助信息
@@ -250,15 +250,15 @@ XXL-JOB一键安装配置脚本
     JDK 8+ - Java 运行环境 (如不使用 Docker)
 
 示例:
-    ./install-xxl-job.sh                           # 使用默认设置安装
-    ./install-xxl-job.sh --port 19080             # 指定端口
-    ./install-xxl-job.sh --mysql-host 192.168.1.100 --mysql-password 123456
-    ./install-xxl-job.sh --uninstall              # 卸载XXL-JOB
-    ./install-xxl-job.sh --dry-run                # 试运行模式
+    ./xxl-job.sh                           # 使用默认设置安装
+    ./xxl-job.sh --port 19080             # 指定端口
+    ./xxl-job.sh --mysql-host 192.168.1.100 --mysql-password YOUR_PASSWORD
+    ./xxl-job.sh --uninstall              # 卸载XXL-JOB
+    ./xxl-job.sh --dry-run                # 试运行模式
 
 使用指南:
     1. 安装完成后，访问: http://localhost:18080/xxl-job-admin
-    2. 默认账号: admin / 123456
+    2. 初始账号: admin / 123456（官方初始化默认值，首次登录后请立即在界面修改）
     3. 在业务项目中集成 Executor 执行器
     4. 在管理界面创建任务并配置调度规则
 
@@ -409,8 +409,8 @@ check_mysql_connection() {
             print_info "  2. 环境变量: XXL_JOB_MYSQL_HOST/HOST/USER/PASS"
             print_info ""
             print_info "示例:"
-            print_info "  ./install-xxl-job.sh --mysql-host 127.0.0.1 --mysql-port 3306 --mysql-username root --mysql-password 123456"
-            print_info "  XXL_JOB_MYSQL_PASSWORD=123456 ./install-xxl-job.sh"
+            print_info "  ./xxl-job.sh --mysql-host 127.0.0.1 --mysql-port 3306 --mysql-username root --mysql-password YOUR_PASSWORD"
+            print_info "  XXL_JOB_MYSQL_PASSWORD=YOUR_PASSWORD ./xxl-job.sh"
             exit 1
         fi
     fi
@@ -576,7 +576,7 @@ start_xxl_job() {
     
     print_success "XXL-JOB 启动成功"
     print_info "访问地址: http://localhost:${XXL_JOB_PORT}/xxl-job-admin"
-    print_info "默认账号: admin / 123456"
+    print_info "初始账号: admin / 123456（首次登录后请立即修改）"
 }
 
 install_host_xxl_job() {
@@ -818,7 +818,7 @@ main() {
     print_header "安装完成!"
     print_success "XXL-JOB 已成功安装并启动"
     print_info "访问地址: http://localhost:${XXL_JOB_PORT}/xxl-job-admin"
-    print_info "默认账号: admin / 123456"
+    print_info "初始账号: admin / 123456（首次登录后请立即修改）"
     print_info "安装目录: $INSTALL_DIR"
     
     print_info "常用命令:"

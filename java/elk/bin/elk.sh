@@ -43,7 +43,7 @@ AUTO_START=false
 ASSUME_YES=false
 DRY_RUN=false
 UNINSTALL_MODE=false
-ES_PASSWORD="elastic123"  # Elasticsearch 内置用户密码
+ES_PASSWORD=""  # Elasticsearch 内置用户密码（首次安装随机生成，保存至 config/.es_password）
 
 # === 工具函数 ===
 print_info() {
@@ -144,7 +144,7 @@ ELK 是 Elasticsearch、Logstash、Kibana 的简称，用于日志收集、分�
 - Filebeat: 轻量级日志采集器（可选）
 - Metricbeat: 指标采集器（可选）
 
-用法：./bin/install-elk.sh [选项]
+用法：./bin/elk.sh [选项]
 
 选项:
     -h, --help                      显示此帮助信息
@@ -153,7 +153,7 @@ ELK 是 Elasticsearch、Logstash、Kibana 的简称，用于日志收集、分�
     --kibana-port PORT              Kibana 端口 (默认：5601)
     --ls-port PORT                  Logstash HTTP 端口 (默认：5044)
     --version VERSION               ELK 版本 (默认：8.11.1)
-    --es-password PWD               Elasticsearch 密码 (默认：elastic123)
+    --es-password PWD               Elasticsearch 密码 (默认：随机生成，保存至安装目录 config/.es_password)
     --components COMPS              安装组件 (elk|elk+filebeat|elk+metricbeat，默认：elk)
     --memory-lock                   锁定内存 (提升 ES 性能，需要足够内存)
     --mode MODE                     安装模式 (auto|docker|host，默认：auto)
@@ -164,19 +164,19 @@ ELK 是 Elasticsearch、Logstash、Kibana 的简称，用于日志收集、分�
 
 示例:
     # Docker 模式（推荐）
-    ./bin/install-elk.sh
+    ./bin/elk.sh
     
     # 指定端口和组件
-    ./bin/install-elk.sh --es-port 9200 --kibana-port 5601 --components elk+filebeat
+    ./bin/elk.sh --es-port 9200 --kibana-port 5601 --components elk+filebeat
     
     # 主机模式安装（需要预先安装 Java）
-    ./bin/install-elk.sh --mode host
+    ./bin/elk.sh --mode host
     
     # 配置自启动
-    ./bin/install-elk.sh --auto-start
+    ./bin/elk.sh --auto-start
     
     # 卸载
-    ./bin/install-elk.sh --uninstall
+    ./bin/elk.sh --uninstall
 
 使用指南:
     Docker 模式:
@@ -401,6 +401,29 @@ docker_install() {
     fi
 }
 
+# === 凭据管理 ===
+# 优先命令行/环境变量传入值；其次从配置目录隐藏文件读取（重装复用）；
+# 均无则随机生成并写入隐藏文件（权限 600），保证首次安装即强随机凭据
+ensure_secret() {
+    local file="$1" varname="$2" desc="$3"
+    local val="${!varname:-}" fval
+    if [[ -f "$file" ]]; then
+        fval="$(tr -d '\r\n' < "$file")"
+        [[ -n "$fval" ]] && val="$fval"
+    fi
+    if [[ -z "$val" ]]; then
+        val="$(openssl rand -base64 18 2>/dev/null | tr -d '/+=\n' | head -c 18)"
+        [[ -n "$val" ]] || val="$(openssl rand -hex 12)"
+        mkdir -p "$(dirname "$file")" 2>/dev/null || true
+        ( umask 077; printf '%s\n' "$val" > "$file" )
+        print_info "已生成随机${desc}，保存至: $file（请妥善保管）"
+    elif [[ ! -f "$file" ]]; then
+        mkdir -p "$(dirname "$file")" 2>/dev/null || true
+        ( umask 077; printf '%s\n' "$val" > "$file" )
+    fi
+    printf -v "$varname" '%s' "$val"
+}
+
 # === 创建 Docker Compose 文件 ===
 create_docker_compose() {
     print_header "创建 Docker Compose 配置文件"
@@ -410,6 +433,8 @@ create_docker_compose() {
         return
     fi
     
+    mkdir -p "$INSTALL_DIR/config"
+    ensure_secret "$INSTALL_DIR/config/.es_password" ES_PASSWORD "Elasticsearch 密码"
     local memory_lock_config=""
     if [[ "$MEMORY_LOCK" == "true" ]]; then
         memory_lock_config="    memlock: -1"
@@ -830,7 +855,7 @@ fi
 
 echo ""
 echo "=== Elasticsearch 集群状态 ==="
-curl -s -u elastic:${ES_PASSWORD:-elastic123} "http://localhost:${ES_PORT:-9200}/_cluster/health?pretty" 2>/dev/null || echo "无法连接 Elasticsearch"
+curl -s -u elastic:${ES_PASSWORD} "http://localhost:${ES_PORT:-9200}/_cluster/health?pretty" 2>/dev/null || echo "无法连接 Elasticsearch"
 
 echo ""
 echo "=== 资源使用 ==="
@@ -1360,6 +1385,7 @@ ${BOLD}Kibana:${NC} http://localhost:${KIBANA_PORT}
 ${BOLD}Logstash:${NC} localhost:${LS_HTTP_PORT}
 ${BOLD}账号:${NC} elastic
 ${BOLD}密码:${NC} $ES_PASSWORD
+${BOLD}凭据文件:${NC} $INSTALL_DIR/config/.es_password（权限 600，请妥善保管）
 
 ${BOLD}常用命令:${NC}
 EOF

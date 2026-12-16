@@ -25,16 +25,16 @@ Harbor 是一个开源的容器镜像仓库，支持镜像漏洞扫描、镜像�
 cd harbor
 
 # 使用默认设置安装
-sudo ./bin/install-harbor.sh
+sudo ./bin/harbor.sh
 
 # 指定域名和密码
-sudo ./bin/install-harbor.sh --domain registry.example.com --password MyPwd123
+sudo ./bin/harbor.sh --domain registry.example.com --password MyPwd123
 
 # 不安装漏洞扫描
-sudo ./bin/install-harbor.sh --without-trivy
+sudo ./bin/harbor.sh --without-trivy
 
 # 配置自启动
-sudo ./bin/install-harbor.sh --auto-start
+sudo ./bin/harbor.sh --auto-start
 ```
 
 ### 访问控制台
@@ -64,20 +64,20 @@ docker pull <domain>:80/library/myimage:tag
 
 ```bash
 # 交互式卸载
-sudo ./bin/uninstall-harbor.sh
+sudo ./bin/unharbor.sh
 
 # 强制卸载
-sudo ./bin/uninstall-harbor.sh --force
+sudo ./bin/unharbor.sh --force
 
 # 保留数据文件卸载
-sudo ./bin/uninstall-harbor.sh --keep-data
+sudo ./bin/unharbor.sh --keep-data
 ```
 
 ---
 
 ## 📝 脚本说明
 
-### install-harbor.sh - 安装脚本
+### harbor.sh - 安装脚本
 
 | 选项 | 说明 | 默认值 |
 |------|------|--------|
@@ -95,7 +95,7 @@ sudo ./bin/uninstall-harbor.sh --keep-data
 | `--dry-run` | 试运行模式 | `false` |
 | `--uninstall` | 卸载模式 | `false` |
 
-### uninstall-harbor.sh - 卸载脚本
+### unharbor.sh - 卸载脚本
 
 | 选项 | 说明 | 默认值 |
 |------|------|--------|
@@ -265,8 +265,8 @@ docker exec -i harbor-db psql -U postgres registry < registry_backup.sql
 ```
 harbor/
 ├── bin/
-│   ├── install-harbor.sh    # 安装脚本
-│   ├── uninstall-harbor.sh  # 卸载脚本
+│   ├── harbor.sh    # 安装脚本
+│   ├── unharbor.sh  # 卸载脚本
 │   ├── startup.sh           # 启动脚本
 │   ├── stop.sh              # 停止脚本
 │   └── status.sh            # 状态检查脚本

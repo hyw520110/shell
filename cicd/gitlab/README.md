@@ -299,20 +299,25 @@ Runner 配置持久化到宿主机 `./data/runner` 目录，重新部署不会�
 
 ```bash
 # 基本用法
-./GitLabAPI.sh <GitLab_URL> <PRIVATE_TOKEN>
+./bin/GitLabAPI.sh <GitLab_URL> <PRIVATE_TOKEN>
 
 # 示例
-./GitLabAPI.sh http://gitlab.example.com glpat-xxxxxxxxxxxx
+./bin/GitLabAPI.sh http://gitlab.example.com glpat-xxxxxxxxxxxx
 
-# 交互式输入 Token（使用默认 URL）
-./GitLabAPI.sh
+# 交互式输入 Token（URL 必填）
+./bin/GitLabAPI.sh http://gitlab.example.com
+
+# 环境变量方式（URL/Token 不落盘）
+GITLAB_URL=http://gitlab.example.com GITLAB_TOKEN=glpat-xxxxxxxxxxxx ./bin/GitLabAPI.sh --no-zip
 ```
 
 ### 输出
 
-- `report/GitLab_result.html` — 有效项目报表（含分支详情）
-- `report/unoccupied_projects_lists.html` — 空置项目报表
-- `report/report-<时间戳>.zip` — 报表压缩包
+报表写入 `~/reports/gitlab/gitlab-<时间戳>/`（可用 `--output DIR` 或 `GITLAB_REPORT_DIR` 覆盖），不污染源码目录：
+
+- `GitLab_result.html` — 有效项目报表（含分支详情）
+- `unoccupied_projects_lists.html` — 空置项目报表
+- `report.zip` — 报表压缩包（含 projects.json / summary.json）
 
 ---
 
@@ -470,14 +475,14 @@ gitlab/
 │   ├── uninstall-gitlab.sh  # 卸载脚本
 │   ├── startup.sh           # 启动脚本
 │   ├── stop.sh              # 停止脚本
-│   └── status.sh            # 状态检查脚本
+│   ├── status.sh            # 状态检查脚本
+│   └── GitLabAPI.sh         # 仓库统计工具（只读）
 ├── data/
 │   ├── config/              # GitLab 配置
 │   ├── logs/                # GitLab 日志
 │   ├── data/                # GitLab 数据
 │   └── runner/              # GitLab Runner 配置
 ├── docker-compose.yml       # Docker Compose 配置（含 GitLab + Runner）
-├── GitLabAPI.sh             # 仓库统计工具
 └── .env                     # 环境变量配置
 ```
 

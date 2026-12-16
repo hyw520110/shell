@@ -22,13 +22,12 @@ readonly NEXUS_VERSION="3.69.0-02"
 readonly NEXUS_IMAGE="sonatype/nexus3"
 readonly DEFAULT_INSTALL_DIR="$HOME/nexus"
 readonly DEFAULT_NEXUS_PORT="8081"
-readonly DEFAULT_ADMIN_PASSWORD="admin123"
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads}"
 
 # === 全局变量 ===
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 NEXUS_PORT="$DEFAULT_NEXUS_PORT"
-ADMIN_PASSWORD="$DEFAULT_ADMIN_PASSWORD"
+ADMIN_PASSWORD=""  # 首次安装随机生成，保存至 $INSTALL_DIR/config/.admin_password
 INSTALL_MODE="auto"  # auto, docker, host
 JAVA_HOME=""
 AUTO_START=false
@@ -121,13 +120,13 @@ Nexus Repository 是强大的仓库管理器，支持：
 - Apt
 - 以及其他多种格式
 
-用法：./bin/install-nexus.sh [选项]
+用法：./bin/nexus.sh [选项]
 
 选项:
     -h, --help                  显示此帮助信息
     -d, --dir DIR               安装目录 (默认：/data/nexus)
     -p, --port PORT             访问端口 (默认：8081)
-    --admin-password PWD        admin 初始密码 (默认：admin123)
+    --admin-password PWD        admin 初始密码 (默认：随机生成，保存至安装目录 config/.admin_password)
     --mode MODE                 安装模式 (auto|docker|host，默认：auto)
     --java-home PATH            Java 安装路径 (主机模式需要)
     --auto-start                配置自启动服务
@@ -136,19 +135,19 @@ Nexus Repository 是强大的仓库管理器，支持：
 
 示例:
     # Docker 模式（推荐）
-    sudo ./bin/install-nexus.sh
+    sudo ./bin/nexus.sh
     
     # 指定端口和密码
-    sudo ./bin/install-nexus.sh --port 8081 --admin-password MyPwd123
+    sudo ./bin/nexus.sh --port 8081 --admin-password MyPwd123
     
     # 主机模式
-    sudo ./bin/install-nexus.sh --mode host --java-home /usr/lib/jvm/java-11
+    sudo ./bin/nexus.sh --mode host --java-home /usr/lib/jvm/java-11
     
     # 配置自启动
-    sudo ./bin/install-nexus.sh --auto-start
+    sudo ./bin/nexus.sh --auto-start
     
     # 卸载
-    sudo ./bin/install-nexus.sh --uninstall
+    sudo ./bin/nexus.sh --uninstall
 
 使用指南:
     1. 访问 Nexus: http://localhost:<port>
@@ -428,6 +427,29 @@ EOF
     print_success "Docker Compose 文件创建完成"
 }
 
+# === 凭据管理 ===
+# 优先命令行/环境变量传入值；其次从配置目录隐藏文件读取（重装复用）；
+# 均无则随机生成并写入隐藏文件（权限 600），保证首次安装即强随机凭据
+ensure_secret() {
+    local file="$1" varname="$2" desc="$3"
+    local val="${!varname:-}" fval
+    if [[ -f "$file" ]]; then
+        fval="$(tr -d '\r\n' < "$file")"
+        [[ -n "$fval" ]] && val="$fval"
+    fi
+    if [[ -z "$val" ]]; then
+        val="$(openssl rand -base64 18 2>/dev/null | tr -d '/+=\n' | head -c 18)"
+        [[ -n "$val" ]] || val="$(openssl rand -hex 12)"
+        mkdir -p "$(dirname "$file")" 2>/dev/null || true
+        ( umask 077; printf '%s\n' "$val" > "$file" )
+        print_info "已生成随机${desc}，保存至: $file（请妥善保管）"
+    elif [[ ! -f "$file" ]]; then
+        mkdir -p "$(dirname "$file")" 2>/dev/null || true
+        ( umask 077; printf '%s\n' "$val" > "$file" )
+    fi
+    printf -v "$varname" '%s' "$val"
+}
+
 # === 创建环境变量文件 ===
 create_env_file() {
     print_header "创建环境变量配置"
@@ -437,6 +459,9 @@ create_env_file() {
         return
     fi
     
+    mkdir -p "$INSTALL_DIR/config"
+    ensure_secret "$INSTALL_DIR/config/.admin_password" ADMIN_PASSWORD "Nexus管理员密码"
+
     cat > "$INSTALL_DIR/.env" << EOF
 NEXUS_VERSION=${NEXUS_VERSION}
 NEXUS_PORT=${NEXUS_PORT}
@@ -1227,6 +1252,7 @@ ${BOLD}安装目录:${NC} $INSTALL_DIR
 ${BOLD}访问地址:${NC} http://localhost:${NEXUS_PORT}
 ${BOLD}管理员账号:${NC} admin
 ${BOLD}管理员密码:${NC} $ADMIN_PASSWORD
+${BOLD}凭据文件:${NC} $INSTALL_DIR/config/.admin_password（权限 600，请妥善保管）
 
 ${BOLD}常用命令:${NC}
 EOF
@@ -1283,6 +1309,7 @@ main() {
     echo "  访问端口：$NEXUS_PORT"
     echo "  安装模式：$INSTALL_MODE"
     echo "  管理员密码：$ADMIN_PASSWORD"
+    echo "  凭据文件：$INSTALL_DIR/config/.admin_password（权限 600，请妥善保管）"
     echo "  自动启动：$AUTO_START"
     echo "  试运行：$DRY_RUN"
     echo ""

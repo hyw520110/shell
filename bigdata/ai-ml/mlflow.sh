@@ -225,8 +225,8 @@ services:
       - "9000:9000"
       - "9001:9001"
     environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
+      MINIO_ROOT_USER: ${MLFLOW_MINIO_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MLFLOW_MINIO_PASSWORD:?必须通过环境变量 MLFLOW_MINIO_PASSWORD 提供 MinIO 密码（MLFLOW_MINIO_USER 可选，默认 minioadmin）}
     volumes:
       - ./minio-data:/data
     command: server /data --console-address ":9001"

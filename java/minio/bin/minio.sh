@@ -17,9 +17,9 @@ DEFAULT_DATA_DIR="$HOME/minio/data"
 DEFAULT_CONFIG_DIR="$HOME/.minio"
 # 默认下载目录
 DEFAULT_DOWNLOAD_DIR="$HOME/Downloads"
-# 默认访问密钥和秘密密钥
-DEFAULT_ACCESS_KEY="minioadmin"
-DEFAULT_SECRET_KEY="minioadmin"
+# 默认访问密钥和秘密密钥（首次安装随机生成，保存至 $DEFAULT_CONFIG_DIR/.access_key、.secret_key）
+DEFAULT_ACCESS_KEY=""
+DEFAULT_SECRET_KEY=""
 
 # 颜色定义
 RED='\033[0;31m'
@@ -31,6 +31,29 @@ NC='\033[0m' # No Color
 # 全局变量
 ACCESS_KEY="$DEFAULT_ACCESS_KEY"
 SECRET_KEY="$DEFAULT_SECRET_KEY"
+
+# === 凭据管理 ===
+# 优先命令行传入值；其次从配置目录隐藏文件读取（重装/重启复用）；
+# 均无则随机生成并写入隐藏文件（权限 600），保证首次安装即强随机凭据
+ensure_secret() {
+    local file="$1" varname="$2" desc="$3"
+    local val="${!varname:-}" fval
+    if [[ -f "$file" ]]; then
+        fval="$(tr -d '\r\n' < "$file")"
+        [[ -n "$fval" ]] && val="$fval"
+    fi
+    if [[ -z "$val" ]]; then
+        val="$(openssl rand -base64 18 2>/dev/null | tr -d '/+=\n' | head -c 18)"
+        [[ -n "$val" ]] || val="$(openssl rand -hex 12)"
+        mkdir -p "$(dirname "$file")" 2>/dev/null || true
+        ( umask 077; printf '%s\n' "$val" > "$file" )
+        print_info "已生成随机${desc}，保存至: $file（请妥善保管）"
+    elif [[ ! -f "$file" ]]; then
+        mkdir -p "$(dirname "$file")" 2>/dev/null || true
+        ( umask 077; printf '%s\n' "$val" > "$file" )
+    fi
+    printf -v "$varname" '%s' "$val"
+}
 
 # 打印带颜色的信息
 print_info() {
@@ -978,6 +1001,11 @@ main() {
 
     detect_os
     detect_arch
+
+    # 凭据：优先命令行/隐藏文件，缺失则随机生成并保存（安装与启动共用）
+    mkdir -p "$DEFAULT_CONFIG_DIR"
+    ensure_secret "$DEFAULT_CONFIG_DIR/.access_key" ACCESS_KEY "MinIO访问密钥"
+    ensure_secret "$DEFAULT_CONFIG_DIR/.secret_key" SECRET_KEY "MinIO秘密密钥"
 
     case $action in
         "uninstall")
