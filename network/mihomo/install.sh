@@ -9,12 +9,12 @@
 # - 自动下载 GeoIP/GeoSite 数据库
 # -----------------------------------------------------------------------------
 # 用法:
-#   sudo ./install.sh                           # 交互式安装（系统级）
-#   sudo ./install.sh --install                 # 直接安装
-#   sudo ./install.sh --update                  # 更新到最新版
-#   sudo ./install.sh --uninstall               # 卸载
-#   sudo ./install.sh --config "https://sub.url/config.yaml"  # 导入订阅
-#   ./install.sh --user                         # 用户级安装（不用 sudo）
+#   ./install.sh                           # 交互式安装（用户级，默认）
+#   ./install.sh --install                 # 直接安装（用户级）
+#   ./install.sh --update                  # 更新到最新版
+#   ./install.sh --uninstall               # 卸载
+#   ./install.sh --config "https://sub.url/config.yaml"  # 导入订阅
+#   ./install.sh --system                  # 系统级安装（自动 sudo 提权）
 #   ./install.sh --mirror "https://ghproxy.net" # 使用 GitHub 镜像加速
 #   ./install.sh --proxy "http://127.0.0.1:7890" # 通过代理下载
 # =============================================================================
@@ -26,10 +26,12 @@ set -euo pipefail
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
 BLUE='\033[0;34m'; CYAN='\033[0;36m'; NC='\033[0m'
 
+VERBOSE=0
 info()  { echo -e "${BLUE}[INFO]${NC}  $*"; }
-ok()    { echo -e "${GREEN}[ OK ]${NC}  $*"; }
+ok()    { echo -e "${GREEN}[OK]${NC}  $*"; }
 warn()  { echo -e "${YELLOW}[WARN]${NC}  $*"; }
-error() { echo -e "${RED}[ERR ]${NC}  $*" >&2; }
+error() { echo -e "${RED}[ERROR]${NC}  $*" >&2; }
+debug() { [ "$VERBOSE" -eq 1 ] && echo -e "${CYAN}[DEBUG]${NC}  $*" >&2; return 0; }
 
 BINARY_NAME="mihomo"
 REPO="MetaCubeX/mihomo"
@@ -48,7 +50,7 @@ PROXY_MEMO_FILE=""   # 代理记忆文件（init_paths 后确定）
 # ---------------------------------------------------------------------------
 # 默认路径（根据安装模式动态设置）
 # ---------------------------------------------------------------------------
-INSTALL_MODE="system"  # system 或 user
+INSTALL_MODE="user"  # user（默认）或 system
 DOWNLOAD_DIR="${HOME}/Downloads"
 CONFIG_DIR=""
 INSTALL_DIR=""
@@ -67,7 +69,7 @@ SPECIFY_VERSION=""
 # ---------------------------------------------------------------------------
 usage() {
   cat <<'EOF'
-Usage: sudo ./install.sh [OPTIONS] [ACTION]
+Usage: ./install.sh [OPTIONS] [ACTION]
 
 ACTION（缺省时交互式询问）:
   --install        安装 mihomo
@@ -79,22 +81,24 @@ ACTION（缺省时交互式询问）:
 OPTIONS:
   --config URL        导入订阅链接（下载 config.yaml）
   --user              用户级安装（安装到 ~/.local/bin，配置在 ~/.config/mihomo，不用 sudo）
+  --system            系统级安装（需要 root，自动提权；安装到 /usr/local/bin，配置在 /etc/mihomo）
   --mirror URL        GitHub 镜像加速前缀（如 https://ghproxy.net）
   --proxy URL         通过指定代理下载（如 http://127.0.0.1:7890）
   --download-dir DIR  下载缓存目录（默认: ~/Downloads）
   --config-dir DIR    配置目录（默认: 系统级 /etc/mihomo，用户级 ~/.config/mihomo）
   --force             跳过所有交互确认
+  --verbose           显示调试信息
   --version VER       指定版本号（如 v1.19.29），跳过 GitHub API 查询
   --help, -h          显示本帮助
 
 示例:
-  sudo ./install.sh                                          # 系统级安装
-  sudo ./install.sh --install --mirror https://ghproxy.net   # 用镜像加速安装
-  sudo ./install.sh --config "https://example.com/sub.yaml"  # 导入订阅
-  sudo ./install.sh --update                                 # 更新
-  sudo ./install.sh --uninstall                              # 卸载
-  ./install.sh --user                                        # 用户级安装
-  ./install.sh --proxy http://127.0.0.1:7890 --install       # 通过代理下载
+  ./install.sh                                              # 用户级安装（默认）
+  ./install.sh --install --mirror https://ghproxy.net      # 用户级 + 镜像加速
+  ./install.sh --system                                    # 系统级（自动 sudo 提权）
+  ./install.sh --config "https://example.com/sub.yaml"     # 导入订阅（用户级）
+  ./install.sh --update                                    # 更新
+  ./install.sh --uninstall                                 # 卸载
+  ./install.sh --proxy http://127.0.0.1:7890 --install     # 通过代理下载
 EOF
 }
 
@@ -110,11 +114,13 @@ while [ $# -gt 0 ]; do
     --ui)                 ACTION="install_ui" ;;
     --config)         shift; SUB_CONFIG_URL="$1" ;;
     --user)           INSTALL_MODE="user" ;;
+    --system)         INSTALL_MODE="system" ;;
     --mirror)         shift; GITHUB_MIRROR="${1%/}" ;;
     --proxy)          shift; PROXY_URL="$1" ;;
     --download-dir)   shift; DOWNLOAD_DIR="$1" ;;
     --config-dir)     shift; CONFIG_DIR="$1" ;;
     --force)          FORCE=1 ;;
+    --verbose)        VERBOSE=1 ;;
     --version)        shift; SPECIFY_VERSION="$1" ;;
     --help|-h)        usage; exit 0 ;;
     *)
@@ -176,12 +182,29 @@ detect_platform() {
 }
 
 # ---------------------------------------------------------------------------
-# 权限检查
+# 权限检查与自动提权
 # ---------------------------------------------------------------------------
+# 记录原始用户（sudo 提权后仍用此用户管理文件属主）
+ORIG_USER="${MIHOMO_ORIG_USER:-}"
+[ -z "$ORIG_USER" ] && ORIG_USER="$(id -un)"
+
 check_root() {
+  # 系统级安装需要 root：自动提权重跑（sudo 会提示输入密码）
   if [ "$INSTALL_MODE" = "system" ] && [ "$(id -u)" -ne 0 ]; then
-    error "系统级安装需要 root 权限，请使用 sudo 或加 --user 用户级安装"
-    exit 1
+    info "系统级安装需要 root 权限，自动提权（sudo）..."
+    if [ -t 0 ]; then
+      # 交互终端：sudo 会提示输入密码
+      exec sudo env MIHOMO_ORIG_USER="$ORIG_USER" "$0" "$@"
+    else
+      # 非交互（如 cron/管道）：尝试免密 sudo，失败则报错
+      if sudo -n true 2>/dev/null; then
+        exec sudo -n env MIHOMO_ORIG_USER="$ORIG_USER" "$0" "$@"
+      else
+        error "系统级安装需要 root 权限，但非交互环境无法输入 sudo 密码"
+        error "请手动执行: sudo $0 $*"
+        exit 1
+      fi
+    fi
   fi
 }
 
@@ -214,7 +237,7 @@ build_url() {
 # 测试 URL 是否可达（返回 0 表示可达）
 test_url() {
   local url="$1" proxy_args=""
-  [ -n "$PROXY_URL" ] && proxy_args="--proxy $PROXY_URL"
+  [ -n "$PROXY_URL" ] && proxy_args="--proxy ${PROXY_URL}"
   curl -s -o /dev/null -w '%{http_code}' -L --connect-timeout 8 --max-time 12 $proxy_args "$url" 2>/dev/null | grep -qE '^(200|301|302|307|308)$'
 }
 
@@ -240,7 +263,7 @@ save_proxy_memo() {
   [ -z "$PROXY_URL" ] && return 0
   [ -n "$PROXY_MEMO_FILE" ] || return 0
   mkdir -p "$(dirname "$PROXY_MEMO_FILE")" 2>/dev/null || true
-  echo "$PROXY_URL" > "$PROXY_MEMO_FILE" 2>/dev/null && info "已保存代理配置（下次自动复用）: ${PROXY_MEMO_FILE}"
+  echo "$PROXY_URL" > "$PROXY_MEMO_FILE" 2>/dev/null && debug "已保存代理配置（下次自动复用）: ${PROXY_MEMO_FILE}"
 }
 
 # 交互式提示输入代理地址（IP + 端口）
@@ -253,7 +276,7 @@ prompt_proxy() {
   warn "检测不到可用的 GitHub 通道（直连与镜像均失败）"
   warn "必须通过代理才能访问 GitHub 下载 mihomo"
   local input
-  read -r -p "请输入代理地址（如 http://192.168.1.100:7890，直接回车跳过）: " input
+  read -r -p "请输入代理地址（如 http://127.0.0.1:7890 或 http://192.168.1.100:7890，直接回车跳过）: " input
   input="$(echo "$input" | tr -d '[:space:]')"
   [ -z "$input" ] && return 1
   # 补充协议前缀
@@ -301,7 +324,7 @@ detect_channel() {
   fi
   [ -n "$PROXY_URL" ] && { ok "使用指定代理: ${PROXY_URL}"; return 0; }
 
-  info "自动检测 GitHub 访问通道..."
+  debug "自动检测 GitHub 访问通道..."
 
   # 1) 直连
   if test_url "https://github.com"; then
@@ -313,6 +336,19 @@ detect_channel() {
   # 2) 上次保存的代理
   load_proxy_memo
   [ -n "$PROXY_URL" ] && return 0
+
+  # 2.5) 自动探测本地代理（proxy-server.sh 等已启动的代理，优先于镜像）
+  local local_port old_proxy
+  for local_port in 7890 7891 7894 1080 8080; do
+    old_proxy="$PROXY_URL"
+    PROXY_URL="http://127.0.0.1:${local_port}"
+    if test_url "https://github.com"; then
+      ok "检测到本地代理: ${PROXY_URL}"
+      save_proxy_memo
+      return 0
+    fi
+    PROXY_URL="$old_proxy"
+  done
 
   # 3) 镜像候选（依次测试）
   local m
@@ -343,26 +379,25 @@ download_file() {
   local actual_url
   actual_url="$(build_url "$url")"
 
-  # 代理参数
-  local proxy_args=""
+  # 代理参数（aria2c 用 --all-proxy，curl 用 --proxy）
+  local aria2_proxy="" curl_proxy=""
   if [ -n "$PROXY_URL" ]; then
-    proxy_args="--proxy $PROXY_URL"
+    aria2_proxy="--all-proxy ${PROXY_URL}"
+    curl_proxy="--proxy ${PROXY_URL}"
   fi
 
-  info "开始下载 ${desc}: $(basename "$dest")"
+  debug "开始下载 ${desc}: $(basename "$dest")"
 
   # 优先级: adl（aria2c 超集：多线程 + 断点续传 + 代理测速 + 大小校验）> aria2c > curl
   if command -v adl >/dev/null 2>&1; then
-    info "使用 adl 多线程下载"
-    adl "$actual_url" "$(dirname "$dest")" "$(basename "$dest")" || {
+    debug "使用 adl 多线程下载"
+    adl "$actual_url" "$(dirname "$dest")" "$(basename "$dest")" >/dev/null 2>&1 || {
       warn "adl 下载失败，尝试 curl ..."
-      local curl_proxy=""
-      [ -n "$PROXY_URL" ] && curl_proxy="--proxy $PROXY_URL"
       curl -L --fail --connect-timeout 30 --max-time 600 --retry 3 $curl_proxy -o "$dest" "$actual_url"
     }
   # 优先使用 aria2c（多线程加速，带超时避免卡死）
   elif command -v aria2c >/dev/null 2>&1; then
-    info "使用 aria2c 多线程下载"
+    debug "使用 aria2c 多线程下载"
     aria2c \
       --max-connection-per-server=5 \
       --continue=true \
@@ -374,19 +409,15 @@ download_file() {
       --timeout=300 \
       --max-tries=3 \
       --retry-wait=5 \
-      $proxy_args \
+      $aria2_proxy \
       --out="$(basename "$dest")" \
       --dir="$(dirname "$dest")" \
-      "$actual_url" 2>&1 || {
+      "$actual_url" >/dev/null 2>&1 || {
         warn "aria2c 下载失败，尝试 curl ..."
-        local curl_proxy=""
-        [ -n "$PROXY_URL" ] && curl_proxy="--proxy $PROXY_URL"
         curl -L --fail --connect-timeout 30 --max-time 600 --retry 3 $curl_proxy -o "$dest" "$actual_url"
       }
   else
-    info "使用 curl 下载（安装 aria2 可提速）"
-    local curl_proxy=""
-    [ -n "$PROXY_URL" ] && curl_proxy="--proxy $PROXY_URL"
+    debug "使用 curl 下载（安装 aria2 可提速）"
     curl -L --fail --connect-timeout 30 --max-time 600 --retry 3 $curl_proxy -o "$dest" "$actual_url"
   fi
 
@@ -400,7 +431,7 @@ download_file() {
 # 返回: tag \t asset_name \t download_url
 query_release() {
   local curl_proxy=""
-  [ -n "$PROXY_URL" ] && curl_proxy="--proxy $PROXY_URL"
+  [ -n "$PROXY_URL" ] && curl_proxy="--proxy ${PROXY_URL}"
 
   # 平台信息
   local os_name arch_name
@@ -495,7 +526,7 @@ else:
   fi
 
   # 方案2: API 失败时，通过 redirect 获取版本号
-  info "GitHub API 不可用，尝试通过 redirect 获取版本号..."
+  debug "GitHub API 不可用，尝试通过 redirect 获取版本号..."
   local redirect_url tag=""
   local latest_url="https://github.com/${REPO}/releases/latest"
 
@@ -514,11 +545,11 @@ else:
 
   if [ -z "$tag" ]; then
     error "无法获取最新版本号"
-    info "请手动指定版本号: sudo $0 --install --version v1.19.29"
+    info "请手动指定版本号: $0 --install --version v1.19.29" >&2
     return 1
   fi
 
-  ok "获取到版本号: ${tag}"
+  ok "获取到版本号: ${tag}" >&2
 
   # 构造下载 URL（使用基础版资产名）
   local asset_name="mihomo-${os_name}-${arch_name}-${tag}.gz"
@@ -532,7 +563,7 @@ else:
 install_mihomo() {
   local tag="$1" asset_name="$2" download_url="$3"
 
-  info "待安装版本: ${tag}（${asset_name}）"
+  debug "待安装版本: ${tag}（${asset_name}）"
 
   # 检查已安装版本
   local current_version=""
@@ -540,7 +571,7 @@ install_mihomo() {
     current_version="$("$BINARY_NAME" -v 2>/dev/null | head -1 | awk '{print $2}' || true)"
   fi
   if [ -n "$current_version" ]; then
-    info "当前已安装: ${current_version}"
+    debug "当前已安装: ${current_version}"
     if [ "$current_version" = "$tag" ] && [ "$FORCE" -ne 1 ]; then
       warn "已是最新版本: ${tag}"
       ask_yes_no "是否重新安装？(y/N)" || return 0
@@ -555,7 +586,7 @@ install_mihomo() {
   local bin_path="${INSTALL_DIR}/${BINARY_NAME}"
   mkdir -p "$INSTALL_DIR"
 
-  info "解压到: $bin_path"
+  debug "解压到: $bin_path"
   case "$asset_name" in
     *.gz)
       # gzip 压缩的单个二进制
@@ -622,25 +653,25 @@ download_geo_data() {
   [ -f "${CONFIG_DIR}/geosite.dat" ] && has_geosite=true
 
   if $has_geoip && $has_geosite; then
-    info "GeoIP/GeoSite 数据库已存在，跳过下载"
+    debug "GeoIP/GeoSite 数据库已存在，跳过下载"
     return 0
   fi
 
-  info "下载 GeoIP/GeoSite 数据库（带 60s 超时，失败不阻塞）..."
+  debug "下载 GeoIP/GeoSite 数据库（带 60s 超时，失败不阻塞）..."
 
   # 下载函数：带超时，失败返回非 0 但不退出
   # 参数: url, dest, desc
   _download_geo_file() {
     local url="$1" dest="$2" desc="$3"
-    [ -f "$dest" ] && { info "${desc}已存在，跳过"; return 0; }
+    [ -f "$dest" ] && { debug "${desc}已存在，跳过"; return 0; }
 
     local actual_url
     actual_url="$(build_url "$url")"
 
     local proxy_args=""
-    [ -n "$PROXY_URL" ] && proxy_args="--proxy $PROXY_URL"
+    [ -n "$PROXY_URL" ] && proxy_args="--proxy ${PROXY_URL}"
 
-    info "下载 ${desc}..."
+    debug "下载 ${desc}..."
     # 使用 curl 带超时（aria2c 对小文件无优势且可能卡死）
     if curl -sSL --fail --connect-timeout 15 --max-time 60 $proxy_args -o "$dest" "$actual_url" 2>/dev/null && [ -s "$dest" ]; then
       ok "${desc}下载完成: $(du -h "$dest" | awk '{print $1}')"
@@ -673,7 +704,7 @@ download_geo_data() {
 # 生成默认配置
 # ---------------------------------------------------------------------------
 generate_default_config() {
-  info "生成默认配置: ${CONFIG_DIR}/config.yaml"
+  debug "生成默认配置: ${CONFIG_DIR}/config.yaml"
 
   local proxy_port="7890"
   local api_port="9090"
@@ -731,7 +762,7 @@ EOF
 create_service() {
   [ -z "$SERVICE_FILE" ] && return 0
 
-  info "创建服务: $SERVICE_FILE"
+  debug "创建服务: $SERVICE_FILE"
 
   if [ "$(uname -s)" = "Darwin" ]; then
     # macOS LaunchAgent
@@ -762,7 +793,7 @@ create_service() {
 </plist>
 EOF
     ok "LaunchAgent 已创建: $SERVICE_FILE"
-    info "加载服务: launchctl load $SERVICE_FILE"
+    debug "加载服务: launchctl load $SERVICE_FILE"
     launchctl unload "$SERVICE_FILE" 2>/dev/null || true
     launchctl load "$SERVICE_FILE" 2>/dev/null || true
   else
@@ -788,6 +819,8 @@ EOF
     ok "systemd 服务已创建: $SERVICE_FILE"
     systemctl daemon-reload
     systemctl enable mihomo 2>/dev/null || true
+    # 配置目录归属原用户（提权后 root 创建的文件用户需要编辑）
+    [ -n "$ORIG_USER" ] && [ "$ORIG_USER" != "root" ] && chown -R "$ORIG_USER" "$CONFIG_DIR" 2>/dev/null || true
   fi
 }
 
@@ -807,7 +840,7 @@ patch_config_for_server() {
 
   # 1) 补充 external-controller（如缺失）
   if ! grep -qE '^[[:space:]]*external-controller:' "$cfg"; then
-    info "补充 external-controller: 0.0.0.0:9090"
+    debug "补充 external-controller: 0.0.0.0:9090"
     # 在 mixed-port 行后插入
     if grep -qE '^[[:space:]]*mixed-port:' "$cfg"; then
       sed -i.bak '/^[[:space:]]*mixed-port:/a\
@@ -821,7 +854,7 @@ secret: ""' "$cfg" && rm -f "$cfg.bak"
   if grep -qE '^[[:space:]]*tun:' "$cfg"; then
     # 检查 tun 下是否有 enable: true
     if awk '/^[[:space:]]*tun:/{f=1} f&&/^[[:space:]]*enable:[[:space:]]*true/{print;exit}' "$cfg" | grep -q .; then
-      info "关闭 TUN 模式（服务器场景不需要，避免 UDP 权限错误）"
+      debug "关闭 TUN 模式（服务器场景不需要，避免 UDP 权限错误）"
       # 只替换 tun 块下的第一个 enable: true
       awk '
         /^[[:space:]]*tun:/{tun=1}
@@ -835,14 +868,14 @@ secret: ""' "$cfg" && rm -f "$cfg.bak"
   # 3) 修正 dns-hijack 中的纯 IP（添加 :53 端口）
   #    匹配 "  - 1.2.3.4" 或 "  - 1.2.3.4" 这种不带端口的
   if grep -qE '^[[:space:]]*-[[:space:]]*[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' "$cfg"; then
-    info "修正 dns-hijack 格式（补充 :53 端口）"
+    debug "修正 dns-hijack 格式（补充 :53 端口）"
     sed -i.bak -E 's/^([[:space:]]*-[[:space:]]*)([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)$/\1\2:53/' "$cfg" && rm -f "$cfg.bak"
     changed=1
   fi
 
   # 4) 确保 allow-lan: true
   if grep -qE '^[[:space:]]*allow-lan:[[:space:]]*false' "$cfg"; then
-    info "开启 allow-lan（服务器场景需要局域网访问）"
+    debug "开启 allow-lan（服务器场景需要局域网访问）"
     sed -i.bak -E 's/^([[:space:]]*allow-lan:[[:space:]]*)false/\1true/' "$cfg" && rm -f "$cfg.bak"
     changed=1
   fi
@@ -851,7 +884,7 @@ secret: ""' "$cfg" && rm -f "$cfg.bak"
   #    ClashX Meta 的 geodata-mode: true 需要 geoip.dat（v2ray-rules-dat 格式），
   #    而 metadb 含 private 等完整分类，可避免 "country code private not found" 启动失败）
   if grep -qE '^[[:space:]]*geodata-mode:[[:space:]]*true' "$cfg"; then
-    info "geodata-mode 切换为 false（改用 geoip.metadb，避免缺 geoip.dat 导致启动失败）"
+    debug "geodata-mode 切换为 false（改用 geoip.metadb，避免缺 geoip.dat 导致启动失败）"
     sed -i.bak -E 's/^([[:space:]]*geodata-mode:[[:space:]]*)true/\1false/' "$cfg" && rm -f "$cfg.bak"
     changed=1
   fi
@@ -863,16 +896,16 @@ secret: ""' "$cfg" && rm -f "$cfg.bak"
 
 import_subscription() {
   local sub_url="$1"
-  info "导入订阅配置: $sub_url"
+  debug "导入订阅配置: $sub_url"
 
   local curl_proxy=""
-  [ -n "$PROXY_URL" ] && curl_proxy="--proxy $PROXY_URL"
+  [ -n "$PROXY_URL" ] && curl_proxy="--proxy ${PROXY_URL}"
 
   # 备份现有配置
   if [ -f "${CONFIG_DIR}/config.yaml" ]; then
     local backup="${CONFIG_DIR}/config.yaml.backup.$(date +%Y%m%d_%H%M%S)"
     cp "${CONFIG_DIR}/config.yaml" "$backup"
-    info "已备份现有配置到: $backup"
+    debug "已备份现有配置到: $backup"
   fi
 
   # 下载订阅
@@ -884,13 +917,19 @@ import_subscription() {
   [ -s "${CONFIG_DIR}/config.yaml" ] || { error "订阅配置为空"; return 1; }
   ok "订阅配置已导入: ${CONFIG_DIR}/config.yaml"
 
+  # 系统级模式：确保配置目录归属原用户
+  if [ "$INSTALL_MODE" = "system" ] && [ -n "$ORIG_USER" ] && [ "$ORIG_USER" != "root" ]; then
+    mkdir -p "$CONFIG_DIR" 2>/dev/null || true
+    chown -R "$ORIG_USER" "$CONFIG_DIR" 2>/dev/null || true
+  fi
+
   # 服务器场景配置适配（修补 ClashX Meta 等客户端配置的不兼容项）
   patch_config_for_server
 
   # 重启服务
   if [ "$INSTALL_MODE" = "system" ] && [ -n "$SERVICE_FILE" ]; then
     if [ "$(uname -s)" != "Darwin" ]; then
-      info "重启 mihomo 服务..."
+      debug "重启 mihomo 服务..."
       systemctl restart mihomo 2>/dev/null || warn "服务重启失败，请手动: sudo systemctl restart mihomo"
     fi
   fi
@@ -905,7 +944,7 @@ import_clashx_config() {
   local tmp=""
 
   if [ -z "$src" ]; then
-    info "从 ClashX Meta 导入配置（支持两种源）:"
+    debug "从 ClashX Meta 导入配置（支持两种源）:"
     echo "  1. 本地文件: /path/to/config.yaml"
     echo "  2. 远程 scp: user@mac-ip:/path/to/config.yaml"
     printf "请输入配置源: "
@@ -917,13 +956,13 @@ import_clashx_config() {
   if [ -f "${CONFIG_DIR}/config.yaml" ]; then
     local backup="${CONFIG_DIR}/config.yaml.backup.$(date +%Y%m%d_%H%M%S)"
     cp "${CONFIG_DIR}/config.yaml" "$backup"
-    info "已备份现有配置到: $backup"
+    debug "已备份现有配置到: $backup"
   fi
 
   # 远程 scp 源拉取
   if [[ "$src" == *":"* ]] && [[ "$src" != /* ]]; then
     tmp="$(mktemp /tmp/clashx-config.yaml.XXXXXX)" || tmp="/tmp/clashx-config.yaml"
-    info "从远程拉取: $src"
+    debug "从远程拉取: $src"
     if ! scp -q "$src" "$tmp" 2>/dev/null; then
       error "scp 拉取失败: $src"
       return 1
@@ -940,12 +979,12 @@ import_clashx_config() {
   patch_config_for_server
 
   # 校验配置
-  info "校验配置..."
+    info "校验配置..."
   if mihomo -t -d "$CONFIG_DIR" -f "${CONFIG_DIR}/config.yaml" 2>&1 | tail -1 | grep -qi "successful"; then
     ok "配置校验通过"
   else
     error "配置校验失败，请检查上面的错误信息"
-    info "可回滚: sudo cp ${CONFIG_DIR}/config.yaml.backup.* ${CONFIG_DIR}/config.yaml"
+    debug "可回滚: cp ${CONFIG_DIR}/config.yaml.backup.* ${CONFIG_DIR}/config.yaml"
     return 1
   fi
 
@@ -980,7 +1019,7 @@ UI_REPO="MetaCubeX/metacubexd"
 UI_ZIP_URL="https://github.com/${UI_REPO}/archive/refs/heads/gh-pages.zip"
 
 install_ui() {
-  info "安装/更新 metacubexd Web 面板..."
+  debug "安装/更新 metacubexd Web 面板..."
   local tmp_zip="/tmp/metacubexd.zip"
   local tmp_dir="/tmp/metacubexd-ui"
   rm -f "$tmp_zip"
@@ -989,17 +1028,17 @@ install_ui() {
   # 下载通道：优先指定代理 → 记忆代理 → 直连
   local proxy_opt=""
   if [ -n "$PROXY_URL" ]; then
-    proxy_opt="-x $PROXY_URL"
+    proxy_opt="-x ${PROXY_URL}"
   elif [ -f "${CONFIG_DIR}/.proxy.conf" ]; then
     local memo
     memo="$(cat "${CONFIG_DIR}/.proxy.conf" 2>/dev/null || true)"
-    [ -n "$memo" ] && proxy_opt="-x $memo"
+    [ -n "$memo" ] && proxy_opt="-x ${memo}"
   fi
 
-  info "下载面板: $UI_ZIP_URL${proxy_opt:+ (经代理)}"
+  debug "下载面板: $UI_ZIP_URL${proxy_opt:+ (经代理)}"
   if ! curl $proxy_opt -sSL --fail --connect-timeout 30 -o "$tmp_zip" "$UI_ZIP_URL"; then
     error "面板下载失败"
-    info "可手动下载 ${UI_ZIP_URL} 放到 ${tmp_zip} 后重试"
+    debug "可手动下载 ${UI_ZIP_URL} 放到 ${tmp_zip} 后重试"
     return 1
   fi
   ok "面板下载完成 ($(du -h "$tmp_zip" | cut -f1))"
@@ -1016,6 +1055,12 @@ install_ui() {
   cp -r "$src_dir"/. "${CONFIG_DIR}/ui/"
   ok "面板已安装到: ${CONFIG_DIR}/ui/"
 
+  # 系统级模式：面板目录归属原用户
+  if [ "$INSTALL_MODE" = "system" ] && [ -n "$ORIG_USER" ] && [ "$ORIG_USER" != "root" ]; then
+    chown -R "$ORIG_USER" "${CONFIG_DIR}/ui" 2>/dev/null || true
+    chown "$ORIG_USER" "${CONFIG_DIR}/config.yaml" 2>/dev/null || true
+  fi
+
   # 配置写入 external-ui
   local cfg="${CONFIG_DIR}/config.yaml"
   if ! grep -qE '^[[:space:]]*external-ui:' "$cfg"; then
@@ -1025,7 +1070,7 @@ external-ui: ./ui' "$cfg" && rm -f "$cfg.bak"
     else
       printf '\nexternal-ui: ./ui\n' >> "$cfg"
     fi
-    info "已写入 external-ui: ./ui"
+    debug "已写入 external-ui: ./ui"
   fi
 
   # 重启服务
@@ -1100,36 +1145,29 @@ uninstall_mihomo() {
 # 显示安装结果
 # ---------------------------------------------------------------------------
 show_summary() {
-  echo ""
-  echo -e "${GREEN}============================================================${NC}"
-  echo -e "${GREEN}  mihomo 安装完成${NC}"
-  echo -e "  二进制: ${INSTALL_DIR}/${BINARY_NAME}"
-  echo -e "  配置目录: ${CONFIG_DIR}"
+  ok "mihomo 安装完成"
+  echo "  二进制: ${INSTALL_DIR}/${BINARY_NAME}"
+  echo "  配置目录: ${CONFIG_DIR}"
   if [ "$INSTALL_MODE" = "system" ]; then
     if [ "$(uname -s)" = "Darwin" ]; then
-      echo -e "  服务: ${SERVICE_FILE}"
+      echo "  服务: ${SERVICE_FILE}"
     else
-      echo -e "  服务: systemctl start/stop/status mihomo"
+      echo "  服务: systemctl start/stop/status mihomo"
     fi
   else
-    echo -e "  启动: ${INSTALL_DIR}/${BINARY_NAME} -d ${CONFIG_DIR}"
+    echo "  启动: ${INSTALL_DIR}/${BINARY_NAME} -d ${CONFIG_DIR}"
   fi
-  echo -e "  代理端口: 7890 (HTTP+SOCKS5)"
-  echo -e "  API: http://127.0.0.1:9090"
-  echo -e "${GREEN}============================================================${NC}"
+  echo "  代理端口: 7890 | API: http://127.0.0.1:9090"
 
   if [ -z "$SUB_CONFIG_URL" ] && [ ! -f "${CONFIG_DIR}/config.yaml.bak" ]; then
-    echo ""
-    warn "尚未导入订阅配置，请使用以下命令导入:"
-    echo "  sudo $0 --config \"https://your-subscription-url/config.yaml\""
+    warn "尚未导入订阅配置: $0 --config \"https://your-subscription-url/config.yaml\""
   fi
 
-  echo ""
-  info "使用代理（在 .bashrc 中添加）:"
-  echo "  export http_proxy=http://127.0.0.1:7890"
-  echo "  export https_proxy=http://127.0.0.1:7890"
-  echo "  export all_proxy=socks5://127.0.0.1:7890"
-  echo "  export no_proxy=localhost,127.0.0.1,192.168.0.0/16,10.0.0.0/8,::1"
+  debug "使用代理（在 .bashrc 中添加）:"
+  debug "  export http_proxy=http://127.0.0.1:7890"
+  debug "  export https_proxy=http://127.0.0.1:7890"
+  debug "  export all_proxy=socks5://127.0.0.1:7890"
+  debug "  export no_proxy=localhost,127.0.0.1,192.168.0.0/16,10.0.0.0/8,::1"
 }
 
 # ---------------------------------------------------------------------------
@@ -1177,7 +1215,7 @@ main() {
         exit 1
       }
       # 查询最新版本
-      info "查询 GitHub 最新版本..."
+      debug "查询 GitHub 最新版本..."
       local result
       result=$(query_release) || {
         error "查询 GitHub releases 失败（网络问题）"
