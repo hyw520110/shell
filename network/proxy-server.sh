@@ -186,9 +186,15 @@ probe_proxy() {
 
 # 测试代理延迟（秒），不可达返回空
 proxy_latency() {
-    local port="$1" result
-    result=$(curl -x http://127.0.0.1:"$port" -s --max-time 5 -o /dev/null -w '%{time_total}' https://www.google.com/generate_204 2>/dev/null || true)
-    [[ "$result" =~ ^[0-9.]+$ ]] && echo "$result" || echo ""
+    local port="$1" result code
+    result=$(curl -x http://127.0.0.1:"$port" -s --max-time 5 -o /dev/null -w '%{http_code} %{time_total}' https://www.google.com/generate_204 2>/dev/null || true)
+    code="${result%% *}"
+    # 必须 HTTP 2xx 才算健康：超时/拒绝等失败请求 time_total 仍是数字，不能误判
+    if [[ "$code" =~ ^2[0-9][0-9]$ ]]; then
+        echo "${result#* }"
+    else
+        echo ""
+    fi
 }
 
 # 停止 ClashX Meta（GUI + root 内核）
@@ -630,21 +636,58 @@ rehome_proxy_port() {
     esac
 }
 
+# 端口是否有任意进程监听（不依赖 pid 可见性，root 级监听也能发现）
+port_listening() {
+    local port="$1"
+    if command -v ss >/dev/null 2>&1; then
+        ss -H -ltn "sport = :$port" 2>/dev/null | grep -q .
+    elif command -v netstat >/dev/null 2>&1; then
+        netstat -ltn 2>/dev/null | grep -qE "[:.]${port}\b.*LISTEN"
+    elif command -v lsof >/dev/null 2>&1; then
+        lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1
+    fi
+}
+
 # === 启动前端代理 ===
 start_front_proxy() {
     local port_pids pid child attempt
     command -v python3 >/dev/null 2>&1 && [ -f "$FRONT_PROXY" ] || { error '需要 Python 3 和 proxy-failover.py'; return 1; }
     port_pids=$(listener_pids "$FRONT_PORT")
     if [ -n "$port_pids" ]; then
+        local foreign_pids=""
         while IFS= read -r pid; do
             [[ -n "$pid" ]] || continue
             if ! pid_is_owned front "$pid"; then
-                error "端口 ${FRONT_PORT} 被其他进程占用（PID: ${pid}），请先调整对应软件的代理端口"
-                return 1
+                foreign_pids+="${foreign_pids:+ }${pid}"
             fi
         done <<< "$port_pids"
+        if [ -n "$foreign_pids" ]; then
+            # 端口被外部进程占用：探测其是否提供可用代理，可用则复用，否则给出可执行的处理指引
+            local latency
+            latency=$(proxy_latency "$FRONT_PORT")
+            if [ -n "$latency" ]; then
+                info "端口 ${FRONT_PORT} 由外部代理占用（延迟 ${latency}s），直接复用该代理"
+                return 0
+            fi
+            while IFS= read -r pid; do
+                [[ -n "$pid" ]] || continue
+                error "端口 ${FRONT_PORT} 被进程 ${pid}（$(ps -p "$pid" -o comm= 2>/dev/null || echo '未知')）占用且代理不可用，请先处理该进程（如 sudo systemctl disable --now mihomo 或 kill ${pid}）后重试"
+            done <<< "$foreign_pids"
+            return 1
+        fi
         info "前端代理已在运行（端口 ${FRONT_PORT}），复用现有实例"
         return 0
+    fi
+    if port_listening "$FRONT_PORT"; then
+        # 有监听但 pid 不可见（常见于 root 级 systemd 服务，用户态无法看到其 pid）
+        local latency
+        latency=$(proxy_latency "$FRONT_PORT")
+        if [ -n "$latency" ]; then
+            info "端口 ${FRONT_PORT} 由外部代理占用（延迟 ${latency}s），直接复用该代理"
+            return 0
+        fi
+        error "端口 ${FRONT_PORT} 被外部进程占用且代理不可用（pid 不可见，常见于 root 级 systemd 服务），请先执行 sudo systemctl disable --now mihomo 或排查占用进程后重试"
+        return 1
     fi
     if [ -n "$(owned_pids front)" ]; then
         error "前端进程存在但未监听 ${FRONT_PORT}，请检查日志或执行 restart"
@@ -712,6 +755,10 @@ stop_all() {
         info "强制停止所有代理软件..."
         stop_clashx_meta
         stop_verge_rev
+        # 检查 7890 是否仍被外部进程占用（如 root 级 systemd 服务，本脚本无法停止）
+        if port_listening "$FRONT_PORT"; then
+            warn "端口 ${FRONT_PORT} 仍被外部进程占用（pid 不可见，常见于 root 级服务），stop 无法停止 root 级服务（如系统 mihomo），需要时执行：sudo systemctl disable --now mihomo"
+        fi
         success "已全部退出（释放所有资源）"
         return 0
     fi
