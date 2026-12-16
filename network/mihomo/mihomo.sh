@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# install.sh - mihomo (Clash Meta 内核) 安装 / 卸载 / 更新 / 配置脚本
+# mihomo.sh - mihomo (Clash Meta 内核) 安装 / 卸载 / 更新 / 配置脚本
 # -----------------------------------------------------------------------------
 # - 跨平台：Linux (amd64/arm64/armv7) + macOS (amd64/arm64)
 # - 支持 systemd 服务管理（Linux）和 LaunchAgent（macOS）
@@ -9,14 +9,14 @@
 # - 自动下载 GeoIP/GeoSite 数据库
 # -----------------------------------------------------------------------------
 # 用法:
-#   ./install.sh                           # 交互式安装（用户级，默认）
-#   ./install.sh --install                 # 直接安装（用户级）
-#   ./install.sh --update                  # 更新到最新版
-#   ./install.sh --uninstall               # 卸载
-#   ./install.sh --config "https://sub.url/config.yaml"  # 导入订阅
-#   ./install.sh --system                  # 系统级安装（自动 sudo 提权）
-#   ./install.sh --mirror "https://ghproxy.net" # 使用 GitHub 镜像加速
-#   ./install.sh --proxy "http://127.0.0.1:7890" # 通过代理下载
+#   ./mihomo.sh                           # 交互式安装（用户级，默认）
+#   ./mihomo.sh --install                 # 直接安装（用户级）
+#   ./mihomo.sh --update                  # 更新到最新版
+#   ./mihomo.sh --uninstall               # 卸载
+#   ./mihomo.sh --config "https://sub.url/config.yaml"  # 导入订阅
+#   ./mihomo.sh --system                  # 系统级安装（自动 sudo 提权）
+#   ./mihomo.sh --mirror "https://ghproxy.net" # 使用 GitHub 镜像加速
+#   ./mihomo.sh --proxy "http://127.0.0.1:7890" # 通过代理下载
 # =============================================================================
 set -euo pipefail
 
@@ -69,7 +69,7 @@ SPECIFY_VERSION=""
 # ---------------------------------------------------------------------------
 usage() {
   cat <<'EOF'
-Usage: ./install.sh [OPTIONS] [ACTION]
+Usage: ./mihomo.sh [OPTIONS] [ACTION]
 
 ACTION（缺省时交互式询问）:
   --install        安装 mihomo
@@ -92,13 +92,13 @@ OPTIONS:
   --help, -h          显示本帮助
 
 示例:
-  ./install.sh                                              # 用户级安装（默认）
-  ./install.sh --install --mirror https://ghproxy.net      # 用户级 + 镜像加速
-  ./install.sh --system                                    # 系统级（自动 sudo 提权）
-  ./install.sh --config "https://example.com/sub.yaml"     # 导入订阅（用户级）
-  ./install.sh --update                                    # 更新
-  ./install.sh --uninstall                                 # 卸载
-  ./install.sh --proxy http://127.0.0.1:7890 --install     # 通过代理下载
+  ./mihomo.sh                                              # 用户级安装（默认）
+  ./mihomo.sh --install --mirror https://ghproxy.net      # 用户级 + 镜像加速
+  ./mihomo.sh --system                                    # 系统级（自动 sudo 提权）
+  ./mihomo.sh --config "https://example.com/sub.yaml"     # 导入订阅（用户级）
+  ./mihomo.sh --update                                    # 更新
+  ./mihomo.sh --uninstall                                 # 卸载
+  ./mihomo.sh --proxy http://127.0.0.1:7890 --install     # 通过代理下载
 EOF
 }
 
@@ -493,7 +493,7 @@ v3 = []
 
 for a in assets:
     name = a["name"]
-    # 只匹配 .gz 压缩包（install.sh 解压逻辑支持 .gz/.tar.gz，.deb/.rpm 等需排除）
+    # 只匹配 .gz 压缩包（mihomo.sh 解压逻辑支持 .gz/.tar.gz，.deb/.rpm 等需排除）
     if not name.startswith(prefix) or not name.endswith(".gz"):
         continue
     lower = name.lower()

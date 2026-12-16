@@ -23,7 +23,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FRONT_PROXY="${SCRIPT_DIR}/proxy-failover.py"
-MIHOMO_INSTALL="${SCRIPT_DIR}/mihomo/install.sh"
+MIHOMO_INSTALL="${SCRIPT_DIR}/mihomo/mihomo.sh"
 MIHOMO_BIN="${HOME}/.local/bin/mihomo"
 MIHOMO_CONFIG="${HOME}/.config/mihomo/config.yaml"
 MIHOMO_DIR="${HOME}/.config/mihomo"
@@ -457,7 +457,7 @@ install_mihomo() {
         error "未找到 mihomo 安装脚本: $MIHOMO_INSTALL"
         return 1
     fi
-    info "调用 install.sh 安装 mihomo（通过代理 ${PROXY_URL}）..."
+    info "调用 mihomo.sh 安装 mihomo（通过代理 ${PROXY_URL}）..."
     bash "$MIHOMO_INSTALL" --user --proxy "$PROXY_URL" --install 2>&1
     if [ -x "$MIHOMO_BIN" ]; then
         success "mihomo 安装完成: $MIHOMO_BIN ($(get_current_version))"
@@ -484,7 +484,7 @@ update_mihomo() {
         info "停止 mihomo..."
         stop_owned mihomo
     fi
-    info "调用 install.sh 升级 mihomo..."
+    info "调用 mihomo.sh 升级 mihomo..."
     bash "$MIHOMO_INSTALL" --user --proxy "$PROXY_URL" --update 2>&1
     if [ -x "$MIHOMO_BIN" ]; then
         success "mihomo 已升级到 $(get_current_version)"
