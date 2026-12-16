@@ -4,14 +4,10 @@
 # GitLab 是完整的 DevOps 平台，支持代码管理、CI/CD、代码审查、问题跟踪等功能
 # 支持 Docker Compose 和主机两种安装模式（推荐 Omnibus 包安装）
 
-# === 自动 sudo 提权 ===
-if [[ $EUID -ne 0 ]]; then
-    exec sudo "$0" "$@"
-fi
-
 set -e
 set -u
 set -o pipefail
+umask 077
 
 # === 颜色定义 ===
 readonly RED='\033[0;31m'
@@ -39,6 +35,7 @@ readonly DEFAULT_ROOT_PASSWORD=$(generate_random_password)
 
 # === 全局变量 ===
 INSTALL_MODE="auto"  # auto, docker, host
+INSTALL_DIR="${GITLAB_INSTALL_DIR:-$HOME/gitlab}"
 GITLAB_DOMAIN="$DEFAULT_GITLAB_DOMAIN"
 GITLAB_PORT="$DEFAULT_GITLAB_PORT"
 GITLAB_SSH_PORT="$DEFAULT_GITLAB_SSH_PORT"
@@ -46,7 +43,6 @@ ROOT_PASSWORD="$DEFAULT_ROOT_PASSWORD"
 GITLAB_EMAIL="admin@example.com"
 AUTO_START=true
 DRY_RUN=false
-UNINSTALL_MODE=false
 SKIP_DOWNLOAD=false
 
 # === 工具函数 ===
@@ -155,6 +151,10 @@ EOF
 # === 解析命令行参数 ===
 parse_arguments() {
     while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -d|--dir|--domain|--port|--ssh-port|--password|--email|--mode)
+                [[ $# -ge 2 && -n "$2" ]] || { print_error "参数缺少值: $1"; exit 2; } ;;
+        esac
         case $1 in
             -h|--help)
                 show_usage
@@ -194,10 +194,6 @@ parse_arguments() {
                 ;;
             --dry-run)
                 DRY_RUN=true
-                shift
-                ;;
-            --uninstall)
-                UNINSTALL_MODE=true
                 shift
                 ;;
             *)
@@ -358,73 +354,16 @@ create_directories() {
     fi
     
     local INSTALL_DIR="${INSTALL_DIR:-$HOME/gitlab}"
-    mkdir -p "$INSTALL_DIR"/{data/{config,logs,data},bin}
-    chmod -R 755 "$INSTALL_DIR"
+    mkdir -p "$INSTALL_DIR"/{data/{config,logs,data,runner},bin}
     print_success "目录创建完成：$INSTALL_DIR"
 }
 
 # === 创建 docker-compose.yml ===
 create_docker_compose() {
-    print_header "创建 Docker Compose 配置文件"
-    
-    if [[ "$DRY_RUN" == "true" ]]; then
-        print_info "[Dry-run] 创建 docker-compose.yml"
-        return
-    fi
-    
-    local INSTALL_DIR="${INSTALL_DIR:-$HOME/gitlab}"
-    
-    cat > "$INSTALL_DIR/docker-compose.yml" << EOF
-version: '3.8'
-
-services:
-  gitlab:
-    image: gitlab/gitlab-ce:${GITLAB_VERSION}
-    container_name: gitlab
-    hostname: ${GITLAB_DOMAIN}
-    restart: unless-stopped
-    ports:
-      - "${GITLAB_PORT}:80"
-      - "${GITLAB_SSH_PORT}:22"
-      - "8443:443"
-    environment:
-      - GITLAB_OMNIBUS_CONFIG=external_url 'http://${GITLAB_DOMAIN}:${GITLAB_PORT}'
-      - GITLAB_ROOT_PASSWORD=${ROOT_PASSWORD}
-      - GITLAB_ROOT_EMAIL=${GITLAB_EMAIL}
-      - TZ=Asia/Shanghai
-    volumes:
-      - $INSTALL_DIR/data/config:/etc/gitlab
-      - $INSTALL_DIR/data/logs:/var/log/gitlab
-      - $INSTALL_DIR/data/data:/var/opt/gitlab
-    shm_size: '256m'
-    networks:
-      - gitlab-network
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:80"]
-      interval: 60s
-      timeout: 10s
-      retries: 5
-      start_period: 300s
-
-  gitlab-runner:
-    image: gitlab/gitlab-runner:latest
-    container_name: gitlab-runner
-    restart: unless-stopped
-    volumes:
-      - $INSTALL_DIR/data/runner:/etc/gitlab-runner
-      - /var/run/docker.sock:/var/run/docker.sock
-    depends_on:
-      gitlab:
-        condition: service_healthy
-    networks:
-      - gitlab-network
-
-networks:
-  gitlab-network:
-    driver: bridge
-EOF
-    
-    print_success "Docker Compose 文件创建完成"
+    if [[ "$DRY_RUN" == true ]]; then print_info "[Dry-run] 创建 Compose 配置"; return; fi
+    local template="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/docker-compose.yml"
+    [[ -f "$template" ]] || { print_error "缺少 Compose 模板: $template"; return 1; }
+    cp -- "$template" "$INSTALL_DIR/docker-compose.yml"
 }
 
 # === 创建环境变量文件 ===
@@ -692,7 +631,7 @@ echo "正在启动 GitLab..."
 echo "首次启动可能需要 5-10 分钟，请耐心等待..."
 
 # 尝试使用 docker compose (v2) 或 docker-compose (v1)
-if command -v docker compose &> /dev/null; then
+if docker compose version &> /dev/null; then
     docker compose up -d
 else
     docker-compose up -d
@@ -704,7 +643,7 @@ sleep 60
 
 # 检查服务状态
 echo "检查服务状态..."
-if command -v docker compose &> /dev/null; then
+if docker compose version &> /dev/null; then
     docker compose ps
 else
     docker-compose ps
@@ -748,7 +687,7 @@ cd "$INSTALL_DIR"
 echo "正在停止 GitLab..."
 
 # 尝试使用 docker compose (v2) 或 docker-compose (v1)
-if command -v docker compose &> /dev/null; then
+if docker compose version &> /dev/null; then
     docker compose down
 else
     docker-compose down
@@ -787,7 +726,7 @@ echo "=== GitLab 服务状态 ==="
 echo ""
 
 # 检查容器状态
-if command -v docker compose &> /dev/null; then
+if docker compose version &> /dev/null; then
     docker compose ps
 else
     docker-compose ps
@@ -808,7 +747,7 @@ du -sh "\$INSTALL_DIR/data" 2>/dev/null || echo "无法获取数据目录大小"
 
 echo ""
 echo "=== 最近日志 ==="
-if command -v docker compose &> /dev/null; then
+if docker compose version &> /dev/null; then
     docker compose logs --tail=20 gitlab 2>/dev/null || echo "日志不可用"
 else
     docker-compose logs --tail=20 gitlab 2>/dev/null || echo "日志不可用"
@@ -832,7 +771,7 @@ start_docker_service() {
     cd "$INSTALL_DIR"
     
     # 尝试使用 docker compose (v2) 或 docker-compose (v1)
-    if command -v docker compose &> /dev/null; then
+    if docker compose version &> /dev/null; then
         docker compose up -d
     else
         docker-compose up -d
@@ -843,7 +782,7 @@ start_docker_service() {
     
     # 检查服务状态
     print_info "检查服务状态..."
-    if command -v docker compose &> /dev/null; then
+    if docker compose version &> /dev/null; then
         docker compose ps
     else
         docker-compose ps
@@ -946,102 +885,6 @@ configure_host_autostart() {
     fi
 }
 
-# === 卸载 Docker 模式 ===
-uninstall_docker() {
-    print_header "卸载 GitLab（Docker 模式）"
-    
-    local INSTALL_DIR="${INSTALL_DIR:-$HOME/gitlab}"
-    
-    # 停止服务
-    if [[ -f "$INSTALL_DIR/docker-compose.yml" ]]; then
-        print_info "停止 Docker 容器..."
-        cd "$INSTALL_DIR"
-        
-        if command -v docker compose &> /dev/null; then
-            docker compose down 2>/dev/null || true
-        else
-            docker-compose down 2>/dev/null || true
-        fi
-    fi
-    
-    # 删除容器
-    docker rm -f gitlab 2>/dev/null || true
-    
-    # 删除 systemd 服务
-    if [[ -f /etc/systemd/system/gitlab-docker.service ]]; then
-        systemctl stop gitlab-docker 2>/dev/null || true
-        systemctl disable gitlab-docker 2>/dev/null || true
-        rm -f /etc/systemd/system/gitlab-docker.service
-        systemctl daemon-reload
-    fi
-    
-    # 删除安装目录（可选）
-    read -p "是否删除数据目录？(y/N): " confirm_data
-    if [[ "$confirm_data" == "y" || "$confirm_data" == "Y" ]]; then
-        print_info "删除安装目录：$INSTALL_DIR"
-        rm -rf "$INSTALL_DIR"
-    fi
-}
-
-# === 卸载主机模式 ===
-uninstall_host() {
-    print_header "卸载 GitLab（主机模式）"
-    
-    # 停止 GitLab
-    print_info "停止 GitLab 服务..."
-    gitlab-ctl stop 2>/dev/null || true
-    
-    # 禁用服务
-    if command -v systemctl &> /dev/null; then
-        systemctl disable gitlab-runsvdir 2>/dev/null || true
-    fi
-    
-    # 卸载 GitLab
-    if [[ "$OS_TYPE" == "centos" ]]; then
-        print_info "卸载 GitLab 包..."
-        yum remove -y gitlab-ce
-    else
-        print_info "卸载 GitLab 包..."
-        apt-get purge -y gitlab-ce
-    fi
-    
-    # 删除配置和数据（可选）
-    read -p "是否删除所有配置和数据？(y/N): " confirm_data
-    if [[ "$confirm_data" == "y" || "$confirm_data" == "Y" ]]; then
-        print_info "删除配置和数据..."
-        rm -rf /etc/gitlab
-        rm -rf /var/opt/gitlab
-        rm -rf /var/log/gitlab
-    fi
-}
-
-# === 卸载 GitLab ===
-uninstall_gitlab() {
-    print_header "卸载 GitLab"
-    
-    print_warning "此操作将删除 GitLab 所有数据和配置！"
-    read -p "确定要继续吗？(y/N): " confirm
-    
-    if [[ "$confirm" != "y" && "$confirm" != "Y" ]]; then
-        print_info "取消卸载"
-        exit 0
-    fi
-    
-    # 检测安装模式
-    if [[ -f /etc/gitlab/gitlab.rb ]]; then
-        INSTALL_MODE="host"
-    elif [[ -d "$HOME/gitlab" ]] && [[ -f "$HOME/gitlab/docker-compose.yml" ]]; then
-        INSTALL_MODE="docker"
-    fi
-    
-    if [[ "$INSTALL_MODE" == "docker" ]]; then
-        uninstall_docker
-    else
-        uninstall_host
-    fi
-    
-    print_success "GitLab 卸载完成"
-}
 
 # === 显示安装后信息 ===
 show_post_install_info() {
@@ -1056,7 +899,7 @@ ${GREEN}GitLab 安装成功！${NC}
 
 ${BOLD}访问地址:${NC} http://${GITLAB_DOMAIN}:${GITLAB_PORT}
 ${BOLD}管理员账号:${NC} root
-${BOLD}管理员密码:${NC} $ROOT_PASSWORD
+${BOLD}管理员密码:${NC} 已设置；Docker 模式见实例 .env，主机模式见 /etc/gitlab/gitlab.rb。
 EOF
     
     # 如果域名不是 IP 地址，提示配置 hosts
@@ -1134,7 +977,8 @@ interactive_config() {
     read -rp "SSH 端口 [$GITLAB_SSH_PORT]: " input
     GITLAB_SSH_PORT="${input:-$GITLAB_SSH_PORT}"
     
-    read -rp "root 初始密码 [$ROOT_PASSWORD]: " input
+    read -r -s -p "root 初始密码（回车保留已生成的默认值）: " input
+    printf '\n'
     ROOT_PASSWORD="${input:-$ROOT_PASSWORD}"
     
     read -rp "管理员邮箱 [$GITLAB_EMAIL]: " input
@@ -1145,7 +989,25 @@ interactive_config() {
 }
 
 # === 主函数 ===
+resolve_install_dir() {
+    local p="$1" parent leaf
+    p="${p/#\~/$HOME}"; [[ "$p" == /* ]] || p="$PWD/$p"
+    if [[ -d "$p" ]]; then (cd -- "$p" && pwd -P); return; fi
+    [[ ! -e "$p" && ! -L "$p" ]] || return 1
+    parent=$(resolve_install_dir "$(dirname -- "$p")") || return
+    leaf=$(basename -- "$p")
+    case "$leaf" in .) printf '%s\n' "$parent" ;; ..) dirname -- "$parent" ;; *) printf '%s/%s\n' "${parent%/}" "$leaf" ;; esac
+}
+
 main() {
+    local arg uninstall=false
+    local forwarded=()
+    for arg in "$@"; do
+        if [[ "$arg" == --uninstall ]]; then uninstall=true; else forwarded+=("$arg"); fi
+    done
+    if "$uninstall"; then
+        exec bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/uninstall-gitlab.sh" "${forwarded[@]}"
+    fi
     print_header "GitLab 安装脚本"
     
     # 无参数时进入交互式配置
@@ -1155,9 +1017,28 @@ main() {
         parse_arguments "$@"
     fi
     
-    if [[ "$UNINSTALL_MODE" == "true" ]]; then
-        uninstall_gitlab
-        exit 0
+    INSTALL_DIR=$(resolve_install_dir "$INSTALL_DIR") || { print_error '无法解析安装目录'; exit 2; }
+    [[ "$GITLAB_DOMAIN" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || { print_error '域名格式无效'; exit 2; }
+    local port
+    for port in "$GITLAB_PORT" "$GITLAB_SSH_PORT"; do
+        [[ "$port" =~ ^[0-9]{1,5}$ ]] && (( 10#$port > 0 && 10#$port <= 65535 )) || { print_error '端口必须为 1..65535'; exit 2; }
+    done
+    [[ "$INSTALL_DIR" == /* && "$INSTALL_DIR" != / && "$INSTALL_DIR" != "$HOME" ]] || { print_error '安装目录必须是独立绝对路径'; exit 2; }
+    local probe="$INSTALL_DIR"
+    while [[ "$probe" != / ]]; do
+        [[ ! -f "$probe/AGENTS.md" || ! -f "$probe/ai/ai-hub.sh" ]] || { print_error '拒绝安装到运维源码目录'; exit 2; }
+        probe=$(dirname "$probe")
+    done
+    local source_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+    case "$source_dir/" in "$INSTALL_DIR/"*) print_error '安装目录包含运维脚本源码'; exit 2 ;; esac
+    if "$DRY_RUN"; then
+        printf '预览: 安装 GitLab，模式 %s，目录 %s，域名 %s，HTTP 端口 %s。\n' "$INSTALL_MODE" "$INSTALL_DIR" "$GITLAB_DOMAIN" "$GITLAB_PORT"
+        return 0
+    fi
+    [[ ! -f "$INSTALL_DIR/docker-compose.yml" ]] || { print_error '已有 Docker 实例配置，拒绝覆盖；请在实例目录管理服务'; exit 1; }
+    if [[ "$INSTALL_MODE" != docker && -f /etc/gitlab/gitlab.rb ]]; then print_error '已有 Omnibus 配置，拒绝覆盖'; exit 1; fi
+    if [[ $EUID -ne 0 ]]; then
+        exec sudo "$0" --dir "$INSTALL_DIR" "$@"
     fi
     
     echo ""
@@ -1166,7 +1047,7 @@ main() {
     echo "  访问域名：$GITLAB_DOMAIN"
     echo "  访问端口：$GITLAB_PORT"
     echo "  SSH 端口：$GITLAB_SSH_PORT"
-    echo "  管理员密码：$ROOT_PASSWORD"
+    echo "  管理员密码：已设置，不在终端显示"
     echo "  管理员邮箱：$GITLAB_EMAIL"
     echo "  自动启动：$AUTO_START"
     echo "  试运行：$DRY_RUN"

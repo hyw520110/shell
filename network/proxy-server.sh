@@ -743,34 +743,24 @@ ensure_all_running() {
     start_front_proxy
 }
 
-# 释放 7890 端口：处理 root 级 systemd 服务占用（sudo 密码由本地终端交互输入）
+# 只停止确认属于本脚本的前端，外部端口占用保留并报错。
 release_front_port() {
     port_listening "$FRONT_PORT" || return 0
-
-    # pid 可见的占用者（非 root 进程）：直接 kill
-    local pids pid attempt
+    local pids pid
     pids=$(listener_pids "$FRONT_PORT")
     if [ -n "$pids" ]; then
         while IFS= read -r pid; do
             [[ -n "$pid" ]] || continue
-            pid_is_owned front "$pid" && continue
-            warn "端口 ${FRONT_PORT} 被进程 ${pid}（$(ps -p "$pid" -o comm= 2>/dev/null || echo '未知')）占用，尝试停止..."
-            kill "$pid" 2>/dev/null || true
+            if ! pid_is_owned front "$pid"; then
+                error "端口 ${FRONT_PORT} 被外部进程 ${pid} 占用，保留该进程，请确认归属后手动处理。"
+                return 1
+            fi
         done <<< "$pids"
-        sleep 1
+        stop_owned front || return 1
         port_listening "$FRONT_PORT" || return 0
     fi
 
-    # pid 不可见（root 级服务）或 kill 后仍占用：尝试 systemd 服务
-    if systemctl is-active --quiet mihomo 2>/dev/null || [ -f /etc/systemd/system/mihomo.service ]; then
-        info "检测到系统级 mihomo.service，尝试 sudo 停止（本地终端执行时会提示输入密码）..."
-        sudo systemctl stop mihomo 2>/dev/null || true
-        for ((attempt=0; attempt<15; attempt++)); do
-            port_listening "$FRONT_PORT" || { success "系统 mihomo 已停止，端口 ${FRONT_PORT} 已释放"; return 0; }
-            sleep 1
-        done
-    fi
-    warn "端口 ${FRONT_PORT} 仍被外部进程占用且无法自动停止，请手动执行：sudo systemctl disable --now mihomo"
+    error "端口 ${FRONT_PORT} 仍被占用或无法确认 PID，不自动停止系统服务，请检查监听进程。"
     return 1
 }
 
@@ -783,9 +773,9 @@ stop_all() {
     [[ "${1:-}" == "-f" || "${1:-}" == "--force" ]] && force_all=1
 
     info "停止前端代理..."
-    stop_owned front
+    stop_owned front || return 1
     info "停止 mihomo..."
-    stop_owned mihomo
+    stop_owned mihomo || return 1
 
     if [[ $force_all -eq 1 ]]; then
         # 全部退出
@@ -793,7 +783,7 @@ stop_all() {
         stop_clashx_meta
         stop_verge_rev
         # 7890 可能仍被 root 级 systemd 服务占用（如系统 mihomo），尝试自动释放
-        release_front_port || true
+        release_front_port || return 1
         success "已全部退出（释放所有资源）"
         return 0
     fi
@@ -841,7 +831,7 @@ stop_all() {
 
     if [ -z "$best" ]; then
         # 无可用后端接管时，也尝试释放被 root 级服务占用的 7890
-        release_front_port || true
+        release_front_port || return 1
         success "已停止"
         return 0
     fi
@@ -854,7 +844,12 @@ stop_all() {
     fi
 
     # 接管 7890 前先释放被 root 级服务占用的端口
-    release_front_port || true
+    # 最优后端已在目标端口时无需改配置或重启。
+    if [[ "$best" == clashx && "$cx_port" == "$FRONT_PORT" ]] || [[ "$best" == verge && "$vr_port" == "$FRONT_PORT" ]]; then
+        success "已停止冗余代理，${best} 保持监听 ${FRONT_PORT}"
+        return 0
+    fi
+    release_front_port || return 1
 
     # 把选中的端口改为 7890 并重启
     if [ "$best" = "clashx" ]; then
@@ -890,13 +885,14 @@ stop_all() {
     # 等待代理就绪（最多 30 秒）
     local attempt
     for ((attempt=0; attempt<30; attempt++)); do
-        if proxy_latency "$FRONT_PORT" >/dev/null 2>&1; then
+        if [[ -n "$(proxy_latency "$FRONT_PORT")" ]]; then
             success "已停止前端代理，${best} 直连 ${FRONT_PORT}"
             return 0
         fi
         sleep 1
     done
     warn "代理尚未就绪，请稍后检查 ${FRONT_PORT}"
+    return 1
 }
 
 # === 状态 ===
@@ -1116,7 +1112,7 @@ case "${1:-}" in
     setup)
         install_mihomo
         configure_mihomo
-        ensure_all_running
+        ensure_all_running || return 1
         echo ""
         success "代理部署完成"
         echo "  应用端口: ${FRONT_PORT}"
@@ -1133,7 +1129,7 @@ case "${1:-}" in
         stop_all "${@:2}"
         ;;
     restart)
-        stop_all "${@:2}"
+        stop_all "${@:2}" || return 1
         ensure_all_running
         ;;
     status)
@@ -1154,7 +1150,7 @@ case "${1:-}" in
         esac
         ;;
     '')
-        ensure_all_running
+        ensure_all_running || return 1
         echo ""
         success "代理已后台启动 (应用端口 ${FRONT_PORT})"
         echo ""
