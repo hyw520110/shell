@@ -37,9 +37,9 @@ android_cert_file="${ANDROID_CERT_FILE:-}"
 android_cert_alias="${ANDROID_CERT_ALIAS:-}"
 extra_args=()
 
-log_info() { printf '[INFO] %s\n' "$*"; }
-log_warn() { printf '[WARN] %s\n' "$*" >&2; }
-log_error() { printf '[ERROR] %s\n' "$*" >&2; }
+log_info() { printf '[INFO]  %s\n' "$*"; }
+log_warn() { printf '[WARN]  %s\n' "$*" >&2; }
+log_error() { printf '[ERROR]  %s\n' "$*" >&2; }
 
 usage() {
   cat <<EOF

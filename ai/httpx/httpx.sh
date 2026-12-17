@@ -6,7 +6,7 @@
 set -euo pipefail
 
 log() { printf '[httpx] %s\n' "$*"; }
-die() { printf '[httpx][ERROR] %s\n' "$*" >&2; exit 1; }
+die() { printf '[httpx][ERROR]  %s\n' "$*" >&2; exit 1; }
 
 candidate_bins() {
     command -v httpx 2>/dev/null || true

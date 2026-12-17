@@ -14,15 +14,15 @@ OAP_HTTP_ENDPOINT="${OAP_HTTP_ENDPOINT:-127.0.0.1:12800}"
 GRAPHQL_ENDPOINT="${GRAPHQL_ENDPOINT:-}"
 
 log() {
-    printf '[INFO] %s\n' "$*"
+    printf '[INFO]  %s\n' "$*"
 }
 
 warn() {
-    printf '[WARN] %s\n' "$*" >&2
+    printf '[WARN]  %s\n' "$*" >&2
 }
 
 die() {
-    printf '[ERROR] %s\n' "$*" >&2
+    printf '[ERROR]  %s\n' "$*" >&2
     exit 1
 }
 
@@ -306,13 +306,13 @@ from pathlib import Path
 
 data = json.loads(Path(sys.argv[1]).read_text())
 if data.get("errors"):
-    print("[WARN] GraphQL 返回错误: " + json.dumps(data["errors"], ensure_ascii=False), file=sys.stderr)
+    print("[WARN]  GraphQL 返回错误: " + json.dumps(data["errors"], ensure_ascii=False), file=sys.stderr)
     raise SystemExit(2)
 status = data.get("data", {}).get("changeTemplate", {})
 if not status.get("status"):
-    print("[WARN] Linux-Service 面板更新未成功: " + json.dumps(status, ensure_ascii=False), file=sys.stderr)
+    print("[WARN]  Linux-Service 面板更新未成功: " + json.dumps(status, ensure_ascii=False), file=sys.stderr)
     raise SystemExit(2)
-print("[INFO] 已通过 GraphQL 更新已有 Linux-Service 面板: " + status.get("id", "Linux-Service"))
+print("[INFO]  已通过 GraphQL 更新已有 Linux-Service 面板: " + status.get("id", "Linux-Service"))
 PY
     then
         rm -f "$payload" "$response"

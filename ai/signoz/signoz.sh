@@ -6,9 +6,9 @@ set -euo pipefail
 # Docker is absent and AI_HUB_SIGNOZ_AUTO_INSTALL_DOCKER=1 is set, this script
 # uses the repository's Colima helper to provide a Docker-compatible runtime.
 
-info() { echo "[INFO] [SigNoz Prepare] $*"; }
-warn() { echo "[WARN] [SigNoz Prepare] $*"; }
-error() { echo "[ERROR] [SigNoz Prepare] $*" >&2; }
+info() { echo "[INFO]  [SigNoz Prepare] $*"; }
+warn() { echo "[WARN]  [SigNoz Prepare] $*"; }
+error() { echo "[ERROR]  [SigNoz Prepare] $*" >&2; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORKSPACE_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"

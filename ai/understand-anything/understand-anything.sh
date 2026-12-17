@@ -34,7 +34,7 @@ EOF
 }
 
 # 日志函数只输出；调用方显式返回退出码，避免 set -e 抢先把参数错误变成 1。
-fail() { printf '[ERROR] %s\n' "$*" >&2; }
+fail() { printf '[ERROR]  %s\n' "$*" >&2; }
 
 absolute_path() {
     case "$1" in '~/'*) printf '%s/%s\n' "$HOME" "${1#\~/}" ;; *) printf '%s\n' "$1" ;; esac

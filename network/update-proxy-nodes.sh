@@ -48,9 +48,9 @@ log_line() {
     fi
 }
 info()    { log_line "$BLUE"   "INFO" 0 "$*"; }
-success() { log_line "$GREEN"  " OK " 0 "$*"; }
+success() { log_line "$GREEN"  "OK" 0 "$*"; }
 warn()    { log_line "$YELLOW" "WARN" 0 "$*"; }
-error()   { log_line "$RED"    "ERR " 1 "$*"; }
+error()   { log_line "$RED"    "ERROR" 1 "$*"; }
 die()     { error "$*"; exit 1; }
 
 # 定时任务跑时给每行加时间戳；交互运行不设，终端输出保持原样

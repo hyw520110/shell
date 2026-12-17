@@ -187,14 +187,14 @@ download_file() {
 
     if command_exists curl; then
         if [ -n "$proxy_url" ]; then
-            echo "[INFO] 使用代理: $proxy_url"
+            echo "[INFO]  使用代理: $proxy_url"
             curl -L --fail -x "$proxy_url" -o "$output" "$url"
         else
             curl -L --fail -o "$output" "$url"
         fi
     elif command_exists wget; then
         if [ -n "$proxy_url" ]; then
-            echo "[INFO] 使用代理: $proxy_url"
+            echo "[INFO]  使用代理: $proxy_url"
             wget -Y on -e use_proxy=yes -e http_proxy="$proxy_url" -e https_proxy="$proxy_url" -O "$output" "$url"
         else
             wget -O "$output" "$url"

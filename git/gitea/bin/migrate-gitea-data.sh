@@ -19,7 +19,7 @@ elif [[ -d "/usr/local/var/gitea" ]]; then
     OLD_PATH="/usr/local/var/gitea"
     SERVICE_CMD="brew services"
 else
-    echo -e "${RED}[ERROR] 未检测到标准的 macOS Homebrew Gitea 数据目录。${NC}"
+    echo -e "${RED}[ERROR]  未检测到标准的 macOS Homebrew Gitea 数据目录。${NC}"
     exit 1
 fi
 
@@ -28,14 +28,14 @@ echo -e "${YELLOW}当前 Gitea 数据目录: $OLD_PATH${NC}"
 # 获取新路径
 read -rp "请输入外置8T硬盘的 Gitea 目标存储路径 (例如 /Volumes/SSD8T/gitea): " NEW_PATH
 if [[ -z "$NEW_PATH" ]]; then
-    echo -e "${RED}[ERROR] 目标路径不能为空！${NC}"
+    echo -e "${RED}[ERROR]  目标路径不能为空！${NC}"
     exit 1
 fi
 
 # 确保目标路径的父目录存在
 PARENT_DIR="$(dirname "$NEW_PATH")"
 if [[ ! -d "$PARENT_DIR" ]]; then
-    echo -e "${RED}[ERROR] 外置硬盘路径 $PARENT_DIR 不存在，请检查硬盘是否已挂载。${NC}"
+    echo -e "${RED}[ERROR]  外置硬盘路径 $PARENT_DIR 不存在，请检查硬盘是否已挂载。${NC}"
     exit 1
 fi
 

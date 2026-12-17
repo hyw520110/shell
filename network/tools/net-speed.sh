@@ -31,10 +31,10 @@ IPERF_DAEMON=0
 SPEEDTEST_SERVER_MODE="auto"
 SPEEDTEST_SERVER_ID=""
 
-info()    { echo -e "${BLUE}[信息]${NC} $*"; }
-warn()    { echo -e "${YELLOW}[警告]${NC} $*"; }
-error()   { echo -e "${RED}[错误]${NC} $*" >&2; }
-success() { echo -e "${GREEN}[成功]${NC} $*"; }
+info()    { printf '%b\n' "${BLUE}[INFO]${NC}  $*" >&2; }
+warn()    { printf '%b\n' "${YELLOW}[WARN]${NC}  $*" >&2; }
+error()   { printf '%b\n' "${RED}[ERROR]${NC}  $*" >&2; }
+success() { printf '%b\n' "${GREEN}[OK]${NC}  $*" >&2; }
 
 # 展开路径中的 ~ 与首尾引号（避免 ~/foo.pem 被判定为不存在）
 # 注意: bash 中 ${var#~/} 里的 ~ 会展开成 $HOME，须用 "${var#\"~/\"}" 或 ${var:2}

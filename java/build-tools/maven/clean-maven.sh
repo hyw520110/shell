@@ -168,7 +168,7 @@ main() {
     for pom in "${POM_FILES[@]}"; do
         # 离线解析依赖树，提取 "artifactId:version"（含 pom/test-jar/bundle 等所有类型，
         # 避免 BOM/父 POM 等纯 POM 依赖被误删）
-        # 注意: 不能用 -q，否则 [INFO] 依赖树输出会被吞掉，导致活跃依赖收集为空而误删大量依赖
+        # 注意: 不能用 -q，否则 [INFO]  依赖树输出会被吞掉，导致活跃依赖收集为空而误删大量依赖
         (
             local tree_out
             tree_out=$(mvn --batch-mode -o -f "$pom" dependency:tree 2>/dev/null)

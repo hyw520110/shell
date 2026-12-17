@@ -5,7 +5,7 @@ umask 077
 URL="${GITLAB_URL:-}" TOKEN="${GITLAB_TOKEN:-${PRIVATE_TOKEN:-}}" TOKEN_FILE=""
 OUTPUT="${GITLAB_REPORT_DIR:-$HOME/reports/gitlab}" TIMEOUT=30 MAX_PAGES=100 ZIP=true DRY_RUN=false
 WORK="" REPORT="" READY=false
-error() { printf '[ERROR] %s\n' "$*" >&2; }
+error() { printf '[ERROR]  %s\n' "$*" >&2; }
 help() {
     cat <<'EOF'
 用法: GitLabAPI.sh [URL [TOKEN]] [选项]
@@ -140,8 +140,8 @@ done
 if "$ZIP"; then
     if command -v zip >/dev/null; then
         (cd "$REPORT" && zip -q report.zip projects.json summary.json GitLab_result.html unoccupied_projects_lists.html)
-    else printf '[WARN] 未安装 zip，已生成 JSON/HTML。\n' >&2; fi
+    else printf '[WARN]  未安装 zip，已生成 JSON/HTML。\n' >&2; fi
 fi
 READY=true
-printf '[OK] 报表目录: %s\n' "$REPORT"
+printf '[OK]  报表目录: %s\n' "$REPORT"
 jq -r '"项目: \(.projects)，分支: \(.branches)，无分支项目: \(.empty_projects)"' "$REPORT/summary.json"

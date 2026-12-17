@@ -30,7 +30,7 @@ DATA_PART=""
 MODE="${1:-info}"
 
 # ─── 日志 ───────────────────────────────────────────────
-log()  { printf '[%s] [%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" "$2"; }
+log()  { printf '[%s] [%s]  %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" "$2"; }
 info() { log INFO "$1"; }
 ok()   { log OK  "$1"; }
 warn() { log WARN "$1"; }

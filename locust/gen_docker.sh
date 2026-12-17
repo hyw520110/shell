@@ -10,7 +10,7 @@ OUT_FILE="docker-compose.yml"
 
 # 检查依赖文件
 if [ ! -f "Dockerfile" ] || [ ! -f "requirements.txt" ]; then
-    echo -e "\033[0;31m[ERROR] 缺少 Dockerfile 或 requirements.txt，请确保工程完整。\033[0m"
+    echo -e "\033[0;31m[ERROR]  缺少 Dockerfile 或 requirements.txt，请确保工程完整。\033[0m"
     exit 1
 fi
 

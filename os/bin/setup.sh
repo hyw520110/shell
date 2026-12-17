@@ -54,10 +54,10 @@ HAS_SUDO=false
 #                       基础工具函数
 # ==============================================================
 
-log_info()  { echo -e "${GREEN}[信息]${NC} $1"; }
-log_warn()  { echo -e "${YELLOW}[警告]${NC} $1"; }
-log_error() { echo -e "${RED}[错误]${NC} $1" >&2; }
-log_ok()    { echo -e "${GREEN}[完成]${NC} $1"; }
+log_info()  { echo -e "${GREEN}[INFO]${NC} $1"; }
+log_warn()  { echo -e "${YELLOW}[WARN]${NC} $1"; }
+log_error() { echo -e "${RED}[ERROR]${NC} $1" >&2; }
+log_ok()    { echo -e "${GREEN}[OK]${NC} $1"; }
 log_skip()  { echo -e "${CYAN}[跳过]${NC} $1"; }
 
 # 关键操作确认（用于 SSH 重启、防火墙变更等不可逆操作）

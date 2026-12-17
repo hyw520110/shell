@@ -70,12 +70,12 @@ usage() {
   -h, --help                  显示帮助
 
 环境变量:
-  ISO_UPDATE_VERBOSE=1        显示下载器 [INFO] 过程日志（默认精简，仅保留进度/警告/错误）
+  ISO_UPDATE_VERBOSE=1        显示下载器 [INFO]  过程日志（默认精简，仅保留进度/警告/错误）
 USAGE
 }
 
 die_arg() {
-    printf '[错误] %s\n' "$*" >&2
+    printf '[ERROR]  %s\n' "$*" >&2
     usage >&2
     exit 2
 }
@@ -199,7 +199,7 @@ LOCK_ACQUIRED=0
 COLOR=0
 
 mkdir -p "$STATE_DIR" || {
-    printf '[错误] 无法创建状态目录: %s\n' "$STATE_DIR" >&2
+    printf '[ERROR]  无法创建状态目录: %s\n' "$STATE_DIR" >&2
     exit 1
 }
 
@@ -215,7 +215,7 @@ log() {
     local level="$1"
     shift
     local now="$(timestamp)"
-    local plain_line="[$now] [$level] $*"
+    local plain_line="[$now] [$level]  $*"
     local icon="·"
     local color=""
     local reset=""
@@ -229,7 +229,7 @@ log() {
 
     if [[ "$COLOR" -eq 1 ]]; then
         reset="\033[0m"
-        printf '[%s] %b%-5s%b %s\n' "$now" "$color" "$icon $level" "$reset" "$*"
+        printf '[%s] %b[%s]%b  %s\n' "$now" "$color" "$level" "$reset" "$*"
     else
         printf '%s\n' "$plain_line"
     fi
@@ -291,7 +291,7 @@ format_download_output() {
                 $0 ~ /^=+$/ || $0 ~ /^-+$/ || $0 ~ /^FILE: /) next
             # 无条件丢弃（不依赖 verbose，任何模式都生效）：
             # - aria2 重试噪音：每次镜像失败固定输出（CUID#/Exception/->/will resume/If there are），
-            #   最终失败仍由脚本 [WARN] 报告；其他 [ERROR] 保留。
+            #   最终失败仍由脚本 [WARN]  报告；其他 [ERROR]  保留。
             # - 文件大小/大文件策略/下载源/开始下载/环境变量代理：脚本或测速行已覆盖。
             if ($0 ~ /CUID#[0-9]+ - Download aborted/ ||
                 $0 ~ /^Exception: \[AbstractCommand/ ||
@@ -322,7 +322,7 @@ format_download_output() {
                 fflush()
                 next
             }
-            # adl 的 [INFO] 过程日志默认丢弃（verbose=1 保留其余过程日志）
+            # adl 的 [INFO]  过程日志默认丢弃（verbose=1 保留其余过程日志）
             if (verbose != "1" && $0 ~ /^\[INFO\]/) next
             print
             fflush()

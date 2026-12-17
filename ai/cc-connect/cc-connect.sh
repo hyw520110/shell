@@ -11,8 +11,8 @@ WORK_DIR=""
 STAGED_BIN=""
 REPO_URL="https://github.com/chenhg5/cc-connect"
 
-log() { printf '[INFO] %s\n' "$*"; }
-die() { printf '[ERROR] %s\n' "$*" >&2; exit 1; }
+log() { printf '[INFO]  %s\n' "$*"; }
+die() { printf '[ERROR]  %s\n' "$*" >&2; exit 1; }
 require() { command -v "$1" >/dev/null 2>&1 || die "缺少依赖: $1"; }
 cleanup() {
     [[ -z "$STAGED_BIN" ]] || rm -f -- "$STAGED_BIN"

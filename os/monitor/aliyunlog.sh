@@ -15,8 +15,8 @@ DEFAULT_DAYS=1 # 默认查询最近1天
 # --- 结束配置 ---
 
 # --- 辅助函数 ---
-log_message() { echo "[信息] $1"; }
-error_exit() { echo "[错误] $1" >&2; exit 1; }
+log_message() { echo "[INFO]  $1"; }
+error_exit() { echo "[ERROR]  $1" >&2; exit 1; }
 
 # 显示帮助信息
 show_help() {

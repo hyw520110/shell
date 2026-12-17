@@ -102,15 +102,15 @@ EOF
 }
 
 log_info() {
-    echo "$(date '+%Y-%m-%d %H:%M:%S') [INFO] $*"
+    echo "$(date '+%Y-%m-%d %H:%M:%S') [INFO]  $*"
 }
 
 log_error() {
-    echo "$(date '+%Y-%m-%d %H:%M:%S') [ERROR] $*" >&2
+    echo "$(date '+%Y-%m-%d %H:%M:%S') [ERROR]  $*" >&2
 }
 
 log_warn() {
-    echo "$(date '+%Y-%m-%d %H:%M:%S') [WARN] $*"
+    echo "$(date '+%Y-%m-%d %H:%M:%S') [WARN]  $*"
 }
 
 log_debug() {
@@ -529,7 +529,7 @@ wait_for_process_stop() {
         elapsed=$((elapsed + interval))
 
         if [ $((elapsed % 5)) -eq 0 ]; then
-            echo -ne "\r$(date '+%Y-%m-%d %H:%M:%S') [INFO] 等待进程停止... (${elapsed}/${timeout}秒)"
+            echo -ne "\r$(date '+%Y-%m-%d %H:%M:%S') [INFO]  等待进程停止... (${elapsed}/${timeout}秒)"
         fi
     done
     echo # 换行

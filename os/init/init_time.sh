@@ -17,8 +17,8 @@ CHRONY_CONFIG_FILE="/etc/chrony.conf"
 # --- 结束配置 ---
 
 # --- 函数定义 ---
-log_message() { echo "[信息] $1"; }
-error_exit() { echo "[错误] $1" >&2; exit 1; }
+log_message() { echo "[INFO]  $1"; }
+error_exit() { echo "[ERROR]  $1" >&2; exit 1; }
 
 # --- 主逻辑 ---
 main() {

@@ -63,19 +63,19 @@ PLAYWRIGHT_MIRRORS=(
 
 # ==================== 日志函数 ====================
 echo_info() {
-    echo -e "${CYAN}[信息]${NC} $1"
+    echo -e "${CYAN}[INFO]${NC} $1"
 }
 
 echo_success() {
-    echo -e "${GREEN}[成功]${NC} $1"
+    echo -e "${GREEN}[OK]${NC} $1"
 }
 
 echo_error() {
-    echo -e "${RED}[错误]${NC} $1" >&2
+    echo -e "${RED}[ERROR]${NC} $1" >&2
 }
 
 echo_warn() {
-    echo -e "${YELLOW}[警告]${NC} $1" >&2
+    echo -e "${YELLOW}[WARN]${NC} $1" >&2
 }
 
 echo_step() {

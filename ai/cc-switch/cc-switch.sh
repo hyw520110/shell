@@ -10,9 +10,9 @@ API_URL="https://api.github.com/repos/${REPO}/releases/latest"
 DOWNLOAD_DIR="${CC_SWITCH_DOWNLOAD_DIR:-$HOME/Downloads}"
 APP_NAME="CC-Switch.app"
 
-log_info() { printf '[INFO] %s\n' "$*"; }
-log_warn() { printf '[WARN] %s\n' "$*" >&2; }
-log_error() { printf '[ERROR] %s\n' "$*" >&2; }
+log_info() { printf '[INFO]  %s\n' "$*"; }
+log_warn() { printf '[WARN]  %s\n' "$*" >&2; }
+log_error() { printf '[ERROR]  %s\n' "$*" >&2; }
 
 require_cmd() {
     local cmd="$1"

@@ -91,13 +91,13 @@ USER_DOWNLOADS="$USER_HOME/Downloads"
 # 权限检查：Linux 需要 sudo，macOS 不需要
 if [[ "$OS_TYPE" == "Linux" ]]; then
     if [[ "$EUID" -ne 0 ]]; then
-        echo "[INFO] 需要 root 权限，正在自动提权..."
+        echo "[INFO]  需要 root 权限，正在自动提权..."
         exec sudo "$0" "$@"
     fi
 elif [[ "$OS_TYPE" == "Darwin" ]]; then
     # macOS 安装 Docker Desktop 不需要 root，反而 Homebrew 不能以 root 运行
     if [[ "$EUID" -eq 0 ]]; then
-        echo "[INFO] macOS 不需要 sudo 权限，正在切换回普通用户..."
+        echo "[INFO]  macOS 不需要 sudo 权限，正在切换回普通用户..."
         if [[ -n "$SUDO_USER" ]]; then
             exec su - "$SUDO_USER" -c "cd '$(pwd)' && '$0' $*"
         fi
@@ -106,11 +106,11 @@ fi
 
 # 日志输出函数
 echo_info() {
-    echo "[INFO] $1"
+    echo "[INFO]  $1"
 }
 
 echo_error() {
-    echo "[ERROR] $1" >&2
+    echo "[ERROR]  $1" >&2
 }
 
 # 检查Docker是否已安装

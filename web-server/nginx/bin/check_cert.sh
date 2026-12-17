@@ -22,11 +22,11 @@ API_PORT=${DEFAULT_API_PORT}
 
 # 日志函数
 log() {
-    echo "[$(date +'%Y-%m-%d %H:%M:%S')] [INFO] $*" >&2
+    echo "[$(date +'%Y-%m-%d %H:%M:%S')] [INFO]  $*" >&2
 }
 
 error() {
-    echo "[$(date +'%Y-%m-%d %H:%M:%S')] [ERROR] $*" >&2
+    echo "[$(date +'%Y-%m-%d %H:%M:%S')] [ERROR]  $*" >&2
     exit 1
 }
 

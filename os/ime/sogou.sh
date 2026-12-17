@@ -20,10 +20,10 @@
 set -euo pipefail
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; NC='\033[0m'
-info()  { echo -e "${BLUE}[INFO]${NC}  $*"; }
-ok()    { echo -e "${GREEN}[ OK ]${NC}  $*"; }
-warn()  { echo -e "${YELLOW}[WARN]${NC}  $*"; }
-error() { echo -e "${RED}[ERR ]${NC}  $*" >&2; }
+info()    { printf '%b\n' "${BLUE}[INFO]${NC}  $*" >&2; }
+ok()    { printf '%b\n' "${GREEN}[OK]${NC}  $*" >&2; }
+warn()    { printf '%b\n' "${YELLOW}[WARN]${NC}  $*" >&2; }
+error() { echo -e "${RED}[ERROR]${NC}  $*" >&2; }
 
 DEB_FILE=""
 ASSUME_YES=0

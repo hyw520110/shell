@@ -21,17 +21,18 @@
 set -euo pipefail
 
 # ---------------------------------------------------------------------------
-# 颜色输出
+# 统一日志输出（与 proxy-server.sh 保持一致：全部输出到 stderr，格式 [LEVEL]  消息）
 # ---------------------------------------------------------------------------
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
 BLUE='\033[0;34m'; CYAN='\033[0;36m'; NC='\033[0m'
 
 VERBOSE=0
-info()  { echo -e "${BLUE}[INFO]${NC}  $*"; }
-ok()    { echo -e "${GREEN}[OK]${NC}  $*"; }
-warn()  { echo -e "${YELLOW}[WARN]${NC}  $*"; }
-error() { echo -e "${RED}[ERROR]${NC}  $*" >&2; }
-debug() { [ "$VERBOSE" -eq 1 ] && echo -e "${CYAN}[DEBUG]${NC}  $*" >&2; return 0; }
+info()    { printf '%b\n' "${BLUE}[INFO]${NC}  $*" >&2; }
+ok()      { printf '%b\n' "${GREEN}[OK]${NC}  $*" >&2; }
+success() { ok "$@"; }
+warn()    { printf '%b\n' "${YELLOW}[WARN]${NC}  $*" >&2; }
+error()   { printf '%b\n' "${RED}[ERROR]${NC}  $*" >&2; }
+debug()   { [ "$VERBOSE" -eq 1 ] && printf '%b\n' "${CYAN}[DEBUG]${NC}  $*" >&2 || true; }
 
 BINARY_NAME="mihomo"
 REPO="MetaCubeX/mihomo"
@@ -558,6 +559,34 @@ else:
 }
 
 # ---------------------------------------------------------------------------
+# 停止本安装路径正在运行的实例（只处理本用户/本系统安装的二进制，不动其它进程）
+# ---------------------------------------------------------------------------
+stop_installed_instance() {
+  local bin_path="$1"
+  local pids=""
+
+  # 精确匹配「可执行文件 == 本安装路径」，避免 pgrep -f 误杀只是在命令行里提到该路径的 shell，
+  # 也不动 verge-mihomo / 系统级 mihomo。
+  if command -v ps >/dev/null 2>&1; then
+    pids="$(ps -eo pid=,args= 2>/dev/null | awk -v b="$bin_path" '$2 == b {print $1}' | tr '\n' ',' | sed 's/,$//')"
+  fi
+
+  if [ -n "$pids" ]; then
+    info "停止正在运行的 mihomo 实例以便替换: ${pids}"
+    # shellcheck disable=SC2086
+    kill $pids 2>/dev/null || true
+    sleep 1
+    # shellcheck disable=SC2086
+    kill -9 $pids 2>/dev/null || true
+  fi
+
+  # 系统级安装由 systemd 托管时，停服务（用户级不触碰外部 root 服务）
+  if [ "$INSTALL_MODE" = "system" ] && [ "$(uname -s)" != "Darwin" ]; then
+    systemctl stop mihomo 2>/dev/null || true
+  fi
+}
+
+# ---------------------------------------------------------------------------
 # 安装 mihomo
 # ---------------------------------------------------------------------------
 install_mihomo() {
@@ -582,34 +611,49 @@ install_mihomo() {
   local pkg_path="${DOWNLOAD_DIR}/${asset_name}"
   download_file "$download_url" "$pkg_path" "mihomo 二进制"
 
-  # 解压
+  # 解压到临时文件后原子替换：避免覆盖正在运行的二进制导致「文本文件忙」
   local bin_path="${INSTALL_DIR}/${BINARY_NAME}"
+  local tmp_bin="${bin_path}.tmp.$$"
   mkdir -p "$INSTALL_DIR"
 
-  debug "解压到: $bin_path"
+  debug "解压到临时文件: $tmp_bin"
   case "$asset_name" in
     *.gz)
-      # gzip 压缩的单个二进制
-      gunzip -c "$pkg_path" > "$bin_path"
+      gunzip -c "$pkg_path" > "$tmp_bin"
       ;;
     *.tar.gz|*.tgz)
-      # tar.gz 压缩包
       local tmp_extract
       tmp_extract="$(mktemp -d)"
       tar -xzf "$pkg_path" -C "$tmp_extract"
       local extracted_bin
       extracted_bin="$(find "$tmp_extract" -name "$BINARY_NAME" -type f | head -1)"
-      [ -z "$extracted_bin" ] && { error "压缩包中未找到 $BINARY_NAME"; rm -rf "$tmp_extract"; return 1; }
-      cp -f "$extracted_bin" "$bin_path"
+      if [ -z "$extracted_bin" ]; then
+        rm -rf "$tmp_extract" "$tmp_bin"
+        error "压缩包中未找到 $BINARY_NAME"
+        return 1
+      fi
+      cp -f "$extracted_bin" "$tmp_bin"
       rm -rf "$tmp_extract"
       ;;
     *)
-      # 直接是二进制文件
-      cp -f "$pkg_path" "$bin_path"
+      cp -f "$pkg_path" "$tmp_bin"
       ;;
   esac
 
-  chmod +x "$bin_path"
+  chmod +x "$tmp_bin"
+
+  # 若目标二进制正在运行，先停掉本安装路径的实例（不动外部/系统级进程），
+  # 再原子替换，避免 ETXTBSY 并让新版本立即生效。
+  stop_installed_instance "$bin_path"
+
+  if ! mv -f "$tmp_bin" "$bin_path" 2>/dev/null; then
+    # mv 被占用时兜底：提示用户按错误里的方案处理
+    rm -f "$tmp_bin"
+    error "替换二进制失败: $bin_path（可能被其它进程占用）"
+    error "如端口 7890 被 root 级 systemd mihomo 占用，请先执行: sudo systemctl disable --now mihomo"
+    return 1
+  fi
+
   ok "已安装: $bin_path ($tag)"
 
   # 验证
@@ -1146,18 +1190,18 @@ uninstall_mihomo() {
 # ---------------------------------------------------------------------------
 show_summary() {
   ok "mihomo 安装完成"
-  echo "  二进制: ${INSTALL_DIR}/${BINARY_NAME}"
-  echo "  配置目录: ${CONFIG_DIR}"
+  info "二进制: ${INSTALL_DIR}/${BINARY_NAME}"
+  info "配置目录: ${CONFIG_DIR}"
   if [ "$INSTALL_MODE" = "system" ]; then
     if [ "$(uname -s)" = "Darwin" ]; then
-      echo "  服务: ${SERVICE_FILE}"
+      info "服务: ${SERVICE_FILE}"
     else
-      echo "  服务: systemctl start/stop/status mihomo"
+      info "服务: systemctl start/stop/status mihomo"
     fi
   else
-    echo "  启动: ${INSTALL_DIR}/${BINARY_NAME} -d ${CONFIG_DIR}"
+    info "启动: ${INSTALL_DIR}/${BINARY_NAME} -d ${CONFIG_DIR}"
   fi
-  echo "  代理端口: 7890 | API: http://127.0.0.1:9090"
+  info "代理端口: 7890 | API: http://127.0.0.1:9090"
 
   if [ -z "$SUB_CONFIG_URL" ] && [ ! -f "${CONFIG_DIR}/config.yaml.bak" ]; then
     warn "尚未导入订阅配置: $0 --config \"https://your-subscription-url/config.yaml\""

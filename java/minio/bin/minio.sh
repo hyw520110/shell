@@ -57,19 +57,19 @@ ensure_secret() {
 
 # 打印带颜色的信息
 print_info() {
-    echo -e "${BLUE}[信息]${NC} $1"
+    echo -e "${BLUE}[INFO]${NC} $1"
 }
 
 print_success() {
-    echo -e "${GREEN}[成功]${NC} $1"
+    echo -e "${GREEN}[OK]${NC} $1"
 }
 
 print_warning() {
-    echo -e "${YELLOW}[警告]${NC} $1"
+    echo -e "${YELLOW}[WARN]${NC} $1"
 }
 
 print_error() {
-    echo -e "${RED}[错误]${NC} $1"
+    echo -e "${RED}[ERROR]${NC} $1"
 }
 
 # 检测操作系统类型

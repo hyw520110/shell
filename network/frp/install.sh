@@ -341,7 +341,7 @@ if [ "$(id -u)" -ne 0 ]; then
     if [[ "$OSTYPE" == "darwin"* && "$SERVICE_ONLY" = true ]]; then
         : # macOS 仅安装服务模式，跳过提权
     elif command -v sudo &> /dev/null; then
-        echo "[INFO] 当前不是 root 用户，尝试使用 sudo 提权..."
+        echo "[INFO]  当前不是 root 用户，尝试使用 sudo 提权..."
         exec sudo env "FRP_ORIGINAL_HOME=$FRP_ORIGINAL_HOME" "$0" "${ORIGINAL_ARGS[@]}"
         exit
     else

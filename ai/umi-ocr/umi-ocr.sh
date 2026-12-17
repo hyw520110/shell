@@ -11,7 +11,7 @@ echo "========================================="
 OS="$(uname -s)"
 
 if [ "$OS" = "Darwin" ]; then
-    echo "[警告] Umi-OCR 暂未提供原生的 macOS 版本。"
+    echo "[WARN]  Umi-OCR 暂未提供原生的 macOS 版本。"
     echo "推荐在 macOS 上的使用方案："
     echo "   1. 使用 Parallels Desktop、VMware 等虚拟机运行 Windows 版本的 Umi-OCR。"
     echo "   2. 在 Umi-OCR 设置中开启 HTTP 服务（默认端口 1224）。"
@@ -32,7 +32,7 @@ else
 fi
 
 echo "========================================="
-echo "[OK] 环境检测完成，MCP 包装器已就绪。"
+echo "[OK]  环境检测完成，MCP 包装器已就绪。"
 exit 0
 
 )
@@ -42,9 +42,9 @@ umi_ocr_prepare() (
 UMI_OCR_URL="${UMI_OCR_URL:-http://localhost:1224}"
 UMI_OCR_START_CMD="${UMI_OCR_START_CMD:-}"
 
-info() { echo "[INFO] $*"; }
-ok() { echo "[OK] $*"; }
-warn() { echo "[WARN] $*"; }
+info() { echo "[INFO]  $*"; }
+ok() { echo "[OK]  $*"; }
+warn() { echo "[WARN]  $*"; }
 
 umi_ocr_ready() {
   curl -fsS "$UMI_OCR_URL/api/ocr" \

@@ -169,7 +169,7 @@ test_mysql_connection() {
   local label="${2:-MySQL}"
   echo "测试 ${label} 连接..."
   if "$MYSQL_CMD" --socket="$MYSQL_SOCKET" -u root -p"$password" -e "SELECT VERSION() AS version, NOW() AS server_time;" 2>/dev/null; then
-    echo "[成功] ${label} 连接测试通过"
+    echo "[OK]  ${label} 连接测试通过"
     return 0
   else
     echo "[失败] ${label} 连接测试失败" >&2

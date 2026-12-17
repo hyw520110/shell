@@ -29,10 +29,10 @@ YELLOW='\033[1;33m'
 CYAN='\033[0;36m'
 NC='\033[0m'
 
-info()  { echo -e "${CYAN}[INFO]${NC} $1"; }
-ok()    { echo -e "${GREEN}[OK]${NC} $1"; }
-warn()  { echo -e "${YELLOW}[WARN]${NC} $1"; }
-fail()  { echo -e "${RED}[FAIL]${NC} $1"; }
+info()  { printf '%b\n' "${CYAN}[INFO]${NC}  $1" >&2; }
+ok()    { printf '%b\n' "${GREEN}[OK]${NC}  $1" >&2; }
+warn()  { printf '%b\n' "${YELLOW}[WARN]${NC}  $1" >&2; }
+fail()  { printf '%b\n' "${RED}[ERROR]${NC}  $1" >&2; }
 
 #===============================================================================
 # 参数解析 (macOS 侧参数; Linux 侧忽略)
@@ -91,11 +91,11 @@ m = re.search(r'^\s*"MaxCapacity" = ([0-9]+)', bat, re.M)
 maxcap = m.group(1) if m else '?'
 
 if serial and serial != '0':
-    print('[OK] 电池已识别: 序列号 %s | 设计容量 %smAh / 实际 %smAh | 循环 %s 次 | 电量 %s%%'
+    print('[OK]  电池已识别: 序列号 %s | 设计容量 %smAh / 实际 %smAh | 循环 %s 次 | 电量 %s%%'
           % (serial, design, maxcap, cycles, soc))
-    print('[INFO] 电池侧正常 —— 问题不在电池。')
+    print('[INFO]  电池侧正常 —— 问题不在电池。')
 else:
-    print('[FAIL] 电池无应答 —— 先重置 SMC (关机后 Shift+Ctrl+Option+电源 10s) 再排查。')
+    print('[ERROR]  电池无应答 —— 先重置 SMC (关机后 Shift+Ctrl+Option+电源 10s) 再排查。')
 
 print('')
 print('=' * 60)
@@ -117,13 +117,13 @@ if raw_line:
     print('  AdapterID=%s  FamilyCode=%s  SerialNumber=%s  Revision=%s'
           % (a_id or '缺失', a_family or '缺失', a_sn or '缺失', a_rev or '缺失'))
 else:
-    print('[FAIL] ioreg 中未找到适配器条目 —— 系统完全没感知到适配器。')
+    print('[ERROR]  ioreg 中未找到适配器条目 —— 系统完全没感知到适配器。')
     a_id = a_family = '0'
 
 ext = standalone(all_ireg, 'ExternalConnected')
 ampa = standalone(all_ireg, 'Amperage')
 volt = standalone(all_ireg, 'Voltage')
-print('[INFO] ExternalConnected=%s | Amperage=%smA | 系统电压=%smV'
+print('[INFO]  ExternalConnected=%s | Amperage=%smA | 系统电压=%smV'
       % (ext or '?', ampa or '?', volt or '?'))
 
 print('')
@@ -133,19 +133,19 @@ print('=' * 60)
 
 if ext == 'Yes':
     if a_id == '0' and a_family == '0':
-        print('[FAIL] 适配器已连接但 ID 芯片无应答 (全 0)。')
-        print('[INFO] 结论: 砖体内 ID 芯片死 / 线材中心导体断 / 主机口中心脚坏。')
-        print('[INFO]       软件无法进一步区分 —— 需万用表三测:')
-        print('[INFO]       1) Mac 口中心脚对地直流偏置 (存在=主机电路正常)')
-        print('[INFO]       2) 线材中心导体通断 (砖体端-公头中心脚, 约0欧=线好)')
-        print('[INFO]       3) 插着轻晃接头看 ID 是否跳动 (跳动=接触不良)')
+        print('[ERROR]  适配器已连接但 ID 芯片无应答 (全 0)。')
+        print('[INFO]  结论: 砖体内 ID 芯片死 / 线材中心导体断 / 主机口中心脚坏。')
+        print('[INFO]  软件无法进一步区分 —— 需万用表三测:')
+        print('[INFO]  1) Mac 口中心脚对地直流偏置 (存在=主机电路正常)')
+        print('[INFO]  2) 线材中心导体通断 (砖体端-公头中心脚, 约0欧=线好)')
+        print('[INFO]  3) 插着轻晃接头看 ID 是否跳动 (跳动=接触不良)')
     elif a_id != '0':
-        print('[WARN] 适配器 ID 已应答 (ID=%s, Family=%s) 但 Amperage=%s。' % (a_id, a_family, ampa or '0'))
-        print('[INFO] 结论: 识别正常但不充电 —— SMC 充电策略问题。')
-        print('[INFO]       处理: 重置 SMC (关机后 Shift+Ctrl+Option+电源 10s) / 重置 NVRAM。')
+        print('[WARN]  适配器 ID 已应答 (ID=%s, Family=%s) 但 Amperage=%s。' % (a_id, a_family, ampa or '0'))
+        print('[INFO]  结论: 识别正常但不充电 —— SMC 充电策略问题。')
+        print('[INFO]  处理: 重置 SMC (关机后 Shift+Ctrl+Option+电源 10s) / 重置 NVRAM。')
 else:
-    print('[FAIL] 适配器已插但 ExternalConnected=No —— 检测脚/口座问题。')
-    print('[INFO] 处理: 清理 MagSafe 口异物、检查口内针脚。')
+    print('[ERROR]  适配器已插但 ExternalConnected=No —— 检测脚/口座问题。')
+    print('[INFO]  处理: 清理 MagSafe 口异物、检查口内针脚。')
 
 # --watch 模式: 高频轮询 (类级 ioreg 20ms/次, 间隔 5ms → 约 25ms 分辨率)
 # 晃动瞬间的短暂接触事件只有低频轮询会漏掉; 变化才输出, 全程静默。
@@ -155,7 +155,7 @@ if watch > 0:
     print('=' * 60)
     print('  4. 持续采样 %ds —— 插着适配器轻晃接头(仅变化时输出)' % watch)
     print('=' * 60)
-    print('[INFO] 高频轮询; ID 短暂跳动 = 接触不良; 全程静默 = 芯片死。')
+    print('[INFO]  高频轮询; ID 短暂跳动 = 接触不良; 全程静默 = 芯片死。')
 
     def read_adapter():
         # 类级查询(20ms)而非全树(515ms) —— AppleRawAdapterDetails
@@ -189,9 +189,9 @@ if watch > 0:
                 prev = cur
             time.sleep(0.005)
     except KeyboardInterrupt:
-        print('[INFO] 手动中断')
+        print('[INFO]  手动中断')
 
-    print('[INFO] 采样 %d 次(约 25ms/次), 变化 %d 次, AdapterID 取值: %s'
+    print('[INFO]  采样 %d 次(约 25ms/次), 变化 %d 次, AdapterID 取值: %s'
           % (samples, changes, sorted(values) if values else '无'))
 PY
 
@@ -318,14 +318,14 @@ import sys
 try:
     import smbus
 except ImportError:
-    print("[FAIL] python3-smbus 不可用且无网络安装")
+    print("[ERROR]  python3-smbus 不可用且无网络安装")
     sys.exit(1)
 bus = smbus.SMBus(0)
 try:
     data = bus.read_byte_data(0x0b, 0x20)
-    print(f"[OK] 地址 0x0B 有应答! ManufacturerName: {data}")
+    print(f"[OK]  地址 0x0B 有应答! ManufacturerName: {data}")
 except Exception as e:
-    print(f"[FAIL] 地址 0x0B 无应答: {e}")
+    print(f"[ERROR]  地址 0x0B 无应答: {e}")
 PYEOF
         [ $? -eq 0 ] && BATTERY_RESPOND=true
     else

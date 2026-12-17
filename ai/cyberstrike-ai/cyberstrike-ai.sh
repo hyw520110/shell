@@ -26,10 +26,10 @@ CYBERSTRIKE_PID_FILE="${CYBERSTRIKE_PID_FILE:-$CYBERSTRIKE_ROOT/cyberstrike-ai.p
 CYBERSTRIKE_PORT="${CYBERSTRIKE_PORT:-8080}"
 MARKER="$CYBERSTRIKE_ROOT/.managed-by-shell"
 
-die() { printf '[cyberstrike-ai][错误] %s\n' "$*" >&2; exit 1; }
+die() { printf '[cyberstrike-ai][ERROR]  %s\n' "$*" >&2; exit 1; }
 log() { printf '[cyberstrike-ai] %s\n' "$*"; }
-ok() { printf '[cyberstrike-ai][完成] %s\n' "$*"; }
-warn() { printf '[cyberstrike-ai][警告] %s\n' "$*" >&2; }
+ok() { printf '[cyberstrike-ai][OK]  %s\n' "$*"; }
+warn() { printf '[cyberstrike-ai][WARN]  %s\n' "$*" >&2; }
 has() { command -v "$1" >/dev/null 2>&1; }
 
 show_help() {

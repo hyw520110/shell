@@ -69,7 +69,7 @@ EOF
 }
 
 die() {
-  printf '[tscanplus][错误] %s\n' "$*" >&2
+  printf '[tscanplus][ERROR]  %s\n' "$*" >&2
   exit 1
 }
 

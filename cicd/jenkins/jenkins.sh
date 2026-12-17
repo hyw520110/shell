@@ -1077,7 +1077,7 @@ cd "\$SCRIPT_DIR"
 if command -v lsof &>/dev/null; then
     _pids=\$(lsof -iTCP:${HTTP_PORT} -sTCP:LISTEN -n -P -t 2>/dev/null | sort -u || true)
     if [ -n "\$_pids" ]; then
-        echo "[WARN] 端口 ${HTTP_PORT} 已被占用:"
+        echo "[WARN]  端口 ${HTTP_PORT} 已被占用:"
         while IFS= read -r _pid; do
             [ -z "\$_pid" ] && continue
             _cmd=\$(ps -p "\$_pid" -o command= 2>/dev/null || echo "unknown")
@@ -1089,7 +1089,7 @@ if command -v lsof &>/dev/null; then
 elif command -v ss &>/dev/null; then
     _pids=\$(ss -tlnp 2>/dev/null | awk -v p=":${HTTP_PORT} " '\$0 ~ p {while (match(\$0,/pid=([0-9]+)/)) {print substr(\$0,RSTART+4,RLENGTH-4); \$0=substr(\$0,RSTART+RLENGTH)}}' | sort -u || true)
     if [ -n "\$_pids" ]; then
-        echo "[WARN] 端口 ${HTTP_PORT} 已被占用:"
+        echo "[WARN]  端口 ${HTTP_PORT} 已被占用:"
         while IFS= read -r _pid; do
             [ -z "\$_pid" ] && continue
             _cmd=\$(ps -p "\$_pid" -o command= 2>/dev/null || cat /proc/\$_pid/cmdline 2>/dev/null | tr '\\0' ' ' || echo "unknown")
@@ -1197,7 +1197,7 @@ mkdir -p "\$JENKINS_HOME"
 cd "\$SCRIPT_DIR"
 _java="\${JAVA_BIN:-\${JAVA_HOME:+\$JAVA_HOME/bin/java}}"
 _java="\${_java:-java}"
-command -v "\$_java" >/dev/null || { echo '[ERROR] 请设置 JAVA_HOME/JAVA_BIN 或配置 PATH'; exit 1; }
+command -v "\$_java" >/dev/null || { echo '[ERROR]  请设置 JAVA_HOME/JAVA_BIN 或配置 PATH'; exit 1; }
 
 # 端口检测
 _port=${HTTP_PORT}
@@ -1223,13 +1223,13 @@ if [ -n "\$_pids" ]; then
     done <<< "\$_pids"
 
     if [ "\$_only_jenkins" = true ]; then
-        echo "[INFO] Jenkins 已在端口 \$_port 运行"
+        echo "[INFO]  Jenkins 已在端口 \$_port 运行"
         printf "%s" "\$_owners"
         echo "  停止: \$SCRIPT_DIR/stop.sh"
         echo "  日志: \$SCRIPT_DIR/jenkins.log"
         exit 0
     else
-        echo "[ERROR] 端口 \$_port 被其他实例或进程占用:"
+        echo "[ERROR]  端口 \$_port 被其他实例或进程占用:"
         printf "%s" "\$_owners"
         echo "  请先释放端口或使用其他端口启动"
         exit 1

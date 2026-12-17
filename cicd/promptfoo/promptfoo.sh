@@ -12,9 +12,9 @@ NC='\033[0m'
 
 INSTALL_METHOD="${PROMPTFOO_INSTALL_METHOD:-npm}"
 
-log_info() { echo -e "${GREEN}[INFO] $*${NC}"; }
-log_warn() { echo -e "${YELLOW}[WARN] $*${NC}"; }
-log_error() { echo -e "${RED}[ERROR] $*${NC}"; }
+log_info() { echo -e "${GREEN}[INFO]  $*${NC}"; }
+log_warn() { echo -e "${YELLOW}[WARN]  $*${NC}"; }
+log_error() { echo -e "${RED}[ERROR]  $*${NC}"; }
 
 show_help() {
     cat <<EOF

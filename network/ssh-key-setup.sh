@@ -49,7 +49,7 @@ usage() {
 
 # 日志函数
 log_info() {
-    echo "[信息] $1"
+    echo "[INFO]  $1"
 }
 
 log_debug() {
@@ -59,7 +59,7 @@ log_debug() {
 }
 
 log_error() {
-    echo "[错误] $1" >&2
+    echo "[ERROR]  $1" >&2
 }
 
 # 验证端口号

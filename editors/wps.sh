@@ -23,8 +23,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # === 公共安装函数（内联，自包含）===
 log_info()  { echo "[INFO]  $*" >&2; }
 log_warn()  { echo "[WARN]  $*" >&2; }
-log_error() { echo "[ERROR] $*" >&2; }
-log_ok()    { echo "[OK]    $*" >&2; }
+log_error() { echo "[ERROR]  $*" >&2; }
+log_ok()    { echo "[OK]  $*" >&2; }
 
 # 检测 adl（优先）
 find_adl() {

@@ -3,8 +3,8 @@
 
 set -euo pipefail
 
-mysql_remote_log_info() { echo "[INFO] $*"; }
-mysql_remote_log_warn() { echo "[WARN] $*" >&2; }
+mysql_remote_log_info() { echo "[INFO]  $*"; }
+mysql_remote_log_warn() { echo "[WARN]  $*" >&2; }
 
 mysql_remote_set_cnf_value() {
   local cnf_file="$1"

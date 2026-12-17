@@ -64,19 +64,19 @@ log_debug() {
 
 log_info() {
     if should_log $LOG_LEVEL_INFO; then
-        echo -e "${GREEN}[信息] $1${NC}" >&2
+        echo -e "${GREEN}[INFO]  $1${NC}" >&2
     fi
 }
 
 log_warn() {
     if should_log $LOG_LEVEL_WARN; then
-        echo -e "${YELLOW}[警告] $1${NC}" >&2
+        echo -e "${YELLOW}[WARN]  $1${NC}" >&2
     fi
 }
 
 log_error() {
     if should_log $LOG_LEVEL_ERROR; then
-        echo -e "${RED}[错误] $1${NC}" >&2
+        echo -e "${RED}[ERROR]  $1${NC}" >&2
     fi
 }
 

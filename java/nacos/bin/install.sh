@@ -80,10 +80,10 @@ determine_install_mode() {
 
     if docker_install_available; then
         INSTALL_MODE="docker"
-        echo "[INFO] 检测到 Docker + Docker Compose，使用 Docker 模式安装"
+        echo "[INFO]  检测到 Docker + Docker Compose，使用 Docker 模式安装"
     else
         INSTALL_MODE="host"
-        echo "[INFO] Docker 不可用，使用主机系统安装模式"
+        echo "[INFO]  Docker 不可用，使用主机系统安装模式"
     fi
 }
 
@@ -533,7 +533,7 @@ install_docker_nacos() {
     local install_dir="$1"
     local nacos_port="${2:-8848}"
 
-    echo "[INFO] 使用 Docker Compose 安装 Nacos"
+    echo "[INFO]  使用 Docker Compose 安装 Nacos"
     create_docker_standalone_compose "$install_dir" "$nacos_port"
     mkdir -p "$install_dir/mysql-init"
     create_docker_launch_script "$install_dir"
@@ -1504,8 +1504,8 @@ wait_for_nacos_health() {
     local health_url
     health_url="$(nacos_health_url "$port")"
 
-    echo "[INFO] 等待 Nacos 启动就绪（最多 ${max_wait} 秒）..."
-    echo "[INFO] 健康检查: $health_url"
+    echo "[INFO]  等待 Nacos 启动就绪（最多 ${max_wait} 秒）..."
+    echo "[INFO]  健康检查: $health_url"
     while [ "$waited" -lt "$max_wait" ]; do
         if nacos_health_ready "$port"; then
             echo "[SUCCESS] Nacos 启动成功"
@@ -1513,7 +1513,7 @@ wait_for_nacos_health() {
         fi
         # 也检查进程是否还在
         if ! nacos_pid_for_dir "$BASE_DIR" >/dev/null 2>&1; then
-            echo "[ERROR] Nacos 进程已退出"
+            echo "[ERROR]  Nacos 进程已退出"
             return 1
         fi
         sleep 2
@@ -1528,7 +1528,7 @@ wait_for_nacos_health() {
 start_nacos_host() {
     local mode="${1:-standalone}"
 
-    echo "[INFO] 启动 Nacos（$mode 模式）..."
+    echo "[INFO]  启动 Nacos（$mode 模式）..."
 
     # 确保权限正确
     if [ -n "$SUDO_USER" ]; then
@@ -1544,9 +1544,9 @@ start_nacos_host() {
 
     # 等待健康检查
     if wait_for_nacos_health 60; then
-        echo "[INFO] Nacos 3.x 控制台: http://${ip}:8080/"
-        echo "[INFO] Nacos 2.x/1.x 控制台: http://${ip}:${port}/nacos"
-        echo "[INFO] 默认账号: nacos / nacos"
+        echo "[INFO]  Nacos 3.x 控制台: http://${ip}:8080/"
+        echo "[INFO]  Nacos 2.x/1.x 控制台: http://${ip}:${port}/nacos"
+        echo "[INFO]  默认账号: nacos / nacos"
         return 0
     else
         return 1
@@ -1558,11 +1558,11 @@ start_nacos_docker() {
     local compose_cmd
     compose_cmd=$(docker_compose_cmd)
 
-    echo "[INFO] 启动 Nacos Docker 容器..."
+    echo "[INFO]  启动 Nacos Docker 容器..."
     cd "$install_dir"
     $compose_cmd up -d
 
-    echo "[INFO] 等待容器启动..."
+    echo "[INFO]  等待容器启动..."
     sleep 5
 
     local max_wait=60
@@ -1571,8 +1571,8 @@ start_nacos_docker() {
         if docker ps --format '{{.Names}}' | grep -q "nacos-standalone"; then
             if docker logs nacos-standalone 2>&1 | grep -q "Nacos started successfully"; then
                 echo "[SUCCESS] Nacos Docker 容器启动成功"
-                echo "[INFO] Nacos 3.x 控制台: http://${ip}:8080/"
-                echo "[INFO] Nacos 2.x/1.x 控制台: http://${ip}:${port}/nacos"
+                echo "[INFO]  Nacos 3.x 控制台: http://${ip}:8080/"
+                echo "[INFO]  Nacos 2.x/1.x 控制台: http://${ip}:${port}/nacos"
                 return 0
             fi
         fi
@@ -1601,7 +1601,7 @@ if [ "$INSTALL_MODE" = "docker" ]; then
             start_nacos_docker "$INSTALL_DIR"
         fi
     else
-        echo "[INFO] Docker 配置已创建，手动启动: cd $INSTALL_DIR && ./start.sh"
+        echo "[INFO]  Docker 配置已创建，手动启动: cd $INSTALL_DIR && ./start.sh"
     fi
 
     echo "[SUCCESS] Nacos Docker 安装完成"
@@ -1648,7 +1648,7 @@ if has_tty; then
     echo "启动当前节点..."
     start_nacos_host cluster
 else
-    echo "[INFO] 非交互模式，跳过启动。如需自动启动请添加 --auto-start 参数"
+    echo "[INFO]  非交互模式，跳过启动。如需自动启动请添加 --auto-start 参数"
 fi
 
 exit 0

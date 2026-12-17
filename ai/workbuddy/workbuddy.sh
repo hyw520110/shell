@@ -7,9 +7,9 @@ DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads}"
 INSTALL_DIR="/Applications"
 UPDATE_API="https://www.codebuddy.cn/v2/update"
 
-log_info() { echo "[INFO] $*" >&2; }
-log_warn() { echo "[WARN] $*" >&2; }
-log_error() { echo "[ERROR] $*" >&2; }
+log_info() { echo "[INFO]  $*" >&2; }
+log_warn() { echo "[WARN]  $*" >&2; }
+log_error() { echo "[ERROR]  $*" >&2; }
 
 detect_arch() {
     case "$(uname -m)" in

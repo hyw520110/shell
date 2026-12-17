@@ -9,11 +9,11 @@ if [[ $EUID -ne 0 ]]; then
 fi
 
 log_info() {
-    echo "$(date '+%Y-%m-%d %H:%M:%S') [INFO] $1"
+    echo "$(date '+%Y-%m-%d %H:%M:%S') [INFO]  $1"
 }
 
 log_error() {
-    echo "$(date '+%Y-%m-%d %H:%M:%S') [ERROR] $1"
+    echo "$(date '+%Y-%m-%d %H:%M:%S') [ERROR]  $1"
 }
 
 check_and_install() {

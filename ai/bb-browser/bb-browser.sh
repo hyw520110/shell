@@ -3,9 +3,9 @@ set -euo pipefail
 
 NPM_REGISTRY="${NPM_REGISTRY:-https://registry.npmmirror.com}"
 
-info() { echo "[INFO] $*"; }
-ok() { echo "[OK] $*"; }
-warn() { echo "[WARN] $*"; }
+info() { echo "[INFO]  $*"; }
+ok() { echo "[OK]  $*"; }
+warn() { echo "[WARN]  $*"; }
 
 command_exists() {
   command -v "$1" >/dev/null 2>&1

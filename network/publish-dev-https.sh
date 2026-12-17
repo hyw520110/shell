@@ -28,9 +28,9 @@ STAGING=false
 NO_FRP=false
 NO_RELOAD=false
 
-log() { printf '[INFO] %s\n' "$*"; }
-warn() { printf '[WARN] %s\n' "$*" >&2; }
-die() { printf '[ERROR] %s\n' "$*" >&2; exit 1; }
+log() { printf '[INFO]  %s\n' "$*"; }
+warn() { printf '[WARN]  %s\n' "$*" >&2; }
+die() { printf '[ERROR]  %s\n' "$*" >&2; exit 1; }
 
 usage() {
   cat <<EOF

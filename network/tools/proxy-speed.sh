@@ -12,10 +12,10 @@ RED=$'\033[0;31m'; GREEN=$'\033[0;32m'; YELLOW=$'\033[1;33m'
 BLUE=$'\033[0;34m'; CYAN=$'\033[0;36m'; GRAY=$'\033[0;90m'
 BOLD=$'\033[1m'; NC=$'\033[0m'
 
-info()    { echo -e "${BLUE}[信息]${NC} $*"; }
-warn()    { echo -e "${YELLOW}[警告]${NC} $*"; }
-error()   { echo -e "${RED}[错误]${NC} $*" >&2; }
-success() { echo -e "${GREEN}[成功]${NC} $*"; }
+info()    { echo -e "${BLUE}[INFO]${NC} $*"; }
+warn()    { echo -e "${YELLOW}[WARN]${NC} $*"; }
+error()   { echo -e "${RED}[ERROR]${NC} $*" >&2; }
+success() { echo -e "${GREEN}[OK]${NC} $*"; }
 
 PROXY_HOST="${PROXY_HOST:-127.0.0.1}"
 PROXY_PORT="${PROXY_PORT:-7890}"

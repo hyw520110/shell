@@ -11,9 +11,9 @@ YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
 NC='\033[0m'
 
-log_info() { echo -e "${GREEN}[INFO] $*${NC}"; }
-log_warn() { echo -e "${YELLOW}[WARN] $*${NC}"; }
-log_error() { echo -e "${RED}[ERROR] $*${NC}"; }
+log_info() { echo -e "${GREEN}[INFO]  $*${NC}"; }
+log_warn() { echo -e "${YELLOW}[WARN]  $*${NC}"; }
+log_error() { echo -e "${RED}[ERROR]  $*${NC}"; }
 log_step() { echo -e "${BLUE}[STEP] $*${NC}"; }
 
 HARNESS_CONTAINER_NAME="harness"

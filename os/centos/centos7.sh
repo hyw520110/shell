@@ -29,7 +29,7 @@ initFirewall() {
     sed -i '/^GSSAPIAu/ s/yes/no/' /etc/ssh/sshd_config
     sed -i '/^#UseDNS/ {s/^#//;s/yes/no/}' /etc/ssh/sshd_config
     systemctl enable sshd crond >> "$LOG_FILE" 2>&1
-    echo -e "\033[32m [安全配置] ==> OK \033[0m"
+    printf '\033[0;32m[OK]\033[0m  安全配置完成\n'
 }
 
 # SSH安全配置

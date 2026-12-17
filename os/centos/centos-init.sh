@@ -13,9 +13,9 @@ BACKUP_DIR="/etc/yum.repos.d/backup"
 # --- 结束配置 ---
 
 # --- 辅助函数 ---
-log_message() { echo -e "\n\033[0;32m[信息] $1\033[0m"; }
-warn_message() { echo -e "\n\033[1;33m[警告] $1\033[0m"; }
-error_exit() { echo -e "\n\033[0;31m[错误] $1\033[0m" >&2; exit 1; }
+log_message() { echo -e "\n\033[0;32m[INFO]  $1\033[0m"; }
+warn_message() { echo -e "\n\033[1;33m[WARN]  $1\033[0m"; }
+error_exit() { echo -e "\n\033[0;31m[ERROR]  $1\033[0m" >&2; exit 1; }
 
 # 检查子脚本是否存在且可执行
 check_script() {

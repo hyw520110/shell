@@ -42,7 +42,7 @@ elif command -v md5sum >/dev/null 2>&1; then
 elif command -v md5 >/dev/null 2>&1; then
     HASH_CMD="md5 -q"
 else
-    echo '[ERROR] 未找到支持的哈希命令 (sha256sum/shasum/md5sum/md5)' >&2
+    echo '[ERROR]  未找到支持的哈希命令 (sha256sum/shasum/md5sum/md5)' >&2
     exit 1
 fi
 
@@ -57,7 +57,7 @@ content_hash_jar() {
     local jar="$1"
     if ! command -v python3 >/dev/null 2>&1; then
         # 无 python3 时回退文件 hash（安全方向：可能多传不会漏传）
-        printf '[WARN] python3 不可用，%s 回退文件 hash\n' "$jar" >&2
+        printf '[WARN]  python3 不可用，%s 回退文件 hash\n' "$jar" >&2
         $HASH_CMD "$jar" | awk '{print $1}'
         return 0
     fi
@@ -77,7 +77,7 @@ PY
 
 gen_manifest() {
     local dir="$1" service="$2" app_jar=""
-    [[ -d "$dir" ]] || { echo "[ERROR] 目录不存在: $dir" >&2; exit 1; }
+    [[ -d "$dir" ]] || { echo "[ERROR]  目录不存在: $dir" >&2; exit 1; }
     app_jar="$dir/lib/${service}.jar"
     [[ -f "$app_jar" ]] || app_jar=""
     # 遍历交付物，跳过清单自身与部署状态文件
@@ -125,7 +125,7 @@ case "$MODE" in
             esac
         done
         [[ -n "$SERVICE" ]] || { usage >&2; exit 1; }
-        [[ "$SERVICE" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || { echo "[ERROR] 服务名格式无效: $SERVICE" >&2; exit 1; }
+        [[ "$SERVICE" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || { echo "[ERROR]  服务名格式无效: $SERVICE" >&2; exit 1; }
         tmp=$(mktemp)
         gen_manifest "$DIR" "$SERVICE" > "$tmp"
         if [[ -n "$OUTPUT" ]]; then

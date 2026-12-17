@@ -21,10 +21,10 @@ AUTOCVE_PROJECT_NAME="${AUTOCVE_PROJECT_NAME:-autocve}"
 AUTOCVE_MARKER="$AUTOCVE_ROOT/.managed-by-shell"
 AUTOCVE_COMPOSE_URL="${AUTOCVE_COMPOSE_URL:-https://raw.githubusercontent.com/larlarua/AutoCVE/${AUTOCVE_VERSION}/docker-compose.prod.yml}"
 
-die() { printf '[autocve][错误] %s\n' "$*" >&2; exit 1; }
+die() { printf '[autocve][ERROR]  %s\n' "$*" >&2; exit 1; }
 log() { printf '[autocve] %s\n' "$*"; }
-ok() { printf '[autocve][完成] %s\n' "$*"; }
-warn() { printf '[autocve][警告] %s\n' "$*" >&2; }
+ok() { printf '[autocve][OK]  %s\n' "$*"; }
+warn() { printf '[autocve][WARN]  %s\n' "$*" >&2; }
 has() { command -v "$1" >/dev/null 2>&1; }
 
 show_help() {

@@ -14,9 +14,9 @@ BLUE='\033[0;34m'
 NC='\033[0m'
 
 # --- 辅助函数 ---
-log_info() { echo -e "${GREEN}[信息]${NC} $1"; }
-log_warn() { echo -e "${YELLOW}[警告]${NC} $1"; }
-log_error() { echo -e "${RED}[错误]${NC} $1" >&2; }
+log_info() { echo -e "${GREEN}[INFO]${NC} $1"; }
+log_warn() { echo -e "${YELLOW}[WARN]${NC} $1"; }
+log_error() { echo -e "${RED}[ERROR]${NC} $1" >&2; }
 
 # 显示帮助信息
 show_help() {

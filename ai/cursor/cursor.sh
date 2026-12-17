@@ -118,7 +118,7 @@ else
 fi
 
 if [ ! -s "$CURL_DMG" ]; then
-    echo "[WARN] 官方源下载失败，回退到第三方镜像..."
+    echo "[WARN]  官方源下载失败，回退到第三方镜像..."
     TMP_SCRIPT="$DOWNLOAD_DIR/cursor-free-vip-install.sh"
     URL="https://raw.githubusercontent.com/yeongpin/cursor-free-vip/main/scripts/install.sh"
     if command -v adl >/dev/null 2>&1 && adl --help >/dev/null 2>&1; then
@@ -134,13 +134,13 @@ fi
 echo "下载完成: $CURL_DMG ($(du -h "$CURL_DMG" | awk '{print $1}'))"
 VOL=$(hdiutil attach "$CURL_DMG" -nobrowse -quiet 2>/dev/null | grep -oE '/Volumes/.*$' | head -1)
 if [ -z "$VOL" ] || [ ! -d "$VOL" ]; then
-    echo "[ERROR] DMG 挂载失败" >&2
+    echo "[ERROR]  DMG 挂载失败" >&2
     exit 1
 fi
 APP_SRC=$(find "$VOL" -maxdepth 1 -iname '*.app' | head -1)
 if [ -z "$APP_SRC" ]; then
     hdiutil detach "$VOL" -force -quiet 2>/dev/null || true
-    echo "[ERROR] DMG 内未找到 .app" >&2
+    echo "[ERROR]  DMG 内未找到 .app" >&2
     exit 1
 fi
 cp -R "$APP_SRC" /Applications/ 2>/dev/null || sudo cp -R "$APP_SRC" /Applications/
@@ -154,6 +154,6 @@ if [ -d "/Applications/Cursor.app" ]; then
         echo "已删除安装包: $CURL_DMG"
     fi
 else
-    echo "[ERROR] 安装失败，/Applications/Cursor.app 不存在" >&2
+    echo "[ERROR]  安装失败，/Applications/Cursor.app 不存在" >&2
     exit 1
 fi

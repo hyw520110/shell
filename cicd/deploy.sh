@@ -169,7 +169,7 @@ fi
 error_handler() {
     local code=$1; local line=$2; local command="$3"
     if [ $code -ne 0 ]; then
-        printf "\n\033[31m%s\033[0m\n" "$(date '+%Y-%m-%d %H:%M:%S') [ERROR] 命令在第 ${line} 行执行失败，退出码 ${code}: ${command}" >&2
+        printf "\n\033[31m%s\033[0m\n" "$(date '+%Y-%m-%d %H:%M:%S') [ERROR]  命令在第 ${line} 行执行失败，退出码 ${code}: ${command}" >&2
     fi
 }
 trap 'error_handler $? $LINENO "$BASH_COMMAND"' ERR

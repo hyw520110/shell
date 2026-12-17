@@ -34,9 +34,9 @@ BACKGROUND=false
 TUNNEL_LOG=""
 PUBLISH_SCRIPT="${PUBLISH_SCRIPT:-${SCRIPT_DIR}/publish-dev-https.sh}"
 
-log() { printf '[信息] %s\n' "$*"; }
-warn() { printf '[警告] %s\n' "$*" >&2; }
-die() { printf '[错误] %s\n' "$*" >&2; exit 1; }
+log() { printf '[INFO]  %s\n' "$*"; }
+warn() { printf '[WARN]  %s\n' "$*" >&2; }
+die() { printf '[ERROR]  %s\n' "$*" >&2; exit 1; }
 
 public_ip_placeholder() {
   if [[ -n "$PUBLIC_IP" ]]; then

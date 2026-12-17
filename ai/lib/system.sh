@@ -243,7 +243,7 @@ check_dependencies() {
     done
 
     if [[ ${#missing_deps[@]} -gt 0 ]]; then
-        echo -e "${YELLOW}[警告]  缺失必要依赖: ${missing_deps[*]}${NC}"
+        echo -e "${YELLOW}[WARN]  缺失必要依赖: ${missing_deps[*]}${NC}"
         
         # 尝试自动安装：使用数组执行，避免 eval。
         local install_desc=""
@@ -280,7 +280,7 @@ check_dependencies() {
                     sudo apt-get update || true
                 fi
                 if "${install_cmd[@]}"; then
-                    echo -e "${GREEN}[OK] 依赖安装成功${NC}"
+                    echo -e "${GREEN}[OK]  依赖安装成功${NC}"
                 else
                     echo -e "${RED}[失败] 依赖安装失败${NC}"
                 fi

@@ -6,7 +6,7 @@
 set -euo pipefail
 
 # 错误处理：捕获错误并输出详细信息
-trap 'echo "$(date +"%Y%m%d %H:%M:%S"): [ERROR] 脚本在第 $LINENO 行失败，执行的命令: $BASH_COMMAND" >&2' ERR
+trap 'echo "$(date +"%Y%m%d %H:%M:%S"): [ERROR]  脚本在第 $LINENO 行失败，执行的命令: $BASH_COMMAND" >&2' ERR
 
 # 全局变量定义 
 readonly SOURCE_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -155,18 +155,18 @@ debug() {
 
 # 打印带时间戳的日志
 info() {
-  should_log $LOG_LEVEL_INFO && echo "$(date +"%Y%m%d %H:%M:%S"): [INFO] $1"
+  should_log $LOG_LEVEL_INFO && echo "$(date +"%Y%m%d %H:%M:%S"): [INFO]  $1"
 }
 
 # 打印错误信息并退出
 error() {
-  should_log $LOG_LEVEL_ERROR && echo "$(date +"%Y%m%d %H:%M:%S"): [ERROR] $1" >&2
+  should_log $LOG_LEVEL_ERROR && echo "$(date +"%Y%m%d %H:%M:%S"): [ERROR]  $1" >&2
   exit 1
 }
 
 # 打印警告信息
 warn() {
-  should_log $LOG_LEVEL_WARN && echo "$(date +"%Y%m%d %H:%M:%S"): [WARN] $1" >&2
+  should_log $LOG_LEVEL_WARN && echo "$(date +"%Y%m%d %H:%M:%S"): [WARN]  $1" >&2
 }
 
 brew_command() {

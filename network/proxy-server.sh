@@ -59,15 +59,20 @@ else
     fi
 fi
 
+# 统一日志输出（与 mihomo.sh 保持一致：全部输出到 stderr，格式 [LEVEL]  消息）
 RED=$'\033[0;31m'
 GREEN=$'\033[0;32m'
 YELLOW=$'\033[1;33m'
 BLUE=$'\033[0;34m'
+CYAN=$'\033[0;36m'
 NC=$'\033[0m'
-info()    { echo -e "${BLUE}[INFO]${NC}  $*" >&2; }
-success() { echo -e "${GREEN}[OK]${NC}  $*" >&2; }
-warn()    { echo -e "${YELLOW}[WARN]${NC}  $*" >&2; }
-error()   { echo -e "${RED}[ERROR]${NC}  $*" >&2; }
+VERBOSE=0
+info()    { printf '%b\n' "${BLUE}[INFO]${NC}  $*" >&2; }
+ok()      { printf '%b\n' "${GREEN}[OK]${NC}  $*" >&2; }
+success() { ok "$@"; }
+warn()    { printf '%b\n' "${YELLOW}[WARN]${NC}  $*" >&2; }
+error()   { printf '%b\n' "${RED}[ERROR]${NC}  $*" >&2; }
+debug()   { [ "$VERBOSE" -eq 1 ] && printf '%b\n' "${CYAN}[DEBUG]${NC}  $*" >&2 || true; }
 
 # === 通用工具 ===
 get_current_version() {
@@ -566,6 +571,11 @@ start_mihomo() {
         error "缺少 mihomo 配置，请先执行 setup"
         return 1
     fi
+    # mihomo.sh 默认配置使用 7890；本脚本后端端口是 7894，需先改配置避免端口冲突
+    if grep -qE "^mixed-port:[[:space:]]*${FRONT_PORT}\b" "$MIHOMO_CONFIG"; then
+        info "将 mihomo 代理端口从 ${FRONT_PORT} 调整为 ${BACKEND_PORT}..."
+        sed_i "s/^mixed-port:[[:space:]]*[0-9][0-9]*/mixed-port: ${BACKEND_PORT}/" "$MIHOMO_CONFIG"
+    fi
     info "启动 mihomo（端口 ${BACKEND_PORT}）..."
     nohup "$MIHOMO_BIN" -d "$MIHOMO_DIR" -f "$MIHOMO_CONFIG" >/tmp/mihomo.log 2>&1 &
     child=$!
@@ -595,14 +605,15 @@ sed_i() {
     fi
 }
 
-# 管理员权限 kill（用于 root 进程如 ClashX Meta 内核）
+# 管理员权限 kill（用于 root 进程如 ClashX Meta 内核；免密 sudo 优先，失败则交互提权）
 kill_with_admin() {
     local pid="$1"
     if $IS_MACOS; then
         osascript -e "do shell script \"kill -9 ${pid}\" with administrator privileges" >/dev/null 2>&1
     else
         if command -v sudo >/dev/null 2>&1; then
-            sudo -n kill -9 "$pid" >/dev/null 2>&1 || kill -9 "$pid" >/dev/null 2>&1 || true
+            sudo -n kill -9 "$pid" >/dev/null 2>&1 || kill -9 "$pid" >/dev/null 2>&1 \
+                || sudo kill -9 "$pid" >/dev/null 2>&1 || true
         else
             kill -9 "$pid" >/dev/null 2>&1 || true
         fi
@@ -686,14 +697,19 @@ start_front_proxy() {
     fi
     if port_listening "$FRONT_PORT"; then
         # 有监听但 pid 不可见（常见于 root 级 systemd 服务，用户态无法看到其 pid）
-        local latency
+        local latency unit
         latency=$(proxy_latency "$FRONT_PORT")
         if [ -n "$latency" ]; then
             info "端口 ${FRONT_PORT} 由外部代理占用（延迟 ${latency}s），直接复用该代理"
             return 0
         fi
-        error "端口 ${FRONT_PORT} 被外部进程占用且代理不可用（pid 不可见，常见于 root 级 systemd 服务），请先执行 sudo systemctl disable --now mihomo 或排查占用进程后重试"
-        return 1
+        unit=$(systemd_port_owner "$FRONT_PORT")
+        if [ -n "$unit" ] && stop_systemd_unit "$unit" "$FRONT_PORT"; then
+            : # 端口已释放，继续走下面的正常启动流程
+        else
+            error "端口 ${FRONT_PORT} 被外部进程占用且代理不可用（pid 不可见，常见于 root 级 systemd 服务），请先执行 sudo systemctl disable --now ${unit:-mihomo} 或排查占用进程后重试"
+            return 1
+        fi
     fi
     if [ -n "$(owned_pids front)" ]; then
         error "前端进程存在但未监听 ${FRONT_PORT}，请检查日志或执行 restart"
@@ -743,6 +759,44 @@ ensure_all_running() {
     start_front_proxy
 }
 
+# 检测端口是否被 root 级 systemd 服务占用（用户态看不到其 pid）。
+# 仅在端口确实被监听且 pid 不可见时调用；命中则输出单元名，否则输出空。
+systemd_port_owner() {
+    local port="$1" unit exec_start config_dir
+    command -v systemctl >/dev/null 2>&1 || return 0
+    for unit in mihomo clash; do
+        systemctl is-active --quiet "$unit" 2>/dev/null || continue
+        exec_start=$(systemctl show "$unit" -p ExecStart --value 2>/dev/null)
+        config_dir=$(sed -n 's/.*-d[[:space:]]*\([^[:space:]]*\).*/\1/p' <<< "$exec_start")
+        if [ -n "$config_dir" ] && [ -f "${config_dir}/config.yaml" ] \
+            && grep -qE "^mixed-port:[[:space:]]*${port}\b" "${config_dir}/config.yaml"; then
+            echo "${unit}.service"
+            return 0
+        fi
+        # 无法核对配置时：单元活跃且端口被监听，标记为疑似占用
+        port_listening "$port" && { echo "${unit}.service"; return 0; }
+    done
+    return 0
+}
+
+# 停止占用端口的 systemd 单元：先尝试免密 sudo，失败则交互提权（会提示输入密码）
+stop_systemd_unit() {
+    local unit="$1" port="$2" attempt
+    info "检测到 ${unit} 占用端口 ${port}，尝试停止..."
+    if ! sudo -n systemctl disable --now "$unit" >/dev/null 2>&1; then
+        sudo systemctl disable --now "$unit" >/dev/null 2>&1 || {
+            error "无法停止 ${unit}（sudo 密码取消或权限不足），请手动执行: sudo systemctl disable --now ${unit}"
+            return 1
+        }
+    fi
+    for ((attempt=0; attempt<15; attempt++)); do
+        port_listening "$port" || { success "已停止 ${unit}，端口 ${port} 已释放"; return 0; }
+        sleep 1
+    done
+    error "${unit} 已停止但端口 ${port} 仍被监听，请检查"
+    return 1
+}
+
 # 只停止确认属于本脚本的前端，外部端口占用保留并报错。
 release_front_port() {
     port_listening "$FRONT_PORT" || return 0
@@ -758,6 +812,13 @@ release_front_port() {
         done <<< "$pids"
         stop_owned front || return 1
         port_listening "$FRONT_PORT" || return 0
+    fi
+
+    # pid 不可见但端口仍被监听：尝试识别并停止 root 级 systemd 服务
+    local unit
+    unit=$(systemd_port_owner "$FRONT_PORT")
+    if [ -n "$unit" ] && stop_systemd_unit "$unit" "$FRONT_PORT"; then
+        return 0
     fi
 
     error "端口 ${FRONT_PORT} 仍被占用或无法确认 PID，不自动停止系统服务，请检查监听进程。"
@@ -934,7 +995,7 @@ show_status() {
         printf "  %-22s %-8s " "mihomo" "(未安装)"; printf "${YELLOW}%s${NC}" "未安装"; echo ""
     fi
     echo ""
-    echo "  应用请使用端口: ${FRONT_PORT}"
+    info "应用请使用端口: ${FRONT_PORT}"
     echo ""
 
     # 可用性检测
@@ -1115,9 +1176,9 @@ case "${1:-}" in
         ensure_all_running || return 1
         echo ""
         success "代理部署完成"
-        echo "  应用端口: ${FRONT_PORT}"
-        echo "  优先后端: Verge Rev (7891)"
-        echo "  备用后端: ${BACKEND_PORT} (mihomo)"
+        info "应用端口: ${FRONT_PORT}"
+        info "优先后端: Verge Rev (7891)"
+        info "备用后端: ${BACKEND_PORT} (mihomo)"
         ;;
     update)
         update_mihomo

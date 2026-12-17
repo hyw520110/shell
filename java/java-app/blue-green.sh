@@ -15,7 +15,7 @@ DRY_RUN=false
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=30)
 [[ -z "${DEPLOY_SSH_KEY:-}" ]] || SSH+=(-i "$DEPLOY_SSH_KEY" -o IdentitiesOnly=yes)
 [[ -z "${DEPLOY_KNOWN_HOSTS:-}" ]] || SSH+=(-o "UserKnownHostsFile=$DEPLOY_KNOWN_HOSTS")
-fail() { printf '[ERROR] %s\n' "$*" >&2; exit 1; }
+fail() { printf '[ERROR]  %s\n' "$*" >&2; exit 1; }
 help() {
     cat <<'EOF'
 用法: blue-green.sh [--dry-run] <prepare|status|deploy blue|green|switch blue|green>

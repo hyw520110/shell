@@ -664,9 +664,9 @@ while true;do
                 if [[ ! -d ${data_share_path} ]]; then
                     mkdir -p ${data_share_path}
                     if [[ $? -ne 0 ]];then 
-                        echo -e "[ERROR] 无法设置改目录为 hassio 数据目录，权限不够。"
+                        echo -e "[ERROR]  无法设置改目录为 hassio 数据目录，权限不够。"
                     else
-                        echo -e "[INFO] 设置路径 ${data_share_path} 成功。"
+                        echo -e "[INFO]  设置路径 ${data_share_path} 成功。"
                         break;
                     fi
                 else

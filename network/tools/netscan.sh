@@ -18,7 +18,7 @@ if [[ ${BASH_VERSION%%.*} -lt 4 ]]; then
     for alt_bash in /usr/local/bin/bash /opt/homebrew/bin/bash; do
         if [[ -f "$alt_bash" ]]; then exec "$alt_bash" "$0" "$@"; fi
     done
-    echo "【错误】此脚本需要 bash 4.0 或更高版本。请运行: brew install bash (macOS)"
+    echo "[ERROR]此脚本需要 bash 4.0 或更高版本。请运行: brew install bash (macOS)"
     exit 1
 fi
 
@@ -55,7 +55,7 @@ PARALLEL_JOBS=10
 # 检查管理员权限
 check_sudo() {
     if [[ "$EUID" -ne 0 ]]; then
-        echo "【错误】此操作需要管理员权限，请使用 sudo 运行。"
+        echo "[ERROR]此操作需要管理员权限，请使用 sudo 运行。"
         exit 1
     fi
 }
@@ -83,7 +83,7 @@ install_dependencies() {
 
     for cmd in "${missing[@]}"; do
         if ! command -v "$cmd" &>/dev/null; then
-            echo "【错误】安装 $cmd 失败，请手动安装。"
+            echo "[ERROR]安装 $cmd 失败，请手动安装。"
             exit 1
         fi
     done

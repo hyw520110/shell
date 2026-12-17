@@ -12,8 +12,8 @@ HOSTS_TO_ADD=(
 HOSTS_FILE="/etc/hosts"
 # --- 结束配置 ---
 
-log_message() { echo "[信息] $1"; }
-error_exit() { echo "[错误] $1" >&2; exit 1; }
+log_message() { echo "[INFO]  $1"; }
+error_exit() { echo "[ERROR]  $1" >&2; exit 1; }
 
 main() {
     if [ "$(id -u)" -ne 0 ]; then

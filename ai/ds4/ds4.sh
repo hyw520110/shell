@@ -2719,33 +2719,33 @@ doctor() {
     echo "DS4 Doctor:"
     if [[ "${DS4_SERVER_ONLY:-0}" == "1" ]]; then
         if [[ -x "$INSTALL_DIR/ds4" && -x "$INSTALL_DIR/ds4-server" ]]; then
-            echo "  [OK] DS4 可执行文件已安装"
+            echo "  [OK]  DS4 可执行文件已安装"
         else
-            echo "  [FAIL] DS4 未安装或未编译完整: $INSTALL_DIR"
+            echo "  [ERROR]  DS4 未安装或未编译完整: $INSTALL_DIR"
             ok=false
         fi
         if [[ "$model_type" != "none" ]]; then
-            echo "  [OK] 默认模型: $model_type"
+            echo "  [OK]  默认模型: $model_type"
         else
-            echo "  [FAIL] 默认模型未就绪，请执行: $0 download q2-imatrix"
+            echo "  [ERROR]  默认模型未就绪，请执行: $0 download q2-imatrix"
             ok=false
         fi
         if [[ -n "$server_pid" ]]; then
-            echo "  [OK] ds4-server 进程: $server_pid"
+            echo "  [OK]  ds4-server 进程: $server_pid"
         else
-            echo "  [WARN] ds4-server 未运行，可执行: $0 server-bg"
+            echo "  [WARN]  ds4-server 未运行，可执行: $0 server-bg"
         fi
         if ds4_api_ready; then
-            echo "  [OK] 本机 API 可用: $api_base"
+            echo "  [OK]  本机 API 可用: $api_base"
             if [[ -n "${DS4_SERVER_LAN_API_BASE:-}" ]]; then
                 if [[ "${DS4_SERVER_LAN_API_READY:-0}" == "1" ]]; then
-                    echo "  [OK] 局域网 API 可用: ${DS4_SERVER_LAN_API_BASE}"
+                    echo "  [OK]  局域网 API 可用: ${DS4_SERVER_LAN_API_BASE}"
                 else
-                    echo "  [WARN] 局域网 API 不可用: ${DS4_SERVER_LAN_API_BASE}"
+                    echo "  [WARN]  局域网 API 不可用: ${DS4_SERVER_LAN_API_BASE}"
                 fi
             fi
         else
-            echo "  [WARN] API 暂不可用，候选端口: $(ds4_candidate_ports | tr '\n' ',' | sed 's/,$//')"
+            echo "  [WARN]  API 暂不可用，候选端口: $(ds4_candidate_ports | tr '\n' ',' | sed 's/,$//')"
         fi
         if [[ "$ok" == true ]]; then
             return 0
@@ -2755,72 +2755,72 @@ doctor() {
 
     if [[ "${DS4_DOCTOR_CLIENT_MINIMAL:-0}" == "1" ]]; then
         if probe_ds4_api_discovery "$client_api_base"; then
-            echo "  [OK] API 可用: $client_api_base"
+            echo "  [OK]  API 可用: $client_api_base"
         else
-            echo "  [WARN] API 暂不可用: $client_api_base"
+            echo "  [WARN]  API 暂不可用: $client_api_base"
         fi
         if [[ -f "$HOME/.ds4-env" ]]; then
-            echo "  [OK] 环境变量文件: $HOME/.ds4-env"
+            echo "  [OK]  环境变量文件: $HOME/.ds4-env"
         else
-            echo "  [WARN] 未发现 ~/.ds4-env，可执行: $0 configure-clients"
+            echo "  [WARN]  未发现 ~/.ds4-env，可执行: $0 configure-clients"
         fi
         return 0
     fi
 
     if [[ -x "$INSTALL_DIR/ds4" && -x "$INSTALL_DIR/ds4-server" ]]; then
-        echo "  [OK] DS4 可执行文件已安装"
+        echo "  [OK]  DS4 可执行文件已安装"
     elif [[ "${DS4_CLIENT_ONLY:-0}" == "1" ]]; then
-        echo "  [INFO] 客户端模式：跳过本机 DS4 可执行文件检查"
+        echo "  [INFO]  客户端模式：跳过本机 DS4 可执行文件检查"
     else
-        echo "  [FAIL] DS4 未安装或未编译完整: $INSTALL_DIR"
+        echo "  [ERROR]  DS4 未安装或未编译完整: $INSTALL_DIR"
         ok=false
     fi
 
     if [[ "$model_type" != "none" ]]; then
-        echo "  [OK] 默认模型: $model_type"
+        echo "  [OK]  默认模型: $model_type"
     elif [[ "${DS4_CLIENT_ONLY:-0}" == "1" ]]; then
-        echo "  [INFO] 客户端模式：跳过本机默认模型检查"
+        echo "  [INFO]  客户端模式：跳过本机默认模型检查"
     else
-        echo "  [FAIL] 默认模型未就绪，请执行: $0 download q2-imatrix"
+        echo "  [ERROR]  默认模型未就绪，请执行: $0 download q2-imatrix"
         ok=false
     fi
 
     if [[ -n "$server_pid" ]]; then
-        echo "  [OK] ds4-server 进程: $server_pid"
+        echo "  [OK]  ds4-server 进程: $server_pid"
     elif [[ "${DS4_CLIENT_ONLY:-0}" == "1" ]]; then
-        echo "  [INFO] 客户端模式：本机 ds4-server 未运行"
+        echo "  [INFO]  客户端模式：本机 ds4-server 未运行"
     else
-        echo "  [WARN] ds4-server 未运行，可执行: $0 server-bg"
+        echo "  [WARN]  ds4-server 未运行，可执行: $0 server-bg"
     fi
 
     if probe_ds4_api_discovery "$client_api_base"; then
         if ds4_is_loopback_api_base "$client_api_base"; then
-            echo "  [OK] API 可用: $client_api_base"
+            echo "  [OK]  API 可用: $client_api_base"
         else
-            echo "  [OK] 局域网 API 可用: $client_api_base"
+            echo "  [OK]  局域网 API 可用: $client_api_base"
         fi
     elif ds4_api_ready; then
-        echo "  [OK] API 可用: $api_base"
+        echo "  [OK]  API 可用: $api_base"
     else
-        echo "  [WARN] API 暂不可用，推荐地址: ${client_api_base}；候选端口: $(ds4_candidate_ports | tr '\n' ',' | sed 's/,$//')"
+        echo "  [WARN]  API 暂不可用，推荐地址: ${client_api_base}；候选端口: $(ds4_candidate_ports | tr '\n' ',' | sed 's/,$//')"
     fi
 
     if [[ -f "$HOME/.ds4-env" ]]; then
-        echo "  [OK] 通用环境变量文件: $HOME/.ds4-env"
+        echo "  [OK]  通用环境变量文件: $HOME/.ds4-env"
     else
-        echo "  [WARN] 未发现 ~/.ds4-env，可执行: $0 configure-clients"
+        echo "  [WARN]  未发现 ~/.ds4-env，可执行: $0 configure-clients"
     fi
 
     if [[ -f "$HOME/open-webui/.open-webui.env" ]]; then
         local ow_base
         ow_base=$(env_export_value "$HOME/open-webui/.open-webui.env" OPENAI_API_BASE_URLS || true)
         if [[ "$ow_base" == "$client_api_base" ]]; then
-            echo "  [OK] Open WebUI DS4 地址: $ow_base"
+            echo "  [OK]  Open WebUI DS4 地址: $ow_base"
         else
-            echo "  [WARN] Open WebUI 地址不一致: ${ow_base:-未配置}，建议执行: $0 configure-clients"
+            echo "  [WARN]  Open WebUI 地址不一致: ${ow_base:-未配置}，建议执行: $0 configure-clients"
         fi
     else
-        echo "  [INFO] 未发现 Open WebUI 配置"
+        echo "  [INFO]  未发现 Open WebUI 配置"
     fi
 
     if [[ "${DS4_DOCTOR_BRIEF:-0}" != "1" ]]; then
@@ -2886,7 +2886,7 @@ print_next_steps() {
     api_base=$(ds4_preferred_api_base)
     cat <<EOF
 
-[INFO] 下一步：
+[INFO]  下一步：
   交互使用:
     $0 start
 
@@ -2903,7 +2903,7 @@ print_next_steps() {
     128GB: $0 download q2-imatrix
     256GB+: $0 download q4-imatrix
 
-[INFO] 本地私有化部署后续操作：
+[INFO]  本地私有化部署后续操作：
   1. 启动 API 服务:
     $0 server-bg
     # 默认监听 ${api_base%/v1}

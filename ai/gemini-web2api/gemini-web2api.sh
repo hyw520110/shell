@@ -14,8 +14,8 @@ ACTION="${1:-install}"
 ASSUME_YES="${ASSUME_YES:-0}"
 
 log() { printf '[%s] %s\n' "$APP_NAME" "$*"; }
-warn() { printf '[%s][WARN] %s\n' "$APP_NAME" "$*" >&2; }
-error() { printf '[%s][ERROR] %s\n' "$APP_NAME" "$*" >&2; }
+warn() { printf '[%s][WARN]  %s\n' "$APP_NAME" "$*" >&2; }
+error() { printf '[%s][ERROR]  %s\n' "$APP_NAME" "$*" >&2; }
 command_exists() { command -v "$1" >/dev/null 2>&1; }
 
 print_usage_guide() {

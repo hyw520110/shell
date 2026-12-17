@@ -103,9 +103,9 @@ BRANCH_EXCLUDE_PATTERNS=(
 
 # --- 4. 辅助函数 ---
 
-log_info() { echo -e "${GREEN}[INFO] $*${NC}" >&2; }
-log_warn() { echo -e "${YELLOW}[WARN] $*${NC}" >&2; }
-log_error() { echo -e "${RED}[ERROR] $*${NC}" >&2; }
+log_info() { echo -e "${GREEN}[INFO]  $*${NC}" >&2; }
+log_warn() { echo -e "${YELLOW}[WARN]  $*${NC}" >&2; }
+log_error() { echo -e "${RED}[ERROR]  $*${NC}" >&2; }
 log_debug() { [ "$VERBOSE" -eq 1 ] && echo -e "${BLUE}[DEBUG] $*${NC}" >&2; return 0; }
 
 safe_escape() {

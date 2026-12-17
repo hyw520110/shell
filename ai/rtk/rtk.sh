@@ -5,8 +5,8 @@ set -euo pipefail
 RTK_GIT_URL="${RTK_GIT_URL:-https://github.com/rtk-ai/rtk}"
 
 log() { printf '[RTK] %s\n' "$*"; }
-warn() { printf '[RTK][WARN] %s\n' "$*" >&2; }
-error() { printf '[RTK][ERROR] %s\n' "$*" >&2; }
+warn() { printf '[RTK][WARN]  %s\n' "$*" >&2; }
+error() { printf '[RTK][ERROR]  %s\n' "$*" >&2; }
 command_exists() { command -v "$1" >/dev/null 2>&1; }
 
 load_cargo_env() {

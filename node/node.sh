@@ -135,7 +135,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --uninstall-node)
       if [[ $# -lt 2 || "$2" == -* ]]; then
-        echo "[错误] --uninstall-node 需要指定 Node.js 版本" >&2
+        echo "[ERROR]  --uninstall-node 需要指定 Node.js 版本" >&2
         exit 1
       fi
       ACTION="uninstall_node"
@@ -145,7 +145,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --uninstall-manager)
       if [[ $# -lt 2 || "$2" == -* ]]; then
-        echo "[错误] --uninstall-manager 需要指定 nvm 或 fnm" >&2
+        echo "[ERROR]  --uninstall-manager 需要指定 nvm 或 fnm" >&2
         exit 1
       fi
       case "$2" in
@@ -158,7 +158,7 @@ while [[ $# -gt 0 ]]; do
           USE_NVM=false
           ;;
         *)
-          echo "[错误] 不支持的版本管理器: $2（可选 nvm 或 fnm）" >&2
+          echo "[ERROR]  不支持的版本管理器: $2（可选 nvm 或 fnm）" >&2
           exit 1
           ;;
       esac
@@ -189,7 +189,7 @@ while [[ $# -gt 0 ]]; do
         NVM_VERSION="$1"
         NVM_VERSION_SET=true
       else
-        echo "[错误] 无法识别的参数: $1" >&2
+        echo "[ERROR]  无法识别的参数: $1" >&2
         exit 1
       fi
       shift
@@ -199,15 +199,15 @@ done
 
 # 日志函数
 echo_info() {
-    echo "[信息] $1"
+    echo "[INFO]  $1"
 }
 
 echo_error() {
-    echo "[错误] $1" >&2
+    echo "[ERROR]  $1" >&2
 }
 
 echo_warn() {
-    echo "[警告] $1" >&2
+    echo "[WARN]  $1" >&2
 }
 
 detect_shell_config_files() {

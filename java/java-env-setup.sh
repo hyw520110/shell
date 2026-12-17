@@ -108,28 +108,28 @@ ensure_envs_available() {
     prepend_common_tool_paths
 
     if command -v envs >/dev/null 2>&1; then
-        echo -e "${GREEN}[OK] envs 已可用: $(command -v envs)${NC}"
+        echo -e "${GREEN}[OK]  envs 已可用: $(command -v envs)${NC}"
         envs init >/dev/null 2>&1 || true
         return 0
     fi
 
     local repo_envs="$SCRIPT_DIR/../os/envs"
     if [ ! -x "$repo_envs" ]; then
-        echo -e "${YELLOW}[WARN] 未找到 envs，后续环境变量写入将使用内置兜底方式${NC}"
+        echo -e "${YELLOW}[WARN]  未找到 envs，后续环境变量写入将使用内置兜底方式${NC}"
         return 1
     fi
 
-    echo -e "${BLUE}[INFO] envs 不可用，执行 envs install...${NC}"
+    echo -e "${BLUE}[INFO]  envs 不可用，执行 envs install...${NC}"
     if "$repo_envs" install >/dev/null 2>&1; then
         prepend_common_tool_paths
         if command -v envs >/dev/null 2>&1; then
-            echo -e "${GREEN}[OK] envs 已安装并可用: $(command -v envs)${NC}"
+            echo -e "${GREEN}[OK]  envs 已安装并可用: $(command -v envs)${NC}"
             envs init >/dev/null 2>&1 || true
             return 0
         fi
     fi
 
-    echo -e "${YELLOW}[WARN] envs 安装后仍不可用，后续环境变量写入将使用内置兜底方式${NC}"
+    echo -e "${YELLOW}[WARN]  envs 安装后仍不可用，后续环境变量写入将使用内置兜底方式${NC}"
     return 1
 }
 
@@ -144,41 +144,41 @@ ensure_adl_available() {
             return 0
         fi
         if [ ! -x "$repo_adl" ]; then
-            echo -e "${YELLOW}[WARN] aria2 未安装且无 adl 可用，多线程下载不可用${NC}"
+            echo -e "${YELLOW}[WARN]  aria2 未安装且无 adl 可用，多线程下载不可用${NC}"
             return 1
         fi
-        echo -e "${BLUE}[INFO] aria2 未安装，执行 adl --install-deps 启用多线程下载...${NC}"
+        echo -e "${BLUE}[INFO]  aria2 未安装，执行 adl --install-deps 启用多线程下载...${NC}"
         if "$repo_adl" --install-deps >/dev/null 2>&1; then
             if command -v aria2c >/dev/null 2>&1; then
-                echo -e "${GREEN}[OK] aria2 已安装: $(command -v aria2c)${NC}"
+                echo -e "${GREEN}[OK]  aria2 已安装: $(command -v aria2c)${NC}"
             fi
         else
-            echo -e "${YELLOW}[WARN] aria2 安装失败，adl 将回退到 curl/wget${NC}"
+            echo -e "${YELLOW}[WARN]  aria2 安装失败，adl 将回退到 curl/wget${NC}"
         fi
     }
 
     if find_adl >/dev/null 2>&1; then
-        echo -e "${GREEN}[OK] adl 已可用: $(command -v adl)${NC}"
+        echo -e "${GREEN}[OK]  adl 已可用: $(command -v adl)${NC}"
         install_aria2_if_missing
         return 0
     fi
 
     if [ ! -x "$repo_adl" ]; then
-        echo -e "${YELLOW}[WARN] 未找到 adl，下载时将回退到 curl/wget${NC}"
+        echo -e "${YELLOW}[WARN]  未找到 adl，下载时将回退到 curl/wget${NC}"
         return 1
     fi
 
-    echo -e "${BLUE}[INFO] adl 不可用，执行 adl --setup-env...${NC}"
+    echo -e "${BLUE}[INFO]  adl 不可用，执行 adl --setup-env...${NC}"
     if "$repo_adl" --setup-env >/dev/null 2>&1; then
         prepend_common_tool_paths
         if find_adl >/dev/null 2>&1; then
-            echo -e "${GREEN}[OK] adl 已配置并可用: $(command -v adl)${NC}"
+            echo -e "${GREEN}[OK]  adl 已配置并可用: $(command -v adl)${NC}"
             install_aria2_if_missing
             return 0
         fi
     fi
 
-    echo -e "${YELLOW}[WARN] adl 配置后仍不可用，下载时将回退到 curl/wget${NC}"
+    echo -e "${YELLOW}[WARN]  adl 配置后仍不可用，下载时将回退到 curl/wget${NC}"
     return 1
 }
 
@@ -190,13 +190,13 @@ ensure_ip_tool_available() {
     local target_link="$user_bin/ip.sh"
 
     if command -v ip.sh >/dev/null 2>&1; then
-        echo -e "${GREEN}[OK] ip.sh 已可用: $(command -v ip.sh)${NC}"
+        echo -e "${GREEN}[OK]  ip.sh 已可用: $(command -v ip.sh)${NC}"
         ip.sh >/dev/null 2>&1 || true
         return 0
     fi
 
     if [ ! -x "$repo_ip" ]; then
-        echo -e "${YELLOW}[WARN] 未找到 ip.sh，跳过本机 IP 工具前置检查${NC}"
+        echo -e "${YELLOW}[WARN]  未找到 ip.sh，跳过本机 IP 工具前置检查${NC}"
         return 1
     fi
 
@@ -210,12 +210,12 @@ ensure_ip_tool_available() {
     fi
 
     if command -v ip.sh >/dev/null 2>&1; then
-        echo -e "${GREEN}[OK] ip.sh 已配置并可用: $(command -v ip.sh)${NC}"
+        echo -e "${GREEN}[OK]  ip.sh 已配置并可用: $(command -v ip.sh)${NC}"
         ip.sh >/dev/null 2>&1 || true
         return 0
     fi
 
-    echo -e "${YELLOW}[WARN] ip.sh 配置后仍不可用，后续脚本将使用自身 IP 兜底逻辑${NC}"
+    echo -e "${YELLOW}[WARN]  ip.sh 配置后仍不可用，后续脚本将使用自身 IP 兜底逻辑${NC}"
     return 1
 }
 
@@ -224,7 +224,7 @@ prepare_environment_tools() {
     mkdir -p "$DOWNLOAD_DIR"
     prepend_common_tool_paths
 
-    echo -e "${BLUE}[INFO] 下载目录: $DOWNLOAD_DIR${NC}"
+    echo -e "${BLUE}[INFO]  下载目录: $DOWNLOAD_DIR${NC}"
     ensure_envs_available || true
     ensure_adl_available || true
     ensure_ip_tool_available || true
@@ -269,7 +269,7 @@ add_env_var() {
         if "$envs_cmd" add "${key}=${value}" "$rc_file" >/dev/null; then
             return 0
         fi
-        echo -e "${YELLOW}[WARN] envs 写入失败，改用内置方式: ${key}${NC}"
+        echo -e "${YELLOW}[WARN]  envs 写入失败，改用内置方式: ${key}${NC}"
         upsert_export_fallback "$key" "$value" "$rc_file"
     else
         upsert_export_fallback "$key" "$value" "$rc_file"
@@ -296,7 +296,7 @@ add_path_entry() {
         if "$envs_cmd" add "PATH=${bin_dir}" "$rc_file" >/dev/null; then
             return 0
         fi
-        echo -e "${YELLOW}[WARN] envs 写入 PATH 失败，改用内置方式: ${bin_dir}${NC}"
+        echo -e "${YELLOW}[WARN]  envs 写入 PATH 失败，改用内置方式: ${bin_dir}${NC}"
     fi
 
     local current_value=""
@@ -1493,7 +1493,7 @@ select_apps() {
     preselected="$APP_MENU_PRESELECTED"
 
     if [ ! -t 0 ]; then
-        echo -e "${YELLOW}[WARN] 非交互终端，使用默认推荐选择${NC}"
+        echo -e "${YELLOW}[WARN]  非交互终端，使用默认推荐选择${NC}"
         return 0
     fi
 
@@ -1547,7 +1547,7 @@ apply_app_dependencies() {
         IFS=':' read -r name script desc priority <<< "${apps[$mysql_idx]}"
         if [ "${SELECTED_APPS[$mysql_idx]}" != "1" ] && ! check_installed "$name" "$script"; then
             SELECTED_APPS[$mysql_idx]=1
-            echo -e "${YELLOW}[WARN] Nacos 依赖 MySQL，已自动将 MySQL 加入安装队列并前置安装${NC}"
+            echo -e "${YELLOW}[WARN]  Nacos 依赖 MySQL，已自动将 MySQL 加入安装队列并前置安装${NC}"
         fi
     fi
 }
@@ -1838,7 +1838,7 @@ cleanup_env_vars_after_uninstall() {
     rc_file="$(get_shell_config_file)"
     [ -f "$rc_file" ] || return 0
 
-    echo -e "${BLUE}[INFO] 清理 shell 配置文件中的环境变量: $rc_file${NC}"
+    echo -e "${BLUE}[INFO]  清理 shell 配置文件中的环境变量: $rc_file${NC}"
 
     # 需要清理的环境变量 key
     local env_keys=(
@@ -1868,7 +1868,7 @@ cleanup_env_vars_after_uninstall() {
         cleanup_path_var_refs "$rc_file"
     fi
 
-    echo -e "${GREEN}[OK] 环境变量清理完成${NC}"
+    echo -e "${GREEN}[OK]  环境变量清理完成${NC}"
 }
 
 # 清理 PATH 行中失效的 $XXX_HOME 引用和已不存在的目录
@@ -2074,7 +2074,7 @@ main() {
                 fi
             done
             if [ "$matched" == "false" ]; then
-                echo -e "${YELLOW}[WARN] 未找到指定的软件: $target${NC}"
+                echo -e "${YELLOW}[WARN]  未找到指定的软件: $target${NC}"
             fi
         done
     elif [ "$UNINSTALL_ALL" == "true" ]; then

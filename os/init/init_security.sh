@@ -15,9 +15,9 @@ detect_os() {
 OS_TYPE="$(detect_os)"
 
 # --- 函数定义 ---
-log_message() { echo -e "\033[0;32m[信息] $1\033[0m"; } # 绿色
-warn_message() { echo -e "\033[1;33m[警告] $1\033[0m"; } # 黄色
-error_exit() { echo -e "\033[0;31m[错误] $1\033[0m" >&2; exit 1; } # 红色
+log_message() { echo -e "\033[0;32m[INFO]  $1\033[0m"; } # 绿色
+warn_message() { echo -e "\033[1;33m[WARN]  $1\033[0m"; } # 黄色
+error_exit() { echo -e "\033[0;31m[ERROR]  $1\033[0m" >&2; exit 1; } # 红色
 
 # 通用函数：安全地设置 SSH 配置文件中的 key value
 set_sshd_config() {

@@ -15,9 +15,9 @@ detect_os() {
 OS_TYPE="$(detect_os)"
 
 # --- 函数定义 ---
-log_message() { echo "[信息] $1"; }
-warn_message() { echo -e "\033[1;33m[警告] $1\033[0m"; }
-error_exit() { echo "[错误] $1" >&2; exit 1; }
+log_message() { echo "[INFO]  $1"; }
+warn_message() { echo -e "\033[1;33m[WARN]  $1\033[0m"; }
+error_exit() { echo "[ERROR]  $1" >&2; exit 1; }
 
 # --- macOS: OpenBSM 审计 ---
 configure_audit_macos() {

@@ -3644,7 +3644,7 @@ while read -r model port max_len gpu_util extra_args; do
 done < "$CONFIG"
 
 if [[ "$SYS_MEM_GB" -gt 0 && "$TOTAL_ESTIMATED" -gt $((SYS_MEM_GB * 90 / 100)) ]]; then
-  echo -e "\033[0;31m[警告] 多模型预估内存总和 (~${TOTAL_ESTIMATED}GB) 超过系统总内存的 90% (${SYS_MEM_GB}GB)！\033[0m"
+  echo -e "\033[0;31m[WARN]  多模型预估内存总和 (~${TOTAL_ESTIMATED}GB) 超过系统总内存的 90% (${SYS_MEM_GB}GB)！\033[0m"
   echo "这极易导致系统触发 Swap，甚至引发内核 OOM 崩溃。"
   read -p "是否强制继续启动？(y/N): " force_run
   [[ ! "$force_run" =~ ^[Yy]$ ]] && exit 1

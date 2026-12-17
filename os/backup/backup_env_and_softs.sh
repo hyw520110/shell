@@ -92,8 +92,8 @@ DESKTOP_SCAN_DIRS=(
 # --- End Configuration ---
 
 # --- Helper Functions ---
-log_message() { echo "[信息] $1"; }
-error_exit() { echo "[错误] $1" >&2; exit 1; }
+log_message() { echo "[INFO]  $1"; }
+error_exit() { echo "[ERROR]  $1" >&2; exit 1; }
 
 # --- Main Logic ---
 main() {

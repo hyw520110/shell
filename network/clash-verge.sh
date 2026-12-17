@@ -28,10 +28,10 @@ IFS=$'\n\t'
 RED='\033[0;31m';  GREEN='\033[0;32m'; YELLOW='\033[1;33m'
 BLUE='\033[0;34m'; CYAN='\033[0;36m'; BOLD='\033[1m'; NC='\033[0m'
 
-info()    { echo -e "${BLUE}[INFO]${NC}  $1"; }
-ok()      { echo -e "${GREEN}[ OK ]${NC}  $1"; }
-warn()    { echo -e "${YELLOW}[WARN]${NC}  $1"; }
-error()   { echo -e "${RED}[ERR ]${NC}  $1" >&2; }
+info()    { printf '%b\n' "${BLUE}[INFO]${NC}  $1" >&2; }
+ok()    { printf '%b\n' "${GREEN}[OK]${NC}  $1" >&2; }
+warn()    { printf '%b\n' "${YELLOW}[WARN]${NC}  $1" >&2; }
+error()   { echo -e "${RED}[ERROR]${NC}  $1" >&2; }
 banner()  {
   echo -e "${BLUE}🚀  Clash Verge Rev 一键安装 / 更新 / 卸载${NC}"
   echo ""

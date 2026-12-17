@@ -23,9 +23,9 @@ YELLOW='\033[1;33m'
 NC='\033[0m' # No Color
 
 # --- 函数定义 ---
-log_info() { echo -e "${GREEN}[信息]${NC} $1"; }
-log_warn() { echo -e "${YELLOW}[警告]${NC} $1"; }
-log_error() { echo -e "${RED}[错误]${NC} $1"; }
+log_info() { echo -e "${GREEN}[INFO]${NC} $1"; }
+log_warn() { echo -e "${YELLOW}[WARN]${NC} $1"; }
+log_error() { echo -e "${RED}[ERROR]${NC} $1"; }
 
 show_help() {
     echo "用法: $0 [选项]"

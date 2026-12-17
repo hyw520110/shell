@@ -26,15 +26,15 @@ INSTALL_ONLY=false
 START_NODE_EXPORTER=false
 
 log() {
-    printf '[INFO] %s\n' "$*"
+    printf '[INFO]  %s\n' "$*"
 }
 
 warn() {
-    printf '[WARN] %s\n' "$*" >&2
+    printf '[WARN]  %s\n' "$*" >&2
 }
 
 die() {
-    printf '[ERROR] %s\n' "$*" >&2
+    printf '[ERROR]  %s\n' "$*" >&2
     exit 1
 }
 

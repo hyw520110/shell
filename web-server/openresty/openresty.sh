@@ -108,11 +108,11 @@ gz_file="$download_dir/$gz_file_name"
 
 # 日志函数
 log() {
-    echo "[$(date +'%Y-%m-%d %H:%M:%S')] [INFO] $*" | tee -a "$LOG_FILE"
+    echo "[$(date +'%Y-%m-%d %H:%M:%S')] [INFO]  $*" | tee -a "$LOG_FILE"
 }
 
 error() {
-    echo "[$(date +'%Y-%m-%d %H:%M:%S')] [ERROR] $*" >&2
+    echo "[$(date +'%Y-%m-%d %H:%M:%S')] [ERROR]  $*" >&2
     log "ERROR: $*"
     exit 1
 }

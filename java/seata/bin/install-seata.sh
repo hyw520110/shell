@@ -12,7 +12,7 @@ PROJECT_DIR="$(dirname "$SCRIPT_DIR")"  # 项目根目录
 if [ -f "$SCRIPT_DIR/common.sh" ]; then
     source "$SCRIPT_DIR/common.sh"
 else
-    echo -e "\033[0;31m[错误]\033[0m 找不到公共函数库 $SCRIPT_DIR/common.sh" >&2
+    echo -e "\033[0;31m[ERROR]\033[0m 找不到公共函数库 $SCRIPT_DIR/common.sh" >&2
     exit 1
 fi
 

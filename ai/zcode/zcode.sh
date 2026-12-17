@@ -100,7 +100,7 @@ resolve_compatible_version() {
   major=$(macos_major)
   # macOS 主版本 <= 12 时强制用兼容版 (3.14.0 实测支持 macOS 12; 3.17.2 要求 macOS 13)
   if [[ "$major" != "99" ]] && (( major <= ZCODE_COMPAT_MAX_MAJOR )); then
-    _log "[警告]  macOS $(macos_full) <= 12.x, 使用兼容版 v${ZCODE_COMPAT_VERSION} (最新版要求 macOS 13+)" >&2
+    _log "[WARN]  macOS $(macos_full) <= 12.x, 使用兼容版 v${ZCODE_COMPAT_VERSION} (最新版要求 macOS 13+)" >&2
     printf '%s\n' "$ZCODE_COMPAT_VERSION"
     return 1
   fi
@@ -115,20 +115,20 @@ resolve_compatible_version() {
 safe_rm_zcode_app() {
   local target="$1" base parent
   # 1) 空值 / 绝对根 / 目录本身 —— 一律拒绝
-  [[ -z "$target" ]] && { _log "[警告]  跳过空路径删除"; return 0; }
+  [[ -z "$target" ]] && { _log "[WARN]  跳过空路径删除"; return 0; }
   case "$target" in
-    /|"/"|"."|".."|/*/) _log "[警告]  拒绝删除目录本身: $target"; return 0 ;;
+    /|"/"|"."|".."|/*/) _log "[WARN]  拒绝删除目录本身: $target"; return 0 ;;
   esac
   # 2) basename 必须非空且不是 "/"
   base=$(basename "$target")
-  [[ -z "$base" || "$base" == "/" ]] && { _log "[警告]  basename 为空或 '/'，拒绝删除: $target"; return 0; }
+  [[ -z "$base" || "$base" == "/" ]] && { _log "[WARN]  basename 为空或 '/'，拒绝删除: $target"; return 0; }
   # 3) 父目录必须是 /Applications
   parent=$(dirname "$target")
-  [[ "$parent" != "/Applications" ]] && { _log "[警告]  父目录非 /Applications，拒绝删除: $target"; return 0; }
+  [[ "$parent" != "/Applications" ]] && { _log "[WARN]  父目录非 /Applications，拒绝删除: $target"; return 0; }
   # 4) basename 必须匹配 ZCode 应用，防止误删其他软件
   case "$base" in
     ZCode*|zcode*) ;;
-    *) _log "[警告]  非 ZCode 应用，拒绝删除: $target"; return 0 ;;
+    *) _log "[WARN]  非 ZCode 应用，拒绝删除: $target"; return 0 ;;
   esac
   rm -rf "$target" 2>/dev/null || sudo rm -rf "$target"
 }
@@ -287,7 +287,7 @@ do_install_deb() {
     if "$ADL_BIN" "$url" "$DOWNLOAD_DIR" "$(basename "$pkg")" >/dev/null 2>&1; then
       dl_ok=1
     else
-      _log "[警告]  adl 下载失败，回退 curl..."
+      _log "[WARN]  adl 下载失败，回退 curl..."
     fi
   fi
   if (( ! dl_ok )); then
@@ -306,14 +306,14 @@ do_install_deb() {
     return 1
   fi
   if ! sudo apt install -y "$pkg"; then
-    _log '[警告]  apt 安装失败，尝试 dpkg + 依赖修复...'
+    _log '[WARN]  apt 安装失败，尝试 dpkg + 依赖修复...'
     sudo dpkg -i "$pkg" || true
     sudo apt -f install -y || true
   fi
   rm -f "$pkg"
 
   if command -v zcode >/dev/null 2>&1 || dpkg -s zcode 2>/dev/null | grep -q 'Status: install ok installed'; then
-    _log "[OK] ZCode 安装完成！版本 v$(installed_version)"
+    _log "[OK]  ZCode 安装完成！版本 v$(installed_version)"
     _log "   命令: $(command -v zcode 2>/dev/null || echo zcode)"
     _log '首次启动: 1) 注册/登录智谱账号  2) 配置 AI 供应商 (BigModel/Z.ai/自定义 API Key)  3) 选择模型'
     return 0
@@ -345,7 +345,7 @@ do_install() {
     if "$ADL_BIN" "$url_code" "$DOWNLOAD_DIR" "$(basename "$dmg")" >/dev/null 2>&1; then
       dl_ok=1
     else
-      _log "[警告]  adl 下载失败，回退 curl..."
+      _log "[WARN]  adl 下载失败，回退 curl..."
     fi
   fi
   if (( ! dl_ok )); then
@@ -392,7 +392,7 @@ do_install() {
 
   installed=$(ls -d $APP_GLOB 2>/dev/null | head -1)
   if [[ -n "$installed" ]]; then
-    _log "[OK] ZCode 安装完成！版本 v$(installed_version)"
+    _log "[OK]  ZCode 安装完成！版本 v$(installed_version)"
     _log "应用路径: ${installed}"
     _log '首次启动: 1) 注册/登录智谱账号  2) 配置 AI 供应商 (BigModel/Z.ai/自定义 API Key)  3) 选择模型'
     _log '第三方 API: 设置 → 模型设置 → 添加供应商 → 填入 token173 等 API 地址和 Key'
@@ -441,15 +441,15 @@ cmd_status() {
   app=$(installed_path)
   ver=$(installed_version)
   if [[ -n "$app" ]]; then
-    _log "[OK] 已安装 v${ver}"
+    _log "[OK]  已安装 v${ver}"
     _log "   路径: ${app}"
   else
     _log "[失败] 未安装"
   fi
   if [[ -d "$ZC_CFG_DIR" ]]; then
-    _log "[OK] 配置目录: ${ZC_CFG_DIR} (已初始化)"
+    _log "[OK]  配置目录: ${ZC_CFG_DIR} (已初始化)"
   else
-    _log "[警告]  配置目录未初始化 (首次启动后创建)"
+    _log "[WARN]  配置目录未初始化 (首次启动后创建)"
   fi
   latest=$(get_latest_version "$(detect_arch)")
   _log "最新版本: v${latest} (${HOME_PAGE})"
@@ -474,11 +474,11 @@ cmd_config() {
       fi
       ;;
     reset)
-      printf '[警告]  确认重置 ZCode 所有配置？[y/N] '
+      printf '[WARN]  确认重置 ZCode 所有配置？[y/N] '
       read -r _reset || return 0
       [[ "$_reset" == "y" ]] || { _log '已取消'; return 0; }
       rm -rf "$ZC_CFG_DIR" "$ZC_CFG_DIR2" 2>/dev/null || true
-      _log '[OK] ZCode 配置已重置 (重启 ZCode 后生效)'
+      _log '[OK]  ZCode 配置已重置 (重启 ZCode 后生效)'
       ;;
     *)
       _log "用法: $0 config view|edit|reset"
@@ -502,7 +502,7 @@ cmd_uninstall() {
     if [[ "$_ans" == "y" ]]; then
       rm -rf "$ZC_CFG_DIR" "$ZC_CFG_DIR2" 2>/dev/null || true
     fi
-    _log '[OK] ZCode 已卸载'
+    _log '[OK]  ZCode 已卸载'
     return 0
   fi
   apps=$(ls -d $APP_GLOB 2>/dev/null || true)
@@ -517,7 +517,7 @@ cmd_uninstall() {
   if [[ "$_ans" == "y" ]]; then
     rm -rf "$ZC_CFG_DIR" "$ZC_CFG_DIR2" 2>/dev/null || true
   fi
-  _log '[OK] ZCode 已卸载'
+  _log '[OK]  ZCode 已卸载'
 }
 
 # ─── 入口 ───────────────────────────────────────────────────────────────
