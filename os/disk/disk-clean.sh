@@ -1628,7 +1628,6 @@ cleanup_linux_specific() {
 # 清理 Homebrew 缓存（在 Linux 和 macOS 上都可用）
 cleanup_homebrew() {
     if command -v brew &> /dev/null; then
-        echo -e "  - ${GREEN}检测到 Homebrew${NC}，扫描缓存..."
         # 显示将要清理的内容但不执行，除非确认
         local brew_cache_dir
         brew_cache_dir=$(brew --cache 2>/dev/null)
@@ -1653,7 +1652,6 @@ cleanup_homebrew() {
             fi
         fi
         
-        echo -e "  - 正在执行 brew cleanup...（不设超时，等待完成）"
         if run_with_timeout 0 brew cleanup --prune=all -s 2>&1; then
             local cache_size_after
             cache_size_after=$(get_dir_size "$brew_cache_dir")
@@ -1931,7 +1929,6 @@ cleanup_python_versions() {
 # 清理 NPM 缓存
 cleanup_npm() {
     if command -v npm &> /dev/null; then
-        echo -e "  - ${GREEN}检测到 NPM${NC}，扫描缓存..."
         local cache_dir
         cache_dir=$(npm config get cache 2>/dev/null)
         if [[ -n "$cache_dir" && -d "$cache_dir" ]]; then
@@ -2239,7 +2236,6 @@ cleanup_pnpm() {
     # 这里把输出重定向到临时文件，失败时只给简洁提示，避免刷屏。
     local out rc
     out=$(mktemp 2>/dev/null || echo "/tmp/pnpm_prune.$$")
-    echo -e "  - 正在执行 pnpm store prune（最多等待 30 秒）..."
     run_with_timeout 30 env COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm store prune >"$out" 2>&1
     rc=$?
     if [[ $rc -eq 0 ]]; then
@@ -2260,7 +2256,6 @@ cleanup_pnpm() {
 # 清理 Docker 缓存
 cleanup_docker() {
     if command -v docker &> /dev/null; then
-        echo -e "  - ${GREEN}检测到 Docker${NC}"
         
         # 批量模式下跳过确认
         if [[ $BATCH_MODE -eq 0 ]]; then
@@ -2275,7 +2270,6 @@ cleanup_docker() {
         if docker info > /dev/null 2>&1; then
             echo -e "  - Docker 系统信息:"
             docker system df 2>/dev/null || true
-            echo -e "  - 正在执行 docker system prune（最多等待 120 秒）..."
             if run_with_timeout 120 docker system prune -a --volumes --force 2>&1; then
                 echo -e "  ${GREEN}✓${NC} 已清理 Docker 缓存"
             else
@@ -2350,6 +2344,7 @@ declare -a CLEAN_RULES=(
 #   "旧版某某::^OldApp( Data)?$::^com\.example\.oldapp$::应用已卸载时清理"
 declare -a APP_RESIDUE_RULES=(
     "TRAE Work/SOLO::^(TRAE SOLO CN|\.trae-aicc)$::^(cn\.trae\.solo\.app|com\.trae\.app$)::TRAE Work/SOLO 已合并到 TRAE，清理旧客户端残留"
+    "iTools Pro 残留::^hk\.thinksky\.iTools-Pro$::^hk\.thinksky\.iTools-Pro$::iTools Pro 已卸载时清理偏好设置与 HTTPStorages 残留"
 )
 
 # 标准残留位置 (用户级, 不涉及 sudo)
@@ -2955,7 +2950,6 @@ cleanup_npm_docker() {
 
     # Yarn cache
     if command -v yarn &> /dev/null; then
-        echo -e "  - ${GREEN}检测到 Yarn${NC}"
         local _yarn_do=0
         if [[ $BATCH_MODE -eq 0 ]]; then
             if confirm_action "清理 Yarn 缓存"; then
@@ -2967,74 +2961,15 @@ cleanup_npm_docker() {
             _yarn_do=1
         fi
         if [[ $_yarn_do -eq 1 ]]; then
-            local _yout _yrc _ylog
-            _ylog="${HOME}/.cache/disk-clean-yarn.log"
-            mkdir -p "$(dirname "$_ylog")" 2>/dev/null || _ylog="/tmp/disk-clean-yarn.log"
-            : > "$_ylog" 2>/dev/null || true
-            echo -e "  - 正在执行 yarn cache clean..."
-            echo -e "    日志: $_ylog"
-            [[ "${DISK_CLEAN_DEBUG:-0}" == "1" ]] && echo -e "    命令: env COREPACK_ENABLE_DOWNLOAD_PROMPT=0 yarn cache clean"
-            # 记录关键诊断信息（便于卡住/失败时排查）
-            {
-                echo "=== disk-clean yarn debug ==="
-                echo "date: $(date '+%F %T')"
-                echo "pwd: $(pwd)"
-                echo "yarn: $(command -v yarn 2>&1)"
-                echo "yarn_real: $(readlink -f "$(command -v yarn)" 2>&1)"
-                echo "corepack: $(command -v corepack 2>&1)"
-                echo "node: $(command -v node 2>&1)"
-                echo "COREPACK_HOME=${COREPACK_HOME:-}"
-                echo "YARN_CACHE_FOLDER=${YARN_CACHE_FOLDER:-}"
-                echo "npm_config_cache=${npm_config_cache:-}"
-                echo "==="
-            } >>"$_ylog" 2>/dev/null || true
-            # 默认禁用 corepack 下载提示，避免交互/网络导致挂起；不强行禁网(避免误伤未安装的yarn)
-            if [[ "${DISK_CLEAN_DEBUG:-0}" == "1" ]]; then
-                env COREPACK_ENABLE_DOWNLOAD_PROMPT=0 yarn cache clean >>"$_ylog" 2>&1
-                _yrc=$?
-            else
-                env COREPACK_ENABLE_DOWNLOAD_PROMPT=0 yarn cache clean >>"$_ylog" 2>&1 &
-                local _ypid=$!
-                local _waited=0 _ytimeout=${DISK_CLEAN_YARN_TIMEOUT:-60}
-                while kill -0 "$_ypid" 2>/dev/null; do
-                    if [[ "$_ytimeout" -gt 0 && $_waited -ge $_ytimeout ]]; then
-                        echo -e "  ${YELLOW}⚠${NC} yarn cache clean 超过 ${_ytimeout}s 仍在运行（可能卡住）"
-                        echo -e "     PID: $_ypid  日志: $_ylog"
-                        echo -e "     诊断: ps -p $_ypid -o pid,etime,stat,args; ls -l /proc/$_ypid/fd"
-                        echo -e "     手动重试: env COREPACK_ENABLE_DOWNLOAD_PROMPT=0 yarn cache clean --verbose"
-                        echo -e "     如需跳过等待: kill $_ypid"
-                        # 不强杀：让用户决定；继续等待一小段后若仍在则后台脱离
-                        sleep 5
-                        _waited=$((_waited+5))
-                        if kill -0 "$_ypid" 2>/dev/null; then
-                            echo -e "  ${YELLOW}-${NC} 已跳过等待（yarn 仍在后台），请根据日志排查"
-                            _yrc=124
-                            _ypid=""
-                            break
-                        fi
-                    fi
-                    sleep 1
-                    _waited=$((_waited+1))
-                done
-                if [[ -n "${_ypid:-}" ]]; then
-                    wait "$_ypid" 2>/dev/null
-                    _yrc=$?
-                fi
-            fi
+            env COREPACK_ENABLE_DOWNLOAD_PROMPT=0 yarn cache clean >/dev/null 2>&1
+            local _yrc=$?
             if [[ $_yrc -eq 0 ]]; then
                 echo -e "  ${GREEN}✓${NC} 已清理 Yarn 缓存"
-            elif [[ $_yrc -eq 124 ]]; then
-                tail -n 5 "$_ylog" 2>/dev/null | sed 's/^/     /'
-            elif grep -qiE 'corepack|registry\.|fetch failed|ECONN|ENOTFOUND|ETIMEDOUT|ConnectTimeout' "$_ylog" 2>/dev/null; then
-                echo -e "  ${YELLOW}⚠${NC} yarn 执行失败（可能是 corepack/网络问题），已跳过"
-                tail -n 3 "$_ylog" 2>/dev/null | sed 's/^/     /'
             else
-                echo -e "  ${RED}✗${NC} 清理 Yarn 缓存失败 (exit=$_yrc)"
-                tail -n 5 "$_ylog" 2>/dev/null | sed 's/^/     /'
+                echo -e "  ${YELLOW}⚠${NC} yarn cache clean 失败 (exit=$_yrc)，已跳过"
             fi
         fi
     fi
-
     # pip cache
     if command -v pip3 &> /dev/null || command -v pip &> /dev/null; then
         local pip_cmd="pip3"
@@ -5164,6 +5099,58 @@ parse_residue_rule() {
     RES_NOTE="${rest#*::}"
 }
 
+# 从 Dock 和 Launchpad 中移除指定 BundleID 的应用图标
+# macOS 专用, 删除 persistent-apps 中匹配的条目, 并清理 Launchpad 幽灵条目
+remove_from_dock() {
+    local id_re="$1"
+    local dock_removed=0 launchpad_removed=0
+
+    # 1. Dock persistent-apps
+    local dock_plist="$HOME/Library/Preferences/com.apple.dock.plist"
+    if [[ -f "$dock_plist" ]]; then
+        local buddy="/usr/libexec/PlistBuddy"
+        if [[ -x "$buddy" ]]; then
+            local count idx bid
+            count=$("$buddy" -c "Print :persistent-apps:" "$dock_plist" 2>/dev/null | grep -c Dict || echo 0)
+            for ((idx = count - 1; idx >= 0; idx--)); do
+                bid=$("$buddy" -c "Print :persistent-apps:$idx:tile-data:bundle-identifier:" "$dock_plist" 2>/dev/null)
+                if [[ -n "$bid" && "$bid" =~ $id_re ]]; then
+                    "$buddy" -c "Delete :persistent-apps:$idx" "$dock_plist" 2>/dev/null && dock_removed=1
+                fi
+            done
+        fi
+    fi
+
+    # 2. Launchpad: 清理已卸载应用的幽灵条目
+    # Launchpad 数据库在 /private/var/folders 下, 需要 sudo 访问
+    # 如果应用已不在 /Applications, 重建 Launchpad 数据库
+    local launchpad_db
+    launchpad_db=$(find /private/var/folders -name db -path "*com.apple.dock.launchpad*" 2>/dev/null | head -1)
+    if [[ -n "$launchpad_db" ]]; then
+        local app_exists=0
+        # 检查应用是否还在系统中
+        local app_path
+        app_path=$(mdfind "kMDItemCFBundleIdentifier == ${id_re//\\/}" 2>/dev/null | head -1)
+        [[ -z "$app_path" ]] && app_path=$(find /Applications -maxdepth 1 -iname "*itools*" 2>/dev/null | head -1)
+        [[ -n "$app_path" ]] && app_exists=1
+
+        if [[ "$app_exists" -eq 0 ]]; then
+            # 应用已不存在, 尝试从 Launchpad 数据库删除
+            if sudo sqlite3 "$launchpad_db" "DELETE FROM apps WHERE bundleid LIKE '${id_re//\\/}'" 2>/dev/null; then
+                launchpad_removed=1
+            else
+                # 数据库删除失败, 重建整个 Launchpad
+                defaults write com.apple.dock ResetLaunchPad -bool TRUE 2>/dev/null
+                launchpad_removed=1
+            fi
+        fi
+    fi
+
+    # 刷新 Dock 和 Launchpad
+    [[ "$dock_removed" -eq 1 || "$launchpad_removed" -eq 1 ]] && killall Dock 2>/dev/null
+    return 0
+}
+
 # 按规则清理已卸载应用的残留
 # 只匹配标准 macOS 位置, 且仅当对应应用未安装时才删除
 cleanup_app_residue() {
@@ -5203,7 +5190,11 @@ cleanup_app_residue() {
         for entry in "${matches[@]}"; do
             rm -rf -- "$entry" 2>/dev/null && deleted=$((deleted + 1))
         done
+        # 同步从 Dock 移除图标
+        local dock_removed=0
+        remove_from_dock "$id_re" && dock_removed=1
         echo -e "  ${GREEN}✓${NC} ${label}: 已删除 ${deleted}/${#matches[@]} 项"
+        [[ "$dock_removed" -eq 1 ]] && echo -e "  ${GREEN}✓${NC} 已从 Dock 移除 ${label} 图标"
         log_action "SUCCESS" "清理卸载残留 ${label}: ${deleted} 项 (${total_entry})"
     done
 }
@@ -7624,23 +7615,56 @@ toggle_selection() {
 # TUI 交互式菜单系统
 # ============================================
 
-# 扫描选中的项目
+# 扫描选中的项目 (并行加速)
 scan_selected_items() {
     echo -e "\n${YELLOW}正在扫描选中的项目...${NC}"
     SCAN_RESULT_NAMES=()
     SCAN_RESULT_SIZES=()
     
+    local tmp_dir="/tmp/disk_cleanup_scan_$"
+    mkdir -p "$tmp_dir"
+    local pids=()
+    
+    # 并行启动扫描
     for item_num in "${SELECTED_ITEMS[@]}"; do
-        # 查找对应的项目信息
         for item in "${MENU_ITEMS[@]}"; do
             IFS='|' read -r num name default system func <<< "$item"
-            if [[ "$num" == "$item_num" ]]; then
-                echo -n "."
+            [[ "$num" == "$item_num" ]] || continue
+            (
+                local idx=$(get_scan_index "$num")
+                local size="0KB"
                 scan_item "$num" "$func" "$name"
-                break
-            fi
+                size="${SCAN_RESULT_SIZES[$idx]:-0KB}"
+                echo "$num|$size" > "$tmp_dir/$num"
+            ) &
+            pids+=($!)
+            break
         done
     done
+    
+    # 等待所有扫描完成
+    for pid in "${pids[@]}"; do
+        wait "$pid" 2>/dev/null
+    done
+    
+    # 收集结果
+    for item_num in "${SELECTED_ITEMS[@]}"; do
+        local result_file="$tmp_dir/$item_num"
+        [[ -f "$result_file" ]] || continue
+        local result=$(cat "$result_file")
+        local result_size="${result##*|}"
+        local idx=$(get_scan_index "$item_num")
+        # 从 MENU_ITEMS 查找名称
+        local item_name=""
+        for item in "${MENU_ITEMS[@]}"; do
+            IFS='|' read -r num name default system func <<< "$item"
+            [[ "$num" == "$item_num" ]] && { item_name="$name"; break; }
+        done
+        SCAN_RESULT_NAMES[$idx]="$item_name"
+        SCAN_RESULT_SIZES[$idx]="$result_size"
+    done
+    
+    rm -rf "$tmp_dir"
     echo ""
     echo -e "${GREEN}扫描完成!${NC}\n"
 }

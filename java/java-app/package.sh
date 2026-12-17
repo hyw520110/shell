@@ -51,6 +51,11 @@ METADATA_FALLBACK_NOTIFIED=false
 DYNAMIC_CHANGED_MODULES=()
 DYNAMIC_CHANGES_DETECTED=false
 DYNAMIC_CHANGES_RESULT=0
+MAVEN_SNAPSHOT_FILE=""
+MAVEN_PENDING_SNAPSHOT=""
+COMMON_MODULES_TO_INSTALL=()
+MAVEN_MODULES_TO_BUILD=()
+MAVEN_ROOT_COORDINATE=""
 # IDE 损坏 class 所在模块（强制 clean 重编范围）
 BAD_CLASS_MODULES=()
 # 本次是否真正执行了 Maven 构建（false=跳过构建复用产物）
@@ -188,24 +193,26 @@ show_help() {
 选项:
   -m, --module=<modules>   指定要构建的模块（支持逗号分隔的多个模块名，支持模糊匹配）
   -P, --profile=<profile>  指定 Maven profile（默认: dev）
-  --offline           离线构建模式
+  -o, --offline       离线构建模式
   --update-snapshots  强制检查依赖更新并重新构建（不能与 --offline 同用）
   --package-format=<default|fatjar|zip|tar.gz|all>  选择项目 package-* profile
   --no-clean          跳过清理阶段
   --local-run         本地启动构建，不生成部署包（通常配合 -m、--install、--no-clean）
   --with-tests        执行测试
-  --install           强制使用 install 目标；指定模块中含公共库模块时会自动启用
-  --force-build       忽略成功快照，重新执行全量构建
+  --install           所选模块均使用 install；默认先安装内部依赖，再打包其余模块
+  -f, --force-build   忽略成功快照，重新执行全量构建
   --change-base COMMIT 将指定 Git 基线后的变更纳入构建计划
-  --settings FILE     指定 Maven settings.xml
-  --builder=<mvnd|mvn> 强制使用指定构建工具（默认: 自动探测，优先 mvnd）
-  --threads=<num>     并行线程数（默认: 1C，显式参数优先生效）
-  --verbose, -v       详细输出模式，实时显示完整 Maven 输出
-  --list-modules      列出所有可用模块（默认）；配合 --format 输出可部署服务清单
+  -s, --settings FILE 指定 Maven settings.xml
+  -b, --builder=<mvnd|mvn> 强制使用指定构建工具（默认: 自动探测，优先 mvnd）
+  -t, --threads=<num> 并行线程数（默认: 1C，显式参数优先生效）
+  -v, --verbose       详细输出模式，实时显示完整 Maven 输出
+  -l, --list-modules  列出所有可用模块；配合 --format 输出可部署服务清单
   --gen-deps          扫描全部可部署模块并生成服务依赖顺序文件 (.service-order.conf)
   --format=<format>   配合 --list-modules 使用，支持 table、tsv
-  --dry-run          只显示将要执行的命令，不实际执行
+  -n, --dry-run       只显示将要执行的命令，不实际执行
   -h, --help         显示此帮助信息
+
+取值选项支持 -t 2、--threads 2、--threads=2；短选项不合并（用 -o -v，不用 -ov）。
 
 示例:
   $0                                    # 使用默认配置构建所有模块
@@ -216,7 +223,7 @@ show_help() {
   $0 --list-modules                   # 列出所有可用模块
   $0 --list-modules --format=tsv      # 输出 CI 可解析的可部署服务清单
   $0 --gen-deps                  # 生成服务依赖顺序文件（供 deploy.sh 使用）
-  $0 --dry-run prod -m <module>       # 预览构建命令
+  $0 -n -b mvn -t 2 -P prod -m <module> # 预览构建命令
 
 环境变量:
   JAVA_HOME           Java 安装目录
@@ -313,6 +320,7 @@ cleanup() {
     fi
     # 临时输出仅供本次构建分析；完整结果由调用方控制台保留。
     if [ -n "${BUILD_LOG_FILE:-}" ] && [ -f "$BUILD_LOG_FILE" ]; then rm -f -- "$BUILD_LOG_FILE"; fi
+    if [ -n "${MAVEN_PENDING_SNAPSHOT:-}" ]; then rm -f -- "$MAVEN_PENDING_SNAPSHOT"; fi
 }
 
 # 设置信号处理
@@ -334,21 +342,36 @@ parse_arguments() {
 
     while [[ $# -gt 0 ]]; do
         case $1 in
-            --force-build) BUILD_FORCE=true; shift ;;
+            -f|--force-build) BUILD_FORCE=true; shift ;;
             --update-snapshots) UPDATE_SNAPSHOTS=true; shift ;;
-            --change-base|--settings|--profile|--module)
+            --change-base|-s|--settings|--profile|--module)
                 [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || die "参数 $1 缺少值"
                 case "$1" in
                     --change-base) CHANGE_BASE="$2" ;;
-                    --settings) MAVEN_SETTINGS="$2" ;;
+                    -s|--settings) MAVEN_SETTINGS="$2" ;;
                     --profile) MAVEN_PROFILE="$2" ;;
                     --module) TARGET_MODULE="$2" ;;
                 esac
                 shift 2 ;;
-            -m|--module=*)
+            -b|--builder|-t|--threads)
+                [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || die "参数 $1 缺少值"
+                local option="$1" value="$2"
+                case "$option" in
+                    -b|--builder) option=--builder ;;
+                    -t|--threads) option=--threads ;;
+                esac
+                shift 2
+                set -- "$option=$value" "$@"
+                ;;
+            --settings=*)
+                MAVEN_SETTINGS="${1#*=}"
+                [ -n "$MAVEN_SETTINGS" ] || die "选项 --settings 需要一个参数"
+                shift
+                ;;
+            -m|-m=*|--module=*)
                 if [[ "$1" == -m ]]; then
                     # 处理 -m module 形式
-                    if [ $# -gt 1 ]; then
+                    if [[ $# -gt 1 && -n "$2" && "$2" != -* ]]; then
                         TARGET_MODULE="$2"
                         shift 2
                     else
@@ -363,6 +386,7 @@ parse_arguments() {
                     TARGET_MODULE="${1#--module=}"
                     shift
                 fi
+                [ -n "$TARGET_MODULE" ] || die "选项 --module 需要一个参数"
                 ;;
             -P*)
                 # 处理 -Ptest, -P=test 和 -P test 形式
@@ -377,7 +401,7 @@ parse_arguments() {
                     fi
                     shift
                 elif [[ "$1" == "-P" ]]; then
-                    if [ $# -gt 1 ]; then
+                    if [[ $# -gt 1 && -n "$2" && "$2" != -* ]]; then
                         MAVEN_PROFILE="$2"
                         shift 2
                     else
@@ -387,9 +411,10 @@ parse_arguments() {
                 ;;
             --profile=*)
                 MAVEN_PROFILE="${1#--profile=}"
+                [ -n "$MAVEN_PROFILE" ] || die "选项 --profile 需要一个参数"
                 shift
                 ;;
-            --offline)
+            -o|--offline)
                 OFFLINE_MODE=true
                 shift
                 ;;
@@ -430,7 +455,7 @@ parse_arguments() {
                 fi
                 shift
                 ;;
-            --list-modules)
+            -l|--list-modules)
                 list_modules=true
                 shift
                 ;;
@@ -442,7 +467,7 @@ parse_arguments() {
                 output_format="${1#--format=}"
                 shift
                 ;;
-            --dry-run)
+            -n|--dry-run)
                 dry_run=true
                 shift
                 ;;
@@ -479,7 +504,7 @@ parse_arguments() {
     fi
 
     if [[ "$dry_run" == true ]]; then
-        perform_dry_run
+        perform_dry_run || return $?
         exit 0
     fi
 
@@ -520,7 +545,19 @@ strip_xml_comments() {
 extract_modules_from_pom() {
     local pom_file=$1
     local temp_file=$2
-    strip_xml_comments "$pom_file" | grep -oE "<module>[^<]*</module>" | sed -E "s/<module>([^<]+)<\/module>/\1/" > "$temp_file" || true
+    local modules
+    modules=$(strip_xml_comments "$pom_file" | awk '
+        BEGIN { RS="<"; FS=">" }
+        $1 == "module" { value=$2; gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", value); if (value != "") print value }
+    ') || return 1
+    if [ "$temp_file" = /dev/stdout ]; then
+        if [ -n "$modules" ]; then printf '%s\n' "$modules"; fi
+    elif [ -n "$modules" ]; then
+        printf '%s\n' "$modules" > "$temp_file" || return 1
+    else
+        : > "$temp_file" || return 1
+    fi
+    return 0
 }
 
 collect_reactor_pom_files() {
@@ -801,13 +838,16 @@ pom_group_id() {
 }
 
 # 提取真正参与编译/运行的直接依赖，输出 groupId|artifactId。
-# 排除 dependencyManagement（仅版本声明）、插件依赖，以及 test/provided/system 等 scope。
+# 默认仅 compile/runtime；安装规划额外包含 provided，启用测试时也包含 test。
+# dependencyManagement（仅版本声明）、插件依赖和 system scope 不作为内部依赖边。
 pom_dependencies() {
     local pom_file=$1
+    local dependency_mode=${2:-runtime} include_tests=false
+    if [ "$dependency_mode" = build ] && [ "$SKIP_TESTS" = false ]; then include_tests=true; fi
     [ -f "$pom_file" ] || return 0
     # 以 "<" 为记录分隔符，单行/多行 POM 都能正确切出 dependency 块。
     # 先剥离 XML 注释，避免注释掉的依赖参与排序。
-    strip_xml_comments "$pom_file" | awk '
+    strip_xml_comments "$pom_file" | awk -v mode="$dependency_mode" -v include_tests="$include_tests" '
         BEGIN { RS="<"; FS=">"; in_dm=0; in_plugin=0; in_dep=0; g=""; a=""; s="" }
         {
             tag=$1
@@ -818,7 +858,9 @@ pom_dependencies() {
             if (in_dm || in_plugin) next
             if (tag == "dependency") { in_dep=1; g=""; a=""; s=""; next }
             if (tag == "/dependency") {
-                if (in_dep && a != "" && (s == "" || s == "compile" || s == "runtime")) print g "|" a
+                if (in_dep && a != "" && (s == "" || s == "compile" || s == "runtime" ||
+                    (mode == "build" && s == "provided") ||
+                    (include_tests == "true" && s == "test"))) print g "|" a
                 in_dep=0; next
             }
             if (!in_dep) next
@@ -957,8 +999,7 @@ collect_deployable_module_rows() {
 perform_dry_run() {
     PREVIEW_MODE=true
     setup_build_environment true
-    local maven_command
-    maven_command=$(build_maven_command)
+    build_maven_command > /dev/null || return $?
 
     # 显示配置
     echo "构建配置:"
@@ -972,7 +1013,12 @@ perform_dry_run() {
     echo
 
     echo "将要执行的命令:"
-    echo "  $maven_command"
+    if [ "$BUILD_SYSTEM" = maven ]; then
+        execute_maven_build_plan true
+    else
+        printf '%q ' "$BUILD_COMMAND" "${MAVEN_BUILD_ARGS[@]}"
+        printf '\n'
+    fi
     echo
 
     if [ -n "$TARGET_MODULE" ]; then
@@ -1263,23 +1309,164 @@ is_deployable_module() {
     has_application_entrypoint "$module_dir"
 }
 
-# 项目是否存在公共（不可部署）模块：全量构建时若存在，必须 install 才能让
-# 本地仓库（~/.m2）具备公共模块 jar，否则服务进程（spring-boot:run）解析不到。
-project_has_common_modules() {
-    local module_name
-    local temp_file
-    temp_file=$(mktemp)
-    extract_modules_from_pom "$PROJECT_ROOT_DIR/pom.xml" "$temp_file"
-    while IFS= read -r module_name; do
-        [ -z "$module_name" ] && continue
-        [ -d "$PROJECT_ROOT_DIR/$module_name/src" ] || continue
-        if ! is_deployable_module "$PROJECT_ROOT_DIR/$module_name"; then
-            rm -f "$temp_file"
-            return 0
+# 只读取项目自身 groupId，缺省时继承 parent；不把依赖或插件的 groupId 当成自身坐标。
+pom_module_group_id() {
+    strip_xml_comments "$1" | awk '
+        BEGIN { RS="<"; FS=">"; depth=0; parent=0; own=""; inherited="" }
+        {
+            raw=$1; tag=raw; sub(/[ \t\r\n].*$/, "", tag)
+            if (tag == "" || tag ~ /^[!?]/) next
+            if (tag ~ /^\//) {
+                if (tag == "/parent") parent=0
+                depth--; next
+            }
+            value=$2; gsub(/[ \t\r\n]/, "", value)
+            if (depth == 1 && tag == "parent") parent=1
+            if (depth == 1 && tag == "groupId") own=value
+            if (depth == 2 && parent && tag == "groupId") inherited=value
+            if (raw !~ /\/[ \t\r\n]*$/) depth++
+        }
+        END { print (own != "" ? own : inherited) }
+    '
+}
+
+# 返回真实 groupId:artifactId 匹配的内部依赖路径；不使用服务名/-api 命名推断。
+pom_parent_coordinates() {
+    strip_xml_comments "$1" | awk '
+        BEGIN { RS="<"; FS=">"; depth=0; parent=0; g=""; a="" }
+        {
+            tag=$1; sub(/[ \t\r\n].*$/, "", tag)
+            if (tag == "" || tag ~ /^[!?]/) next
+            if (tag ~ /^\//) { if (tag == "/parent") parent=0; depth--; next }
+            if (depth == 1 && tag == "parent") parent=1
+            value=$2; gsub(/[ \t\r\n]/, "", value)
+            if (depth == 2 && parent && tag == "groupId") g=value
+            if (depth == 2 && parent && tag == "artifactId") a=value
+            if ($1 !~ /\/[ \t\r\n]*$/) depth++
+        }
+        END { if (g != "" && a != "") print g "|" a }
+    '
+}
+
+# 复用声明的 reactor 递归，不扫描 target，也不因缺少 src 而丢弃聚合/BOM 模块。
+maven_reactor_modules() {
+    local modules
+    modules=$(expand_selected_module_path .) || return 1
+    if [ "$modules" = . ]; then printf '.\n'
+    else printf '%s\n' "$modules" | awk '$0 != "." && !seen[$0]++'; fi
+}
+
+maven_module_rows() {
+    local modules module artifact group order=0
+    modules=$(maven_reactor_modules) || return 1
+    while IFS= read -r module; do
+        artifact=$(get_artifact_id_from_pom "$PROJECT_ROOT_DIR/$module/pom.xml")
+        group=$(pom_module_group_id "$PROJECT_ROOT_DIR/$module/pom.xml")
+        if [ -z "$artifact" ] || [ -z "$group" ] || [[ "$group:$artifact" == *'${'* ]]; then
+            log_error "模块自身坐标缺失或含未解析属性，无法安全规划安装: $module"
+            return 1
         fi
-    done < "$temp_file"
-    rm -f "$temp_file"
-    return 1
+        order=$((order + 1))
+        printf '%s\t%s\t%s\t%s\n' "$order" "$module" "$artifact" "$group"
+    done <<< "$modules"
+}
+
+row_internal_dependencies() {
+    local current=$1
+    shift
+    local dependencies candidate dep_group dep_artifact candidate_module candidate_artifact candidate_group parent
+    local current_module=${current#*$'\t'} current_group=${current##*$'\t'}
+    current_module=${current_module%%$'\t'*}
+    dependencies=$(pom_dependencies "$PROJECT_ROOT_DIR/$current_module/pom.xml" build) || return 1
+    parent=$(pom_parent_coordinates "$PROJECT_ROOT_DIR/$current_module/pom.xml") || return 1
+    dependencies+=$'\n'"$parent"
+    if [ -n "$parent" ] && [ "$parent" = "$MAVEN_ROOT_COORDINATE" ]; then
+        dependencies+=$'\n'"$(pom_dependencies "$PROJECT_ROOT_DIR/pom.xml" build)"
+    fi
+    for candidate in "$@"; do
+        # 图匹配的内层循环只做 Bash 字段拆分，避免每条边 fork 多个子 shell。
+        candidate_module=${candidate#*$'\t'}; candidate_module=${candidate_module%%$'\t'*}
+        candidate_artifact=${candidate#*$'\t'}; candidate_artifact=${candidate_artifact#*$'\t'}; candidate_artifact=${candidate_artifact%%$'\t'*}
+        candidate_group=${candidate##*$'\t'}
+        [ "$candidate_module" != "$current_module" ] || continue
+        while IFS='|' read -r dep_group dep_artifact; do
+            [ -n "$dep_artifact" ] && [ "$dep_artifact" = "$candidate_artifact" ] || continue
+            case "$dep_group" in
+                '${project.groupId}'|'${pom.groupId}') dep_group="$current_group" ;;
+                '${project.parent.groupId}'|'${pom.parent.groupId}') dep_group="${parent%%|*}" ;;
+                *'${'*) log_error "内部依赖 groupId 含未解析属性，无法安全规划安装: $current_module -> $dep_artifact"; return 1 ;;
+            esac
+            if [ "$dep_group" = "$candidate_group" ]; then
+                printf '%s\n' "$candidate_module"
+                break
+            fi
+        done <<< "$dependencies"
+    done
+}
+
+# 被至少一个其它模块真实依赖的模块需要安装，是否有 Application 入口与此无关。
+plan_common_module_installs() {
+    COMMON_MODULES_TO_INSTALL=()
+    MAVEN_MODULES_TO_BUILD=()
+    [ "$BUILD_SYSTEM" = maven ] || return 0
+    local selected=",$1," module row rows
+    local all_rows=()
+    rows=$(maven_module_rows) || return 1
+    MAVEN_ROOT_COORDINATE="$(pom_module_group_id "$PROJECT_ROOT_DIR/pom.xml")|$(get_artifact_id_from_pom "$PROJECT_ROOT_DIR/pom.xml")"
+    # 单模块项目直接构建根目录，不额外 install -N。
+    if [ "$(row_module_path "$rows")" = . ]; then return 0; fi
+    while IFS= read -r row; do all_rows+=("$row"); done <<< "$rows"
+    local dep progressed=true
+    declare -A module_deps=() consumers=() emitted=()
+    for row in ${all_rows[@]+"${all_rows[@]}"}; do
+        module=$(row_module_path "$row")
+        module_deps["$module"]=$(row_internal_dependencies "$row" ${all_rows[@]+"${all_rows[@]}"}) || return 1
+        while IFS= read -r dep; do
+            [ -n "$dep" ] || continue
+            consumers["$dep"]="${consumers[$dep]:+${consumers[$dep]},}$module"
+        done <<< "${module_deps[$module]}"
+    done
+    while [ -n "$1" ] && [ "$progressed" = true ]; do
+        progressed=false
+        for row in ${all_rows[@]+"${all_rows[@]}"}; do
+            module=$(row_module_path "$row")
+            [[ "$selected" == *",$module,"* ]] || continue
+            while IFS= read -r dep; do
+                [ -n "$dep" ] || continue
+                if [[ "$selected" != *",$dep,"* ]]; then
+                    selected+="$dep,"
+                    progressed=true
+                fi
+            done <<< "${module_deps[$module]}"
+        done
+    done
+    # 路径作为图节点，避免不同 group 下相同 artifactId 被合并；安装上游先于下游。
+    local remaining=${#all_rows[@]} ready
+    while [ "$remaining" -gt 0 ]; do
+        progressed=false
+        for row in "${all_rows[@]}"; do
+            module=$(row_module_path "$row")
+            [ "${emitted[$module]+x}" != x ] || continue
+            ready=true
+            while IFS= read -r dep; do
+                [ -n "$dep" ] || continue
+                if [ "${emitted[$dep]+x}" != x ]; then ready=false; break; fi
+            done <<< "${module_deps[$module]}"
+            [ "$ready" = true ] || continue
+            emitted["$module"]=true
+            remaining=$((remaining - 1))
+            progressed=true
+            if [ -z "$1" ] || [[ "$selected" == *",$module,"* ]]; then
+                MAVEN_MODULES_TO_BUILD+=("$module")
+                if [ "${consumers[$module]+x}" = x ]; then
+                    COMMON_MODULES_TO_INSTALL+=("$module")
+                    log_debug "内部依赖安装计划: ${module}（依赖者: ${consumers[$module]}）"
+                fi
+            fi
+        done
+        if [ "$progressed" = false ]; then log_error "内部模块依赖存在环，取消安装计划"; return 1; fi
+    done
+    return 0
 }
 
 get_artifact_id_from_pom() {
@@ -1288,7 +1475,7 @@ get_artifact_id_from_pom() {
         gradle_project_name "$(dirname "$pom_file")"
         return 0
     fi
-    awk 'BEGIN {RS="<"; FS=">"} $1=="parent" {parent=1} $1=="/parent" {parent=0; next} !parent && $1=="artifactId" {print $2; exit}' "$1"
+    strip_xml_comments "$pom_file" | awk 'BEGIN {RS="<"; FS=">"; artifact=""} $1=="parent" {parent=1} $1=="/parent" {parent=0; next} !parent && $1=="artifactId" && artifact=="" {artifact=$2} END {gsub(/[ \t\r\n]/, "", artifact); print artifact}'
 }
 
 # 查找所有包含模块定义的 pom.xml 文件
@@ -1397,6 +1584,8 @@ match_module_fuzzy() {
 expand_selected_module_path() {
     local relative="$1" visited="${2:-}" absolute child children
     absolute=$(cd "$PROJECT_ROOT_DIR/$relative" && pwd -P) || return 1
+    [[ "$absolute" = "$PROJECT_ROOT_DIR" || "$absolute" = "$PROJECT_ROOT_DIR/"* ]] || { log_error "模块路径越出项目目录: $relative"; return 1; }
+    if [ "$absolute" = "$PROJECT_ROOT_DIR" ]; then relative=.; else relative="${absolute#"$PROJECT_ROOT_DIR"/}"; fi
     [[ "$visited" != *"|$absolute|"* ]] || { log_error '模块声明存在循环'; return 1; }
     printf '%s\n' "$relative"
     children=$(extract_modules_from_pom "$absolute/pom.xml" /dev/stdout) || return 1
@@ -1510,7 +1699,7 @@ build_maven_command() {
     else
         # 动态变更模块检测：仅当未显式指定模块时启用。
         # detect_changed_modules 幂等，可安全调用；结果为全局 DYNAMIC_CHANGED_MODULES。
-        detect_changed_modules
+        detect_changed_modules || return 1
         # 构建集合 = 变更模块 ∪ 损坏 class 模块（IDE 写入坏 class 的模块即使
         # 源码未变更也必须 clean 重编），避免退化为全 reactor 构建。
         local build_set="" m
@@ -1533,8 +1722,8 @@ build_maven_command() {
         fi
     fi
 
-    # goal 用 package 即可：运行目标以 spring-boot:run 从项目根启动时，
-    # Maven workspace 解析直接从兄弟模块 target/classes 取依赖，无需 install。
+    plan_common_module_installs "$modules_to_build" || return 1
+    # 参数只描述单模块构建；具体目录和 install/package 由拓扑计划决定。
     # 基础命令
     if [[ "$CLEAN_BUILD" == true ]]; then
         maven_args+=("clean")
@@ -1578,13 +1767,6 @@ build_maven_command() {
         maven_args+=("--offline")
     fi
 
-    # 模块选择
-    if [ -n "$modules_to_build" ]; then
-        maven_args+=("-pl" "$modules_to_build" "-am")
-    elif [ -n "$TARGET_MODULE" ]; then
-        log_warn "构建全部模块"
-    fi
-
     if [ -n "$MAVEN_SETTINGS" ]; then
         [ -f "$MAVEN_SETTINGS" ] || die 'Maven settings 文件不存在'
         maven_args+=("--settings" "$MAVEN_SETTINGS")
@@ -1596,8 +1778,7 @@ build_maven_command() {
     if [ -n "$MAVEN_EXTRA_PROFILES" ]; then maven_args+=("-P$MAVEN_EXTRA_PROFILES"); fi
 
     MAVEN_BUILD_ARGS=("${maven_args[@]}")
-    printf '%q ' "$BUILD_COMMAND" "${maven_args[@]}"
-    printf '\n'
+    execute_maven_build_plan true
 }
 
 # 设置构建环境
@@ -1703,14 +1884,11 @@ detect_changed_modules() {
     DYNAMIC_CHANGED_MODULES=()
     DYNAMIC_CHANGES_RESULT=1
     if [ "$BUILD_SYSTEM" = gradle ]; then
-        detect_gradle_changed_modules
+        detect_gradle_changed_modules || return 1
     else
-        detect_changed_modules_bash
+        detect_changed_modules_bash || return 1
     fi
-    # 检测到模块变更即 clean 重建，避免增量编译残留旧 .class（引用已删依赖等）。
-    if [ "${#DYNAMIC_CHANGED_MODULES[@]}" -gt 0 ]; then
-        CLEAN_BUILD=true
-    fi
+    # 普通内容变更不覆盖 --no-clean；损坏 class 的定向修复仍可强制 clean。
     return 0
 }
 
@@ -1750,19 +1928,22 @@ detect_gradle_changed_modules() {
     done
 }
 
-# bash 版变更模块检测：基于文件内容 hash（与 python fingerprint 逻辑一致），
-# 依赖传递展开交给 Maven -am 处理。
+# Maven 内容快照：递归模块 src/main、模块及其各级父目录 POM；不纳入脚本或运行参数。
 detect_changed_modules_bash() {
-    # 从根 pom.xml 提取模块列表（兼容 macOS BSD grep，不用 -P）
-    local module_list
-    module_list=$(sed -n 's/.*<module>\([^<]*\)<\/module>.*/\1/p' "$PROJECT_ROOT_DIR/pom.xml" 2>/dev/null | sed 's|^\./||' || true)
-    [ -n "$module_list" ] || return 1
+    local rows row
+    rows=$(maven_module_rows) || return 1
+    MAVEN_ROOT_COORDINATE="$(pom_module_group_id "$PROJECT_ROOT_DIR/pom.xml")|$(get_artifact_id_from_pom "$PROJECT_ROOT_DIR/pom.xml")"
+    local baseline_files=""
+    if [ -n "$CHANGE_BASE" ]; then
+        git -C "$PROJECT_ROOT_DIR" rev-parse --verify "${CHANGE_BASE}^{commit}" >/dev/null 2>&1 || { log_error "无效 Git 构建基线: $CHANGE_BASE"; return 1; }
+        baseline_files=$(git -C "$PROJECT_ROOT_DIR" diff --relative --name-only "$CHANGE_BASE" -- .) || return 1
+    fi
 
     # 快照文件（按项目路径 hash 区分，避免不同项目模块名重名覆盖）
     local project_hash
     project_hash=$(printf '%s' "$PROJECT_ROOT_DIR" | shasum -a 256 | awk '{print substr($1,1,16)}')
     local snapshot_file="$HOME/.cache/java-build-snapshot-${project_hash}.txt"
-    mkdir -p "$(dirname "$snapshot_file")" 2>/dev/null || true
+    MAVEN_SNAPSHOT_FILE="$snapshot_file"
 
     # 读取上次快照（module:fingerprint 逐行）
     declare -A prev_fingerprints=()
@@ -1775,44 +1956,62 @@ detect_changed_modules_bash() {
     # 计算每个模块的文件内容 hash 指纹 + 依赖关系
     declare -A curr_fingerprints=()
     declare -A module_deps=()   # module -> space-separated dependency MODULE names
-    declare -A artifact_to_module=()  # artifactId -> module name
     local changed_modules=()
     local all_modules=()
     local module module_dir fingerprint
 
-    # 第一遍：计算指纹 + 建 artifactId→module 映射
-    for module in $module_list; do
+    # 第一遍：计算指纹，包括单模块和无 src 的 POM 模块。
+    local all_rows=() ancestor changed_path baseline_changed prefix
+    while IFS= read -r row; do
+        all_rows+=("$row")
+        module=$(row_module_path "$row")
         module_dir="$PROJECT_ROOT_DIR/$module"
-        [ -d "$module_dir/src" ] || continue
         all_modules+=("$module")
-        fingerprint=$( { find "$module_dir/src/main" -type f -exec shasum -a 256 {} + 2>/dev/null; shasum -a 256 "$module_dir/pom.xml" 2>/dev/null; } | sort | shasum -a 256 | awk '{print $1}' )
+        # 模块变更只比较源码/资源和 POM 内容；运行参数、脚本及工具选择不参与。
+        # 父 POM 的依赖或编译配置会影响全部子模块，因此仍纳入各模块指纹。
+        fingerprint=$(
+            {
+                if [ -d "$module_dir/src/main" ]; then
+                    find "$module_dir/src/main" -type f -exec shasum -a 256 {} +
+                fi
+                shasum -a 256 "$PROJECT_ROOT_DIR/pom.xml"
+                ancestor="$module_dir"
+                while [ "$ancestor" != "$PROJECT_ROOT_DIR" ]; do
+                    if [ -f "$ancestor/pom.xml" ]; then shasum -a 256 "$ancestor/pom.xml"; fi
+                    ancestor=$(dirname "$ancestor")
+                done
+            } | sort | shasum -a 256 | awk '{print $1}'
+        )
         curr_fingerprints["$module"]="$fingerprint"
-        if [ "${prev_fingerprints[$module]+x}" != x ] || [ "${prev_fingerprints[$module]}" != "$fingerprint" ]; then
+        baseline_changed=false
+        prefix="$module/"; [ "$module" != . ] || prefix=""
+        while IFS= read -r changed_path; do
+            [ -n "$changed_path" ] || continue
+            if [[ "$changed_path" == "${prefix}src/main/"* || "$changed_path" = "${prefix}pom.xml" ]]; then baseline_changed=true; fi
+            ancestor="$module_dir"
+            while [ "$ancestor" != "$PROJECT_ROOT_DIR" ]; do
+                if [ "$changed_path" = "${ancestor#"$PROJECT_ROOT_DIR"/}/pom.xml" ]; then baseline_changed=true; fi
+                ancestor=$(dirname "$ancestor")
+            done
+            if [ "$changed_path" = pom.xml ]; then baseline_changed=true; fi
+        done <<< "$baseline_files"
+        if [ "$baseline_changed" = true ] || [ "${prev_fingerprints[$module]+x}" != x ] || [ "${prev_fingerprints[$module]}" != "$fingerprint" ]; then
             changed_modules+=("$module")
         fi
-        # 提取模块自身 artifactId（先删 parent 块再取第一个 artifactId）
-        local own_artifact
-        own_artifact=$(sed '/<parent>/,/<\/parent>/d' "$module_dir/pom.xml" 2>/dev/null | grep '<artifactId>' | head -1 | sed 's/.*<artifactId>\([^<]*\)<\/artifactId>.*/\1/')
-        [ -n "$own_artifact" ] && artifact_to_module["$own_artifact"]="$module"
-    done
+    done <<< "$rows"
 
     # 第二遍：提取依赖（此时 artifact_to_module 已完整）
-    for module in "${all_modules[@]}"; do
-        module_dir="$PROJECT_ROOT_DIR/$module"
-        local deps artifact dep_module
-        deps=$(grep -A2 '<dependency>' "$module_dir/pom.xml" 2>/dev/null | grep '<artifactId>' | sed 's/.*<artifactId>\([^<]*\)<\/artifactId>.*/\1/')
-        for artifact in $deps; do
-            dep_module="${artifact_to_module[$artifact]:-}"
+    for row in "${all_rows[@]}"; do
+        module=$(row_module_path "$row")
+        local deps dep_module
+        deps=$(row_internal_dependencies "$row" "${all_rows[@]}") || return 1
+        while IFS= read -r dep_module; do
             [ -n "$dep_module" ] && module_deps["$module"]="${module_deps["$module"]:-}$dep_module "
-        done
+        done <<< "$deps"
     done
 
     if [ "${#changed_modules[@]}" -eq 0 ]; then
         DYNAMIC_CHANGES_RESULT=0
-        : > "$snapshot_file"
-        for module in "${!curr_fingerprints[@]}"; do
-            printf '%s:%s\n' "$module" "${curr_fingerprints[$module]}" >> "$snapshot_file"
-        done
         return 0
     fi
 
@@ -1854,12 +2053,120 @@ detect_changed_modules_bash() {
         DYNAMIC_CHANGES_RESULT=0
     fi
 
-    : > "$snapshot_file"
-    for module in "${!curr_fingerprints[@]}"; do
-        printf '%s:%s\n' "$module" "${curr_fingerprints[$module]}" >> "$snapshot_file"
-    done
+    if [ "$PREVIEW_MODE" = false ]; then
+        MAVEN_PENDING_SNAPSHOT=$(mktemp "${TMPDIR:-/tmp}/java-build-snapshot.XXXXXX") || return 1
+        for module in "${!curr_fingerprints[@]}"; do
+            printf '%s:%s\n' "$module" "${curr_fingerprints[$module]}" >> "$MAVEN_PENDING_SNAPSHOT"
+        done
+    fi
+    return 0
 }
 
+commit_maven_build_snapshot() {
+    [ -n "$MAVEN_PENDING_SNAPSHOT" ] || return 0
+    local staged="${MAVEN_SNAPSHOT_FILE}.tmp.$$"
+    mkdir -p "$(dirname "$MAVEN_SNAPSHOT_FILE")" || return 1
+    if ! cp "$MAVEN_PENDING_SNAPSHOT" "$staged" || ! mv -f "$staged" "$MAVEN_SNAPSHOT_FILE"; then
+        rm -f -- "$staged"
+        return 1
+    fi
+    rm -f -- "$MAVEN_PENDING_SNAPSHOT"
+    MAVEN_PENDING_SNAPSHOT=""
+}
+
+# 各阶段复用相同的日志、进度和可回收 PID；cd 后 exec 保持 PID 指向 Maven。
+run_build_command() {
+    local directory=$1
+    shift
+    local build_start_time maven_exit_code
+    build_start_time=$(date +%s)
+    log_info "执行目录: $directory"
+    log_info "执行命令: $*"
+    if [[ "$VERBOSE_MODE" == true ]]; then
+        if (cd -- "$directory" && exec "$@") 2>&1 | tee -a "$BUILD_LOG_FILE"; then
+            maven_exit_code=0
+        else
+            maven_exit_code=${PIPESTATUS[0]}
+            [ "$maven_exit_code" -ne 0 ] || maven_exit_code=1
+        fi
+    else
+        (cd -- "$directory" && exec "$@") >> "$BUILD_LOG_FILE" 2>&1 &
+        BUILD_PID=$!
+        (
+            progress_ticks=0
+            while sleep 1; do
+                kill -0 "$BUILD_PID" 2>/dev/null || exit 0
+                progress_ticks=$((progress_ticks + 1))
+                if [ "$progress_ticks" -ge "$BUILD_PROGRESS_INTERVAL_SECONDS" ]; then
+                    printf 'Maven 构建进行中，已耗时 %ds\n' "$(( $(date +%s) - build_start_time ))"
+                    progress_ticks=0
+                fi
+            done
+        ) &
+        BUILD_PROGRESS_PID=$!
+        if wait "$BUILD_PID"; then maven_exit_code=0; else maven_exit_code=$?; fi
+        BUILD_PID=""
+        kill "$BUILD_PROGRESS_PID" 2>/dev/null || true
+        wait "$BUILD_PROGRESS_PID" 2>/dev/null || true
+        BUILD_PROGRESS_PID=""
+    fi
+    return "$maven_exit_code"
+}
+
+# 同一份命令计划用于预览和实测；每个模块只执行一次 Maven 生命周期。
+run_maven_module_step() {
+    local directory=$1 goal=$2 parent=$3 preview=$4 arg
+    local args=()
+    if [ "$CLEAN_BUILD" = true ] && [ "$parent" = false ]; then args+=(clean); fi
+    args+=("$goal")
+    for arg in "${MAVEN_BUILD_ARGS[@]}"; do
+        case "$arg" in clean|package|install) ;; *) args+=("$arg") ;; esac
+    done
+    if [ "$parent" = true ]; then args+=(-N); fi
+    if [ "$preview" = true ]; then
+        printf '(cd %q && ' "$directory"
+        printf '%q ' "$BUILD_COMMAND" "${args[@]}"
+        printf ')\n'
+    else
+        run_build_command "$directory" "$BUILD_COMMAND" "${args[@]}"
+    fi
+}
+
+execute_maven_build_plan() {
+    local preview=${1:-false} module phase goal common
+    if [ "${#MAVEN_MODULES_TO_BUILD[@]}" -eq 0 ]; then
+        # 单模块项目无子模块，直接构建自身。
+        if [ "$preview" = true ]; then
+            printf '(cd %q && ' "$PROJECT_ROOT_DIR"
+            printf '%q ' "$BUILD_COMMAND" "${MAVEN_BUILD_ARGS[@]}"
+            printf ')\n'
+        else
+            run_build_command "$PROJECT_ROOT_DIR" "$BUILD_COMMAND" "${MAVEN_BUILD_ARGS[@]}"
+        fi
+        return $?
+    fi
+    # 只安装父 POM，不在根目录递归执行 package/install。
+    run_maven_module_step "$PROJECT_ROOT_DIR" install true "$preview" || return $?
+    for phase in install package; do
+        for module in "${MAVEN_MODULES_TO_BUILD[@]}"; do
+            case "$module" in /*|..|../*|*/../*|*/..) log_error "非法模块路径: $module"; return 1 ;; esac
+            goal=package
+            if [ "$INSTALL_MODE" = true ]; then
+                goal=install
+            else
+                for common in ${COMMON_MODULES_TO_INSTALL[@]+"${COMMON_MODULES_TO_INSTALL[@]}"}; do
+                    if [ "$module" = "$common" ]; then goal=install; break; fi
+                done
+            fi
+            [ "$goal" = "$phase" ] || continue
+            if [ "$preview" = false ]; then log_info "构建模块: ${module}（目标: ${goal}）"; fi
+            local non_recursive=false
+            if strip_xml_comments "$PROJECT_ROOT_DIR/$module/pom.xml" | grep -qE '<packaging>[[:space:]]*pom[[:space:]]*</packaging>'; then non_recursive=true; fi
+            run_maven_module_step "$PROJECT_ROOT_DIR/$module" "$goal" "$non_recursive" "$preview" || return $?
+        done
+    done
+    return 0
+}
 
 
 # 执行构建
@@ -1897,26 +2204,27 @@ execute_build() {
 
     # 动态变更检测先行：detect_changed_modules 幂等，此处首次调用会真正检测。
     # build_maven_command 内部也会调用（幂等），但这里先调用以便提前判断是否跳过。
-    if [ -z "$TARGET_MODULE" ]; then detect_changed_modules; fi
+    if [ -z "$TARGET_MODULE" ]; then detect_changed_modules || return 1; fi
     if [ "$BUILD_FORCE" = true ] || [ "$UPDATE_SNAPSHOTS" = true ]; then DYNAMIC_CHANGES_RESULT=1; DYNAMIC_CHANGED_MODULES=(); fi
 
     # 无变更模块（DYNAMIC_CHANGES_RESULT=0 且数组空）→ 跳过 Maven 构建，直接复用现有产物。
     # 首次运行（DYNAMIC_CHANGES_RESULT=1）或变更模块存在时正常构建。
-    if [ -z "$TARGET_MODULE" ] && [ -z "$bad_class" ] && [ "${DYNAMIC_CHANGES_RESULT:-0}" = "0" ] && [ "${#DYNAMIC_CHANGED_MODULES[@]}" -eq 0 ]; then
-        # install 模式下无变更同样跳过：本地仓库已是上次 install 的产物，
-        # 全量 install 只会重复构建整个 reactor（此前 --install 会退化为根目录全量 install）。
-        if [ "$INSTALL_MODE" = true ]; then
-            log_info "源码无变更，无需重新 install（本地仓库已是最新）"
-        else
-            log_info "源码无变更，无需构建"
-        fi
+    if [ -z "$TARGET_MODULE" ] && [ "$INSTALL_MODE" != true ] && [ "$SKIP_TESTS" = true ] && [ -z "$bad_class" ] && [ "${DYNAMIC_CHANGES_RESULT:-0}" = "0" ] && [ "${#DYNAMIC_CHANGED_MODULES[@]}" -eq 0 ]; then
+        # 显式 --install 是安装动作，即使内容未变也不能据此断言仓库已同步。
+        log_info "源码无变更，无需构建"
         return 0
     fi
 
     local maven_command
     # 在当前 shell 组装参数数组，避免路径含空格时字符串拆分破坏命令。
     BUILD_LOG_FILE=$(mktemp "${TMPDIR:-/tmp}/java-build.XXXXXX") || die '无法创建构建临时文件'
-    build_maven_command > "$BUILD_LOG_FILE"
+    if build_maven_command > "$BUILD_LOG_FILE"; then
+        :
+    else
+        local plan_status=$?
+        log_error "构建计划生成失败，取消 Maven 执行"
+        return "$plan_status"
+    fi
     maven_command=$(head -n 1 "$BUILD_LOG_FILE")
     log_debug "开始构建: $maven_command"
 
@@ -1933,37 +2241,11 @@ execute_build() {
     # 执行前明确工作目录与完整命令：此前命令仅 DEBUG 可见，失败回放时
     # 无法判断 mvnd/mvn 实际在哪个目录、以什么参数执行。
     log_info "使用构建工具: $BUILD_COMMAND"
-    log_info "执行目录: $(pwd)"
-    log_info "执行命令: ${CMD_ARRAY[*]}"
-    set +e
-    if [[ "$VERBOSE_MODE" == true ]]; then
-        "${CMD_ARRAY[@]}" 2>&1 | tee -a "$BUILD_LOG_FILE"
-        maven_exit_code=${PIPESTATUS[0]}
+    if [ "$BUILD_SYSTEM" = maven ]; then
+        if execute_maven_build_plan false; then maven_exit_code=0; else maven_exit_code=$?; fi
     else
-        "${CMD_ARRAY[@]}" >> "$BUILD_LOG_FILE" 2>&1 &
-        BUILD_PID=$!
-        (
-            # 每秒检查存活，但默认每 30 秒才提示；不让长 sleep 延迟日志管道回收。
-            progress_ticks=0
-            while sleep 1; do
-                kill -0 "$BUILD_PID" 2>/dev/null || exit 0
-                progress_ticks=$((progress_ticks + 1))
-                if [ "$progress_ticks" -ge "$BUILD_PROGRESS_INTERVAL_SECONDS" ]; then
-                    # 进度行不带时间戳/日志级别：构建期终端唯一可见输出，保持单行简洁。
-                    printf 'Maven 构建进行中，已耗时 %ds\n' "$(( $(date +%s) - build_start_time ))"
-                    progress_ticks=0
-                fi
-            done
-        ) &
-        BUILD_PROGRESS_PID=$!
-        wait "$BUILD_PID"
-        maven_exit_code=$?
-        BUILD_PID=""
-        kill "$BUILD_PROGRESS_PID" 2>/dev/null || true
-        wait "$BUILD_PROGRESS_PID" 2>/dev/null || true
-        BUILD_PROGRESS_PID=""
+        if run_build_command "$PROJECT_ROOT_DIR" "${CMD_ARRAY[@]}"; then maven_exit_code=0; else maven_exit_code=$?; fi
     fi
-    set -e
 
     local build_end_time
     build_end_time=$(date +%s)
@@ -2493,9 +2775,9 @@ create_missing_boot_deploy_packages() {
     # 没有任何实际产出时给出明确原因，避免“跳过 Maven 后无输出”被误认为卡住或失败。
     if [ "$DEPLOY_PACKAGE_CREATED" -eq 0 ] && [ "$BUILD_EXECUTED" != true ]; then
         if [ "$boot_candidates" -eq 0 ] && [ "$DEPLOY_ASSEMBLY_SKIPPED" -gt 0 ]; then
-            log_info "无需额外生成部署包"
+            log_debug "无需额外生成部署包"
         elif [ "$boot_candidates" -gt 0 ]; then
-            log_info "部署包输入未变化，复用现有产物，无需重新打包"
+            log_debug "部署包输入未变化，复用现有产物，无需重新打包"
         else
             log_debug "未发现需要生成部署包的可部署模块，跳过"
         fi
@@ -2574,9 +2856,11 @@ main() {
     # 执行构建
     if execute_build; then
         analyze_build_output || { local status=$?; log_error "解析构建结果失败（退出码: ${status}）"; return "$status"; }
-        if [ "$LOCAL_RUN" = false ] && [ "$BUILD_EXECUTED" = true ]; then
+        # 脚本不触发 Maven 重编译，但部署脚本/资源变化仍需按输入签名更新归档。
+        if [ "$LOCAL_RUN" = false ]; then
             create_missing_boot_deploy_packages || { local status=$?; log_error "生成部署包失败（退出码: ${status}）"; df -h "$PROJECT_ROOT_DIR" "${TMPDIR:-/tmp}" >&2 || true; return "$status"; }
         fi
+        commit_maven_build_snapshot || { log_error "保存构建成功快照失败"; return 1; }
         local script_end_time=$(date +%s)
         local script_duration=$((script_end_time - script_start_time))
         log_debug "总耗时: ${script_duration}s"
@@ -2608,11 +2892,11 @@ package_main() {
     case "$format" in default|fatjar|zip|tar.gz|all) ;; *) die "无效的打包格式: $format" ;; esac
     if [ "$help" = true ]; then main ${args[@]+"${args[@]}"}; return; fi
     if [ "$format" != default ]; then
-        profile=$(resolve_package_profile "package-${format//./-}") || {
+        if profile=$(resolve_package_profile "package-${format//./-}"); then
+            export MAVEN_EXTRA_PROFILES="${MAVEN_EXTRA_PROFILES:+$MAVEN_EXTRA_PROFILES,}$profile"
+        else
             log_warn "POM 未声明 package-${format//./-} profile，已回退到默认打包格式"
-            return 0
-        }
-        export MAVEN_EXTRA_PROFILES="${MAVEN_EXTRA_PROFILES:+$MAVEN_EXTRA_PROFILES,}$profile"
+        fi
     fi
     main ${args[@]+"${args[@]}"}
 }

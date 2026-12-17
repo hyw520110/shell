@@ -1,0 +1,68 @@
+{
+  "id": "open-skydive",
+  "name": "Open Skydive",
+  "description": "开源语音+屏幕自动化 agent (Anil-matcha)，说一句话 Mac 就执行，支持多模型",
+  "sort_order": 5000,
+  "sort_key": "OpenSkydive",
+  "tags": [
+    "AI",
+    "agent",
+    "voice",
+    "screen",
+    "automation",
+    "macos"
+  ],
+  "experimental": true,
+  "optional": true,
+  "install": {
+    "methods": [
+      {
+        "name": "DMG 安装 (macOS 14+ Apple Silicon)",
+        "type": "bash",
+        "command": "bash open-skydive/open-skydive.sh",
+        "check": "for app in /Applications/OpenSkydive.app; do [ -d \"$app\" ] && [ -x \"$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c \"Print :CFBundleExecutable\" \"$app/Contents/Info.plist\" 2>/dev/null)\" ] && exit 0; done; exit 1"
+      }
+    ],
+    "default_method": 0
+  },
+  "update": {
+    "command": "bash open-skydive/open-skydive.sh",
+    "check": "for app in /Applications/OpenSkydive.app; do [ -d \"$app\" ] && [ -x \"$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c \"Print :CFBundleExecutable\" \"$app/Contents/Info.plist\" 2>/dev/null)\" ] && exit 0; done; exit 1"
+  },
+  "references": {
+    "homepage": "https://github.com/Anil-matcha/open-skydive",
+    "docs": "https://github.com/Anil-matcha/open-skydive#readme",
+    "install_script": "open-skydive/open-skydive.sh"
+  },
+  "notes": "macOS 14+ Apple Silicon 专用。开源 MIT 协议。支持 OpenAI/Anthropic/Gemini/OpenRouter/DeepSeek/Ollama 多模型，ChatGPT/Claude 订阅也可通过 CLI 使用。未公证，首次启动需手动放行。与 Freefall 功能重叠，二选一安装。",
+  "config": {
+    "path": "$HOME/.config/openskydive/config.toml",
+    "operations": {
+      "view": "cat $HOME/.config/openskydive/config.toml 2>/dev/null || echo '配置文件不存在'",
+      "edit": "${EDITOR:-vim} $HOME/.config/openskydive/config.toml 2>/dev/null || echo '请先安装'"
+    }
+  },
+  "commands": {
+    "start": "open -a OpenSkydive 2>/dev/null || echo '请先安装 OpenSkydive'",
+    "status": "pgrep -f OpenSkydive > /dev/null 2>&1 && echo 'OpenSkydive 运行中' || echo 'OpenSkydive 未运行'",
+    "doctor": "openskydive doctor 2>/dev/null || echo '请先安装'",
+    "dry-run": "openskydive run --dry-run --text 'open Safari' 2>/dev/null || echo '请先安装'",
+    "mcp": "openskydive mcp 2>/dev/null || echo '请先安装'"
+  },
+  "status_check": [
+    {
+      "name": "检查应用",
+      "command": "[[ -d /Applications/OpenSkydive.app ]] && echo '已安装' || echo '未安装'"
+    },
+    {
+      "name": "检查进程",
+      "command": "pgrep -f OpenSkydive > /dev/null 2>&1 && echo '运行中' || echo '未运行'"
+    }
+  ],
+  "post_install": [
+    {
+      "description": "显示安装后指引",
+      "command": "echo '\n========================================' && echo 'Open Skydive 安装完成！' && echo '========================================' && echo '' && echo '首次打开: open -a OpenSkydive' && echo '' && echo '需在系统设置中授予:' && echo '  - 屏幕录制权限' && echo '  - 辅助功能权限' && echo '  - 输入监控权限' && echo '' && echo 'CLI 使用 (需在源码目录):' && echo '  openskydive doctor        # 检查权限和配置' && echo '  openskydive run --dry-run --text \"open Safari\"  # 预演' && echo '  openskydive mcp           # MCP 服务器' && echo '' && echo '仓库: https://github.com/Anil-matcha/open-skydive' && echo '========================================\n'"
+    }
+  ]
+}

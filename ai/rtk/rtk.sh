@@ -254,29 +254,28 @@ ok()    { echo -e "${GREEN}[OK]${NC} $*"; }
 REPO_URL="https://github.com/ousamabenyounes/rtk-mcp"
 INSTALL_DIR="${HOME}/.local/share/ai-hub/rtk-mcp"
 BINARY="${INSTALL_DIR}/target/release/rtk-mcp"
+load_cargo_env
 
 # === 检查 cargo 是否可用 ===
 check_cargo() {
-    if command -v cargo &>/dev/null; then
-        local ver
-        ver=$(cargo --version 2>/dev/null || echo "未知版本")
+    local ver
+    if command -v cargo &>/dev/null && ver=$(cargo --version 2>&1); then
         ok "cargo 已安装: $ver"
         return 0
     else
-        warn "cargo 未安装"
+        warn "cargo 未安装或不可执行: ${ver:-未找到命令}"
         return 1
     fi
 }
 
 # === 检查 Rust 工具链 ===
 check_rust() {
-    if command -v rustc &>/dev/null; then
-        local ver
-        ver=$(rustc --version 2>/dev/null || echo "未知版本")
+    local ver compiler="${RUSTC:-rustc}"
+    if command -v "$compiler" &>/dev/null && ver=$("$compiler" --version 2>&1); then
         ok "Rust 已安装: $ver"
         return 0
     else
-        warn "Rust 未安装"
+        warn "Rust 编译器未安装或不可执行: ${ver:-未找到命令}"
         return 1
     fi
 }
@@ -288,7 +287,7 @@ install_rust() {
     # 检查是否已安装 rustup
     if command -v rustup &>/dev/null; then
         info "rustup 已存在，执行更新..."
-        rustup update
+        rustup update || { error "Rust 工具链更新失败"; return 1; }
         ok "Rust 工具链更新完成"
     else
         # 下载并运行 rustup 安装脚本
@@ -297,9 +296,13 @@ install_rust() {
 
         info "下载 rustup 安装脚本..."
         if command -v curl &>/dev/null; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o "$rustup_init"
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o "$rustup_init" || {
+                rm -f "$rustup_init"; error "rustup 安装脚本下载失败"; return 1;
+            }
         elif command -v wget &>/dev/null; then
-            wget -q https://sh.rustup.rs -O "$rustup_init"
+            wget -q https://sh.rustup.rs -O "$rustup_init" || {
+                rm -f "$rustup_init"; error "rustup 安装脚本下载失败"; return 1;
+            }
         else
             error "需要 curl 或 wget 来下载 rustup"
             rm -f "$rustup_init"
@@ -315,9 +318,10 @@ install_rust() {
 
         # 非交互式安装 (默认选项: 1 - 默认安装)
         info "执行 rustup 安装 (默认选项)..."
-        sh "$rustup_init" -y --default-toolchain stable
-
+        local rustup_rc=0
+        sh "$rustup_init" -y --default-toolchain stable || rustup_rc=$?
         rm -f "$rustup_init"
+        [[ $rustup_rc -eq 0 ]] || { error "Rust 工具链安装失败"; return "$rustup_rc"; }
 
         # 加载 cargo 环境
         local cargo_env="${HOME}/.cargo/env"
@@ -356,26 +360,55 @@ check_git() {
 # === 克隆或更新仓库 ===
 clone_or_update() {
     if [[ -d "${INSTALL_DIR}/.git" ]]; then
+        local changes
+        changes=$(git -C "$INSTALL_DIR" status --porcelain) || return 1
+        if [[ -n "$changes" ]]; then
+            error "安装仓库存在本地修改，已停止更新并保留全部文件: $INSTALL_DIR"
+            error "如需构建本地修改，请执行: bash \"$0\" build mcp"
+            return 1
+        fi
         info "更新已有仓库..."
         git -C "$INSTALL_DIR" pull --ff-only || {
-            warn "git pull 失败，尝试重新克隆..."
-            rm -rf "$INSTALL_DIR"
-            git clone "$REPO_URL" "$INSTALL_DIR"
+            error "git pull 失败，保留现有仓库，请检查网络或分支状态后重试: $INSTALL_DIR"
+            return 1
         }
     else
         info "克隆 rtk-mcp 仓库..."
         mkdir -p "$(dirname "$INSTALL_DIR")"
-        git clone "$REPO_URL" "$INSTALL_DIR"
+        git clone "$REPO_URL" "$INSTALL_DIR" || return 1
     fi
     ok "仓库准备完成: $INSTALL_DIR"
 }
 
+# === 构建空间预检（MiB；可通过 RTK_MCP_MIN_FREE_MB 调整）===
+check_build_space() {
+    local minimum="${RTK_MCP_MIN_FREE_MB:-2048}" location available
+    [[ "$minimum" =~ ^[1-9][0-9]{0,5}$ ]] || {
+        error "RTK_MCP_MIN_FREE_MB 必须为 1 到 999999 的整数"
+        return 1
+    }
+    for location in "$INSTALL_DIR" "${CARGO_HOME:-$HOME/.cargo}" "${TMPDIR:-/tmp}"; do
+        while [[ ! -d "$location" && "$location" != / ]]; do location=$(dirname "$location"); done
+        available=$(LC_ALL=C df -Pk "$location" | awk 'NR==2 {print $4}') || return 1
+        [[ "$available" =~ ^[0-9]+$ ]] || { error "无法读取可用磁盘空间: $location"; return 1; }
+        if (( available < minimum * 1024 )); then
+            error "磁盘空间不足: $location 可用 $((available / 1024)) MiB，至少需要 $minimum MiB；未开始构建"
+            return 1
+        fi
+    done
+}
+
 # === 构建项目 ===
 build_rtk_mcp() {
+    check_cargo || return 1
+    check_rust || return 1
+    check_build_space || return 1
+    local jobs="${RTK_MCP_BUILD_JOBS:-2}"
+    [[ "$jobs" =~ ^[1-9][0-9]?$ ]] || { error "RTK_MCP_BUILD_JOBS 必须为 1 到 99 的整数"; return 1; }
     info "构建 rtk-mcp (release 模式)..."
     echo "  这可能需要几分钟时间，取决于网络和机器性能..."
 
-    cd "$INSTALL_DIR"
+    cd "$INSTALL_DIR" || return 1
 
     # 检查 Cargo.toml 是否存在
     if [[ ! -f "Cargo.toml" ]]; then
@@ -383,15 +416,34 @@ build_rtk_mcp() {
         return 1
     fi
 
-    cargo build --release
+    local build_log backup="" rc
+    build_log=$(mktemp "${TMPDIR:-/tmp}/rtk-mcp-build.XXXXXX") || return 1
+    if [[ -f "$BINARY" ]]; then
+        backup="${build_log}.previous"
+        cp -p "$BINARY" "$backup" || { rm -f "$build_log"; return 1; }
+        info "旧二进制备份: $backup"
+    fi
+    local build_args=(build --release -j "$jobs")
+    [[ ! -f Cargo.lock ]] || build_args+=(--locked)
+    info "执行目录: $INSTALL_DIR"
+    info "执行命令: cargo ${build_args[*]}"
+    if cargo "${build_args[@]}" 2>&1 | tee "$build_log"; then
+        :
+    else
+        rc=$?
+        error "构建失败 (退出码: $rc)，完整日志: $build_log"
+        [[ -z "$backup" ]] || error "旧二进制备份保留在: $backup"
+        return "$rc"
+    fi
 
     if [[ -x "$BINARY" ]]; then
         ok "构建成功: $BINARY"
         local size
         size=$(du -h "$BINARY" | cut -f1)
         echo "  二进制大小: $size"
+        rm -f "$build_log"
     else
-        error "构建完成但未找到可执行文件: $BINARY"
+        error "构建完成但未找到可执行文件: $BINARY；日志: $build_log"
         return 1
     fi
 }
@@ -418,21 +470,24 @@ install() {
     if ! check_git; then
         return 1
     fi
+    check_build_space || return 1
     echo ""
 
     # 2. 检查 cargo，不可用则安装 Rust
-    if ! check_cargo; then
+    if ! check_cargo || ! check_rust; then
         echo ""
         echo "rtk-mcp 需要 Rust/Cargo 编译环境"
-        read -p "是否安装 Rust 工具链? [Y/n]: " confirm
-        confirm=${confirm:-Y}
-        if [[ "$confirm" =~ ^[Yy]$ ]]; then
+        if confirm_yes "是否安装 Rust 工具链?"; then
             install_rust || return 1
         else
             error "需要 cargo 才能继续安装"
             return 1
         fi
     fi
+    load_cargo_env
+    check_cargo || return 1
+    check_rust || return 1
+    check_build_space || return 1
     echo ""
 
     # 3. 克隆/更新代码
@@ -528,6 +583,7 @@ rtk_main() {
     case "$action" in
         -h|--help|help)
             printf "用法: %s {install|update|uninstall|status|build} [cli|mcp|all]\n默认只管理 CLI；build 仅支持 mcp。\n" "$0"
+            printf 'MCP 构建环境变量: RTK_MCP_MIN_FREE_MB=2048（最小可用 MiB），RTK_MCP_BUILD_JOBS=2（编译并发）。\n'
             return 0 ;;
         install|update|uninstall|status|check|build) ;;
         *) error "未知操作: $action"; return 2 ;;

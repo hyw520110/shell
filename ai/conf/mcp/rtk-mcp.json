@@ -24,8 +24,13 @@
     "prerequisites": [
       {
         "name": "cargo (Rust)",
-        "check": "command -v cargo >/dev/null 2>&1",
+        "check": "cargo --version >/dev/null 2>&1",
         "install_hint": "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"
+      },
+      {
+        "name": "rustc (Rust compiler)",
+        "check": "rustc --version >/dev/null 2>&1",
+        "install_hint": "检查 Rust 工具链与 PATH；使用 rustup 时执行 source ~/.cargo/env"
       },
       {
         "name": "git",
@@ -45,6 +50,7 @@
   },
   "required_tools": [
     "cargo",
+    "rustc",
     "git"
   ],
   "status_check": [
