@@ -9,6 +9,16 @@
 
 set -euo pipefail
 
+ADL_VERSION="1.1.0"
+ADL_TARGET_LOCK=""
+ADL_RC_KEYS=" "
+ADL_LAST_ERROR=""
+ADL_RESULT_DURATION_MS=""
+ADL_START_TIME=""
+ADL_JSON_MODE=0
+ADL_PROBE_MODE="direct"
+ADL_PROBE_PROXY=""
+
 # === 颜色定义 ===
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
@@ -19,19 +29,861 @@ readonly NC='\033[0m'
 
 # === 日志函数 ===
 # 默认 info 级别；设置 ADL_LOG_LEVEL=debug（或 ADL_DEBUG=1）可显示 debug 信息
-ADL_LOG_LEVEL="${ADL_LOG_LEVEL:-info}"
+adl_log_file_write() {
+    local level="$1" message="$2"
+    [[ -n "${ADL_LOG_FILE:-}" ]] || return 0
+    printf '[%s] [%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$level" "$message" >> "$ADL_LOG_FILE" 2>/dev/null || true
+}
+
+adl_log() {
+    local color="$1" level="$2"; shift 2
+    if [[ "${ADL_QUIET:-0}" == "1" && "$level" != "ERROR" ]]; then
+        adl_log_file_write "$level" "$*"
+        return 0
+    fi
+    if [[ -z "${NO_COLOR:-}" && ( "${ADL_COLOR:-auto}" == always || ( "${ADL_COLOR:-auto}" == auto && -t 2 ) ) ]]; then
+        printf '%b[%s]%b %s\n' "$color" "$level" "$NC" "$*" >&2
+    else
+        printf '[%s] %s\n' "$level" "$*" >&2
+    fi
+    adl_log_file_write "$level" "$*"
+}
 log_debug() {
-    if [[ "$ADL_LOG_LEVEL" == "debug" || "${ADL_DEBUG:-0}" == "1" ]]; then
-        echo -e "${CYAN}[DEBUG]${NC} $*" >&2
+    if [[ "${ADL_LOG_LEVEL:-info}" == "debug" || "${ADL_DEBUG:-0}" == "1" ]]; then
+        adl_log "$CYAN" DEBUG "$@"
     fi
     return 0
 }
-log_info() { echo -e "${GREEN}[INFO]${NC} $*" >&2; }
-log_warn() { echo -e "${YELLOW}[WARN]${NC} $*" >&2; }
-log_error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
-success() { echo -e "${GREEN}[OK]${NC} $*" >&2; }
+log_info() { adl_log "$GREEN" INFO "$@"; }
+log_warn() { adl_log "$YELLOW" WARN "$@"; }
+log_error() { ADL_LAST_ERROR="$*"; adl_log "$RED" ERROR "$@"; }
+success() { adl_log "$GREEN" OK "$@"; }
 
-# === 检测系统 ===
+adl_release_target_lock() {
+    if [[ -n "${ADL_TARGET_LOCK:-}" ]]; then
+        rm -rf -- "$ADL_TARGET_LOCK" 2>/dev/null || true
+        ADL_TARGET_LOCK=""
+    fi
+}
+
+adl_cleanup() {
+    if command -v pkill >/dev/null 2>&1; then
+        pkill -P "$$" 2>/dev/null || true
+    fi
+    adl_release_target_lock
+}
+
+adl_acquire_target_lock() {
+    local target="$1" lock="${1}.adl.lock" pid="" owner=""
+    if ! mkdir -- "$lock" 2>/dev/null; then
+        if [[ -f "$lock/pid" && ! -L "$lock/pid" ]]; then
+            read -r owner < "$lock/pid" || owner=""
+        fi
+        if [[ "$owner" =~ ^[0-9]+$ ]] && kill -0 "$owner" 2>/dev/null; then
+            log_error "另一个 adl 进程(PID $owner)正在处理目标: $target"
+            return 1
+        fi
+        rm -rf -- "$lock" 2>/dev/null || true
+        mkdir -- "$lock" 2>/dev/null || { log_error "无法获取目标锁: $target"; return 1; }
+    fi
+    printf '%s\n' "$$" > "$lock/pid" 2>/dev/null || true
+    ADL_TARGET_LOCK="$lock"
+}
+
+# 清理临时文件不触碰目标文件和断点文件。
+adl_on_exit() {
+    local rc=$? now
+    if [[ "${ADL_START_TIME:-}" =~ ^[0-9]+$ && -z "${ADL_RESULT_DURATION_MS:-}" ]]; then
+        now=$(date +%s)
+        if [[ "$now" =~ ^[0-9]+$ ]]; then
+            ADL_RESULT_DURATION_MS=$(( (now - ADL_START_TIME) * 1000 ))
+        fi
+    fi
+    adl_cleanup
+    if [[ "${ADL_JSON_MODE:-0}" == "1" ]]; then
+        adl_json_result "$rc"
+    fi
+    return 0
+}
+
+# 只记录来源，不记录路径、查询串或认证信息。
+adl_origin() {
+    local scheme="${1%%://*}" authority="${1#*://}"
+    authority="${authority%%[/?#]*}"
+    printf '%s://%s' "$scheme" "${authority##*@}"
+}
+
+adl_check_url() {
+    [[ "$1" =~ ^https?://[^/?#[:space:]]+ && "$1" != *[[:space:][:cntrl:]]* ]]
+}
+
+adl_source_dir() (
+    local path="${BASH_SOURCE[0]}" target depth=0
+    while [[ -L "$path" ]]; do
+        depth=$((depth + 1))
+        [[ "$depth" -le 32 ]] || return 1
+        target=$(readlink "$path") || return 1
+        case "$target" in /*) path="$target" ;; *) path="$(dirname "$path")/$target" ;; esac
+    done
+    cd -P -- "$(dirname "$path")" && pwd
+)
+
+# === 文件格式（魔数）验证 ===
+# 目标：拦下"下载到的根本不是这个后缀声称的东西"——服务端把 HTML 登录页 /
+# JSON 错误页当成 .zip / .dmg / .safetensors 落盘。这类事故后缀对、字节数也
+# 对，大小校验和 SHA256 都拦不住（SHA256 校验的是"下载对不对"，不是"内容对不对"）。
+#
+# 只依赖 od / gzip / xzcat / bunzip2 / zstdcat / lzma，macOS 与 Linux 通用。
+# 开关：
+#   ADL_FORMAT_CHECK=0   关闭格式校验
+#   ADL_FORMAT_STRICT=0  魔数与后缀不符时只告警不失败（默认失败）
+# 归档压缩格式优先：zip / tar / gzip / bzip2 / xz / zstd / 7z / rar / wim / iso / dmg
+
+# 读取文件前/指定偏移处的 N 字节（十六进制，小写、无空格）；offset 为空表示从头读
+adl_read_hex() {
+    local file="$1" offset="$2" count="$3" out=""
+    if [[ -z "$offset" ]]; then
+        [[ -r "$file" ]] || return 1
+        out=$(LC_ALL=C od -An -tx1 -N "$count" "$file" 2>/dev/null | tr -d ' \n')
+        [[ -n "$out" ]] || return 1
+    else
+        out=$(LC_ALL=C od -An -v -tx1 -j "$offset" -N "$count" "$file" 2>/dev/null | tr -d ' \n')
+    fi
+    printf '%s' "$out"
+}
+
+# 检测 UDIF dmg 尾部 koly 块（0x6b6f6c79 = "koly"）
+# 所有 UDIF 磁盘镜像（含 zlib/bzip2 压缩的 .dmg）文件末尾固定有 koly 块，
+# 而经典 BKTR（Koly block type record）头只在未压缩/特定编码的 dmg 出现。
+# 这里扫描最后 8KB，容错尾部可能带额外填充的情况。
+adl_is_udif_dmg() {
+    local file="$1" tail="" size="" count=8192 i=0 hex=""
+    size=$(get_file_size_bytes "$file")
+    [[ -n "$size" && "$size" -gt 0 ]] || return 1
+    [[ "$size" -ge "$count" ]] || count="$size"
+    tail=$(adl_read_hex "$file" "$((size - count))" "$count") || return 1
+    [[ -n "$tail" ]] || return 1
+    for (( i=0; i<${#tail}-7; i+=2 )); do
+        hex="${tail:$i:8}"
+        if [[ "$hex" == "6b6f6c79" ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+# 读取压缩流解压后的指定偏移字节（用于校验 tar.gz / tar.xz 的内层 tar 头）
+# 压缩工具缺失或解压失败时返回空串，调用方按"未能确认"处理，不误判为失败。
+adl_decompressed_hex() {
+    local file="$1" kind="$2" offset="$3" count="$4" exe opts=""
+    case "$kind" in
+        gz)   exe=gzip; opts=-dc ;;
+        xz)   exe=xzcat ;;
+        bz2)  exe=bunzip2; opts=-dc ;;
+        zst)  exe=zstdcat ;;
+        lzma) exe=lzma; opts=-dc ;;
+        *)    return 1 ;;
+    esac
+    command -v "$exe" >/dev/null 2>&1 || return 1
+    "$exe" $opts < "$file" 2>/dev/null | od -An -tx1 -j "$offset" -N "$count" | tr -d ' \n'
+}
+
+# tar 没有文件头魔数，ustar 签名固定在偏移 257（"ustar" = 7573746172）。
+# 签名后跟 \0 或空格做版本位填充，所以只比前 10 个 hex 字符，不比对整段。
+# 参数是 od 输出的十六进制串（可能因尾部填充字节而异），不是 ASCII。
+adl_is_tar_signature() {
+    local sig="$1"
+    [[ "${sig:0:10}" == "7573746172" ]]
+}
+
+# 按魔数识别文件真实格式；识别不了返回 unknown
+adl_magic_name() {
+    local file="$1" head="" at4="" at8=""
+    head=$(adl_read_hex "$file" "" 16) || { echo "unknown"; return 0; }
+
+    # UDIF dmg 优先：压缩型 UDIF 镜像（zlib/bzip2/xz 头）会被下面的压缩魔数提前匹配，
+    # 因此必须在所有压缩格式分支之前先检查尾部 koly 块。
+    # koly 块是 UDIF 磁盘镜像的固定尾部签名，真实压缩文件无此签名，不会误判。
+    if adl_is_udif_dmg "$file"; then
+        echo "dmg"; return 0
+    fi
+
+    case "$head" in
+        # 归档压缩（优先）
+        504b0304*|504b0506*|504b0507*|504b0708*) echo "zip"; return 0 ;;
+        1f8b08*)                       echo "gzip"; return 0 ;;
+        425a6839*)                      echo "bzip2"; return 0 ;;
+        fd377a58*)                      echo "xz"; return 0 ;;
+        4c5a4970*)                     echo "lzma"; return 0 ;;
+        28b52ffd*)                     echo "zstd"; return 0 ;;
+        377abcaf*)                     echo "7z"; return 0 ;;
+        52617221*|526172f6*)           echo "rar"; return 0 ;;
+        57494d57494d*)                 echo "wim"; return 0 ;;
+        4b4f4c42*)                     echo "hfs"; return 0 ;;
+        424b5452*|580000440000*)        echo "dmg"; return 0 ;;
+        68737173*)                     echo "squashfs"; return 0 ;;
+        # 其它常见格式
+        437773*) echo "safetensors"; return 0 ;;
+        5351514800*) echo "sqlite"; return 0 ;;
+        25504446*) echo "pdf"; return 0 ;;
+        89504e470d0a1a0a*) echo "png"; return 0 ;;
+        ffd8ff*|ffd9*|ffbff*) echo "jpeg"; return 0 ;;
+        474946*) echo "gif"; return 0 ;;
+        424d*) echo "bmp"; return 0 ;;
+        49492a00*|4d4d002a*) echo "tiff"; return 0 ;;
+        4f67676f*) echo "ogg"; return 0 ;;
+        664c6143*) echo "flac"; return 0 ;;
+        494433*) echo "mp3"; return 0 ;;
+        fff2*|fff3*|fffa*|fffb*|ffe1*) echo "mp3"; return 0 ;;
+        1a45dfa3*) echo "matroska"; return 0 ;;
+        464c56*) echo "flv"; return 0 ;;
+        3026b2758e66cf11*) echo "asf"; return 0 ;;
+        d0cf11e0a1b11ae1*) echo "ole"; return 0 ;;
+        4d5a*) echo "dos"; return 0 ;;
+        213c6172*) echo "ar"; return 0 ;;
+        edabeedb*) echo "rpm"; return 0 ;;
+        4d415050496d616765*) echo "appimage"; return 0 ;;
+        52494646*)
+            at8=$(adl_read_hex "$file" 8 4)
+            if [[ "$at8" == "57454250" ]]; then echo "webp"; return 0; fi
+            echo "riff"; return 0 ;;
+    esac
+
+    at4=$(adl_read_hex "$file" 4 4)
+    if [[ "$at4" == "66747970" ]]; then echo "isobmff"; return 0; fi
+    # ISO9660 主卷描述符落在第 16 个扇区，文件头 16 字节没有任何签名
+    if [[ "$(adl_read_hex "$file" 32769 5)" == "4344303031" ]]; then echo "iso"; return 0; fi
+    # tar 没有文件头魔数，ustar 签名固定在偏移 257
+    if adl_is_tar_signature "$(adl_read_hex "$file" 257 6)"; then echo "tar"; return 0; fi
+    echo "unknown"
+    return 0
+}
+
+# 按文件后缀给出期望格式（unknown = 无已知签名；text = 文本类不做强校验）
+adl_expected_format() {
+    local base fmt
+    base=$(printf '%s' "${1##*/}" | tr '[:upper:]' '[:lower:]')
+    case "$base" in
+        *.tar.gz|*.tgz)      echo "tar.gz"; return 0 ;;
+        *.tar.xz|*.txz)      echo "tar.xz"; return 0 ;;
+        *.tar.bz2|*.tbz2)    echo "tar.bz2"; return 0 ;;
+        *.tar.zst|*.tzst)    echo "tar.zst"; return 0 ;;
+        *.tar.lzma|*.tar.lz) echo "tar.lzma"; return 0 ;;
+        *.tar)               echo "tar"; return 0 ;;
+    esac
+    fmt="${base##*.}"
+    if [[ "$fmt" == "$base" ]]; then echo "none"; return 0; fi
+    case "$fmt" in
+        zip|jar|whl|aar|war|ear|docx|xlsx|pptx|epub|ipa|ods|odt|apks|apkx) echo "zip" ;;
+        gz) echo "gzip" ;;
+        bz2) echo "bzip2" ;;
+        xz|lzma) echo "xz" ;;
+        zst|zstd) echo "zstd" ;;
+        7z) echo "7z" ;;
+        rar) echo "rar" ;;
+        wim) echo "wim" ;;
+        squashfs) echo "squashfs" ;;
+        iso) echo "iso" ;;
+        dmg) echo "dmg" ;;
+        pdf) echo "pdf" ;;
+        png) echo "png" ;;
+        jpg|jpeg) echo "jpeg" ;;
+        webp) echo "webp" ;;
+        gif) echo "gif" ;;
+        bmp) echo "bmp" ;;
+        tif|tiff) echo "tiff" ;;
+        wav|avi) echo "riff" ;;
+        ogg) echo "ogg" ;;
+        flac) echo "flac" ;;
+        mp3) echo "mp3" ;;
+        mp4|m4a|m4v|mov|3gp) echo "isobmff" ;;
+        mkv|webm) echo "matroska" ;;
+        flv) echo "flv" ;;
+        wmv|asf) echo "asf" ;;
+        doc|xls|ppt|msi) echo "ole" ;;
+        sqlite|sqlite3|db) echo "sqlite" ;;
+        safetensors) echo "safetensors" ;;
+        exe|dll) echo "dos" ;;
+        deb) echo "ar" ;;
+        rpm) echo "rpm" ;;
+        appimage) echo "appimage" ;;
+        txt|md|markdown|log|json|jsonl|yaml|yml|toml|ini|cfg|conf|csv|tsv|xml|svg|html|htm|xhtml|css|scss|js|jsx|ts|tsx|py|sh|bash|zsh|c|cc|cpp|h|hpp|java|rb|go|rs|php|pl|sql|plist|properties|srt|vtt|tex|rst|lock|sum|sha256|md5|asc|pem|crt|cer|lic|license|manifest) echo "text" ;;
+        *) echo "unknown" ;;
+    esac
+    return 0
+}
+
+# 提取带后缀的 URL 文件名，以保留 .tar.gz 等组合后缀；去掉 query/fragment。
+# 用于与文件名后缀交叉验证，以及 URL 后缀无已知格式时退回文件头魔数验证。
+adl_url_format() {
+    local url="$1" path
+    # 去掉 query/fragment
+    path="${url%%\?*}"
+    path="${path%%\#*}"
+    # 取最后一个路径段
+    path="${path##*/}"
+    [[ -n "$path" ]] || { echo ""; return 0; }
+    local ext
+    ext="${path##*.}"
+    if [[ "$ext" == "$path" ]]; then
+        echo ""; return 0
+    fi
+    printf '%s\n' "$path"
+    return 0
+}
+
+# 服务端错误页特征：把 HTML/JSON 当文件返回，落盘后后缀照样像模像样
+adl_looks_like_error_page() {
+    local file="$1" sample=""
+    sample=$(head -c 512 "$file" 2>/dev/null | LC_ALL=C tr -c '[:graph:]' ' ' | LC_ALL=C tr -s ' ')
+    [[ -n "$sample" ]] || return 1
+    case "$sample" in
+        *'<html'*|*'<!doctype'*|*'<?xml'*|*'<error'*|*'<pre'*|*'<title'*) return 0 ;;
+        *'{"detail"'*|*'{"error"'*|*'{"errors"'*|*'{"message"'*|*'{"code"'*|*'{"exception"'*) return 0 ;;
+    esac
+    return 1
+}
+
+ADL_FORMAT_DETECTED=""
+
+adl_format_strict_allow() {
+    [[ "${ADL_FORMAT_STRICT:-1}" == "0" ]] || return 1
+    log_warn "格式不符但 ADL_FORMAT_STRICT=0，仅告警不失败"
+}
+
+# 下载完成后的文件格式校验；返回 1 表示内容与后缀声明不符
+verify_file_format() {
+    local file="$1" url="${2:-}" expected detected="" result=0
+    local url_ext="" expected_url="" expected_file=""
+    ADL_FORMAT_DETECTED=""
+
+    if [[ "${ADL_FORMAT_CHECK:-1}" == "0" ]]; then
+        return 0
+    fi
+    if [[ ! -f "$file" ]]; then
+        log_warn "文件格式校验跳过：文件不存在 $file"
+        return 0
+    fi
+    if [[ ! -s "$file" ]]; then
+        log_warn "文件格式校验跳过：文件为空 $file"
+        return 0
+    fi
+
+    # 期望格式优先取 URL 后缀（更权威），无 URL 后缀时退回文件名后缀
+    expected_file=$(adl_expected_format "$(basename "$file")")
+    if [[ -n "$url" ]]; then
+        url_ext=$(adl_url_format "$url")
+        if [[ -n "$url_ext" ]]; then
+            expected_url=$(adl_expected_format "$url_ext")
+            # URL 后缀无已知格式（如 .bin）时退回文件名后缀。
+            if [[ "$expected_url" != "unknown" && "$expected_url" != "none" ]]; then
+                expected="$expected_url"
+                # URL 后缀与文件后缀不一致：警告（文件名可能是调用方自定义的），
+                # 但以 URL 后缀为准继续——内容魔数才是实质校验。
+                if [[ "$expected_url" != "$expected_file" ]]; then
+                    log_warn "URL 格式(${expected_url})与文件名格式(${expected_file})不一致，以 URL 格式为准"
+                fi
+            else
+                expected="$expected_file"
+            fi
+        else
+            expected="$expected_file"
+        fi
+    else
+        expected="$expected_file"
+    fi
+
+    detected=$(adl_magic_name "$file" 2>/dev/null || echo "unknown")
+
+    # 无后缀文件无从判断期望格式：ai-hub.sh 的 curl 包装器用 mktemp 生成
+    # /tmp/aihub-curl.XXXXXX 探测 HTTP，这些临时文件本就没有后缀，跳过即可。
+    if [[ "$expected" == "none" ]]; then
+        ADL_FORMAT_DETECTED="$detected"
+        return 0
+    fi
+
+    # 后缀不在已知清单（.foo 这类自定义格式）：不做失败判定，但错误页要提示，
+    # 因为"下载到的其实是服务端错误页"这件事与后缀无关。
+    if [[ "$expected" == "unknown" ]]; then
+        if [[ "$detected" == "unknown" ]] && adl_looks_like_error_page "$file"; then
+            log_warn "文件内容像是 HTML/JSON 错误页，但后缀 ${expected} 未在已知格式清单内，不做强校验"
+            ADL_FORMAT_DETECTED="error-page"
+            return 0
+        fi
+        if [[ "$detected" != "unknown" ]]; then
+            log_info "文件格式识别: ${detected}（后缀 ${expected}，未做强校验）"
+        fi
+        ADL_FORMAT_DETECTED="$detected"
+        return 0
+    fi
+
+    # 1) 无已知魔数 + 内容长得像错误页 = 服务端把错误页当成文件返回
+    if [[ "$detected" == "unknown" && "$expected" != "text" ]] && adl_looks_like_error_page "$file"; then
+        log_error "响应内容疑似服务端错误页"
+        ADL_FORMAT_DETECTED="error-page"
+        adl_format_strict_allow && return 0 || return 1
+    fi
+
+    if [[ "$expected" == "text" ]]; then
+        if [[ "$detected" != "unknown" ]]; then
+            log_info "文件格式识别: ${detected}（后缀 ${expected}，未做强校验）"
+        fi
+        ADL_FORMAT_DETECTED="$detected"
+        return 0
+    fi
+
+    # 2) 组合后缀：外层压缩格式 + 内层 tar 头（ustar 签名在偏移 257）
+    case "$expected" in
+        tar.*)
+            local outer="${expected#tar.}" outer_magic="" inner=""
+            case "$outer" in
+                gz) outer_magic="gzip" ;;
+                bz2) outer_magic="bzip2" ;;
+                xz) outer_magic="xz" ;;
+                zst) outer_magic="zstd" ;;
+                lzma) outer_magic="lzma" ;;
+            esac
+            if [[ "$detected" != "$outer_magic" ]]; then
+                result=1
+                log_error "文件格式校验失败：期望 ${outer_magic}（tar.${outer} 容器），实际识别为 ${detected}"
+            else
+                inner=$(adl_decompressed_hex "$file" "$outer" 257 6 2>/dev/null || true)
+                if [[ -n "$inner" ]]; then
+                    if adl_is_tar_signature "$inner"; then
+                        log_info "内层 tar 头校验通过（ustar）"
+                    else
+                        log_warn "内层未找到 ustar 签名，可能不是标准 tar 归档"
+                    fi
+                else
+                    log_warn "缺少解压工具，未能确认内层 tar 头（${outer}）"
+                fi
+            fi
+            ADL_FORMAT_DETECTED="$detected"
+            if [[ $result -ne 0 ]]; then
+                adl_format_strict_allow && return 0 || return 1
+            fi
+            return 0
+            ;;
+    esac
+
+    # 3) 偏移量签名（iso 引导扇区 / tar 的 ustar）与魔数比对
+    case "$expected" in
+        iso)
+            if [[ "$(adl_read_hex "$file" 32769 5)" == "4344303031" ]]; then
+                :
+            else
+                result=1
+                log_error "文件格式校验失败：期望 ISO9660（CD001 引导扇区），实际识别为 ${detected}"
+            fi
+            ;;
+        tar)
+            if adl_is_tar_signature "$(adl_read_hex "$file" 257 6)"; then
+                :
+            else
+                result=1
+                log_error "文件格式校验失败：期望 tar（ustar 签名），实际识别为 ${detected}"
+            fi
+            ;;
+        *)
+            if [[ "$detected" != "$expected" ]]; then
+                result=1
+                log_error "文件格式校验失败：期望 ${expected}，实际识别为 ${detected}"
+            fi
+            ;;
+    esac
+
+    ADL_FORMAT_DETECTED="$detected"
+    if [[ $result -ne 0 ]]; then
+        adl_format_strict_allow && return 0 || return 1
+    fi
+    log_info "文件格式校验通过: ${detected}"
+    return 0
+}
+
+# === CLI 辅助子命令（show-config/doctor/verify/mirror-test/clean/batch/dry-run）===
+adl_effective_proxy_info() {
+    if [[ "${no_proxy:-}" == "*" || "${NO_PROXY:-}" == "*" ]]; then
+        printf 'direct\n'
+        return 0
+    fi
+    local proxy_url="${https_proxy:-${http_proxy:-${HTTPS_PROXY:-${HTTP_PROXY:-${ALL_PROXY:-${all_proxy:-}}}}}}"
+    if [[ -n "$proxy_url" ]]; then
+        printf 'proxy:%s\n' "$(adl_origin "$proxy_url")"
+    else
+        printf 'direct\n'
+    fi
+}
+
+adl_check_name() {
+    [[ -n "$1" && "$1" != . && "$1" != .. && "$1" != */* && "$1" != *\* && "$1" != *[[:cntrl:]]* ]]
+}
+
+adl_check_target() {
+    local path="$1"
+    [[ ! -L "$path" && ! -L "$path.aria2" &&
+       ( ! -e "$path" || -f "$path" ) &&
+       ( ! -e "$path.aria2" || -f "$path.aria2" ) ]]
+}
+
+adl_proxy_supports_aria2() {
+    local p="${1:-${ADL_ACTIVE_PROXY:-}}"
+    [[ -z "$p" || "$p" == http://* || "$p" == https://* ]]
+}
+
+adl_curl_request() {
+    local mode="$1" proxy="$2"; shift 2
+    if [[ "$mode" == "proxy" && -n "$proxy" ]]; then
+        curl --proxy "$proxy" "$@"
+    elif [[ "$mode" == "direct" ]]; then
+        env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u all_proxy curl "$@"
+    else
+        curl "$@"
+    fi
+}
+
+adl_json_result() {
+    local rc="$1" duration="${ADL_RESULT_DURATION_MS:-0}" ok=false
+    [[ "$rc" -eq 0 ]] && ok=true
+    printf '{"ok":%s,"rc":%s,"duration_ms":%s,"version":"%s"}\n' "$ok" "$rc" "$duration" "${ADL_VERSION:-unknown}" >&3
+}
+
+adl_validate_config() {
+    local failures=0 key value
+    local -a bools=(ADL_QUIET ADL_NO_PROXY ADL_DISABLE_PROXY ADL_SYSTEM_PROXY ADL_INSECURE ADL_AUTO_INSTALL ADL_AUTO_MIRROR ADL_FORMAT_CHECK ADL_FORMAT_STRICT ADL_RETRY_ON_CHECKSUM)
+    local -a ints=(ADL_SUMMARY_INTERVAL ADL_PROXY_CACHE_TTL ADL_CACHE_VERIFY_TIMEOUT ADL_SPEED_CACHE_TTL ADL_PROXY_TEST_TIMEOUT ADL_SPEED_TEST_SECONDS ADL_SPEED_TEST_BYTES ADL_PROXY_SPEED_TEST_SKIP_BYTES ADL_PROXY_SPEED_TEST_SKIP_SECONDS ADL_LAN_PROXY_SCAN_MAX_HOSTS ADL_LAN_PROXY_TIMEOUT ADL_SIZE_PROBE_TIMEOUT ADL_PRIMARY_PROBE_TIMEOUT ADL_CHECKSUM_TIMEOUT ADL_CHECKSUM_MAX_BYTES ADL_PREFLIGHT_BUDGET ADL_EXPECTED_SIZE_BYTES ADL_ARIA2_SPLIT ADL_ARIA2_CONNECTIONS ADL_MAX_CONCURRENT ADL_BATCH_JOBS ADL_REPO_AUTH_CONCURRENCY ADL_MAX_RETRIES ADL_MAX_NO_PROGRESS_ATTEMPTS ADL_MAX_CHECKSUM_RETRIES ADL_RETRY_BASE_WAIT ADL_RETRY_MAX_WAIT ADL_MIRROR_PROBE_TIMEOUT ADL_MIRROR_CACHE_TTL ADL_DUAL_PROBE_SECONDS ADL_DUAL_SAMPLE_SECONDS ADL_DUAL_MIN_SIZE_BYTES ADL_MATRIX_PREF_TTL)
+    for key in "${bools[@]}"; do
+        value="${!key:-0}"
+        if [[ -n "${!key+x}" && "$value" != 0 && "$value" != 1 ]]; then
+            log_error "配置 ${key} 必须是 0 或 1，当前为: ${value}"
+            failures=$((failures + 1))
+        fi
+    done
+    for key in "${ints[@]}"; do
+        value="${!key:-0}"
+        if [[ -n "${!key+x}" && ! "$value" =~ ^[0-9]+$ ]]; then
+            log_error "配置 ${key} 必须是非负整数，当前为: ${value}"
+            failures=$((failures + 1))
+        fi
+    done
+    [[ "$failures" -eq 0 ]]
+}
+
+show_config() {
+    adl_validate_config || return $?
+    local key def value source kv
+    for kv in \
+        'ADL_VERSION=1.1.0' 'ADL_LOG_LEVEL=info' 'ADL_COLOR=auto' 'ADL_QUIET=0' \
+        'ADL_LOG_FILE=' 'ADL_PROGRESS=0' 'ADL_PROGRESS_LOG=0' 'ADL_SUMMARY_INTERVAL=3' \
+        'ADL_PROXY_MODE=auto' 'ADL_PROXY=' 'ADL_NO_PROXY=0' 'ADL_DISABLE_PROXY=0' \
+        'ADL_SYSTEM_PROXY=0' 'ADL_PROXY_SPEED_TEST=1' 'ADL_PROXY_SPEED_TEST_ALLOW_SKIP=1' 'ADL_PROXY_CACHE_TTL=300' \
+        'ADL_CACHE_VERIFY_TIMEOUT=2' 'ADL_SPEED_CACHE_TTL=600' 'ADL_PROXY_TEST_URL=https://github.com/favicon.ico' 'ADL_PROXY_TEST_TIMEOUT=5' \
+        'ADL_SPEED_TEST_SECONDS=8' 'ADL_SPEED_TEST_BYTES=4194304' 'ADL_PROXY_SPEED_TEST_SKIP_BYTES=67108864' 'ADL_PROXY_SPEED_TEST_SKIP_SECONDS=30' \
+        'ADL_PROXY_SPEED_TEST_ASSUME_BPS=5242880' 'ADL_LAN_PROXY_SCAN=0' 'ADL_LAN_PROXY_ENDPOINTS=' 'ADL_LAN_PROXY_SCAN_MAX_HOSTS=4' \
+        'ADL_LAN_PROXY_TIMEOUT=8' 'ADL_SIZE_PROBE_TIMEOUT=10' 'ADL_PRIMARY_PROBE_TIMEOUT=6' 'ADL_CHECKSUM_TIMEOUT=6' \
+        'ADL_CHECKSUM_MAX_BYTES=1048576' 'ADL_PREFLIGHT_BUDGET=0' 'ADL_EXPECTED_SIZE_BYTES=0' 'ADL_EXPECTED_SIZE_GB=0' \
+        'ADL_ARIA2_SPLIT=16' 'ADL_ARIA2_CONNECTIONS=16' 'ADL_ARIA2_PIECE_LENGTH=1M' 'ADL_MIN_SPLIT_SIZE=1M' \
+        'ADL_DISK_CACHE=256M' 'ADL_FILE_ALLOCATION=auto' 'ADL_ASYNC_DNS=true' 'ADL_MAX_DOWNLOAD_LIMIT=' \
+        'ADL_INSECURE=0' 'ADL_AUTO_INSTALL=1' 'ADL_AUTO_MIRROR=1' 'ADL_MIRROR_PROBE_TIMEOUT=6' \
+        'ADL_MIRROR_CACHE_TTL=3600' 'ADL_DUAL_PATH=0' 'ADL_DUAL_PROBE_SECONDS=8' 'ADL_DUAL_SAMPLE_SECONDS=20' \
+        'ADL_DUAL_MIN_SIZE_BYTES=1073741824' 'ADL_MATRIX_PREFS_FILE=~/.adl-mirror-prefs' 'ADL_MATRIX_PREF_TTL=604800' 'ADL_FORMAT_CHECK=1' \
+        'ADL_FORMAT_STRICT=1' 'ADL_SHA256=' 'ADL_RETRY_ON_CHECKSUM=1' 'ADL_MAX_RETRIES=8' \
+        'ADL_RETRY_BASE_WAIT=2' 'ADL_RETRY_MAX_WAIT=60' \
+        'ADL_MAX_NO_PROGRESS_ATTEMPTS=3' 'ADL_MAX_CHECKSUM_RETRIES=5' 'ADL_DISK_CHECK=1' 'ADL_DISK_MARGIN_BYTES=67108864' \
+        'ADL_MAX_CONCURRENT=4' 'ADL_BATCH_JOBS=2' 'ADL_REPO_REVISION=main' 'ADL_REPO_TOKEN_ENV=' \
+        'ADL_REPO_AUTH_CONCURRENCY=3'; do
+        key="${kv%%=*}"; def="${kv#*=}"
+        if [[ "$key" == "ADL_VERSION" ]]; then
+            value="${ADL_VERSION}"
+            source=internal
+        elif [[ -n "${!key+x}" ]]; then
+            value="${!key}"
+            case " ${ADL_RC_KEYS} " in
+                *" $key "*) source=rc ;;
+                *) source=env ;;
+            esac
+        else
+            value="$def"
+            source=default
+        fi
+        printf '%-32s = %-30s (%s)\n' "$key" "${value:-<empty>}" "$source" 2>/dev/null || return 0
+    done
+    return 0
+}
+
+doctor_command() {
+    local failures=0 detail proxy rc perms cache_dir tmp_file
+    log_info "adl 版本: ${ADL_VERSION}；系统: $(detect_os)；bash: ${BASH_VERSION}"
+    if ! adl_validate_config; then
+        log_error "配置校验失败"
+        failures=$((failures + 1))
+    fi
+    for dep in curl aria2c wget; do
+        if command -v "$dep" >/dev/null 2>&1; then
+            case "$dep" in
+                aria2c) detail=$(aria2c --version 2>/dev/null | head -1 || true) ;;
+                curl) detail=$(curl --version 2>/dev/null | head -1 || true) ;;
+                wget)
+                    if detail=$(wget --version 2>&1 | head -1); then
+                        :
+                    else
+                        detail="二进制异常（可能为 dyld 崩溃）"
+                    fi ;;
+            esac
+            log_info "依赖可用: ${dep}${detail:+ - ${detail}}"
+        else
+            log_info "依赖缺失: ${dep}"
+        fi
+    done
+    if ! command -v curl >/dev/null 2>&1 && ! command -v aria2c >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
+        log_error "未找到任何下载器（curl/aria2c/wget）"
+        failures=$((failures + 1))
+    fi
+    for rc in "$HOME/.adlrc" "${XDG_CONFIG_HOME:-$HOME/.config}/adl/config" "/etc/adl.conf"; do
+        [[ -f "$rc" && ! -L "$rc" ]] || continue
+        log_info "配置文件: ${rc}"
+        perms=$(stat -f '%Lp' "$rc" 2>/dev/null || stat -c '%a' "$rc" 2>/dev/null || true)
+        if [[ -n "$perms" && "$perms" =~ [2367]$ ]]; then
+            log_warn "配置文件对组或其他用户可写: ${rc}（权限 ${perms}）"
+        fi
+    done
+    cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/adl"
+    mkdir -p -- "$cache_dir" 2>/dev/null || true
+    if [[ -d "$cache_dir" && -w "$cache_dir" ]]; then
+        if tmp_file=$(mktemp "$cache_dir/.doctor.XXXXXX" 2>/dev/null); then
+            rm -f -- "$tmp_file" 2>/dev/null || true
+            log_info "缓存目录可写: ${cache_dir}"
+        else
+            log_warn "缓存目录不可写: ${cache_dir}"
+        fi
+    else
+        log_warn "缓存目录不可创建或不可写: ${cache_dir}"
+    fi
+    detail=$(df -Pk . 2>/dev/null | awk 'NR==2 { printf "%s 可用", $4 * 1024 }') || detail=""
+    [[ -n "$detail" ]] && log_info "当前目录磁盘: $(format_bytes "${detail%% *}") 可用"
+    if [[ "${ADL_NO_PROXY:-0}" == "1" || "${ADL_DISABLE_PROXY:-0}" == "1" || "${ADL_PROXY_MODE:-auto}" == "direct" ]]; then
+        log_info "代理检测: 已配置为直连"
+    else
+        proxy=$(find_available_proxy 2>/dev/null || true)
+        if [[ -n "$proxy" ]]; then
+            local aria2_proxy_ok="否，需用 curl 回退"
+            adl_proxy_supports_aria2 "$proxy" && aria2_proxy_ok="是"
+            log_info "代理可用: $(adl_origin "$proxy")（aria2 支持: ${aria2_proxy_ok}）"
+        else
+            log_info "未检测到可用代理（将直连）"
+        fi
+    fi
+    if [[ "$failures" -eq 0 ]]; then
+        success "doctor 检查完成"
+    fi
+    return "$failures"
+}
+
+adl_verify_command() {
+    local file="$1" size verified
+    [[ -f "$file" && ! -L "$file" ]] || { log_error "校验目标必须是普通文件: $file"; return 1; }
+    size=$(get_file_size_bytes "$file")
+    [[ "$size" -gt 0 ]] || { log_error "文件为空: $file"; return 1; }
+    adl_validate_config || return $?
+    if ! verify_sha256 "$file"; then
+        log_error "SHA256 校验失败"
+        return 1
+    fi
+    if ! verify_file_format "$file"; then
+        log_error "文件格式校验失败"
+        return 1
+    fi
+    verified="format:${ADL_FORMAT_DETECTED:-unknown}"
+    [[ -z "${ADL_SHA256:-}" ]] || verified="${verified},sha256"
+    success "校验通过: ${file}（$(format_bytes "$size")，${verified}）"
+    ADL_LAST_ERROR=""
+    return 0
+}
+
+adl_mirror_test() {
+    local url="$1"; shift
+    local -a urls=("$url")
+    local item auto_proxy=""
+    for item in "$@"; do [[ -n "$item" ]] && urls+=("$item"); done
+    adl_validate_config || return $?
+    for item in "${urls[@]}"; do
+        adl_check_url "$item" || { log_error "无效测试 URL"; return 2; }
+    done
+    if [[ "${ADL_AUTO_MIRROR:-1}" == "1" ]]; then
+        while IFS= read -r item; do
+            [[ -n "$item" ]] && urls+=("$item")
+        done < <(auto_mirror "$url")
+    fi
+    if [[ "${ADL_NO_PROXY:-0}" != "1" && "${ADL_DISABLE_PROXY:-0}" != "1" && "${ADL_PROXY_MODE:-auto}" != "direct" ]]; then
+        auto_proxy=$(find_available_proxy 2>/dev/null || true)
+    fi
+    local idx=0 d_speed p_speed d_disp p_disp
+    for item in "${urls[@]}"; do
+        idx=$((idx + 1))
+        d_speed=$(measure_download_speed "$item" direct '' 0)
+        d_disp=$(format_speed "${d_speed:-0}")
+        if [[ -n "$auto_proxy" ]]; then
+            p_speed=$(measure_download_speed "$item" proxy "$auto_proxy" 0)
+            p_disp=$(format_speed "${p_speed:-0}")
+        else
+            p_disp="未检测代理"
+        fi
+        log_info "镜像 ${idx} $(adl_origin "$item"): 直连 ${d_disp}；代理 ${p_disp}"
+    done
+    return 0
+}
+
+adl_clean_command() {
+    local dir="${1:-.}" removed=0 f cache_dir cache_removed=0 prefs ttl now tmp
+    adl_validate_config || return $?
+    [[ -d "$dir" ]] || { log_error "清理目录不存在: $dir"; return 1; }
+    for f in "$dir"/*.failed.* "$dir"/*.failed.*.aria2 "$dir"/.adl-probe.* "$dir"/.adl-probe.*.aria2 "$dir"/.adl-replaced.*; do
+        [[ -e "$f" || -L "$f" ]] || continue
+        [[ -f "$f" && ! -L "$f" ]] || continue
+        if rm -f -- "$f" 2>/dev/null; then
+            removed=$((removed + 1))
+        fi
+    done
+    cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/adl"
+    if [[ -d "$cache_dir" && ! -L "$cache_dir" ]]; then
+        while IFS= read -r f; do
+            [[ -n "$f" ]] || continue
+            if rm -f -- "$f" 2>/dev/null; then
+                cache_removed=$((cache_removed + 1))
+            fi
+        done < <(find "$cache_dir" -maxdepth 1 -type f -mtime +7 2>/dev/null)
+    fi
+    prefs="${ADL_MATRIX_PREFS_FILE:-$HOME/.adl-mirror-prefs}"
+    ttl="${ADL_MATRIX_PREF_TTL:-604800}"
+    if [[ -f "$prefs" && ! -L "$prefs" && "$ttl" -gt 0 ]]; then
+        now=$(date +%s)
+        tmp=$(mktemp "${TMPDIR:-/tmp}/adl-prefs-clean.XXXXXX") || tmp=""
+        if [[ -n "$tmp" ]]; then
+            awk -v now="$now" -v ttl="$ttl" 'NF >= 2 { if (NF >= 3 && $3 ~ /^[0-9]+$/ && (now - $3 > ttl)) next; print }' "$prefs" > "$tmp" 2>/dev/null && mv -f -- "$tmp" "$prefs" || rm -f -- "$tmp" 2>/dev/null || true
+        fi
+    fi
+    log_info "已清理: 隔离/探针文件 ${removed} 个，过期缓存 ${cache_removed} 个（目录 ${dir}）"
+    return 0
+}
+
+adl_batch_download() {
+    local batch_file="$1" jobs="${ADL_BATCH_JOBS:-2}" script_dir self line lineno=0
+    adl_validate_config || return $?
+    [[ -r "$batch_file" && ! -L "$batch_file" ]] || { log_error "批量文件不可读: $batch_file"; return 1; }
+    script_dir=$(adl_source_dir) || return 1
+    self="${script_dir}/adl"
+    local -a entries=()
+    local -a fields=()
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        lineno=$((lineno + 1))
+        line="${line%$'\r'}"
+        [[ -z "$line" ]] && continue
+        IFS=$'\t' read -r -a fields <<< "$line"
+        if [[ "${#fields[@]}" -lt 3 ]]; then
+            log_error "批量文件第 ${lineno} 行格式无效（需要 URL DIR FILENAME）"
+            return 2
+        fi
+        adl_check_url "${fields[0]}" || { log_error "批量文件第 ${lineno} 行 URL 无效"; return 2; }
+        [[ -n "${fields[1]}" && "${fields[1]}" != *[[:cntrl:]]* ]] || { log_error "批量文件第 ${lineno} 行目录无效"; return 2; }
+        adl_check_name "${fields[2]}" || { log_error "批量文件第 ${lineno} 行文件名无效"; return 2; }
+        local i entry="${fields[0]}"$'\t'"${fields[1]}"$'\t'"${fields[2]}"
+        for (( i = 3; i < ${#fields[@]}; i++ )); do
+            adl_check_url "${fields[$i]}" || { log_error "批量文件第 ${lineno} 行镜像无效"; return 2; }
+            entry="${entry}"$'\t'"${fields[$i]}"
+        done
+        entries+=("$entry")
+    done < "$batch_file"
+    local total="${#entries[@]}"
+    [[ "$total" -gt 0 ]] || { log_error "批量文件中没有有效任务: $batch_file"; return 2; }
+    log_info "批量下载: ${total} 个任务，并发 ${jobs}"
+    local idx=0 succeeded=0 failed=0
+    local -a failed_items=()
+    while (( idx < total )); do
+        local -a pids=() batch_parts=()
+        local job=0
+        while (( job < jobs && idx < total )); do
+            line="${entries[$idx]}"
+            fields=()
+            IFS=$'\t' read -r -a fields <<< "$line"
+            ( /bin/bash "$self" "${fields[@]}" ) &
+            pids+=("$!")
+            batch_parts+=("$(adl_origin "${fields[0]}")/${fields[2]}")
+            idx=$((idx + 1))
+            job=$((job + 1))
+        done
+        local pid rc k=0
+        for pid in "${pids[@]}"; do
+            rc=0; wait "$pid" || rc=$?
+            if [[ "$rc" -eq 0 ]]; then
+                succeeded=$((succeeded + 1))
+            else
+                failed=$((failed + 1))
+                failed_items+=("${batch_parts[$k]}")
+            fi
+            k=$((k + 1))
+        done
+    done
+    log_info "批量完成: 成功 ${succeeded}，失败 ${failed}，共 ${total}"
+    if [[ "$failed" -gt 0 ]]; then
+        local item
+        for item in "${failed_items[@]}"; do
+            log_error "失败任务: ${item}"
+        done
+        return 1
+    fi
+    return 0
+}
+
+adl_init_probe_transport() {
+    ADL_PROBE_MODE="direct"
+    ADL_PROBE_PROXY=""
+    if [[ "${1:-}" == "require-active" && -z "${ADL_ACTIVE_PROXY:-}" ]]; then
+        return 0
+    fi
+    if [[ "${no_proxy:-}" != "*" && "${NO_PROXY:-}" != "*" ]]; then
+        ADL_PROBE_PROXY="${http_proxy:-${https_proxy:-${ALL_PROXY:-${all_proxy:-}}}}"
+        [[ -n "$ADL_PROBE_PROXY" ]] && ADL_PROBE_MODE="proxy"
+    fi
+}
+
+adl_probe_remote_size() {
+    local url="$1" size=0
+    size=$(get_remote_size_bytes "$url" "$ADL_PROBE_MODE" "$ADL_PROBE_PROXY")
+    if [[ "$size" -eq 0 && "$ADL_PROBE_MODE" == "proxy" ]]; then
+        size=$(get_remote_size_bytes "$url" "direct")
+    elif [[ "$size" -eq 0 && "$ADL_PROBE_MODE" == "direct" && -n "$ADL_PROBE_PROXY" ]]; then
+        size=$(get_remote_size_bytes "$url" "proxy" "$ADL_PROBE_PROXY")
+    fi
+    printf '%s\n' "$size"
+}
+
+adl_dry_run_plan() {
+    local url="$1" dir="$2" filename="$3"; shift 3
+    local -a urls=("$url")
+    local item remote_size=0 probe_size
+    adl_init_probe_transport require-active
+    printf 'dry-run 目标: %s/%s\n' "$dir" "$filename"
+    printf 'dry-run 路径: %s\n' "$(adl_effective_proxy_info)"
+    printf 'dry-run 代理模式: %s\n' "${ADL_PROXY_MODE:-auto}"
+    printf 'dry-run SHA256: %s\n' "${ADL_SHA256:-未指定}"
+    printf 'dry-run 镜像:\n'
+    for item in "$@"; do
+        [[ -n "$item" ]] && urls+=("$item")
+    done
+    local idx=0
+    for item in "${urls[@]}"; do
+        idx=$((idx + 1))
+        [[ -n "$item" ]] || continue
+        probe_size=$(adl_probe_remote_size "$item")
+        if [[ "$probe_size" -gt 0 && "$remote_size" -eq 0 ]]; then
+            remote_size="$probe_size"
+        fi
+        printf '  %d. %s（路径 %s，大小 %s）\n' "$idx" "$(adl_origin "$item")" "$ADL_PROBE_MODE" "$([[ "$probe_size" -gt 0 ]] && format_bytes "$probe_size" || echo 未知)"
+    done
+    printf 'dry-run 预计大小: %s\n' "$([[ "$remote_size" -gt 0 ]] && format_bytes "$remote_size" || echo 未知)"
+    printf 'dry-run 说明: 未创建目标文件、未启动下载器\n'
+    return 0
+}
+
 detect_os() {
     case "$(uname -s)" in
         Darwin*) echo "macos" ;;
@@ -41,6 +893,7 @@ detect_os() {
 }
 
 # === 真实代理验证 - 使用实际请求测试 ===
+
 verify_proxy_available() {
     local proxy_url="$1"
     local test_url="${ADL_PROXY_TEST_URL:-https://github.com/favicon.ico}"
@@ -58,6 +911,7 @@ verify_proxy_available() {
     return 1
 }
 
+
 normalize_proxy_url() {
     local proxy_str="$1"
 
@@ -67,6 +921,7 @@ normalize_proxy_url() {
 
     printf '%s\n' "$proxy_str"
 }
+
 
 proxy_host_port() {
     local proxy_url="$1"
@@ -84,9 +939,11 @@ proxy_host_port() {
     printf '%s\t%s\n' "$host" "$port"
 }
 
+
 is_interactive_terminal() {
     [[ -t 0 && -t 1 ]]
 }
+
 
 tcp_port_open() {
     local host="$1"
@@ -100,6 +957,7 @@ tcp_port_open() {
 }
 
 # === 解析完整代理URL并验证 ===
+
 parse_and_verify_proxy() {
     local proxy_str="$1"
 
@@ -113,11 +971,13 @@ parse_and_verify_proxy() {
     return 1
 }
 
+
 clear_proxy_env() {
     unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY all_proxy
     export no_proxy="*"
     export NO_PROXY="*"
 }
+
 
 set_proxy_env() {
     local proxy_var="$1"
@@ -129,6 +989,7 @@ set_proxy_env() {
     export all_proxy="$proxy_var"
     unset no_proxy NO_PROXY
 }
+
 
 confirm_lan_proxy_scan() {
     local default="${ADL_LAN_PROXY_SCAN_DEFAULT:-yes}"
@@ -154,6 +1015,7 @@ confirm_lan_proxy_scan() {
         *) return 1 ;;
     esac
 }
+
 
 get_lan_hosts() {
     local ip=""
@@ -189,6 +1051,7 @@ get_lan_hosts() {
         "10.0.0.1" "172.16.0.1" \
         "host.docker.internal"
 }
+
 
 find_lan_proxy() {
     local ports=(
@@ -265,6 +1128,7 @@ find_lan_proxy() {
     log_info "检测到局域网代理: $proxy_var"
     printf '%s\n' "$proxy_var"
 }
+
 
 find_available_proxy() {
     # 常见的代理端口
@@ -406,16 +1270,11 @@ find_available_proxy() {
     printf '%s\n' "$proxy_var"
 }
 
+
 measure_download_speed() {
-    local url="$1"
-    local mode="$2"
-    local proxy_var="${3:-}"
-    local timeout="${ADL_SPEED_TEST_SECONDS:-8}"
-    local bytes="${ADL_SPEED_TEST_BYTES:-4194304}"
-    local include_size="${4:-0}"
-    local speed=""
-    local header_file=""
-    local remote_size=0
+    local url="$1" mode="$2" proxy_var="${3:-}" include_size="${4:-0}"
+    local timeout="${ADL_SPEED_TEST_SECONDS:-8}" bytes="${ADL_SPEED_TEST_BYTES:-4194304}"
+    local speed="" header_file="" remote_size=0
     local -a proxy_args
 
     [[ "$timeout" =~ ^[1-9][0-9]*$ ]] || timeout=8
@@ -446,6 +1305,7 @@ measure_download_speed() {
         'BEGIN { s = (s > 0 ? int(s) : 0); if (include_size == 1) printf "%.0f %.0f\n", s, size; else printf "%.0f\n", s }'
 }
 
+
 get_file_size_bytes() {
     local file="$1"
     [[ -f "$file" ]] || { echo 0; return 0; }
@@ -460,6 +1320,7 @@ get_file_size_bytes() {
 
 # 实际分配块数（512B/块）：aria2 稀疏占位不分配块，块数差分只反映真实下载量。
 # stat 逻辑大小会被 ftruncate 占位污染（启动即撑满完整大小），不能用于速度差分。
+
 file_alloc_blocks() {
     local p="$1"
     case "$(uname -s)" in
@@ -473,11 +1334,13 @@ file_alloc_blocks() {
 # 每文件一次决策（防抖）；文件小于 ADL_DUAL_MIN_SIZE_BYTES 或无可用代理时自动跳过。
 # 偏好缓存文件：domain -> direct|proxy（同一镜像历史上更快的路径）
 matrix_pref_file="${ADL_MATRIX_PREFS_FILE:-$HOME/.adl-mirror-prefs}"
+
 matrix_pref_get() { # $1=domain -> 输出 direct|proxy 或空
     local d="$1"
     [[ -f "$matrix_pref_file" ]] || return 0
     awk -v d="$d" '$1 == d { print $2; found = 1 } END { exit !found }' "$matrix_pref_file" 2>/dev/null || true
 }
+
 
 matrix_pref_set() { # $1=domain $2=direct|proxy
     local d="$1" p="$2" tmp found=0 k v
@@ -492,6 +1355,7 @@ matrix_pref_set() { # $1=domain $2=direct|proxy
 }
 
 # 单路径采样：$1=url $2=direct|proxy $3=秒 -> 输出 "speed exit_code"
+
 sample_one_path() {
     local url="$1" path="$2" seconds="$3"
     if [[ "$path" == proxy ]]; then set_proxy_env "$ADL_ACTIVE_PROXY"; else clear_proxy_env; fi
@@ -519,6 +1383,7 @@ sample_one_path() {
 
 # 镜像 x 路径矩阵采样：每个镜像实测直连/代理（缓存命中只测缓存路径），
 # 全局最快组合优先下载；偏好写入 ~/.adl-mirror-prefs。
+
 mirror_matrix_sample() {
     local sample_seconds="${ADL_DUAL_SAMPLE_SECONDS:-60}"
     local best_speed=-1 best_url="" best_path=""
@@ -571,13 +1436,14 @@ mirror_matrix_sample() {
     return 0
 }
 
+
 dual_path_sample() {
     [[ "${ADL_DUAL_PATH:-0}" == "1" ]] || return 0
     command -v aria2c >/dev/null 2>&1 || return 0
     [[ -n "${ADL_ACTIVE_PROXY:-}" ]] || return 0
     # 已知大小：低于门槛跳过（小文件采样开销占比高）；未知大小（-1）：
     # 采样成本时间有界（每路 sample_seconds 秒），显式开启即放行。
-    local rs="${retry_size:--1}"
+    local rs="${1:--1}"
     if [[ "$rs" -gt 0 && "$rs" -lt "${ADL_DUAL_MIN_SIZE_BYTES:-1073741824}" ]]; then return 0; fi
     [[ "${#all_urls[@]}" -gt 0 && -n "${all_urls[0]}" ]] || return 0
 
@@ -645,6 +1511,7 @@ dual_path_sample() {
     log_info "双路采样完成: 直连 $(format_speed "$speed_a")/s vs 代理 $(format_speed "$speed_b")/s -> 选择${winner}继续下载"
     return 0
 }
+
 parse_remote_size_headers() {
     LC_ALL=C awk '
         {
@@ -673,13 +1540,10 @@ parse_remote_size_headers() {
         }'
 }
 
+
 get_remote_size_bytes() {
-    local url="$1"
-    local mode="$2"
-    local proxy_var="${3:-}"
-    local header=""
-    local size=0
-    local timeout="${ADL_SIZE_PROBE_TIMEOUT:-10}"
+    local url="$1" mode="$2" proxy_var="${3:-}"
+    local header="" size=0 timeout="${ADL_SIZE_PROBE_TIMEOUT:-10}"
     local -a proxy_args request_args
 
     [[ "$timeout" =~ ^[1-9][0-9]*$ ]] || timeout=10
@@ -715,6 +1579,7 @@ get_remote_size_bytes() {
     printf '%s\n' "$header" | parse_remote_size_headers
 }
 
+
 expected_size_bytes() {
     if [[ "${ADL_EXPECTED_SIZE_BYTES:-0}" =~ ^[0-9]+$ && "${ADL_EXPECTED_SIZE_BYTES:-0}" -gt 0 ]]; then
         echo "$ADL_EXPECTED_SIZE_BYTES"
@@ -726,6 +1591,7 @@ expected_size_bytes() {
     fi
     echo 0
 }
+
 
 remote_size_is_suspicious() {
     local url="$1"
@@ -749,6 +1615,7 @@ remote_size_is_suspicious() {
     return 1
 }
 
+
 format_bytes() {
     local bytes="${1:-0}"
     awk -v b="$bytes" 'BEGIN {
@@ -759,6 +1626,7 @@ format_bytes() {
     }'
 }
 
+
 format_speed() {
     local speed="${1:-0}"
     awk -v s="$speed" 'BEGIN {
@@ -768,15 +1636,13 @@ format_speed() {
     }'
 }
 
+
 should_skip_proxy_speed_test() {
-    local url="$1"
-    local dir="$2"
-    local filename="$3"
-    local proxy_var="$4"
+    local url="$1" dir="$2" filename="$3" proxy_var="$4"
     local skip_bytes="${ADL_PROXY_SPEED_TEST_SKIP_BYTES:-67108864}"
     local skip_seconds="${ADL_PROXY_SPEED_TEST_SKIP_SECONDS:-30}"
     local assumed_speed="${ADL_PROXY_SPEED_TEST_ASSUME_BPS:-5242880}"
-    local remote_size=0
+    local remote_size=0 local_size remaining estimated_seconds
     ADL_REMOTE_SIZE_MODE="direct"
 
     remote_size=$(get_remote_size_bytes "$url" "direct")
@@ -793,7 +1659,6 @@ should_skip_proxy_speed_test() {
         return 1
     fi
 
-    local local_size remaining estimated_seconds
     local_size=$(get_file_size_bytes "$dir/$filename")
     # 断点文件的逻辑长度可能提前变大，不能用它估算剩余下载量。
     [[ ! -f "$dir/$filename.aria2" ]] || local_size=0
@@ -817,10 +1682,9 @@ should_skip_proxy_speed_test() {
 }
 
 # === 自动检测并配置代理 ===
+
 detect_and_config_proxy() {
-    local url="${1:-}"
-    local dir="${2:-}"
-    local filename="${3:-}"
+    local url="${1:-}" dir="${2:-}" filename="${3:-}"
     ADL_DETECTED_SIZE_URL="$url"
     ADL_DETECTED_DIRECT_SIZE=0
     ADL_DETECTED_PROXY_SIZE=0
@@ -893,6 +1757,7 @@ detect_and_config_proxy() {
 }
 
 # 只刷新当前进程 PATH，不写入 ~/.zshrc 或其他 shell 配置。
+
 refresh_homebrew_path() {
     local brew_bin
     for brew_bin in /opt/homebrew/bin /usr/local/bin /home/linuxbrew/.linuxbrew/bin; do
@@ -911,10 +1776,12 @@ refresh_homebrew_path() {
     export PATH
 }
 
+
 sudo_user_has_homebrew() {
     local user="$1"
     sudo -u "$user" bash -lc 'command -v brew >/dev/null 2>&1 || [[ -x /opt/homebrew/bin/brew || -x /usr/local/bin/brew || -x /home/linuxbrew/.linuxbrew/bin/brew ]]'
 }
+
 
 install_aria2_for_sudo_user() {
     local user="$1"
@@ -936,6 +1803,7 @@ install_aria2_for_sudo_user() {
 }
 
 # === 安全的自动安装 Homebrew (macOS) ===
+
 ensure_homebrew() {
     if [[ "${ADL_AUTO_INSTALL:-1}" != "1" ]]; then
         log_info "ADL_AUTO_INSTALL=0，跳过自动安装 Homebrew"
@@ -1001,51 +1869,24 @@ ensure_homebrew() {
     return 1
 }
 
-# === 智能重试策略 ===
-# 小文件（<100MB）：有限次数重试
-# 大文件（≥100MB）：无限重试，利用断点续传
+# === 统一重试策略：有限次数 + 指数退避 ===
+
 smart_retry_logic() {
-    local attempt="$1"
-    local max_small_file_attempts="${ADL_MAX_RETRIES_SMALL:-5}"
-    local max_large_file_attempts="${ADL_MAX_RETRIES_LARGE:-0}"  # 0 表示无限
-    local max_unknown_attempts="${ADL_MAX_RETRIES_UNKNOWN:-8}"
-    local remote_size="$2"
-    local small_file_threshold=$((100 * 1024 * 1024))  # 100MB
-
-    if [[ "$remote_size" -lt 0 ]]; then
-        [[ "$max_unknown_attempts" -eq 0 || "$attempt" -le "$max_unknown_attempts" ]] && return 0
-    elif [[ "$remote_size" -ge "$small_file_threshold" ]]; then
-        # 大文件：0 表示无限，否则最多 N 次
-        [[ "$max_large_file_attempts" -eq 0 ]] && return 0
-        [[ $attempt -le $max_large_file_attempts ]] && return 0
-    else
-        # 小文件：最多 N 次
-        [[ $attempt -le $max_small_file_attempts ]] && return 0
-    fi
-
-    return 1
+    local attempt="$1" max="${ADL_MAX_RETRIES:-8}"
+    [[ "$max" -eq 0 || "$attempt" -le "$max" ]]
 }
 
-# 计算重试等待时间（指数退避）
 get_retry_wait() {
-    local attempt="$1"
-    local base_wait="${ADL_RETRY_BASE_WAIT:-2}"
-    local max_wait="${ADL_RETRY_MAX_WAIT:-60}"
-
-    local wait="$base_wait"
-    if [[ "$wait" -eq 0 ]]; then echo 0; return 0; fi
-    local step=1
+    local attempt="$1" base_wait="${ADL_RETRY_BASE_WAIT:-2}" max_wait="${ADL_RETRY_MAX_WAIT:-60}"
+    [[ "$base_wait" -eq 0 ]] && { printf '0\n'; return 0; }
+    local wait="$base_wait" step=1
     while [[ "$step" -lt "$attempt" && "$wait" -lt "$max_wait" ]]; do
-        if [[ "$wait" -gt "$((max_wait / 2))" ]]; then
-            wait="$max_wait"
-        else
-            wait=$((wait * 2))
-        fi
+        wait=$(( wait * 2 > max_wait ? max_wait : wait * 2 ))
         step=$((step + 1))
     done
-    [[ "$wait" -le "$max_wait" ]] || wait="$max_wait"
-    printf '%s\n' "$wait"
+    printf '%s\n' "$(( wait > max_wait ? max_wait : wait ))"
 }
+
 
 download_error_action() {
     local tool="$1" code="$2" status="${3:-0}"
@@ -1063,6 +1904,7 @@ download_error_action() {
 }
 
 # === aria2c 退出码诊断 ===
+
 aria2_exit_code_diag() {
     case "$1" in
         0) echo "下载成功" ;;
@@ -1095,6 +1937,7 @@ aria2_exit_code_diag() {
 }
 
 # === 智能镜像：自动为常见受限源添加镜像 ===
+
 auto_mirror() {
     local url="$1"
     local mirrors=()
@@ -1132,6 +1975,7 @@ auto_mirror() {
 }
 
 # === 自动检测侧边校验和文件 ===
+
 auto_detect_checksum() {
     local url="$1"
     local dir="$2"
@@ -1205,6 +2049,7 @@ auto_detect_checksum() {
 }
 
 # === 配置文件支持 ===
+
 load_adlrc() {
     local rc_files=(
         "${ADL_RC:-}"
@@ -1245,6 +2090,7 @@ load_adlrc() {
 }
 
 # === 安全的自动安装 aria2（默认不自动安装） ===
+
 ensure_aria2() {
     refresh_homebrew_path
 
@@ -1331,6 +2177,7 @@ ensure_aria2() {
 }
 
 # === 自动配置环境变量（分离为独立命令） ===
+
 setup_env() {
     set +u
     refresh_homebrew_path
@@ -1453,10 +2300,9 @@ setup_env() {
 }
 
 # === SHA256 校验函数 ===
+
 verify_sha256() {
-    local file="$1"
-    local expected_sha="${ADL_SHA256:-}"
-    local actual_sha=""
+    local file="$1" expected_sha="${ADL_SHA256:-}" actual_sha=""
 
     if [[ -z "$expected_sha" ]]; then
         return 0
@@ -1473,18 +2319,10 @@ verify_sha256() {
         return 1
     fi
 
-    if command -v openssl &> /dev/null; then
-        actual_sha=$(openssl dgst -sha256 -r "$file" 2>/dev/null | awk '{print $1}')
-    elif command -v sha256sum &> /dev/null; then
-        actual_sha=$(sha256sum "$file" 2>/dev/null | awk '{print $1}')
-    elif command -v shasum &> /dev/null; then
-        actual_sha=$(shasum -a 256 "$file" 2>/dev/null | awk '{print $1}')
-    else
+    actual_sha=$(adl_repo_sha256_file "$file") || {
         log_error "已设置 ADL_SHA256，但未找到 sha256 校验工具"
         return 1
-    fi
-
-    actual_sha=$(printf '%s' "$actual_sha" | tr '[:upper:]' '[:lower:]')
+    }
     if [[ "$actual_sha" != "$expected_sha" ]]; then
         log_error "SHA256 校验失败"
         log_error "期望: $expected_sha"
@@ -1492,395 +2330,6 @@ verify_sha256() {
         return 1
     fi
 
-    return 0
-}
-
-# === 文件格式（魔数）验证 ===
-# 目标：拦下"下载到的根本不是这个后缀声称的东西"——服务端把 HTML 登录页 /
-# JSON 错误页当成 .zip / .dmg / .safetensors 落盘。这类事故后缀对、字节数也
-# 对，大小校验和 SHA256 都拦不住（SHA256 校验的是"下载对不对"，不是"内容对不对"）。
-#
-# 只依赖 od / gzip / xzcat / bunzip2 / zstdcat / lzma，macOS 与 Linux 通用。
-# 开关：
-#   ADL_FORMAT_CHECK=0   关闭格式校验
-#   ADL_FORMAT_STRICT=0  魔数与后缀不符时只告警不失败（默认失败）
-# 归档压缩格式优先：zip / tar / gzip / bzip2 / xz / zstd / 7z / rar / wim / iso / dmg
-
-# 读取文件头前 N 字节（十六进制，小写、无空格）
-adl_file_head_hex() {
-    local file="$1" bytes="${2:-16}" out=""
-    [[ -r "$file" ]] || return 1
-    out=$(LC_ALL=C od -An -tx1 -N "$bytes" "$file" 2>/dev/null | tr -d ' \n')
-    [[ -n "$out" ]] || return 1
-    printf '%s' "$out"
-    return 0
-}
-
-# 读取文件指定偏移处的 N 字节（十六进制）
-adl_read_hex_at() {
-    local file="$1" offset="$2" count="$3" out=""
-    out=$(LC_ALL=C od -An -tx1 -j "$offset" -N "$count" "$file" 2>/dev/null | tr -d ' \n')
-    printf '%s' "$out"
-    return 0
-}
-
-# 读取文件尾部 N 字节（十六进制）——用于识别尾部固定签名的格式（如 UDIF dmg 的 koly 块）
-adl_read_tail_hex() {
-    local file="$1" count="$2" size="" out=""
-    size=$(get_file_size_bytes "$file")
-    [[ -n "$size" && "$size" -gt 0 ]] || return 1
-    [[ "$size" -ge "$count" ]] || count="$size"
-    # od 用 -v 禁止重复行折叠成 "*"，否则大段相同字节会被压缩为省略标记，
-    # 导致 koly 签名被吞掉、尾部 hex 长度远小于预期。
-    out=$(LC_ALL=C od -An -v -tx1 -j "$((size - count))" -N "$count" "$file" 2>/dev/null | tr -d ' \n')
-    [[ -n "$out" ]] || return 1
-    printf '%s' "$out"
-    return 0
-}
-
-# 检测 UDIF dmg 尾部 koly 块（0x6b6f6c79 = "koly"）
-# 所有 UDIF 磁盘镜像（含 zlib/bzip2 压缩的 .dmg）文件末尾固定有 koly 块，
-# 而经典 BKTR（Koly block type record）头只在未压缩/特定编码的 dmg 出现。
-# 这里扫描最后 8KB，容错尾部可能带额外填充的情况。
-adl_is_udif_dmg() {
-    local file="$1" tail="" i=0 hex=""
-    tail=$(adl_read_tail_hex "$file" 8192 2>/dev/null) || return 1
-    # 在尾部 hex 流里找 koly (6b6f6c79)，且通常落在 512 字节块边界（允许 ±512B 容错）
-    for (( i=0; i<${#tail}-7; i+=2 )); do
-        hex="${tail:$i:8}"
-        if [[ "$hex" == "6b6f6c79" ]]; then
-            return 0
-        fi
-        # koly 块通常从 512 字节块末尾往前，扫描到即可
-    done
-    return 1
-}
-
-# 读取压缩流解压后的指定偏移字节（用于校验 tar.gz / tar.xz 的内层 tar 头）
-# 压缩工具缺失或解压失败时返回空串，调用方按"未能确认"处理，不误判为失败。
-adl_decompressed_hex() {
-    local file="$1" kind="$2" offset="$3" count="$4" stream=""
-    case "$kind" in
-        gz)   stream=$(command -v gzip) ;;
-        xz)   stream=$(command -v xzcat) ;;
-        bz2)  stream=$(command -v bunzip2) ;;
-        zst)  stream=$(command -v zstdcat) ;;
-        lzma) stream=$(command -v lzma) ;;
-        *)    stream="" ;;
-    esac
-    [[ -n "$stream" ]] || return 1
-    case "$kind" in
-        gz)   "$stream" -dc < "$file" 2>/dev/null | od -An -tx1 -j "$offset" -N "$count" | tr -d ' \n' ;;
-        xz)   "$stream" < "$file" 2>/dev/null | od -An -tx1 -j "$offset" -N "$count" | tr -d ' \n' ;;
-        bz2)  "$stream" -dc < "$file" 2>/dev/null | od -An -tx1 -j "$offset" -N "$count" | tr -d ' \n' ;;
-        zst)  "$stream" < "$file" 2>/dev/null | od -An -tx1 -j "$offset" -N "$count" | tr -d ' \n' ;;
-        lzma) "$stream" -dc < "$file" 2>/dev/null | od -An -tx1 -j "$offset" -N "$count" | tr -d ' \n' ;;
-        *) return 1 ;;
-    esac
-    return 0
-}
-
-# tar 没有文件头魔数，ustar 签名固定在偏移 257（"ustar" = 7573746172）。
-# 签名后跟 \0 或空格做版本位填充，所以只比前 10 个 hex 字符，不比对整段。
-# 参数是 od 输出的十六进制串（可能因尾部填充字节而异），不是 ASCII。
-adl_is_tar_signature() {
-    local sig="$1"
-    [[ "${sig:0:10}" == "7573746172" ]]
-}
-
-# 按魔数识别文件真实格式；识别不了返回 unknown
-adl_magic_name() {
-    local file="$1" head="" at4="" at8=""
-    head=$(adl_file_head_hex "$file" 16) || { echo "unknown"; return 0; }
-
-    # UDIF dmg 优先：压缩型 UDIF 镜像（zlib/bzip2/xz 头）会被下面的压缩魔数提前匹配，
-    # 因此必须在所有压缩格式分支之前先检查尾部 koly 块。
-    # koly 块是 UDIF 磁盘镜像的固定尾部签名，真实压缩文件无此签名，不会误判。
-    if adl_is_udif_dmg "$file"; then
-        echo "dmg"; return 0
-    fi
-
-    case "$head" in
-        # 归档压缩（优先）
-        504b0304*|504b0506*|504b0507*) echo "zip"; return 0 ;;
-        1f8b08*)                       echo "gzip"; return 0 ;;
-        425a6839*)                      echo "bzip2"; return 0 ;;
-        fd377a58*)                      echo "xz"; return 0 ;;
-        4c5a4970*)                     echo "lzma"; return 0 ;;
-        28b52ffd*)                     echo "zstd"; return 0 ;;
-        377abcaf*)                     echo "7z"; return 0 ;;
-        52617221*|526172f6*)           echo "rar"; return 0 ;;
-        57494d57494d*)                 echo "wim"; return 0 ;;
-        4b4f4c42*)                     echo "hfs"; return 0 ;;
-        424b5452*|580000440000*)        echo "dmg"; return 0 ;;
-        68737173*)                     echo "squashfs"; return 0 ;;
-        # 其它常见格式
-        437773*) echo "safetensors"; return 0 ;;
-        5351514800*) echo "sqlite"; return 0 ;;
-        25504446*) echo "pdf"; return 0 ;;
-        89504e470d0a1a0a*) echo "png"; return 0 ;;
-        ffd8ff*|ffd9*|ffbff*) echo "jpeg"; return 0 ;;
-        4f67676f*) echo "ogg"; return 0 ;;
-        49443304*) echo "mp3"; return 0 ;;
-        fff2*|fff3*|fffa*|fffb*|ffe1*) echo "mp3"; return 0 ;;
-        4d5347530700*) echo "dos"; return 0 ;;
-        213c6172*) echo "ar"; return 0 ;;
-        edabeedb*) echo "rpm"; return 0 ;;
-        4d415050496d616765*) echo "appimage"; return 0 ;;
-        52494646*)
-            at8=$(adl_read_hex_at "$file" 8 4)
-            if [[ "$at8" == "57454250" ]]; then echo "webp"; return 0; fi
-            echo "riff"; return 0 ;;
-    esac
-
-    at4=$(adl_read_hex_at "$file" 4 4)
-    if [[ "$at4" == "66747970" ]]; then echo "isobmff"; return 0; fi
-    # ISO9660 主卷描述符落在第 16 个扇区，文件头 16 字节没有任何签名
-    if [[ "$(adl_read_hex_at "$file" 32769 5)" == "4344303031" ]]; then echo "iso"; return 0; fi
-    # tar 没有文件头魔数，ustar 签名固定在偏移 257
-    if adl_is_tar_signature "$(adl_read_hex_at "$file" 257 6)"; then echo "tar"; return 0; fi
-    # UDIF dmg：头可能被压缩（zlib/bzip2）而不含 BKTR 头，但尾部固定有 koly 块。
-    # 这是识别压缩型 .dmg 的最可靠方式（兼容 OpenIDEA 等用 UDIF 压缩编码的镜像）。
-    if adl_is_udif_dmg "$file"; then echo "dmg"; return 0; fi
-    echo "unknown"
-    return 0
-}
-
-# 按文件后缀给出期望格式（unknown = 无已知签名；text = 文本类不做强校验）
-adl_expected_format() {
-    local base fmt
-    base=$(printf '%s' "${1##*/}" | tr '[:upper:]' '[:lower:]')
-    case "$base" in
-        *.tar.gz|*.tgz)      echo "tar.gz"; return 0 ;;
-        *.tar.xz|*.txz)      echo "tar.xz"; return 0 ;;
-        *.tar.bz2|*.tbz2)    echo "tar.bz2"; return 0 ;;
-        *.tar.zst|*.tzst)    echo "tar.zst"; return 0 ;;
-        *.tar.lzma|*.tar.lz) echo "tar.lzma"; return 0 ;;
-        *.tar)               echo "tar"; return 0 ;;
-    esac
-    fmt="${base##*.}"
-    if [[ "$fmt" == "$base" ]]; then echo "none"; return 0; fi
-    case "$fmt" in
-        zip|jar|whl|aar|war|ear|docx|xlsx|pptx|epub|ipa|ods|odt|apks|apkx) echo "zip" ;;
-        gz) echo "gzip" ;;
-        bz2) echo "bzip2" ;;
-        xz|lzma) echo "xz" ;;
-        zst|zstd) echo "zstd" ;;
-        7z) echo "7z" ;;
-        rar) echo "rar" ;;
-        wim) echo "wim" ;;
-        squashfs) echo "squashfs" ;;
-        iso) echo "iso" ;;
-        dmg) echo "dmg" ;;
-        pdf) echo "pdf" ;;
-        png) echo "png" ;;
-        jpg|jpeg) echo "jpeg" ;;
-        webp) echo "webp" ;;
-        wav|avi) echo "riff" ;;
-        ogg) echo "ogg" ;;
-        mp3) echo "mp3" ;;
-        mp4|m4a|m4v|mov|3gp|webm|mkv) echo "isobmff" ;;
-        sqlite|sqlite3|db) echo "sqlite" ;;
-        safetensors) echo "safetensors" ;;
-        exe|dll) echo "dos" ;;
-        deb) echo "ar" ;;
-        rpm) echo "rpm" ;;
-        appimage) echo "appimage" ;;
-        txt|md|markdown|log|json|jsonl|yaml|yml|toml|ini|cfg|conf|csv|tsv|xml|svg|html|htm|xhtml|css|scss|js|jsx|ts|tsx|py|sh|bash|zsh|c|cc|cpp|h|hpp|java|rb|go|rs|php|pl|sql|plist|properties|srt|vtt|tex|rst|lock|sum|sha256|md5|asc|pem|crt|cer|lic|license|manifest) echo "text" ;;
-        *) echo "unknown" ;;
-    esac
-    return 0
-}
-
-# 从 URL 提取后缀格式（如 https://x/y.zip -> zip；无后缀或带 query 时返回空）
-# 用于与文件名后缀交叉验证，以及 URL 后缀无已知格式时退回文件头魔数验证。
-adl_url_format() {
-    local url="$1" path
-    # 去掉 query/fragment
-    path="${url%%\?*}"
-    path="${path%%\#*}"
-    # 取最后一个路径段
-    path="${path##*/}"
-    [[ -n "$path" ]] || { echo ""; return 0; }
-    # 去掉查询里的分号等，只留后缀
-    local ext
-    ext="${path##*.}"
-    if [[ "$ext" == "$path" ]]; then
-        echo ""; return 0
-    fi
-    echo "$ext"
-    return 0
-}
-
-# 服务端错误页特征：把 HTML/JSON 当文件返回，落盘后后缀照样像模像样
-adl_looks_like_error_page() {
-    local file="$1" sample=""
-    sample=$(head -c 512 "$file" 2>/dev/null | LC_ALL=C tr -c '[:graph:]' ' ' | LC_ALL=C tr -s ' ')
-    [[ -n "$sample" ]] || return 1
-    case "$sample" in
-        *'<html'*|*'<!doctype'*|*'<?xml'*|*'<error'*|*'<pre'*|*'<title'*) return 0 ;;
-        *'{"detail"'*|*'{"error"'*|*'{"errors"'*|*'{"message"'*|*'{"code"'*|*'{"exception"'*) return 0 ;;
-    esac
-    return 1
-}
-
-ADL_FORMAT_DETECTED=""
-
-# 下载完成后的文件格式校验；返回 1 表示内容与后缀声明不符
-verify_file_format() {
-    local file="$1" url="${2:-}" expected detected="" result=0
-    local url_ext="" expected_url="" expected_file=""
-    ADL_FORMAT_DETECTED=""
-
-    if [[ "${ADL_FORMAT_CHECK:-1}" == "0" ]]; then
-        return 0
-    fi
-    if [[ ! -f "$file" ]]; then
-        log_warn "文件格式校验跳过：文件不存在 $file"
-        return 0
-    fi
-    if [[ ! -s "$file" ]]; then
-        log_warn "文件格式校验跳过：文件为空 $file"
-        return 0
-    fi
-
-    # 期望格式优先取 URL 后缀（更权威），无 URL 后缀时退回文件名后缀
-    expected_file=$(adl_expected_format "$(basename "$file")")
-    if [[ -n "$url" ]]; then
-        url_ext=$(adl_url_format "$url")
-        if [[ -n "$url_ext" ]]; then
-            expected_url=$(adl_expected_format "x.$url_ext")
-            # URL 后缀无已知格式（如 .bin/.tar）时：不当作期望，退回文件名后缀
-            if [[ "$expected_url" != "unknown" && "$expected_url" != "none" ]]; then
-                expected="$expected_url"
-                # URL 后缀与文件后缀不一致：警告（文件名可能是调用方自定义的），
-                # 但以 URL 后缀为准继续——内容魔数才是实质校验。
-                if [[ "$expected_url" != "$expected_file" ]]; then
-                    log_warn "URL 后缀($url_ext)与文件名后缀(${expected_file})不一致，以 URL 后缀为准"
-                fi
-            else
-                expected="$expected_file"
-            fi
-        else
-            expected="$expected_file"
-        fi
-    else
-        expected="$expected_file"
-    fi
-
-    detected=$(adl_magic_name "$file" 2>/dev/null || echo "unknown")
-
-    # 无后缀文件无从判断期望格式：ai-hub.sh 的 curl 包装器用 mktemp 生成
-    # /tmp/aihub-curl.XXXXXX 探测 HTTP，这些临时文件本就没有后缀，跳过即可。
-    if [[ "$expected" == "none" ]]; then
-        ADL_FORMAT_DETECTED="$detected"
-        return 0
-    fi
-
-    # 后缀不在已知清单（.foo 这类自定义格式）：不做失败判定，但错误页要提示，
-    # 因为"下载到的其实是服务端错误页"这件事与后缀无关。
-    if [[ "$expected" == "unknown" ]]; then
-        if [[ "$detected" == "unknown" ]] && adl_looks_like_error_page "$file"; then
-            log_warn "文件内容像是 HTML/JSON 错误页，但后缀 ${expected} 未在已知格式清单内，不做强校验"
-            ADL_FORMAT_DETECTED="error-page"
-            return 0
-        fi
-        if [[ "$detected" != "unknown" ]]; then
-            log_info "文件格式识别: ${detected}（后缀 ${expected}，未做强校验）"
-        fi
-        ADL_FORMAT_DETECTED="$detected"
-        return 0
-    fi
-
-    # 1) 无已知魔数 + 内容长得像错误页 = 服务端把错误页当成文件返回
-    if [[ "$detected" == "unknown" && "$expected" != "text" ]] && adl_looks_like_error_page "$file"; then
-        log_error "文件开头: $(head -c 160 "$file" 2>/dev/null | LC_ALL=C tr -c '[:graph:]' ' ' | tr -s ' ')"
-        ADL_FORMAT_DETECTED="error-page"
-        if [[ "${ADL_FORMAT_STRICT:-1}" == "0" ]]; then
-            log_warn "格式不符但 ADL_FORMAT_STRICT=0，仅告警不失败"
-            return 0
-        fi
-        return 1
-    fi
-
-    if [[ "$expected" == "text" ]]; then
-        if [[ "$detected" != "unknown" ]]; then
-            log_info "文件格式识别: ${detected}（后缀 ${expected}，未做强校验）"
-        fi
-        ADL_FORMAT_DETECTED="$detected"
-        return 0
-    fi
-
-    # 2) 组合后缀：外层压缩格式 + 内层 tar 头（ustar 签名在偏移 257）
-    case "$expected" in
-        tar.*)
-            local outer="${expected#tar.}" outer_magic="" inner=""
-            case "$outer" in
-                gz) outer_magic="gzip" ;;
-                bz2) outer_magic="bzip2" ;;
-                xz) outer_magic="xz" ;;
-                zst) outer_magic="zstd" ;;
-                lzma) outer_magic="lzma" ;;
-            esac
-            if [[ "$detected" != "$outer_magic" ]]; then
-                result=1
-                log_error "文件格式校验失败：期望 ${outer_magic}（tar.${outer} 容器），实际识别为 ${detected}"
-            else
-                inner=$(adl_decompressed_hex "$file" "$outer" 257 6 2>/dev/null || true)
-                if [[ -n "$inner" ]]; then
-                    if adl_is_tar_signature "$inner"; then
-                        log_info "内层 tar 头校验通过（ustar）"
-                    else
-                        log_warn "内层未找到 ustar 签名，可能不是标准 tar 归档"
-                    fi
-                else
-                    log_warn "缺少解压工具，未能确认内层 tar 头（${outer}）"
-                fi
-            fi
-            ADL_FORMAT_DETECTED="$detected"
-            if [[ $result -ne 0 && "${ADL_FORMAT_STRICT:-1}" == "0" ]]; then
-                log_warn "格式不符但 ADL_FORMAT_STRICT=0，仅告警不失败"
-                return 0
-            fi
-            return $result
-            ;;
-    esac
-
-    # 3) 偏移量签名（iso 引导扇区 / tar 的 ustar）与魔数比对
-    case "$expected" in
-        iso)
-            if [[ "$(adl_read_hex_at "$file" 32769 5)" == "4344303031" ]]; then
-                :
-            else
-                result=1
-                log_error "文件格式校验失败：期望 ISO9660（CD001 引导扇区），实际识别为 ${detected}"
-            fi
-            ;;
-        tar)
-            if adl_is_tar_signature "$(adl_read_hex_at "$file" 257 6)"; then
-                :
-            else
-                result=1
-                log_error "文件格式校验失败：期望 tar（ustar 签名），实际识别为 ${detected}"
-            fi
-            ;;
-        *)
-            if [[ "$detected" != "$expected" ]]; then
-                result=1
-                log_error "文件格式校验失败：期望 ${expected}，实际识别为 ${detected}"
-            fi
-            ;;
-    esac
-
-    ADL_FORMAT_DETECTED="$detected"
-    if [[ $result -ne 0 ]]; then
-        if [[ "${ADL_FORMAT_STRICT:-1}" == "0" ]]; then
-            log_warn "格式不符但 ADL_FORMAT_STRICT=0，仅告警不失败"
-            return 0
-        fi
-        return 1
-    fi
-    log_info "文件格式校验通过: ${detected}"
     return 0
 }
 
@@ -1906,20 +2355,10 @@ filter_aria2_result() {
 }
 
 # === 执行下载（带智能重试） ===
-do_download() {
-    local url="$1"
-    local dir="$2"
-    local filename="$3"
-    shift 3 2>/dev/null || true
 
-    local setting value
-    for setting in ADL_MAX_RETRIES_SMALL ADL_MAX_RETRIES_LARGE ADL_MAX_RETRIES_UNKNOWN ADL_RETRY_BASE_WAIT ADL_RETRY_MAX_WAIT; do
-        value="${!setting:-}"
-        if [[ -n "$value" && ! "$value" =~ ^(0|[1-9][0-9]*)$ ]]; then
-            log_error "$setting 必须是非负整数"
-            return 2
-        fi
-    done
+do_download() {
+    local url="$1" dir="$2" filename="$3"
+    shift 3 2>/dev/null || true
 
     local ua="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
@@ -1939,12 +2378,7 @@ do_download() {
     local start_time
     start_time=$(date +%s)
 
-    # 构建完整的 URL 列表（原始URL + 镜像）
-    local all_urls=("$url")
-    # 添加镜像（如果存在）
-    if [[ $# -gt 0 ]]; then
-        all_urls+=("$@")
-    fi
+    local all_urls=("$url" "$@")
 
     # 直连源不可达但存在镜像时，优先走镜像，避免在每个不可达源上逐个超时
     if [[ ${#all_urls[@]} -gt 1 ]] && command -v curl >/dev/null 2>&1; then
@@ -1959,22 +2393,12 @@ do_download() {
     fi
 
     # 使用当前代理选择结果探测远端大小，避免直连 HEAD 失败后误判为小文件。
-    local probe_mode="direct"
-    local probe_proxy=""
-    if [[ "${no_proxy:-}" != "*" && "${NO_PROXY:-}" != "*" ]]; then
-        probe_proxy="${http_proxy:-${https_proxy:-${ALL_PROXY:-${all_proxy:-}}}}"
-        [[ -n "$probe_proxy" ]] && probe_mode="proxy"
-    fi
+    adl_init_probe_transport
 
-    local small_file_threshold=$((100 * 1024 * 1024))  # 100MB
-    local remote_size=0
-    local retry_size=0
-    local remote_size_reliable=false
-    local expected_size=0
+    local remote_size=0 remote_size_reliable=false expected_size cached_size=0
     expected_size=$(expected_size_bytes)
-    local cached_size=0
     if [[ "${ADL_DETECTED_SIZE_URL:-}" == "$url" ]]; then
-        if [[ "$probe_mode" == "proxy" ]]; then
+        if [[ "$ADL_PROBE_MODE" == "proxy" ]]; then
             cached_size="${ADL_DETECTED_PROXY_SIZE:-0}"
         else
             cached_size="${ADL_DETECTED_DIRECT_SIZE:-0}"
@@ -1986,37 +2410,23 @@ do_download() {
 
     if [[ "$expected_size" -gt 0 ]]; then
         remote_size="$expected_size"
-        retry_size="$expected_size"
         remote_size_reliable=true
         log_info "文件大小: $(format_bytes "$remote_size")"
     elif [[ "$cached_size" -gt 0 ]]; then
         remote_size="$cached_size"
-        retry_size="$cached_size"
         remote_size_reliable=true
         log_info "文件大小: $(format_bytes "$remote_size")"
     else
-        local try_url probe_size size_mode
+        local try_url probe_size
         for try_url in "${all_urls[@]}"; do
-            probe_size=$(get_remote_size_bytes "$try_url" "$probe_mode" "$probe_proxy")
-            size_mode="$probe_mode"
-
-            if [[ "$probe_size" -eq 0 && "$probe_mode" == "proxy" ]]; then
-                probe_size=$(get_remote_size_bytes "$try_url" "direct")
-                size_mode="direct"
-            elif [[ "$probe_size" -eq 0 && "$probe_mode" == "direct" && -n "$probe_proxy" ]]; then
-                probe_size=$(get_remote_size_bytes "$try_url" "proxy" "$probe_proxy")
-                size_mode="proxy"
-            fi
-
+            probe_size=$(adl_probe_remote_size "$try_url")
             if [[ "$probe_size" -gt 0 ]]; then
                 if remote_size_is_suspicious "$try_url" "$filename" "$probe_size"; then
                     log_warn "远端大小探测结果异常: $(format_bytes "$probe_size")，不用于完整性校验。"
-                    retry_size="$small_file_threshold"
                     continue
                 fi
 
                 remote_size="$probe_size"
-                retry_size="$probe_size"
                 remote_size_reliable=true
                 log_info "文件大小: $(format_bytes "$remote_size")"
                 # 多线程可先写入文件尾部，逻辑长度不代表已下载量。
@@ -2030,52 +2440,30 @@ do_download() {
         done
     fi
 
-    if [[ "$retry_size" -eq 0 ]]; then
-        retry_size="$remote_size"
-        [[ "$retry_size" -ne 0 ]] || retry_size=-1
-    fi
-
-    local is_large_file=false
-    [[ "$retry_size" -ge "$small_file_threshold" ]] && is_large_file=true
-
-    local retry_mode_suffix=""
-    $is_large_file && retry_mode_suffix=" (大文件模式)"
-
-    local max_large_file_attempts="${ADL_MAX_RETRIES_LARGE:-0}"
-    if $is_large_file; then
-        if [[ "$max_large_file_attempts" -eq 0 ]]; then
-            log_info "检测到大文件策略，将启用无限重试模式"
-        else
-            log_info "检测到大文件策略，最多重试 ${max_large_file_attempts} 次"
-        fi
-    elif [[ "$remote_size_reliable" != true ]]; then
+    if [[ "$remote_size_reliable" != true ]]; then
         log_info "预探测暂未获得总大小；下载器连接后若获得大小会显示实际进度，完成后仍执行校验"
-        log_info "大小未知策略：最多 ${ADL_MAX_RETRIES_UNKNOWN:-8} 轮（0 表示不限），不按小文件处理"
     fi
 
-    local attempt=0
-    local transfer_speed="未知"
+    local attempt=0 transfer_speed="未知" retired_url action
     local -a retired_urls=()
-    local retired_url action
 
     # 双路实测选型（ADL_DUAL_PATH=1）：在重试/镜像循环前一次性决策，
     # 采样产生的部分进度由后续 aria2c -c 无缝续传。
-    dual_path_sample
+    dual_path_sample "$remote_size"
 
     while true; do
         attempt=$((attempt + 1))
 
         # 检查是否需要继续重试
-        if ! smart_retry_logic "$attempt" "$retry_size"; then
+        if ! smart_retry_logic "$attempt"; then
             log_error "已达到最大重试次数，下载失败"
             return 1
         fi
 
-        # 如果不是第一次尝试，等待后重试
         if [[ $attempt -gt 1 ]]; then
             local wait_time
             wait_time=$(get_retry_wait "$attempt")
-            log_warn "第 $attempt 次尝试${retry_mode_suffix}，等待 ${wait_time}秒后重试..."
+            log_warn "第 $attempt 次尝试，等待 ${wait_time}秒后重试..."
             sleep "$wait_time"
         fi
 
@@ -2089,14 +2477,10 @@ do_download() {
                 [[ "$try_url" != "$retired_url" ]] || retired=true
             done
             $retired && continue
-            # 提取域名用于日志
-            local domain=$(echo "$try_url" | sed -E 's|https?://([^/]+).*|\1|' )
-
-            # 构建证书校验参数
+            local domain="${try_url#*://}"
+            domain="${domain%%/*}"
             local check_cert_option="--check-certificate=true"
-            if [[ "${ADL_INSECURE:-0}" == "1" ]]; then
-                check_cert_option="--check-certificate=false"
-            fi
+            [[ "${ADL_INSECURE:-0}" == "1" ]] && check_cert_option="--check-certificate=false"
 
             # 尝试 aria2c（带断点续传）
             if command -v aria2c &> /dev/null; then
@@ -2302,10 +2686,7 @@ do_download() {
                     fi
                 fi
 
-                # SHA256 校验
-                if verify_sha256 "$local_file"; then
-                    :
-                else
+                if ! verify_sha256 "$local_file"; then
                     if [[ "${ADL_RETRY_ON_CHECKSUM:-0}" == "1" ]]; then
                         log_warn "SHA256 校验失败，按 ADL_RETRY_ON_CHECKSUM=1 继续重试..."
                         continue
@@ -2313,12 +2694,7 @@ do_download() {
                     log_error "SHA256 校验失败，终止下载"
                     return 1
                 fi
-
-                # 文件格式校验：拦下"服务端把错误页/错类型内容当成文件落盘"
-                # 传入当前生效 URL（try_url），使期望格式优先取 URL 后缀
-                if verify_file_format "$local_file" "$try_url"; then
-                    :
-                else
+                if ! verify_file_format "$local_file" "$try_url"; then
                     if [[ "${ADL_RETRY_ON_CHECKSUM:-0}" == "1" ]]; then
                         log_warn "文件格式校验失败，按 ADL_RETRY_ON_CHECKSUM=1 继续重试..."
                         continue
@@ -2363,59 +2739,55 @@ do_download() {
             fi
         fi
 
-        if $is_large_file; then
-            log_warn "第 $attempt 次尝试失败，大文件模式将继续重试..."
-        else
-            log_warn "第 $attempt 次尝试失败..."
-        fi
-
-        # 小文件在最后一次失败后退出
-        if ! smart_retry_logic "$((attempt + 1))" "$retry_size"; then
+        log_warn "第 $attempt 次尝试失败..."
+        if ! smart_retry_logic "$((attempt + 1))"; then
             log_error "所有下载尝试均失败"
             return 1
         fi
-
-        # 大文件继续重试
     done
 }
 
 # === 显示帮助信息 ===
+
 show_help() {
     cat << 'EOF'
 adl - Aria2 Downloader 并行下载加速工具
 
 用法: adl [选项] <URL> <保存目录> <文件名> [镜像1] [镜像2] ...
        adl --repo <org/model> -o <目录> [--progress]   # 下载整个 HF 模型仓库
-       adl --setup-env
-       adl                        # 无参数时默认执行 --setup-env
+       adl --install
+       adl                        # 无参数时默认执行 --install
 
 选项:
     -h, --help           显示此帮助信息
+    -V, --version        显示版本号
+    -v, --verbose        输出详细调试日志（等同 ADL_LOG_LEVEL=debug）
+    -C, --show-config    查看生效配置及来源
+    -D, --doctor         环境依赖与配置自检
+    -i, --info           依次执行 show-config 和 doctor
     -m, --mirror <URL>   添加备用镜像源（可多次使用）
     -o, --output <DIR>   --repo 模式的输出目录
     --repo               下载整个 HuggingFace 模型仓库（并行多文件）
     --progress           显示下载进度（终端模式）
-    --setup-env          配置环境变量（首次使用建议执行）
-    --install-deps       安装依赖（aria2）
+    --install            初始化环境并安装依赖 aria2（首次使用建议执行）
 
 示例:
     adl https://example.com/file.zip ~/Downloads file.zip
     adl https://example.com/app.dmg ~/Downloads app.dmg https://mirror.com/app.dmg
     adl -m https://backup.com/file.zip https://example.com/file.zip ~/Downloads file.zip
-    adl --setup-env
+    adl --install
 
 功能:
     - 自动检测并配置代理（ Clash/V2Ray 等）
-    - 智能重试策略：小文件有限重试，大文件无限重试
+    - 统一重试策略：指数退避重试（默认最多 8 次，可配置）
     - 断点续传支持，下载中断后自动继续
     - 优先使用 aria2 多线程加速
     - 下载后校验文件大小、文件格式（魔数）与可选 SHA256 校验
 
-提示: 首次运行直接执行: adl（无参数即 --setup-env）
+提示: 首次运行直接执行: adl（无参数即 --install）
 
 重试策略:
-    - 小文件 (<100MB): 最多重试 5 次
-    - 大文件 (≥100MB): 默认无限重试，可配置最大次数
+    - 所有文件统一有限次数重试，默认 8 次（ADL_MAX_RETRIES=0 表示不限）
     - 指数退避等待: 2s → 4s → 8s → ... → 60s (最大)
 
 环境变量:
@@ -2454,9 +2826,7 @@ adl - Aria2 Downloader 并行下载加速工具
     ADL_RETRY_ON_CHECKSUM=1      SHA256 校验失败后继续重试（默认失败即终止）
     ADL_PROXY_TEST_URL=https://github.com/favicon.ico 代理验证测试URL
     ADL_PROXY_TEST_TIMEOUT=5     代理验证超时时间(秒)
-    ADL_MAX_RETRIES_SMALL=5      小文件最大重试次数
-    ADL_MAX_RETRIES_LARGE=0      大文件最大重试次数（0=无限）
-    ADL_MAX_RETRIES_UNKNOWN=8    大小未知文件最大尝试轮数（0=无限）
+    ADL_MAX_RETRIES=8            最大重试次数（0=无限）
     ADL_RETRY_BASE_WAIT=2        重试等待基础时间(秒)
     ADL_RETRY_MAX_WAIT=60        重试等待最长时间(秒)
 
@@ -2470,163 +2840,612 @@ EOF
 # === HF 模型仓库批量下载 (--repo 模式) ===
 # 用法: adl --repo Qwen/Qwen3.6-27B -o /path/to/dir [--progress]
 # 功能: 查询 HF API 获取文件列表，使用 aria2c 并行下载所有文件
-download_repo() {
-    local repo="$1"
-    local dest="${ADL_OUTPUT_DIR:-.}"
-    local progress="${ADL_PROGRESS:-0}"
-    local max_concurrent="${ADL_MAX_CONCURRENT:-4}"  # 同时下载文件数
-    local split="${ADL_ARIA2_SPLIT:-16}"               # 每文件并发连接数
 
-    log_info "批量下载 HF 仓库: ${repo}"
-    mkdir -p "$dest"
-    dest="$(cd "$dest" && pwd)"
-    local repo_dir="${repo//\//_}"
-    dest="${dest}/${repo_dir}"
-    log_info "目标目录: ${dest}"
-    log_info "并发: ${max_concurrent} 文件 × ${split} 连接/文件"
+# 解析 HF API 文件清单并输出 @SHA / @FILE 记录（纯 awk 实现，无外部解释器依赖）。
+adl_repo_parse_api() {
+    local incs="" excs="" p
+    for p in "${ADL_REPO_INCLUDE[@]+"${ADL_REPO_INCLUDE[@]}"}"; do
+        if [[ -n "$incs" ]]; then incs="${incs}"$'\n'"$p"; else incs="$p"; fi
+    done
+    for p in "${ADL_REPO_EXCLUDE[@]+"${ADL_REPO_EXCLUDE[@]}"}"; do
+        if [[ -n "$excs" ]]; then excs="${excs}"$'\n'"$p"; else excs="$p"; fi
+    done
+    LC_ALL=C awk -v inc_count="${#ADL_REPO_INCLUDE[@]}" -v incs="$incs" -v exc_count="${#ADL_REPO_EXCLUDE[@]}" -v excs="$excs" '
+function fail() { print "Invalid repository metadata, path, or local output" > "/dev/stderr"; exit 1 }
+function hexval(h,   i, c, v, n) {
+    n = 0
+    for (i = 1; i <= length(h); i++) {
+        c = tolower(substr(h, i, 1)); v = index("0123456789abcdef", c) - 1
+        if (v < 0) fail()
+        n = n * 16 + v
+    }
+    return n
+}
+function utf8(cp) {
+    if (cp < 128) return sprintf("%c", cp)
+    if (cp < 2048) return sprintf("%c%c", 192 + int(cp / 64), 128 + (cp % 64))
+    if (cp < 65536) return sprintf("%c%c%c", 224 + int(cp / 4096), 128 + int((cp % 4096) / 64), 128 + (cp % 64))
+    return sprintf("%c%c%c%c", 240 + int(cp / 262144), 128 + int((cp % 262144) / 4096), 128 + int((cp % 4096) / 64), 128 + (cp % 64))
+}
+function skip_ws() { while (P <= N && substr(S, P, 1) ~ /[ \t\r\n]/) P++ }
+function expect_lit(lit) { if (substr(S, P, length(lit)) != lit) fail(); P += length(lit) }
+function parse_string(   c, e, out, hex, cp, lo) {
+    skip_ws()
+    if (substr(S, P, 1) != "\"") fail()
+    P++; out = ""
+    while (P <= N) {
+        c = substr(S, P, 1)
+        if (c == "\"") { P++; return out }
+        if (c == "\\") {
+            P++; if (P > N) fail(); e = substr(S, P, 1); P++
+            if (e == "\"") out = out "\""
+            else if (e == "\\") out = out "\\"
+            else if (e == "/") out = out "/"
+            else if (e == "b") out = out "\b"
+            else if (e == "f") out = out "\f"
+            else if (e == "n") out = out "\n"
+            else if (e == "r") out = out "\r"
+            else if (e == "t") out = out "\t"
+            else if (e == "u") {
+                if (P + 3 > N) fail()
+                hex = substr(S, P, 4); if (length(hex) != 4 || hex !~ /^[0-9A-Fa-f]+$/) fail()
+                P += 4; cp = hexval(hex)
+                if (cp >= 55296 && cp <= 56319) {
+                    if (substr(S, P, 2) != "\\u" || P + 5 > N) fail()
+                    P += 2; hex = substr(S, P, 4)
+                    if (length(hex) != 4 || hex !~ /^[0-9A-Fa-f]+$/) fail()
+                    P += 4; lo = hexval(hex)
+                    if (lo < 56320 || lo > 57343) fail()
+                    cp = 65536 + (cp - 55296) * 1024 + (lo - 56320)
+                } else if (cp >= 56320 && cp <= 57343) fail()
+                out = out utf8(cp)
+            } else fail()
+        } else { if (c ~ /[[:cntrl:]]/) fail(); out = out c; P++ }
+    }
+    fail()
+}
+function parse_number(   start, c) {
+    start = P; if (substr(S, P, 1) == "-") P++
+    c = substr(S, P, 1); if (c !~ /[0-9]/) fail()
+    if (c == "0") P++; else while (substr(S, P, 1) ~ /[0-9]/) P++
+    if (substr(S, P, 1) == ".") { P++; if (substr(S, P, 1) !~ /[0-9]/) fail(); while (substr(S, P, 1) ~ /[0-9]/) P++ }
+    c = substr(S, P, 1)
+    if (c == "e" || c == "E") { P++; c = substr(S, P, 1); if (c == "+" || c == "-") P++; if (substr(S, P, 1) !~ /[0-9]/) fail(); while (substr(S, P, 1) ~ /[0-9]/) P++ }
+    NUM = substr(S, start, P - start)
+}
+function skip_value(   c, ch) {
+    skip_ws(); if (P > N) fail(); c = substr(S, P, 1)
+    if (c == "\"") { parse_string(); return }
+    if (c == "{" || c == "[") {
+        expect_lit(c); skip_ws()
+        if (substr(S, P, 1) == (c == "{" ? "}" : "]")) { P++; return }
+        while (1) {
+            if (c == "{") { skip_ws(); parse_string(); skip_ws(); if (substr(S, P, 1) != ":") fail(); P++ }
+            skip_value(); skip_ws(); ch = substr(S, P, 1)
+            if (ch == ",") { P++; continue }
+            if (ch == (c == "{" ? "}" : "]")) { P++; return }
+            fail()
+        }
+    }
+    if (c == "t") { expect_lit("true"); return }
+    if (c == "f") { expect_lit("false"); return }
+    if (c == "n") { expect_lit("null"); return }
+    if (c == "-" || c ~ /[0-9]/) { parse_number(); return }
+    fail()
+}
+function valid_name(name,   parts, n, i, p, c) {
+    if (name == "" || substr(name, 1, 1) == "/" || substr(name, length(name), 1) == "/") return 0
+    n = split(name, parts, "/")
+    for (i = 1; i <= n; i++) {
+        p = parts[i]
+        if (p == "" || p == "." || p == ".." || p ~ /^[[:space:]]/ || p ~ /[[:space:]]$/) return 0
+    }
+    for (i = 1; i <= length(name); i++) { c = substr(name, i, 1); if (c == "\\" || c ~ /[[:cntrl:]]/) return 0 }
+    return 1
+}
+function esc_re(c) { if (index("\\^$.[]()|+{}*?", c) > 0) return "\\" c; return c }
+function glob_to_re(pat,   i, c, re, j, cls, neg) {
+    re = "^"; i = 1
+    while (i <= length(pat)) {
+        c = substr(pat, i, 1)
+        if (c == "*") { re = re ".*"; i++ }
+        else if (c == "?") { re = re "."; i++ }
+        else if (c == "[") {
+            j = i + 1; neg = 0
+            if (substr(pat, j, 1) == "!") { neg = 1; j++ }
+            if (substr(pat, j, 1) == "]") j++
+            while (j <= length(pat) && substr(pat, j, 1) != "]") j++
+            if (j > length(pat)) { re = re "\\["; i++ }
+            else {
+                cls = substr(pat, i + 1, j - i - 1)
+                if (neg) { if (substr(cls, 1, 1) == "!") cls = substr(cls, 2); re = re "[^" cls "]" }
+                else re = re "[" cls "]"
+                i = j + 1
+            }
+        } else { re = re esc_re(c); i++ }
+    }
+    return re "$"
+}
+function parse_size_token(   c) {
+    skip_ws(); c = substr(S, P, 1)
+    if (c == "\"") fail()
+    if (substr(S, P, 4) == "null") { P += 4; VAL = "-"; return }
+    parse_number()
+    if (NUM !~ /^-?[0-9]+$/ || NUM ~ /^-/ && NUM != "-0") fail()
+    VAL = (NUM == "-0" ? "0" : NUM)
+}
+function parse_digest_token(   c, s) {
+    skip_ws(); c = substr(S, P, 1)
+    if (substr(S, P, 4) == "null") { P += 4; VAL = "-"; return }
+    if (c != "\"") fail()
+    s = parse_string(); if (length(s) != 64 || s !~ /^[0-9a-f]+$/) fail()
+    VAL = s
+}
+function parse_lfs(   k, ch) {
+    LFS_SIZE_SET = 0; LFS_SIZE_VAL = "-"; LFS_DIGEST_SET = 0; LFS_DIGEST_VAL = "-"
+    if (substr(S, P, 4) == "null") { P += 4; return }
+    if (substr(S, P, 1) != "{") fail()
+    P++; skip_ws()
+    if (substr(S, P, 1) == "}") { P++; return }
+    while (1) {
+        skip_ws(); k = parse_string(); skip_ws()
+        if (substr(S, P, 1) != ":") fail()
+        P++
+        if (k == "size") { parse_size_token(); LFS_SIZE_SET = 1; LFS_SIZE_VAL = VAL }
+        else if (k == "sha256") { parse_digest_token(); LFS_DIGEST_SET = 1; LFS_DIGEST_VAL = VAL }
+        else skip_value()
+        skip_ws(); ch = substr(S, P, 1)
+        if (ch == ",") { P++; continue }
+        if (ch == "}") { P++; return }
+        fail()
+    }
+}
+function parse_sibling(   k, c, rf, rf_set, size_set, size_val, size, digest, i, matched) {
+    skip_ws(); if (substr(S, P, 1) != "{") fail()
+    P++; rf_set = 0; size_set = 0; size_val = "-"; LFS_SIZE_SET = 0; LFS_DIGEST_SET = 0
+    skip_ws(); if (substr(S, P, 1) == "}") fail()
+    while (1) {
+        skip_ws(); if (substr(S, P, 1) != "\"") fail()
+        k = parse_string(); skip_ws(); if (substr(S, P, 1) != ":") fail(); P++
+        if (k == "rfilename") { skip_ws(); if (substr(S, P, 1) != "\"") fail(); rf = parse_string(); rf_set = 1 }
+        else if (k == "size") { parse_size_token(); size_set = 1; size_val = VAL }
+        else if (k == "lfs") { skip_ws(); parse_lfs() }
+        else skip_value()
+        skip_ws(); c = substr(S, P, 1)
+        if (c == ",") { P++; continue }
+        if (c == "}") { P++; break }
+        fail()
+    }
+    if (!rf_set || !valid_name(rf)) fail()
+    if (inc_count > 0) {
+        matched = 0
+        for (i = 0; i < inc_count; i++) if (rf ~ inc_re[i]) { matched = 1; break }
+        if (!matched) return
+    }
+    for (i = 0; i < exc_count; i++) if (rf ~ exc_re[i]) return
+    if (rf in seen) fail()
+    seen[rf] = 1
+    size = LFS_SIZE_SET ? LFS_SIZE_VAL : (size_set ? size_val : "-")
+    digest = LFS_DIGEST_SET ? LFS_DIGEST_VAL : "-"
+    if (size != "-" && size !~ /^[0-9]+$/) fail()
+    if (digest != "-" && (length(digest) != 64 || digest !~ /^[0-9a-f]+$/)) fail()
+    print "@FILE\t" rf "\t" size "\t" digest
+}
+function parse_siblings(   c) {
+    skip_ws(); if (substr(S, P, 1) != "[") fail()
+    siblings_seen = 1; P++; skip_ws()
+    if (substr(S, P, 1) == "]") { P++; return }
+    while (1) {
+        parse_sibling(); skip_ws(); c = substr(S, P, 1)
+        if (c == ",") { P++; continue }
+        if (c == "]") { P++; return }
+        fail()
+    }
+}
+BEGIN {
+    P = 1; N = 0; S = ""; siblings_seen = 0; sha_val = ""
+    if (inc_count > 0) {
+        n = split(incs, pats, "\n"); if (n != inc_count) fail()
+        for (i = 1; i <= n; i++) inc_re[i - 1] = glob_to_re(pats[i])
+    }
+    if (exc_count > 0) {
+        n = split(excs, pats, "\n"); if (n != exc_count) fail()
+        for (i = 1; i <= n; i++) exc_re[i - 1] = glob_to_re(pats[i])
+    }
+}
+{ S = (NR == 1 ? $0 : S "\n" $0) }
+END {
+    N = length(S); skip_ws(); if (substr(S, P, 1) != "{") fail()
+    P++; skip_ws(); if (substr(S, P, 1) == "}") { P++; fail() }
+    while (1) {
+        skip_ws(); if (substr(S, P, 1) != "\"") fail()
+        k = parse_string(); skip_ws(); if (substr(S, P, 1) != ":") fail(); P++
+        if (k == "sha") { skip_ws(); if (substr(S, P, 1) == "\"") sha_val = parse_string(); else { skip_value(); sha_val = "" } }
+        else if (k == "siblings") { skip_ws(); parse_siblings() }
+        else skip_value()
+        skip_ws(); c = substr(S, P, 1)
+        if (c == ",") { P++; continue }
+        if (c == "}") { P++; break }
+        fail()
+    }
+    skip_ws(); if (P <= N || !siblings_seen) fail()
+    if (sha_val != "") {
+        if (length(sha_val) != 40 || sha_val !~ /^[0-9a-f]+$/) fail()
+        print "@SHA\t" sha_val
+    }
+}
+'
+}
 
-    mkdir -p "$dest"
+adl_urlencode() {
+    local s="$1" keep_slash="${2:-0}" out="" i c code hex
+    local LC_ALL=C
+    for ((i = 0; i < ${#s}; i++)); do
+        c="${s:i:1}"
+        case "$c" in
+            [a-zA-Z0-9._~-]) out+="$c"; continue ;;
+            /) if [[ "$keep_slash" == 1 ]]; then out+="/"; continue; fi ;;
+        esac
+        printf -v code '%d' "'$c"
+        printf -v hex '%%%02X' $((code & 255))
+        out+="$hex"
+    done
+    printf '%s' "$out"
+}
 
-    # 检测代理
-    detect_and_config_proxy "https://huggingface.co" "$dest" "repo"
-
-    # 确定镜像源
-    local mirror_base="https://huggingface.co"
-    if curl -sf --connect-timeout 3 "https://hf-mirror.com" >/dev/null 2>&1; then
-        mirror_base="https://hf-mirror.com"
-        log_info "使用镜像: hf-mirror.com"
-    fi
-
-    # 查询 HF API 获取文件列表
-    local api_url="${mirror_base}/api/models/${repo}"
-    log_info "查询文件列表: ${api_url}"
-
-    local api_response
-    api_response=$(curl -sL --connect-timeout 10 "$api_url" 2>/dev/null)
-    if [[ -z "$api_response" ]]; then
-        log_error "无法访问 HF API: ${api_url}"
+adl_repo_sha256_file() {
+    local file="$1" sum=""
+    if command -v openssl >/dev/null 2>&1; then
+        sum=$(openssl dgst -sha256 -r "$file" 2>/dev/null | awk '{print $1}' || true)
+    elif command -v sha256sum >/dev/null 2>&1; then
+        sum=$(sha256sum "$file" 2>/dev/null | awk '{print $1}' || true)
+    elif command -v shasum >/dev/null 2>&1; then
+        sum=$(shasum -a 256 "$file" 2>/dev/null | awk '{print $1}' || true)
+    else
         return 1
     fi
+    [[ "$sum" =~ ^[0-9a-fA-F]{64}$ ]] || return 1
+    printf '%s' "$sum" | tr '[:upper:]' '[:lower:]'
+}
 
-    # 提取文件列表 (rfilename 字段)
-    local files=()
-    while IFS= read -r f; do
-        [[ -n "$f" ]] && files+=("$f")
-    done < <(echo "$api_response" | python3 -c "
-import json, sys
-try:
-    d = json.load(sys.stdin)
-    for s in d.get('siblings', []):
-        name = s.get('rfilename', '')
-        if name:
-            print(name)
-except:
-    pass
-" 2>/dev/null)
-
-    if [[ ${#files[@]} -eq 0 ]]; then
-        log_error "未获取到任何文件。仓库可能不存在或需要授权。"
-        return 1
-    fi
-
-    log_info "共 ${#files[@]} 个文件待下载"
-
-    # 过滤已存在的文件
-    local pending_files=()
-    local skipped=0
-    for f in "${files[@]}"; do
-        local fdir
-        fdir=$(dirname "$f")
-        if [[ -f "$dest/$f" ]]; then
-            ((skipped++))
-            continue
-        fi
-        mkdir -p "$dest/$fdir" 2>/dev/null
-        pending_files+=("$f")
-    done
-
-    if [[ $skipped -gt 0 ]]; then
-        log_info "跳过已存在文件: ${skipped} 个"
-    fi
-    if [[ ${#pending_files[@]} -eq 0 ]]; then
-        success "所有文件已存在，无需下载。"
-        return 0
-    fi
-
-    log_info "待下载: ${#pending_files[@]} 个文件"
-
-    # 构建 aria2c 输入文件
-    local input_file
-    input_file=$(mktemp /tmp/adl-repo-XXXXXX.txt)
-    trap "rm -f '$input_file'" EXIT
-
-    for f in "${pending_files[@]}"; do
-        local url="${mirror_base}/${repo}/resolve/main/${f}"
-        local fdir
-        fdir=$(dirname "$f")
-        echo "$url" >> "$input_file"
-        echo "  dir=${dest}/${fdir}" >> "$input_file"
-        echo "  out=$(basename "$f")" >> "$input_file"
-    done
-
-    # 构建 aria2c 参数
-    local ua="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"
-    local aria2_opts=(
-        -i "$input_file"
-        --max-concurrent-downloads="$max_concurrent"
-        -s "$split" -x "$split"
-        -k 1M --min-split-size=1M
-        -c --max-tries=0 --retry-wait=3
-        --disk-cache=256M
-        --file-allocation=none
-        --user-agent="$ua"
-        --async-dns=true
-    )
-
-    if [[ "$progress" == "1" ]]; then
-        aria2_opts+=(--show-console-readout=true --summary-interval=10)
-    else
-        aria2_opts+=(--show-console-readout=false --summary-interval=0)
-    fi
-
-    # 执行下载
-    log_info "开始 aria2c 批量下载..."
-    local aria2_exit=0
-    aria2c "${aria2_opts[@]}" || aria2_exit=$?
-
-    if [[ $aria2_exit -eq 0 ]]; then
-        success "仓库下载完成: ${repo} -> ${dest}"
-        return 0
-    else
-        local diag
-        diag=$(aria2_exit_code_diag "$aria2_exit" 2>/dev/null || echo "exit code $aria2_exit")
-        log_warn "aria2c 返回: ${diag}"
-        # 检查是否部分成功
-        local missing=0
-        for f in "${files[@]}"; do
-            [[ ! -f "$dest/$f" ]] && ((missing++))
-        done
-        if [[ $missing -eq 0 ]]; then
-            success "所有文件已下载完成 (aria2c 有非致命警告)。"
-            return 0
+adl_repo_check_target() {
+    local root="$1" name="$2" rest="$2" path="$1" part control intermediate
+    local LC_ALL=C
+    [[ -n "$name" && "$name" != /* && "$name" != */ && "$name" != *//* && "$name" != *\\* && "$name" != *[[:cntrl:]]* ]] || return 1
+    while :; do
+        if [[ "$rest" == */* ]]; then
+            part="${rest%%/*}"; rest="${rest#*/}"; intermediate=1
         else
-            log_error "仍有 ${missing} 个文件缺失。"
+            part="$rest"; rest=""; intermediate=0
+        fi
+        [[ -n "$part" && "$part" != "." && "$part" != ".." ]] || return 1
+        case "$part" in [[:space:]]*|*[[:space:]]) return 1 ;; esac
+        path="$path/$part"
+        [[ "$intermediate" == 0 ]] && break
+        [[ -L "$path" || ( -e "$path" && ! -d "$path" ) ]] && return 1
+    done
+    [[ -L "$path" || ( -e "$path" && ! -f "$path" ) ]] && return 1
+    control="$path.aria2"
+    [[ -L "$control" || ( -e "$control" && ! -f "$control" ) ]] && return 1
+    ADL_REPO_TARGET_PATH="$path"
+    ADL_REPO_TARGET_CONTROL="$control"
+    return 0
+}
+
+adl_repo_cache_store() {
+    local entry="$1" fsize="$2" fmtime="$3" fctime="$4" digest="$5" dir="${1%/*}" tmp
+    [[ -n "$dir" ]] || return 1
+    mkdir -p -- "$dir" 2>/dev/null || return 1
+    tmp=$(mktemp "$dir/.adl-cache.XXXXXX" 2>/dev/null) || return 1
+    if printf '%s\t%s\t%s\t%s\n' "$fsize" "$fmtime" "$fctime" "$digest" > "$tmp" 2>/dev/null &&
+        mv -f -- "$tmp" "$entry" 2>/dev/null; then
+        return 0
+    fi
+    rm -f -- "$tmp" 2>/dev/null || true
+    return 1
+}
+
+adl_repo_valid() {
+    local path="$1" control="$2" size="$3" digest="$4" require="$5"
+    local stats fsize fmtime fctime cache_dir entry csize cmtime cctime cdigest actual
+    [[ -f "$path" && ! -L "$path" && ! -e "$control" && ! -L "$control" ]] || return 1
+    case "${OSTYPE:-}" in
+        darwin*) stats=$(stat -f '%z|%Fm|%Fc' "$path" 2>/dev/null) || return 1 ;;
+        *) stats=$(stat -c '%s|%y|%z' "$path" 2>/dev/null) || return 1 ;;
+    esac
+    IFS='|' read -r fsize fmtime fctime <<< "$stats"
+    [[ "$fsize" =~ ^[0-9]+$ ]] || return 1
+    if [[ "$size" != "-" && -n "$size" ]]; then
+        [[ "$size" =~ ^[0-9]+$ && "$fsize" -eq "$size" ]] || return 1
+    fi
+    if [[ -n "$digest" && "$digest" != "-" ]]; then
+        cache_dir="${ADL_REPO_VERIFY_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/adl/repo-verify}"
+        entry="${cache_dir}${path}.meta"
+        if [[ -f "$entry" && ! -L "$entry" ]]; then
+            IFS=$'\t' read -r csize cmtime cctime cdigest < "$entry" || true
+            [[ "$csize" == "$fsize" && "$cmtime" == "$fmtime" && "$cctime" == "$fctime" && "$cdigest" == "$digest" ]] && return 0
+        fi
+        actual=$(adl_repo_sha256_file "$path") || return 1
+        if [[ "$actual" != "$digest" ]]; then
+            if [[ -f "$entry" && ! -L "$entry" ]]; then rm -f -- "$entry" 2>/dev/null || true; fi
             return 1
         fi
+        adl_repo_cache_store "$entry" "$fsize" "$fmtime" "$fctime" "$digest" 2>/dev/null || true
+        return 0
+    fi
+    [[ "$size" != "-" && -n "$size" ]] && return 0
+    [[ "$require" == "0" ]]
+}
+
+adl_repo_verify_one() {
+    adl_repo_valid "$1" "${1}.aria2" "$2" "$3" 0
+}
+
+adl_repo_verify_manifest() {
+    local dest="$1" manifest="$2" name="" size="" digest="" bad=0
+    while IFS=$'\t' read -r name size digest; do
+        [[ -n "$name" ]] || continue
+        if ! adl_repo_check_target "$dest" "$name" ||
+            ! adl_repo_valid "$ADL_REPO_TARGET_PATH" "$ADL_REPO_TARGET_CONTROL" "$size" "$digest" 0; then
+            printf 'invalid: %s\n' "$name" >&2
+            bad=1
+        fi
+    done < "$manifest"
+    return "$bad"
+}
+
+adl_repo_plan() {
+    local mode="$1" dest="$2" manifest="$3" base="$4" revision="$5" api="$6"
+    local records kind name size digest out_sha="" enc_rev enc_name path control url parent rejected count=0
+    local err="Invalid repository metadata, path, or local output"
+    records=$(adl_repo_parse_api < "$api") || return 1
+    while IFS=$'\t' read -r kind name size digest; do
+        [[ "$kind" == "@SHA" && -n "$name" ]] && out_sha="$name"
+    done <<< "$records"
+    [[ -n "$out_sha" ]] && revision="$out_sha"
+    enc_rev=$(adl_urlencode "$revision" 0)
+    : > "$manifest" || return 1
+    while IFS=$'\t' read -r kind name size digest; do
+        [[ "$kind" == "@FILE" ]] || continue
+        count=$((count + 1))
+        adl_repo_check_target "$dest" "$name" || { printf '%s\n' "$err" >&2; return 1; }
+        path="$ADL_REPO_TARGET_PATH"
+        control="$ADL_REPO_TARGET_CONTROL"
+        printf '%s\t%s\t%s\n' "$name" "$size" "$digest" >> "$manifest" || return 1
+        adl_repo_valid "$path" "$control" "$size" "$digest" 1 && continue
+        if [[ -e "$path" && ! -e "$control" ]]; then
+            parent="${path%/*}"
+            rejected=$(mktemp "$parent/.adl-replaced.XXXXXX") || return 1
+            if ! mv -f -- "$path" "$rejected"; then
+                rm -f -- "$rejected" 2>/dev/null || true
+                return 1
+            fi
+        fi
+        mkdir -p -- "${path%/*}" || return 1
+        enc_name=$(adl_urlencode "$name" 1)
+        url="${base}/resolve/${enc_rev}/${enc_name}"
+        if [[ "$mode" == "auth" ]]; then
+            printf '%s\t%s\t%s\t%s\n' "$url" "$path" "$size" "$digest"
+        else
+            printf '%s\n  dir=%s\n  out=%s\n' "$url" "${path%/*}" "${path##*/}"
+            [[ "$digest" == "-" ]] || printf '  checksum=sha-256=%s\n' "$digest"
+        fi
+    done <<< "$records"
+    if [[ "$count" -eq 0 ]]; then
+        printf '%s\n' "$err" >&2
+        return 1
+    fi
+    return 0
+}
+
+adl_repo_curl() {
+    if [[ -n "$token" ]]; then
+        # Do not put credentials in argv. curl's Authorization is not forwarded
+        # across hosts on redirects; never use --location-trusted here.
+        printf 'header = "Authorization: Bearer %s"\n' "$token" |
+            curl -q --config - "$@"
+    else
+        curl -q "$@"
     fi
 }
 
+adl_repo_auth_fetch() {
+    local url="$1" file="$2" size="$3" digest="$4"
+    local part="${file}.adl-part"
+    mkdir -p -- "${file%/*}" || return 1
+    if [[ -L "$part" || ( -e "$part" && ! -f "$part" ) ]]; then
+        log_error "无效的断点临时文件: $(basename "$part")"
+        return 1
+    fi
+    if [[ -f "$part" ]]; then
+        if adl_repo_verify_one "$part" "$size" "$digest" >/dev/null 2>&1; then
+            mv -f -- "$part" "$file" || return 1
+            return 0
+        fi
+        # 完整大小但校验不符的损坏临时文件不能继续续传，直接丢弃重下。
+        if [[ "$size" =~ ^[0-9]+$ ]]; then
+            local part_size
+            part_size=$(wc -c < "$part" 2>/dev/null | tr -d ' ' || true)
+            if [[ "$part_size" =~ ^[0-9]+$ && "$part_size" -ge "$size" ]]; then
+                rm -f -- "$part" 2>/dev/null || true
+            fi
+        fi
+    fi
+    local curl_rc=0
+    local -a curl_opts=(-fsSL --proto '=https' --proto-redir '=https' --max-redirs 10 --connect-timeout 10 --speed-time 60 --speed-limit 1)
+    adl_repo_curl "${curl_opts[@]}" -C - -o "$part" "$url" 2>/dev/null || curl_rc=$?
+    if [[ "$curl_rc" -eq 33 || "$curl_rc" -eq 36 ]]; then
+        # 服务器不支持续传或续传状态异常：删除临时文件后从头下载一次。
+        rm -f -- "$part" 2>/dev/null || true
+        curl_rc=0
+        adl_repo_curl "${curl_opts[@]}" -o "$part" "$url" 2>/dev/null || curl_rc=$?
+    fi
+    if [[ "$curl_rc" -ne 0 ]]; then
+        log_error "认证文件传输失败（已保留断点）: $(basename "$file")"
+        return 1
+    fi
+    if ! adl_repo_verify_one "$part" "$size" "$digest"; then
+        rm -f -- "$part" 2>/dev/null || true
+        log_error "认证文件未通过完整性校验，已删除临时文件: $(basename "$file")"
+        return 1
+    fi
+    mv -f -- "$part" "$file" || return 1
+    return 0
+}
+
+adl_repo_transfer() (
+    local work url file line
+    work=$(mktemp -d "${TMPDIR:-/tmp}/adl-repo.XXXXXX") || return 1
+    trap 'rm -f -- "$work/api" "$work/input" "$work/manifest"; rmdir "$work" 2>/dev/null' EXIT
+    local -a opts=(-fsSL --proto '=https' --proto-redir '=https' --max-redirs 10 --connect-timeout 10)
+    while ! adl_repo_curl "${opts[@]}" --max-time 60 --max-filesize 16777216 \
+        -o "$work/api" "$base/api/models/$repo/revision/$encoded_revision?blobs=true" 2>/dev/null; do
+        if [[ "$base" == https://huggingface.co ]]; then
+            log_error "无法读取 HF 文件清单，请检查仓库、revision 和访问权限"
+            return 1
+        fi
+        base=https://huggingface.co
+        log_warn "镜像文件清单不可用，改用官方源"
+    done
+    local mode=public
+    [[ -z "$token" ]] || mode=auth
+    adl_repo_plan "$mode" "$dest" "$work/manifest" "$base/$repo" "$revision" "$work/api" > "$work/input" || return 1
+
+    if [[ -s "$work/input" && "$mode" == auth ]]; then
+        local concurrency="${ADL_REPO_AUTH_CONCURRENCY:-3}"
+        log_info "认证模式使用 curl 下载（不向镜像发送令牌，并发 ${concurrency}）"
+        local -a lines=()
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            [[ -n "$line" ]] && lines+=("$line")
+        done < "$work/input"
+        local total="${#lines[@]}" idx=0 failed=0
+        while (( idx < total )); do
+            local -a pids=() batch_files=()
+            local job=0
+            while (( job < concurrency && idx < total )); do
+                line="${lines[$idx]}"
+                local url file size digest
+                IFS=$'\t' read -r url file size digest <<< "$line"
+                ( adl_repo_auth_fetch "$url" "$file" "$size" "$digest" ) &
+                pids+=("$!")
+                batch_files+=("$file")
+                idx=$((idx + 1))
+                job=$((job + 1))
+            done
+            local pid rc k=0
+            for pid in "${pids[@]}"; do
+                rc=0; wait "$pid" || rc=$?
+                if [[ "$rc" -ne 0 ]]; then
+                    failed=$((failed + 1))
+                    log_warn "文件下载失败: ${batch_files[$k]}（保留 .adl-part 可续传）"
+                fi
+                k=$((k + 1))
+            done
+        done
+        if [[ "$failed" -gt 0 ]]; then
+            log_error "认证模式有 ${failed} 个文件未完成，重新执行相同命令可续传"
+            adl_repo_verify_manifest "$dest" "$work/manifest" || true
+            return 1
+        fi
+    elif [[ -s "$work/input" ]]; then
+        if ! adl_proxy_supports_aria2; then
+            log_error "当前代理不支持 aria2（仅支持 HTTP 代理），请改用 HTTP 代理端口或认证模式"
+            return 1
+        fi
+        local readout=false interval=0
+        if [[ "${ADL_PROGRESS:-0}" == 1 ]]; then readout=true; interval=10; fi
+        local -a aria2_repo_opts=(
+            -i "$work/input" --max-concurrent-downloads="${ADL_MAX_CONCURRENT:-4}"
+            -s "${ADL_ARIA2_SPLIT:-16}" -x "${ADL_ARIA2_CONNECTIONS:-${ADL_ARIA2_SPLIT:-16}}"
+            -c --auto-file-renaming=false --max-tries=0 --retry-wait=3 --file-allocation=none
+            --check-integrity=true --show-console-readout="$readout" --summary-interval="$interval"
+        )
+        [[ -z "${ADL_MAX_DOWNLOAD_LIMIT:-}" ]] || aria2_repo_opts+=(--max-download-limit="${ADL_MAX_DOWNLOAD_LIMIT}")
+        local rc=0
+        LC_ALL=C aria2c "${aria2_repo_opts[@]}" 2>&1 |
+            filter_aria2_result /dev/null "${ADL_PROGRESS:-0}" || rc=${PIPESTATUS[0]}
+        if [[ "$rc" -ne 0 ]]; then
+            log_error "仓库传输未完成（aria2 退出码 $rc），保留断点"
+            adl_repo_verify_manifest "$dest" "$work/manifest" || true
+            return "$rc"
+        fi
+    fi
+    adl_repo_verify_manifest "$dest" "$work/manifest" || {
+        log_error "仓库文件不完整或未通过校验"
+        return 1
+    }
+)
+
+adl_repo_download() {
+    local repo="$1"
+    local revision="${ADL_REPO_REVISION:-main}" encoded_revision token="" base=https://huggingface.co
+    local dest="${ADL_OUTPUT_DIR:-.}"
+    if [[ ! "$repo" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$ ||
+          ! "$revision" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ || "$revision" == *..* ||
+          "$dest" == *[[:cntrl:]]* ]]; then
+        log_error "仓库、revision 或目标目录不合法"
+        return 2
+    fi
+    command -v curl >/dev/null || { log_error "--repo 需要 curl"; return 1; }
+    if [[ -n "${ADL_REPO_TOKEN_ENV:-}" ]]; then
+        local key="$ADL_REPO_TOKEN_ENV"
+        [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { log_error "无效令牌变量名"; return 2; }
+        token="${!key:-}"
+        [[ "$token" =~ ^[A-Za-z0-9._~-]+$ ]] || { log_error "令牌环境变量为空或格式无效"; return 2; }
+    elif [[ -n "${HF_TOKEN:-}" ]]; then
+        token="$HF_TOKEN"
+        [[ "$token" =~ ^[A-Za-z0-9._~-]+$ ]] || { log_error "HF_TOKEN 格式无效"; return 2; }
+    else
+        ensure_aria2 >&2 || { log_error "--repo 需要 aria2c"; return 1; }
+    fi
+    encoded_revision=$(adl_urlencode "$revision" 0) || return 1
+    mkdir -p -- "$dest" || return 1
+    dest=$(cd -P -- "$dest" && pwd) || return 1
+    dest="$dest/${repo//\//_}"
+    [[ "$dest" != *[[:cntrl:]]* && ! -L "$dest" ]] || { log_error "不安全的仓库目标目录"; return 2; }
+    mkdir -p -- "$dest" || return 1
+    if [[ -z "$token" ]]; then
+        local probe_proxy="${ADL_PROXY:-}" mirror_ok=false
+        if [[ -z "$probe_proxy" && "${ADL_NO_PROXY:-0}" != "1" && "${ADL_DISABLE_PROXY:-0}" != "1" \
+            && "${ADL_PROXY_MODE:-auto}" != "direct" ]]; then
+            probe_proxy=$(find_available_proxy 2>/dev/null || true)
+        fi
+        if [[ -n "$probe_proxy" ]]; then
+            if adl_curl_request proxy "$probe_proxy" -fsS --connect-timeout 3 --max-time 5 \
+                -o /dev/null "https://hf-mirror.com" >/dev/null 2>&1; then
+                mirror_ok=true
+            fi
+        elif adl_curl_request direct '' -fsS --connect-timeout 3 --max-time 5 \
+            -o /dev/null "https://hf-mirror.com" >/dev/null 2>&1; then
+            mirror_ok=true
+        fi
+        if $mirror_ok; then
+            base=https://hf-mirror.com
+            log_info "使用镜像: hf-mirror.com"
+        fi
+    fi
+    # 先选定镜像/官方源，再针对该源做代理路径测速。
+    detect_and_config_proxy "$base/api/models/$repo" "" ""
+    adl_acquire_target_lock "$dest" || return 1
+    local rc=0
+    adl_repo_transfer || rc=$?
+    adl_release_target_lock
+    [[ "$rc" -eq 0 ]] || return "$rc"
+    success "仓库下载完成: $repo -> $dest"
+}
 # === 主逻辑 ===
 main() {
-    # 加载配置文件（优先于环境变量，但环境变量优先级更高）
+    # 环境变量优先于配置文件，配置文件优先于内置默认值。
     load_adlrc
 
     # 解析参数
-    local mirrors=()
-    local show_help=false
-    local setup_env_only=false
-    local install_deps=false
-    local adl_argc=$#
+    local adl_argc=$# json=0
+    local show_help=false install_mode=false
+    local version_only=false show_config_only=false doctor_only=false info_only=false dry_run=false
+    local batch_file="" verify_file="" mirror_test_url="" clean_mode=false clean_dir="."
+    local -a mirrors=()
+    ADL_REPO_INCLUDE=()
+    ADL_REPO_EXCLUDE=()
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -2634,19 +3453,74 @@ main() {
                 show_help=true
                 shift
                 ;;
-    --setup-env)
-                setup_env_only=true
+            -V|--version) version_only=true; shift ;;
+            -v|--verbose) export ADL_LOG_LEVEL=debug; shift ;;
+            -C|--show-config) show_config_only=true; shift ;;
+            -D|--doctor) doctor_only=true; shift ;;
+            -i|--info) info_only=true; shift ;;
+            --dry-run) dry_run=true; shift ;;
+            --quiet|-q) export ADL_QUIET=1; shift ;;
+            --json) json=1; shift ;;
+            --log-file)
+                [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || { log_error "--log-file 需要文件路径"; return 2; }
+                export ADL_LOG_FILE="$2"
+                shift 2 ;;
+            --limit)
+                [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || { log_error "--limit 需要限速值（如 2M）"; return 2; }
+                export ADL_MAX_DOWNLOAD_LIMIT="$2"
+                shift 2 ;;
+            --sha256)
+                [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || { log_error "--sha256 需要 64 位哈希"; return 2; }
+                export ADL_SHA256="$2"
+                shift 2 ;;
+            --jobs)
+                [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || { log_error "--jobs 需要并发数"; return 2; }
+                export ADL_BATCH_JOBS="$2"
+                shift 2 ;;
+            --batch)
+                [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || { log_error "--batch 需要任务文件"; return 2; }
+                batch_file="$2"
+                shift 2 ;;
+            --verify)
+                [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || { log_error "--verify 需要文件路径"; return 2; }
+                verify_file="$2"
+                shift 2 ;;
+            --mirror-test)
+                [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || { log_error "--mirror-test 需要 URL"; return 2; }
+                mirror_test_url="$2"
+                shift 2 ;;
+            --clean)
+                clean_mode=true
+                if [[ $# -ge 2 && -n "$2" && "$2" != -* ]]; then
+                    clean_dir="$2"
+                    shift 2
+                else
+                    shift
+                fi ;;
+            --revision|--include|--exclude|--max-concurrent|--token-env)
+                [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || { log_error "$1 缺少参数"; return 2; }
+                case "$1" in
+                    --revision) ADL_REPO_REVISION="$2" ;;
+                    --include) ADL_REPO_INCLUDE+=("$2") ;;
+                    --exclude) ADL_REPO_EXCLUDE+=("$2") ;;
+                    --max-concurrent) ADL_MAX_CONCURRENT="$2" ;;
+                    --token-env) ADL_REPO_TOKEN_ENV="$2" ;;
+                esac
+                shift 2 ;;
+            --install)
+                install_mode=true
                 shift
                 ;;
             --repo)
                 # --repo 模式: 下载整个 HuggingFace 模型仓库 (并行多文件)
                 # 用法: adl --repo Qwen/Qwen3.6-27B -o /path/to/dir
                 export ADL_REPO_MODE=1
-                shift
-                ;;
-            --install-deps)
-                install_deps=true
-                shift
+                if [[ $# -ge 2 && "$2" != -* ]]; then
+                    ADL_REPO_ID="$2"
+                    shift 2
+                else
+                    shift
+                fi
                 ;;
             --progress)
                 export ADL_PROGRESS=1
@@ -2680,68 +3554,97 @@ main() {
         esac
     done
 
-    # 无任何参数时默认执行 --setup-env
-    if [[ "$adl_argc" -eq 0 ]]; then
-        setup_env_only=true
+    if [[ "$show_help" == true ]]; then show_help; return 0; fi
+    if [[ "$version_only" == true ]]; then printf 'adl %s\n' "$ADL_VERSION"; return 0; fi
+    if [[ "$json" == 1 ]]; then
+        ADL_JSON_MODE=1
+        exec 3>&1 1>&2
     fi
+    ADL_START_TIME=$(date +%s)
+    trap adl_on_exit EXIT
+    trap 'log_warn "下载已中断，断点已保留，可重新执行相同命令续传"; exit 130' INT
+    trap 'log_warn "下载已中断，断点已保留，可重新执行相同命令续传"; exit 143' TERM
 
-    # --setup-env 模式
-    if [[ "$setup_env_only" = true ]]; then
-        setup_env
-        exit 0
+    if [[ "$show_config_only" == true ]]; then show_config; return $?; fi
+    if [[ "$doctor_only" == true ]]; then doctor_command; return $?; fi
+    if [[ "$info_only" == true ]]; then
+        show_config || return $?
+        doctor_command
+        return $?
     fi
+    if [[ -n "$verify_file" ]]; then adl_verify_command "$verify_file"; return $?; fi
+    if [[ -n "$mirror_test_url" ]]; then
+        adl_mirror_test "$mirror_test_url" "${mirrors[@]:-}"
+        return $?
+    fi
+    if [[ "$clean_mode" == true ]]; then adl_clean_command "$clean_dir"; return $?; fi
+    if [[ -n "$batch_file" ]]; then adl_batch_download "$batch_file"; return $?; fi
 
-    # --install-deps 模式
-    if [[ "$install_deps" = true ]]; then
+    # 无任何参数时默认执行 --install
+    [[ "$adl_argc" -eq 0 ]] && install_mode=true
+    if [[ "$install_mode" == true ]]; then
+        setup_env || return $?
         export ADL_AUTO_INSTALL=1
         ensure_aria2
-        exit $?
+        return $?
     fi
 
     # --repo 模式: 下载整个 HF 仓库
     if [[ "${ADL_REPO_MODE:-0}" == "1" ]]; then
-        if [[ $# -lt 1 ]]; then
-            log_error "--repo 需要一个仓库名参数，如: adl --repo Qwen/Qwen3.6-27B -o /path/to/dir"
-            exit 2
+        if [[ "$dry_run" == true ]]; then
+            log_error "--repo 暂不支持 --dry-run"
+            return 2
         fi
-        ensure_aria2 || true
-        download_repo "$1"
-        exit $?
-    fi
-
-    if [[ "$show_help" = true ]]; then
-        show_help
-        exit 0
+        if [[ -z "${ADL_REPO_ID:-${1:-}}" ]]; then
+            log_error "--repo 需要一个仓库名参数，如: adl --repo Qwen/Qwen3.6-27B -o /path/to/dir"
+            return 2
+        fi
+        adl_validate_config || return
+        adl_repo_download "${ADL_REPO_ID:-${1:-}}"
+        return $?
     fi
 
     # 无位置参数（如直接运行 adl）时打印用法，避免 set -u 下 "$1" 未绑定报错
     if [[ $# -lt 1 ]]; then
         show_help
-        exit 0
+        return 0
     fi
 
     local url="$1"
     local dir="" filename=""
-    if [[ $# -ge 3 ]]; then
-        # 形式 A（原有约定）: URL DIR FILENAME
-        dir="$2"
-        filename="$3"
-        shift 3 || true
-    elif [[ $# -eq 2 && -n "${ADL_OUTPUT_DIR:-}" ]]; then
-        # 形式 B（-o/--output 提供目录）: URL FILENAME
+    if [[ -n "${ADL_OUTPUT_DIR:-}" && $# -ge 2 ]]; then
+        # 形式 B（-o/--output 提供目录）: URL FILENAME [镜像...]
         dir="$ADL_OUTPUT_DIR"
         filename="$2"
         shift 2 || true
+    elif [[ $# -ge 3 ]]; then
+        # 形式 A（原有约定）: URL DIR FILENAME [镜像...]
+        dir="$2"
+        filename="$3"
+        shift 3 || true
     else
         log_error "缺少参数: 需要 URL 与输出目录/文件名（可用 -o/--output 提供目录）"
         show_help
-        exit 1
+        return 1
     fi
 
     # 合并位置参数镜像到镜像列表
     if [[ $# -gt 0 ]]; then
         mirrors+=("$@")
     fi
+
+    adl_validate_config || return
+    if ! adl_check_url "$url" || ! adl_check_name "$filename" || [[ -z "$dir" || "$dir" == *[[:cntrl:]]* ]]; then
+        log_error "需要 HTTP(S) URL、有效输出目录及单段文件名"
+        return 2
+    fi
+    local m
+    for m in "${mirrors[@]:-}"; do
+        [[ -z "$m" ]] || adl_check_url "$m" || { log_error "无效镜像 URL"; return 2; }
+    done
+    adl_check_target "$dir/$filename" || { log_error "目标或断点文件不是普通文件"; return 2; }
+
+    detect_and_config_proxy "$url" "$dir" "$filename"
 
     # 智能镜像：自动为常见受限源添加镜像
     if [[ "${ADL_AUTO_MIRROR:-1}" == "1" ]]; then
@@ -2754,17 +3657,31 @@ main() {
         fi
     fi
 
-    # 检测并配置代理
-    detect_and_config_proxy "$url" "$dir" "$filename"
-
-    # 确保 aria2 可用（默认不自动安装）
-    ensure_aria2 || true
-
     # 自动检测侧边校验和文件
     auto_detect_checksum "$url" "$dir" "$filename"
 
-    # 执行下载（不再自动修改 shell 配置）
-    do_download "$url" "$dir" "$filename" "${mirrors[@]:-}"
+    if [[ "$dry_run" == true ]]; then
+        adl_dry_run_plan "$url" "$dir" "$filename" "${mirrors[@]:-}"
+        return 0
+    fi
+
+    # 确保 aria2 可用（保留既有自动安装默认值）
+    ensure_aria2 || true
+
+    if ! mkdir -p -- "$dir" || [[ ! -w "$dir" ]]; then
+        log_error "下载目录不存在或不可写: $dir"
+        return 1
+    fi
+    adl_acquire_target_lock "$dir/$filename" || return 1
+    local dl_rc=0
+    do_download "$url" "$dir" "$filename" "${mirrors[@]:-}" || dl_rc=$?
+    adl_release_target_lock
+    if [[ "$dl_rc" -eq 130 || "$dl_rc" -eq 143 ]]; then
+        log_warn "下载已中断，断点已保留，可重新执行相同命令续传"
+    fi
+    return "$dl_rc"
 }
 
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi

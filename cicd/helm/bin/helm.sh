@@ -293,6 +293,9 @@ install_helm() {
     cp "$helm_binary" "$INSTALL_DIR/bin/helm"
     chmod +x "$INSTALL_DIR/bin/helm"
 
+    # 安装成功后清理安装包
+    rm -f "$download_path" "${download_path}.sha256" 2>/dev/null || true
+
     # 清理
     rm -rf "$temp_dir"
 

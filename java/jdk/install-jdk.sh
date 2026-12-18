@@ -225,6 +225,10 @@ install_jdk() {
     fi
     mv "$extract_dir" "$target_dir"
     rm -rf "$temp_dir"
+
+    # 安装成功后清理安装包
+    rm -f "$download_file"
+
     ln -sfn "$target_dir" "$INSTALL_DIR/current"
 
     # Configure environment via switch-java.sh (复用切换逻辑，保证配置一致性)

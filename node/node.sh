@@ -609,10 +609,11 @@ install_fnm() {
         echo_warn "无法获取最新版本，使用默认版本: $latest_version"
     fi
     
-    # 准备下载
+    # 准备下载（统一下载到用户下载目录，保留安装包便于复用）
     local temp_dir
-    temp_dir=$(mktemp -d)
-    local fnm_zip="$temp_dir/fnm.zip"
+    temp_dir=$(mktemp -d)   # 仅用于解压
+    local fnm_zip="$user_download_dir/$fnm_filename"
+    mkdir -p "$user_download_dir"
     
     # 这里我们改变策略：如果是本地文件，download_from_mirrors 会处理
     # 但由于 download_from_mirrors 期望的是 $mirror/$filename，我们传入带版本的路径
@@ -620,14 +621,13 @@ install_fnm() {
     # 如果本地存在不带版本号的文件，我们传给 download_from_mirrors 时需要能匹配到
     
     # 针对已手动下载的情况，如果 filename 本身就存在于 Downloads
-    if [ -f "$user_download_dir/$fnm_filename" ]; then
-        echo_info "正在使用本地缓存文件: $user_download_dir/$fnm_filename"
-        cp "$user_download_dir/$fnm_filename" "$fnm_zip"
+    if [ -s "$fnm_zip" ]; then
+        echo_info "正在使用本地缓存文件: $fnm_zip"
     else
         if download_from_mirrors "$download_target" "$fnm_zip" "${FNM_MIRRORS[@]}"; then
             :
         else
-            rm -rf "$temp_dir"
+            rm -f "$fnm_zip"
             echo_error "fnm 安装失败"
             return 1
         fi
@@ -647,6 +647,9 @@ install_fnm() {
                 
                 # 清理临时目录
                 rm -rf "$temp_dir"
+                
+                # 安装成功后清理安装包
+                rm -f "$fnm_zip" 2>/dev/null || true
                 
                 echo_info "fnm 安装成功"
                 return 0

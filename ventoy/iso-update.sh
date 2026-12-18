@@ -775,7 +775,7 @@ download_one() {
         "ADL_MIN_SPLIT_SIZE=8M"
     )
     if [[ -n "$MAX_RETRIES" ]]; then
-        env_args+=("ADL_MAX_RETRIES_LARGE=$MAX_RETRIES")
+        env_args+=("ADL_MAX_RETRIES=$MAX_RETRIES")
     fi
     if [[ "$expected_size" != "0" ]]; then
         env_args+=("ADL_EXPECTED_SIZE_BYTES=$expected_size")

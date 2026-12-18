@@ -184,8 +184,7 @@ download_skywalking_archive() {
 
     if adl_bin=$(find_adl_downloader); then
         log_info "使用 adl 下载 SkyWalking Java Agent: $adl_bin"
-        if ADL_MAX_RETRIES_SMALL="${SKYWALKING_AGENT_ADL_MAX_RETRIES:-1}" \
-            ADL_MAX_RETRIES_LARGE="${SKYWALKING_AGENT_ADL_MAX_RETRIES:-1}" \
+        if ADL_MAX_RETRIES="${SKYWALKING_AGENT_ADL_MAX_RETRIES:-1}" \
             "$adl_bin" "$primary_url" "$download_dir" "$archive_name" ${mirrors[@]+"${mirrors[@]}"}; then
             return 0
         fi

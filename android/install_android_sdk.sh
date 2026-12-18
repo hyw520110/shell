@@ -654,6 +654,9 @@ main() {
     # 验证安装
     validate_installation
 
+    # 安装成功后清理安装包
+    rm -f "$downloaded_file" 2>/dev/null || true
+
     log_info "Android SDK 安装完成！"
     log_info "请确保重启终端或执行 'source ~/.zshrc'（macOS）或 'source ~/.bashrc'（Linux）以使环境变量生效。"
     log_info "验证安装命令："

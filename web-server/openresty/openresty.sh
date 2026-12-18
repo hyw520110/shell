@@ -304,7 +304,9 @@ download_openresty() {
     
     if [ ! -f "$gz_file" ]; then
         log "正在下载: $url"
-        if ! wget --timeout=30 --tries=3 "$url" -O "$gz_file"; then
+        if command -v adl >/dev/null 2>&1; then
+            adl "$url" "$download_dir" "$(basename "$gz_file")" || error "adl 下载失败，请检查网络连接或URL: $url"
+        elif ! wget --timeout=30 --tries=3 "$url" -O "$gz_file"; then
             error "下载失败，请检查网络连接或URL: $url"
         fi
     else

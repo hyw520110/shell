@@ -261,7 +261,7 @@ install_go() {
     local os
     local arch
     local download_url
-    local temp_dir
+    local download_dir
     local archive_file
     
     os=$(detect_os)
@@ -287,14 +287,17 @@ install_go() {
         return 0
     fi
     
-    # 创建临时目录
-    temp_dir=$(mktemp -d)
-    archive_file="$temp_dir/go.tar.gz"
+    # 下载到用户下载目录（保留安装包，便于复用和离线重装）
+    download_dir="${DOWNLOAD_DIR:-$HOME/Downloads}"
+    mkdir -p "$download_dir"
+    archive_file="$download_dir/$(basename "$download_url")"
     
     print_header "下载Go..."
-    if ! curl -fsSL "$download_url" -o "$archive_file"; then
+    if [[ -s "$archive_file" ]] && tar -tzf "$archive_file" &> /dev/null; then
+        print_info "发现已存在安装包，跳过下载: $archive_file"
+    elif ! curl -fsSL "$download_url" -o "$archive_file"; then
         print_error "下载失败: $download_url"
-        rm -rf "$temp_dir"
+        rm -f "$archive_file"
         exit 1
     fi
     
@@ -303,7 +306,7 @@ install_go() {
     # 检查压缩包是否有效
     if ! tar -tzf "$archive_file" &> /dev/null; then
         print_error "下载的文件不是有效的tar.gz文件"
-        rm -rf "$temp_dir"
+        rm -f "$archive_file"
         exit 1
     fi
     
@@ -321,14 +324,14 @@ install_go() {
     # 解压Go
     if ! tar -xzf "$archive_file" -C "$INSTALL_DIR" --strip-components=1; then
         print_error "解压失败"
-        rm -rf "$temp_dir" "$INSTALL_DIR"
+        rm -rf "$INSTALL_DIR"
         exit 1
     fi
     
     print_success "解压完成"
     
-    # 清理临时文件
-    rm -rf "$temp_dir"
+    # 安装成功后清理安装包
+    rm -f "$archive_file"
     
     # 创建GOPATH目录
     mkdir -p "$GOPATH"/{bin,src,pkg}

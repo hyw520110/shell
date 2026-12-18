@@ -12,7 +12,13 @@ GZ_FILE=$BASE_DIR/$FILE_NAME
 DIR=$BASE_DIR/wrk-4.2.0
 
 if [ ! -f "$CURRENT_DIR/wrk" ];then
-	[ ! -f $GZ_FILE ] && wget $URL -o $GZ_FILE
+	if [ ! -f $GZ_FILE ]; then
+	if command -v adl >/dev/null 2>&1; then
+		adl "$URL" "$BASE_DIR" "$FILE_NAME" || wget $URL -O $GZ_FILE
+	else
+		wget $URL -O $GZ_FILE
+	fi
+fi
 	[ ! -d "$DIR" ] && tar zxvf $GZ_FILE -C $BASE_DIR/ 
 	#yum -y install gcc+ gcc-c++ openssl-devel 
 	cd $DIR && make && mv ./mrk $CURRENT_DIR/ 

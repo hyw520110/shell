@@ -200,7 +200,8 @@ read_input() {
     else
         read -r -p "$prompt" value || status=$?
     fi
-    if [[ -t 0 && "$status" -gt 128 ]]; then
+    # read -p 不会在用户正常回车后自动换行；否则下一条日志会粘在提示符后面。
+    if [[ -t 0 ]]; then
         printf '\n' >&2
     fi
     printf -v "$variable_name" '%s' "$value"
@@ -257,22 +258,23 @@ install_giter_command() {
 print_status_summary() {
     local repo_name="${1:-}"
     local status_output file_count
-    status_output="$(git status --short 2>/dev/null || true)"
+    # -uall 展开未跟踪目录，避免把整个目录误计为一个“文件”。
+    status_output="$(git status --short -uall 2>/dev/null || true)"
     [[ -n "$status_output" ]] || return 0
 
     file_count="$(printf '%s\n' "$status_output" | sed '/^[[:space:]]*$/d' | wc -l | tr -d ' ')"
     if [[ "$VERBOSE" -eq 1 ]]; then
         if [[ -n "$repo_name" ]]; then
-            log_info "${repo_name}: 检测到 ${file_count:-0} 个变更文件。"
+            log_info "${repo_name}: 检测到 ${file_count:-0} 个变更项。"
         else
-            log_info "检测到 ${file_count:-0} 个变更文件。"
+            log_info "检测到 ${file_count:-0} 个变更项。"
         fi
         printf '%s\n' "$status_output" >&2
     else
         if [[ -n "$repo_name" ]]; then
-            log_info "${repo_name}: 检测到 ${file_count:-0} 个变更文件。"
+            log_info "${repo_name}: 检测到 ${file_count:-0} 个变更项。"
         else
-            log_info "检测到 ${file_count:-0} 个变更文件。"
+            log_info "检测到 ${file_count:-0} 个变更项。"
         fi
     fi
 }
@@ -443,6 +445,7 @@ Git 批量更新推送脚本 (增强版)
   GITER_BRANCH_CACHE_TIMEOUT=8 分支列表远程缓存刷新超时秒数，0 表示不限制
   GITER_INPUT_TIMEOUT=5       交互输入等待秒数，超时采用当前提示的默认值，0 表示不限制
   GITER_PUSH_ALL_REMOTES=1    提交后自动发现并推送当前仓库全部可 push 远程；设为 0 时仅推送上游和显式 --push-remotes
+  GITER_VERIFY_PUSH=1         推送后通过 ls-remote 校验远程分支提交（设为 0 禁用）
   GITER_REFRESH_BRANCH_CACHE=auto 分支列表远程缓存刷新策略: auto, 1, 0
   GITER_SSH_CONNECT_TIMEOUT=10 SSH 连接超时秒数
   GITER_CLONE_SSH_MODE=auto    clone 的 SSH 处理策略: auto|socks|https
@@ -685,6 +688,29 @@ run_git_push() {
         log_error "网络较慢时可加大超时，例如 GITER_GIT_NETWORK_TIMEOUT=600 giter（0 表示不限时）。"
     fi
     return "$status"
+}
+
+verify_remote_push() {
+    local remote="$1"
+    local branch="$2"
+    local expected="$3"
+    local ref="refs/heads/${branch}"
+    local output actual
+
+    if ! output="$(run_git_network_command ls-remote --heads "$remote" "$ref" 2>&1)"; then
+        log_error "推送后校验失败：无法读取 ${remote}/${branch} 的远程提交。"
+        [[ -n "$output" ]] && log_error "$(printf '%s\n' "$output" | tail -n 8)"
+        return 1
+    fi
+
+    actual="$(printf '%s\n' "$output" | awk -v ref="$ref" '$2 == ref { print $1; exit }')"
+    if [[ "$actual" != "$expected" ]]; then
+        log_error "推送后校验失败：${remote}/${branch} 实际为 ${actual:-不存在}，期望 ${expected}。"
+        return 1
+    fi
+
+    log_info "已确认远程 ${remote}/${branch}: ${expected:0:7}"
+    return 0
 }
 
 is_git_repo() {
@@ -2828,7 +2854,7 @@ predict_rebase_conflict_risk() {
 
     [[ -n "$overlap" ]] || return 0
 
-    log_warn "rebase 冲突风险预判：本地提交和远端提交改动了相同文件。"
+    log_warn "rebase 冲突风险预判：本地和远端修改了相同文件，存在潜在冲突（不代表一定冲突）。"
     printf '%s\n' "$overlap" | head -20 | sed 's/^/  - /' >&2
     local overlap_count
     overlap_count="$(printf '%s\n' "$overlap" | sed '/^[[:space:]]*$/d' | wc -l | tr -d ' ')"
@@ -4129,6 +4155,12 @@ push_if_needed() {
         pushed_remotes+=("$extra_remote")
         GITER_DID_PUSH=1
     done
+
+    if [[ "${GITER_VERIFY_PUSH:-1}" == "1" && "${GITER_DID_PUSH:-0}" == "1" ]]; then
+        for pushed_remote in "${pushed_remotes[@]+"${pushed_remotes[@]}"}"; do
+            verify_remote_push "$pushed_remote" "$branch" "$current_local" || return 1
+        done
+    fi
 
     GITER_PUSH_TARGETS="$(IFS=,; printf '%s' "${pushed_remotes[*]}")"
 }

@@ -106,18 +106,18 @@ install_from_dmg() {
         exit 1
     fi
     log_info "挂载到 /Volumes/$mount_point"
-    
+
     local src="/Volumes/$mount_point/$APP_BUNDLE"
     if [[ ! -d "$src" ]]; then
         log_error "DMG 中未找到 ${APP_BUNDLE}"
         hdiutil detach "/Volumes/$mount_point" -quiet 2>/dev/null || true
         exit 1
     fi
-    
+
     # 退出旧版本
     osascript -e 'quit app "OpenSkydive"' 2>/dev/null || true
     sleep 1
-    
+
     # 原子替换
     local tmp="${INSTALL_DIR}/.tmp-${APP_BUNDLE}"
     if [[ -d "$tmp" ]]; then rm -rf "$tmp"; fi
@@ -126,7 +126,7 @@ install_from_dmg() {
         rm -rf "${INSTALL_DIR}/${APP_BUNDLE}"
     fi
     mv "$tmp" "${INSTALL_DIR}/${APP_BUNDLE}"
-    
+
     hdiutil detach "/Volumes/$mount_point" -quiet 2>/dev/null || true
     rm -f "$dmg"
     log_info "已安装到 ${INSTALL_DIR}/${APP_BUNDLE}"

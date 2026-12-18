@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
 # Genymotion(genymobile) 一键安装/更新/卸载（Linux）
 # 用法:
-#   sudo ./genymotion.sh install [version]
-#   sudo ./genymotion.sh update  [version]
+#   ./genymotion.sh install [version]
+#   ./genymotion.sh update  [version]
 #   ./genymotion.sh uninstall [--dir /opt/genymobile]
 #   ./genymotion.sh status
 
 set -euo pipefail
 
 APP_NAME="genymotion"
+# 用户级安装目录（无需 root）；/opt/genymobile 仅用于发现/清理旧版系统级安装
 DEFAULT_INSTALL_DIR="/opt/genymobile"
-INSTALL_DIR="$DEFAULT_INSTALL_DIR"
-BIN_DIR="/usr/local/bin"
+DEFAULT_USER_INSTALL_DIR="$HOME/.local/share/genymobile"
+INSTALL_DIR="$DEFAULT_USER_INSTALL_DIR"
+BIN_DIR="$HOME/.local/bin"
 DESKTOP_FILE="/usr/share/applications/genymobile-genymotion.desktop"
 USER_DESKTOP_FILE="$HOME/.local/share/applications/genymobile-genymotion.desktop"
 DEFAULT_VERSION="3.8.0"
@@ -23,13 +25,6 @@ warn(){ echo -e "${YELLOW}[WARN]${NC} $*"; }
 err(){ echo -e "${RED}[ERR]${NC} $*" >&2; }
 
 have_cmd(){ command -v "$1" >/dev/null 2>&1; }
-
-need_root(){
-  if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
-    err "需要 root 权限: sudo $0 $*"
-    exit 1
-  fi
-}
 
 detect_arch(){
   case "$(uname -m)" in
@@ -148,9 +143,11 @@ pick_url(){
 }
 
 do_install(){
-  need_root install "$@"
   local ver_arg="${1:-}" local_file="${2:-}"
-  local version arch url tmp installer
+  local version arch url installer download_dir downloaded=0
+  # 统一下载到用户下载目录，保留安装包便于复用
+  download_dir="${GENYMOTION_DOWNLOAD_DIR:-$HOME/Downloads}"
+  mkdir -p "$download_dir"
 
   if [[ -n "$ver_arg" && -f "$ver_arg" ]]; then
     installer="$ver_arg"
@@ -163,14 +160,15 @@ do_install(){
     arch=$(detect_arch)
     version=$(resolve_version "$ver_arg")
     info "目标版本: $version  架构: $arch"
-    if url=$(pick_url "$version" "$arch"); then
-      tmp=$(mktemp -d)
-      trap 'rm -rf "${tmp:-}"' RETURN
-      installer="$tmp/$(basename "$url")"
+    installer="$download_dir/genymotion-${version}-linux_${arch}.bin"
+    if [[ -s "$installer" ]]; then
+      info "发现已存在安装包，跳过下载: $installer"
+    elif url=$(pick_url "$version" "$arch"); then
       download "$url" "$installer"
+      downloaded=1
     else
       err "未找到 Genymotion v${version} 下载地址。"
-      err "可手动指定本地安装包: sudo $0 install /path/to/genymotion-${version}-linux_x64.bin"
+      err "可手动指定本地安装包: $0 install /path/to/genymotion-${version}-linux_x64.bin"
       err "官方下载页: https://www.genymotion.com/product-desktop/download/"
       exit 1
     fi
@@ -181,7 +179,7 @@ do_install(){
   info "安装到 $INSTALL_DIR ..."
   # Genymotion .bin 安装器支持 -d <dir> (非交互 yes)
   if "$installer" --help 2>&1 | grep -q -- '-d'; then
-    # 常见：yes | ./genymotion.bin -d /opt/genymobile
+    # 常见：yes | ./genymotion.bin -d <dir>
     printf 'y\n' | "$installer" -d "$INSTALL_DIR" || yes | "$installer" -d "$INSTALL_DIR"
   else
     # 尝试静默安装
@@ -201,9 +199,18 @@ do_install(){
       info "链接 $BIN_DIR/$bin -> $app_dir/$bin"
     fi
   done
+  # 提醒 PATH 包含用户 bin 目录
+  if [[ ":$PATH:" != *":$BIN_DIR:"* ]]; then
+    warn "$BIN_DIR 不在 PATH 中，请将其加入 shell 配置后重开终端"
+  fi
 
   echo "$version" > "$app_dir/.genymotion-version"
   [[ "$app_dir" != "$INSTALL_DIR" ]] && echo "$version" > "$INSTALL_DIR/.genymotion-version"
+  # 安装成功后清理安装包（仅本次下载的，手动指定的本地包保留）
+  if [[ "$downloaded" == 1 && -f "$installer" ]]; then
+    rm -f "$installer"
+    info "已清理安装包: $installer"
+  fi
   ok "Genymotion ${version} 安装完成 ($app_dir)"
 }
 
@@ -338,9 +345,9 @@ usage(){
   status                          查看状态
 
 示例:
-  sudo $0 install 3.8.0
-  sudo $0 install /path/genymotion-3.8.0-linux_x64.bin
-  $0 uninstall --dir /opt/genymobile
+  $0 install 3.8.0
+  $0 install /path/genymotion-3.8.0-linux_x64.bin
+  $0 uninstall --dir ~/.local/share/genymobile
 EOF
 }
 

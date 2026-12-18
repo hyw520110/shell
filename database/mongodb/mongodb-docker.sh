@@ -268,6 +268,9 @@ install_host() {
     mkdir -p "$INSTALL_DIR"
     rm -rf "$INSTALL_DIR"/*
     cp -R "$extracted"/* "$INSTALL_DIR/"
+
+    # 安装成功后清理安装包
+    rm -f "$archive"
     rm -rf "$temp_dir"
 
     # 创建目录

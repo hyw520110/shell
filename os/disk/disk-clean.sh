@@ -278,7 +278,7 @@ clean_expired_cache() {
 get_dir_size() {
     local dir="$1"
     local use_cache="${2:-true}"
-    
+
     [[ -e "$dir" ]] || { echo "0KB"; return; }
     
     # 生成缓存键（目录路径的哈希）

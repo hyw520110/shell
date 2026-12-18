@@ -147,8 +147,8 @@ ensure_adl_available() {
             echo -e "${YELLOW}[WARN]  aria2 未安装且无 adl 可用，多线程下载不可用${NC}"
             return 1
         fi
-        echo -e "${BLUE}[INFO]  aria2 未安装，执行 adl --install-deps 启用多线程下载...${NC}"
-        if "$repo_adl" --install-deps >/dev/null 2>&1; then
+        echo -e "${BLUE}[INFO]  aria2 未安装，执行 adl --install 启用多线程下载...${NC}"
+        if "$repo_adl" --install >/dev/null 2>&1; then
             if command -v aria2c >/dev/null 2>&1; then
                 echo -e "${GREEN}[OK]  aria2 已安装: $(command -v aria2c)${NC}"
             fi
@@ -168,8 +168,8 @@ ensure_adl_available() {
         return 1
     fi
 
-    echo -e "${BLUE}[INFO]  adl 不可用，执行 adl --setup-env...${NC}"
-    if "$repo_adl" --setup-env >/dev/null 2>&1; then
+    echo -e "${BLUE}[INFO]  adl 不可用，执行 adl --install...${NC}"
+    if "$repo_adl" --install >/dev/null 2>&1; then
         prepend_common_tool_paths
         if find_adl >/dev/null 2>&1; then
             echo -e "${GREEN}[OK]  adl 已配置并可用: $(command -v adl)${NC}"

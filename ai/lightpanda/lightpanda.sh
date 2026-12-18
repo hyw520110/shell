@@ -110,12 +110,13 @@ FILENAME=$(basename "$DOWNLOAD_URL")
 cd "$TMPDIR"
 
 info "下载中..."
-if command -v curl >/dev/null 2>&1; then
-  curl -fL -o "$FILENAME" "$DOWNLOAD_URL"
+if command -v adl >/dev/null 2>&1; then
+  adl "$DOWNLOAD_URL" "$TMPDIR" "$FILENAME" && ok "下载完成" || { err "adl 下载失败"; exit 1; }
+elif command -v curl >/dev/null 2>&1; then
+  curl -fL -o "$FILENAME" "$DOWNLOAD_URL" && ok "下载完成" || { err "curl 下载失败"; exit 1; }
 else
-  wget -O "$FILENAME" "$DOWNLOAD_URL"
+  wget -O "$FILENAME" "$DOWNLOAD_URL" && ok "下载完成" || { err "wget 下载失败"; exit 1; }
 fi
-ok "下载完成"
 
 info "解压中..."
 case "$FILENAME" in
