@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 
-# build-convert.sh — Maven <-> Gradle 构建文件转换工具（纯 Bash，无 Python）
+# build-convert.sh — Maven <-> Gradle 构建文件转换与清理工具（纯 Bash，无 Python）
 #
 # 用法:
-#   bash build-convert.sh -t gradle [-p DIR]
-#   bash build-convert.sh --to gradle [--project-dir DIR] [--dry-run]
+#   转换: bash build-convert.sh -t gradle [-p DIR] [--dry-run] [--force]
+#   清理: bash build-convert.sh --clean gradle|maven [-p DIR] [--dry-run]
 #
-# 默认直接写入；--dry-run 只打印将生成的文件内容与映射摘要，不写入。
-# 写入时原件备份到 <项目>/.build-convert-backup/<时间戳>/。
+# 转换：目标文件已存在时跳过覆盖（保护手动修改），--force 才覆盖；不再生成备份目录。
+# 清理：仅当项目同时存在 Maven 与 Gradle 两套构建文件时才允许清理（需确认）；
+#       只有一套构建文件时拒绝，防止删除唯一构建入口。
 #
 # 转换覆盖常用 80%：坐标、依赖 scope 映射、Spring Boot 插件、编译版本、属性。
 # 不支持项（profiles、assembly 描述符、flatten、shade、version catalog、Kotlin DSL、
@@ -28,8 +29,9 @@ log_error() { echo -e "$(date '+%Y-%m-%d %H:%M:%S') ${RED}[ERROR]${NC} $*" >&2; 
 TARGET_SYSTEM=""
 PROJECT_DIR=""
 DRY_RUN=false
+FORCE=false
+CLEAN_TARGET=""
 WARNINGS=()
-BACKUP_DIR=""
 MODULE_COUNT=0
 
 die() { log_error "$*"; exit 1; }
@@ -376,7 +378,7 @@ maven2gradle() {
         fi
         # 不打 fatjar：不把 spring-boot-maven-plugin 映射为 org.springframework.boot/bootJar
         content+="}\n\n"
-        content+="group = '$m_group'\nversion = '$m_version'\n"
+        content+="group = '$m_group'\nversion = '$m_version'\nbuildDir = 'target'\n"
         if [ "$is_aggregator" != true ]; then
             [ -n "$m_java" ] && content+="java {\n    sourceCompatibility = '${m_java}'\n    targetCompatibility = '${m_java}'\n}\n\n"
             [ -n "$m_java" ] || WARNINGS+=("${mod_rel:-root}：未解析到 java.version/maven.compiler.source，需人工设置 sourceCompatibility")
@@ -705,46 +707,86 @@ emit_file() { # $1=路径 $2=内容 $3=显示名（默认相对路径）
 }
 
 apply_writes() {
-    BACKUP_DIR="$PROJECT_DIR/.build-convert-backup/$(date +%Y%m%d%H%M%S)"
-    local i path name backed=0 written=0
+    local i path name written=0 blocked=0
     for i in "${!FILE_PATHS[@]}"; do
         path="${FILE_PATHS[$i]}"
         name="${path#$PROJECT_DIR/}"
-        if [ -f "$path" ]; then
-            mkdir -p "$BACKUP_DIR/$(dirname "$name")"
-            cp "$path" "$BACKUP_DIR/$name"
-            backed=$((backed + 1))
+        # 覆盖保护：已存在且未 --force 时拒绝覆盖，保留手动修改的配置
+        if [ -f "$path" ] && [ "$FORCE" != true ]; then
+            log_warn "目标文件已存在，跳过覆盖（保护手动修改）: $name"
+            log_warn "  如确认要用转换结果覆盖，请加 --force 重跑"
+            blocked=$((blocked + 1))
+            continue
         fi
         mkdir -p "$(dirname "$path")"
         printf '%b' "${FILE_CONTENTS[$i]}" > "$path"
         written=$((written + 1))
         log_info "已写入: $name"
     done
-    # 源构建文件留档（仅在本次未被写入覆盖的源文件时补充）
-    local src base
-    for src in "$PROJECT_DIR/pom.xml" "$PROJECT_DIR/settings.gradle" "$PROJECT_DIR/settings.gradle.kts"; do
-        [ -f "$src" ] || continue
-        base=$(basename "$src")
-        # 若该源文件本次作为目标被写入，已在上面备份过
-        if [ -f "$BACKUP_DIR/$base" ]; then
-            continue
+    [ "$written" -gt 0 ] || die "无文件写入（全部被覆盖保护拦截）"
+    [ "$blocked" -gt 0 ] && log_warn "${blocked} 个文件因已存在被跳过；用 --force 可覆盖"
+}
+
+# --- 清理构建系统文件（--clean） ---
+
+# 收集某构建系统的文件（根 + 子模块），删除调用方负责
+collect_build_files() { # $1=gradle|maven；输出相对路径列表
+    local system=$1 rel d pom gradle
+    case "$system" in
+        gradle)
+            [ -f "$PROJECT_DIR/build.gradle" ] && echo "build.gradle"
+            [ -f "$PROJECT_DIR/build.gradle.kts" ] && echo "build.gradle.kts"
+            [ -f "$PROJECT_DIR/settings.gradle" ] && echo "settings.gradle"
+            [ -f "$PROJECT_DIR/settings.gradle.kts" ] && echo "settings.gradle.kts"
+            [ -f "$PROJECT_DIR/gradlew" ] && echo "gradlew"
+            [ -f "$PROJECT_DIR/gradlew.bat" ] && echo "gradlew.bat"
+            [ -d "$PROJECT_DIR/gradle" ] && echo "gradle/"
+            while IFS= read -r rel; do
+                [ -n "$rel" ] || continue
+                gradle="${PROJECT_DIR}/${rel}/build.gradle"
+                [ -f "$gradle" ] || gradle="${PROJECT_DIR}/${rel}/build.gradle.kts"
+                [ -f "$gradle" ] && echo "${rel}/build.gradle"
+            done < <(root_modules)
+            ;;
+        maven)
+            [ -f "$PROJECT_DIR/pom.xml" ] && echo "pom.xml"
+            while IFS= read -r rel; do
+                [ -n "$rel" ] || continue
+                [ -f "$PROJECT_DIR/$rel/pom.xml" ] && echo "${rel}/pom.xml"
+            done < <(root_modules)
+            ;;
+    esac
+}
+
+clean_build() {
+    local system=$1 files=() f rel
+    files=($(collect_build_files "$system" || true))
+    [ ${#files[@]} -gt 0 ] || die "未找到 $system 构建文件"
+
+    # 安全规则：两套构建系统并存才允许清理；只有一套时拒绝（会删掉唯一构建入口）
+    local other system_label
+    case "$system" in
+        gradle) system_label="Gradle"; other="maven" ;;
+        maven)  system_label="Maven";  other="gradle" ;;
+    esac
+    local other_files=()
+    other_files=($(collect_build_files "$other"))
+    if [ ${#other_files[@]} -eq 0 ]; then
+        die "项目只有 $system_label 一套构建文件（${files[*]}），清理会删除唯一构建入口；拒绝执行"
+    fi
+    log_info "检测到双构建系统并存：$system_label 与 ${other}（清理安全）"
+    log_info "将删除 $system_label 文件：${files[*]}"
+    if [ "$DRY_RUN" != true ]; then
+        read -r -p "$(echo -e "${RED}确认删除 ${system_label} 构建文件？(y/N)${NC} ")" ans
+        [[ "$ans" =~ ^[Yy]$ ]] || die "已取消"
+    fi
+    for f in "${files[@]}"; do
+        if [ "$DRY_RUN" = true ]; then
+            log_info "[dry-run] 将删除: $f"
+        else
+            rm -rf "${PROJECT_DIR}/$f" && log_info "已删除: $f"
         fi
-        mkdir -p "$BACKUP_DIR"
-        cp "$src" "$BACKUP_DIR/$base.original"
     done
-    local d module_name
-    for d in "$PROJECT_DIR"/*/; do
-        [ -d "$d" ] || continue
-        [ -f "${d}pom.xml" ] || continue
-        d="${d%/}"
-        module_name="${d##*/}"
-        if [ -f "$BACKUP_DIR/$module_name/pom.xml" ]; then
-            continue
-        fi
-        mkdir -p "$BACKUP_DIR/$module_name"
-        cp "${d}/pom.xml" "$BACKUP_DIR/$module_name/pom.xml.original"
-    done
-    [ "$backed" -gt 0 ] && log_info "已备份 $backed 个被覆盖文件到 $BACKUP_DIR"
 }
 
 usage() {
@@ -752,19 +794,23 @@ usage() {
 用法: $0 [-t <gradle|maven>] [选项]
 
 选项:
-  -t, --to <gradle|maven>   转换目标（可选；不指定时自动判断）
-  -p, --project-dir <DIR>   目标项目目录（默认: 自动向上查找 pom.xml / build.gradle）
-  -n, --dry-run             仅预览，不写入（默认直接写入）
-  -h, --help                显示帮助
+  -t, --to <gradle|maven>     转换目标（可选；不指定时自动判断）
+  -p, --project-dir <DIR>    目标项目目录（默认: 自动向上查找 pom.xml / build.gradle）
+  -n, --dry-run              仅预览，不写入（默认直接写入）
+  -f, --force                覆盖已存在的目标文件（默认已存在时跳过，保护手动修改）
+  -c, --clean <gradle|maven> 删除指定构建系统的文件（gradle|maven）
+  -h, --help                 显示帮助
 
 说明:
-  不指定 --to 时：有 pom.xml 且无 Gradle 文件 -> 转 Gradle；有 Gradle 文件且无 pom.xml -> 转 Maven。
-  默认执行转换并写入文件；如只想预览请加 --dry-run。
+  转换：目标文件已存在时跳过覆盖（保护手动修改），需 --force 才覆盖；不再生成备份目录。
+  清理：仅当项目同时存在 Maven 与 Gradle 两套构建文件时才允许清理并需确认；
+        只有一套构建文件时拒绝（防止删除唯一构建入口）。
 
 示例:
   bash build-convert.sh -p ~/work/myapp
   bash build-convert.sh -t gradle -p ~/work/myapp
   bash build-convert.sh -t maven -p ~/work/myapp --dry-run
+  bash build-convert.sh --clean gradle -p ~/work/myapp
 EOF
 }
 
@@ -805,10 +851,13 @@ main() {
             -t|--to) [ $# -ge 2 ] || die "--to 需要参数"; to="$2"; shift 2 ;;
             -p|--project-dir) [ $# -ge 2 ] || die "--project-dir 需要参数"; PROJECT_DIR="$2"; shift 2 ;;
             -n|--dry-run) DRY_RUN=true; shift ;;
+            -f|--force) FORCE=true; shift ;;
+            -c|--clean) [ $# -ge 2 ] || die "--clean 需要参数（gradle 或 maven）"; CLEAN_TARGET="$2"; shift 2 ;;
             -h|--help) usage; exit 0 ;;
             *) die "未知选项: $1（使用 -h 查看帮助）" ;;
         esac
     done
+    [ -n "$CLEAN_TARGET" ] || CLEAN_TARGET=""
 
     # 定位项目目录
     if [ -z "$PROJECT_DIR" ]; then
@@ -824,6 +873,18 @@ main() {
         [ -d "$PROJECT_DIR" ] || die "项目目录不存在: $PROJECT_DIR"
     fi
     PROJECT_DIR=$(cd "$PROJECT_DIR" && pwd -P)
+
+    # --clean 模式：清理指定构建系统文件
+    if [ -n "$CLEAN_TARGET" ]; then
+        case "$CLEAN_TARGET" in
+            gradle|maven) ;;
+            *) usage >&2; die "--clean 必须为 gradle 或 maven" ;;
+        esac
+        log_info "项目: $PROJECT_DIR"
+        log_info "清理方向: 删除 $CLEAN_TARGET 构建文件"
+        clean_build "$CLEAN_TARGET"
+        exit 0
+    fi
 
     # 未指定 --to 时自动判断：有 pom 无 gradle -> 转 gradle；有 gradle 无 pom -> 转 maven
     if [ -z "$to" ]; then
