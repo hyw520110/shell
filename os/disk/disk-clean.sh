@@ -3747,25 +3747,31 @@ cleanup_dot_cache_dev() {
             if find "$d" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null; then
                 echo -e "  ${GREEN}✓${NC} 已清理 ~/.cache/$sub ($size)"
             else
-                # 回退：直接 rm -rf 目录内容（处理 find -exec 失败的特殊文件/权限问题）
-                # root 所有的条目（如 netscan 以 root 写入的 OUI 数据库）普通用户删不掉，
-                # 先探测归属并尝试免密 sudo，避免误报「文件被占用」
+                # root 所有的条目（如 netscan 以 root 写入的 OUI 数据库）普通用户删不掉：
+                # 先探测归属再决定 免密 sudo / 交互授权 / 明确跳过，避免误报「文件被占用」
                 if [[ -n "$(find "$d" -mindepth 1 ! -user "$USER" -print -quit 2>/dev/null || true)" ]]; then
                     if sudo -n find "$d" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null; then
                         echo -e "  ${GREEN}✓${NC} 已清理 ~/.cache/$sub ($size, sudo 权限)"
+                    elif [[ -t 0 && -t 1 ]] && confirm_action "用 sudo 清理 ~/.cache/$sub（将提示输入密码）"; then
+                        if sudo find "$d" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null; then
+                            echo -e "  ${GREEN}✓${NC} 已清理 ~/.cache/$sub ($size, sudo 授权)"
+                        else
+                            echo -e "  ${RED}✗${NC} sudo 清理 ~/.cache/$sub 失败（密码错误或文件仍被占用）"
+                        fi
                     else
-                        echo -e "  ${YELLOW}!${NC} ~/.cache/$sub 含 root 所有的文件，普通权限无法清理（可手动: sudo rm -rf ~/.cache/$sub）"
+                        echo -e "  ${YELLOW}-${NC} ~/.cache/$sub 含 root 所有的文件，已跳过（可手动: sudo rm -rf ~/.cache/$sub）"
                     fi
                     ((cleaned++))
                     continue
                 fi
-                rm -rf "$d"/* "$d"/.[!.]* 2>/dev/null
-                local size_after
-                size_after=$(get_dir_size "$d")
-                if [[ "$size_after" == "0KB" || "$size_after" == "N/A" ]]; then
+                # 非 root 占用：常规回退清理
+                if rm -rf "$d"/* "$d"/.[!.]* 2>/dev/null; then
                     echo -e "  ${GREEN}✓${NC} 已清理 ~/.cache/$sub ($size)"
                 else
-                    echo -e "  ${RED}✗${NC} 清理 ~/.cache/$sub 失败 (剩余 $size_after，可能有文件被占用)"
+                    # 真正被占用/无法删除：报告剩余量而非笼统失败
+                    local size_after
+                    size_after=$(normalize_scan_size "$(get_dir_size "$d")")
+                    echo -e "  ${RED}✗${NC} 清理 ~/.cache/$sub 失败 (剩余 ${size_after:-未知}，可能有文件被占用)"
                 fi
             fi
         fi
@@ -4714,7 +4720,7 @@ cleanup_maven_repo() {
     # 完整扫描模式: 逐 pom 跑 mvn dependency:tree 以保护完整依赖树(含传递依赖)，
     # 避免误删仍在用的传递依赖导致构建失败。该子步骤在主流程已整体确认
     # (CLEANUP_CONFIRMED=1) 或批量模式 (--run) 下自动放行。
-    if bash "$clean_script" --skip-upgrade --workspace="$HOME/workspace"; then
+    if bash "$clean_script" --skip-upgrade --safe --workspace="$HOME/workspace"; then
         echo -e "  ${GREEN}✓${NC} Maven 仓库智能清理完成"
         log_action "SUCCESS" "Maven 仓库智能清理"
     else
@@ -6293,8 +6299,9 @@ cleanup_build_tool_caches() {
     done
     [[ $cleaned -eq 0 ]] && echo -e "  - 未检测到其他构建工具缓存"
 
-    # 体积大、需要重新下载的依赖仓库，交互时单独确认
-    if [[ -t 0 ]]; then
+    # 体积大、需要重新下载的依赖仓库：交互时单独确认；
+    # 整体已确认 (CLEANUP_CONFIRMED=1, 含 --run/定时任务) 时以 --safe 安全模式自动执行，不再询问
+    if [[ -t 0 || "${CLEANUP_CONFIRMED:-0}" == "1" ]]; then
         if [[ -d "$HOME/.m2/repository" ]]; then
             local m2_size
             m2_size=$(get_dir_size "$HOME/.m2/repository")
@@ -8294,6 +8301,7 @@ run_non_interactive() {
 
     echo -e "${YELLOW}开始执行清理...${NC}"
     BATCH_MODE=1
+    CLEANUP_CONFIRMED=1   # --run/非交互模式: 用户已通过命令行/模式选择明确授权, 不再逐项重复询问
     local success_count=0 fail_count=0
     local avail_before
     avail_before=$(df -k / 2>/dev/null | awk 'NR==2{print $4}')
@@ -8565,6 +8573,7 @@ fi
 if [[ ! -t 0 || ! -t 1 ]]; then
     echo -e "${YELLOW}未在终端中运行, 自动使用 --safe 模式${NC}"
     collect_selected_items "safe"
+    CLEANUP_CONFIRMED=1   # 无人值守模式: 安全项自动放行, 不逐项询问
     init_log
     run_non_interactive
     exit $?

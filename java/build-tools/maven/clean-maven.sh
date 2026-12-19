@@ -19,6 +19,9 @@ SKIP_UPGRADE_PROMPT=false
 # 仅用静态 awk 解析 pom.xml 直接依赖做活跃保护, 后续清理阶段照常执行。
 # 适合磁盘清理脚本默认勾选/定时任务等不希望卡住几十秒~数分钟的场景。
 QUICK_MODE=false
+# 安全模式 (--safe): 在快速模式基础上再保守一档 —— Release 保留期翻倍,
+# 只清理明确超期未用的版本与纯垃圾文件, 供磁盘清理等无人值守场景默认使用。
+SAFE_MODE=false
 
 # === 环境检查 ===
 if ! command -v bc > /dev/null 2>&1; then
@@ -73,6 +76,7 @@ main() {
             --skip-upgrade) SKIP_UPGRADE_PROMPT=true ;;
             --dry-run)      DRY_RUN=true ;;
             --quick)        QUICK_MODE=true ;;
+            --safe)         QUICK_MODE=true; SAFE_MODE=true ;;
             --repo=*)       REPO_PATH="${arg#*=}" ;;
             --workspace=*)  workspace="${arg#*=}" ;;
             *)              if [[ "$arg" != --* ]]; then workspace="$arg"; fi ;;
@@ -106,6 +110,11 @@ main() {
     log "=== 开始极致清理 Maven 仓库 ==="
     if [ "$QUICK_MODE" = true ]; then
         log "轻量快速模式 (--quick): 跳过逐 pom 的 mvn dependency:tree 扫描, 仅静态解析直接依赖"
+    fi
+    if [ "$SAFE_MODE" = true ]; then
+        # 安全模式: Release 保留期翻倍, 只动明确超期的版本与纯垃圾文件
+        RETENTION_DAYS=$((RETENTION_DAYS * 2))
+        log "安全模式 (--safe): Release 保留 ${RETENTION_DAYS} 天, 仅清理明确超期未用版本与垃圾文件"
     fi
     initial_size=$(get_dir_size "$REPO_PATH")
     initial_size=${initial_size:-0}
