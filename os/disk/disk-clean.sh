@@ -235,9 +235,23 @@ is_selectable_scan_size() {
     local size
     size=$(normalize_scan_size "${1:-}")
     case "$size" in
-        ""|"0KB"|"未估算"|"工具"|"批量") return 1 ;;
+        ""|"0KB"|"未估算"|"工具"|"批量"|"扫描失败"|"权限不足/未估算"|超时*) return 1 ;;
         *) return 0 ;;
     esac
+}
+
+# 扫描阶段不申请交互式管理员授权；仅使用现有授权。
+scan_protected_dir_size() {
+    local dir="$1" output
+    if output=$(du -sk "$dir" 2>/dev/null) || output=$(sudo -n du -sk "$dir" 2>/dev/null); then
+        local kb
+        kb=$(printf '%s\n' "$output" | awk 'NR==1 {print $1}')
+        if [[ "$kb" =~ ^[0-9]+$ ]]; then
+            format_size_kb "$kb"
+            return
+        fi
+    fi
+    printf '%s\n' '权限不足/未估算'
 }
 
 app_cleanup_label() {
@@ -322,6 +336,29 @@ get_dir_size_kb() {
     local dir="$1"
     [[ -d "$dir" ]] || { echo "0"; return; }
     du -sk "$dir" 2>/dev/null | cut -f1 || echo "0"
+}
+
+# 合并 du 调用，减少大量小目录/文件的进程启动开销。
+scan_paths_kb() {
+    local path paths=()
+    for path in "$@"; do
+        [[ -e "$path" || -L "$path" ]] && paths+=("$path")
+    done
+    if [[ ${#paths[@]} -eq 0 ]]; then
+        echo 0
+        return
+    fi
+    printf '%s\0' "${paths[@]}" | xargs -0 du -sk 2>/dev/null |
+        awk '$1 ~ /^[0-9]+$/ {sum+=$1} END {printf "%.0f\n", sum+0}'
+}
+
+scan_find_kb() {
+    local root="$1"
+    shift
+    [[ -d "$root" ]] || { echo 0; return; }
+    # find -exec ... + 自行按系统参数长度限制分批，避免逐文件启动 du。
+    find "$root" "$@" -exec du -sk {} + 2>/dev/null |
+        awk '$1 ~ /^[0-9]+$/ {sum+=$1} END {printf "%.0f\n", sum+0}'
 }
 
 # ============================================
@@ -2451,6 +2488,7 @@ if [[ "$OS_TYPE" == "macOS" ]]; then
         "22|管理 Python 版本 (升级项目引用 + 删除旧版本)|false|macos|cleanup_python_versions"
         "23|清理指定 Jenkins 任务历史与闲置生成目录|false|both|cleanup_jenkins"
         "24|清废纸篓与大型开发缓存 (Trash/Playwright/Ollama/Rustup)|true|both|cleanup_trash_dev_caches"
+        "25|清理失效启动器图标及残留数据 (Launchpad)|true|macos|cleanup_launchpad_entries"
         # ========== 组合操作 ==========
         "21|清理所有 (执行所有清理项目)|false|both|cleanup_all_macos"
         "0|退出|false|both|exit_script"
@@ -2499,6 +2537,9 @@ menu_item_available() {
             ;;
         cleanup_desktop_entries)
             command -v python3 >/dev/null 2>&1 || return 1
+            ;;
+        cleanup_launchpad_entries)
+            command -v sqlite3 >/dev/null 2>&1 || return 1
             ;;
         cleanup_maven_old_versions)
             [[ -d "${MAVEN_REPO:-$HOME/.m2/repository}" ]] || return 1
@@ -3707,6 +3748,17 @@ cleanup_dot_cache_dev() {
                 echo -e "  ${GREEN}✓${NC} 已清理 ~/.cache/$sub ($size)"
             else
                 # 回退：直接 rm -rf 目录内容（处理 find -exec 失败的特殊文件/权限问题）
+                # root 所有的条目（如 netscan 以 root 写入的 OUI 数据库）普通用户删不掉，
+                # 先探测归属并尝试免密 sudo，避免误报「文件被占用」
+                if [[ -n "$(find "$d" -mindepth 1 ! -user "$USER" -print -quit 2>/dev/null || true)" ]]; then
+                    if sudo -n find "$d" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null; then
+                        echo -e "  ${GREEN}✓${NC} 已清理 ~/.cache/$sub ($size, sudo 权限)"
+                    else
+                        echo -e "  ${YELLOW}!${NC} ~/.cache/$sub 含 root 所有的文件，普通权限无法清理（可手动: sudo rm -rf ~/.cache/$sub）"
+                    fi
+                    ((cleaned++))
+                    continue
+                fi
                 rm -rf "$d"/* "$d"/.[!.]* 2>/dev/null
                 local size_after
                 size_after=$(get_dir_size "$d")
@@ -4323,22 +4375,20 @@ chromium_browser_profiles() {
 
 # 统计 Chromium 系浏览器缓存 (KB)
 chromium_browser_cache_kb() {
-    local root="$1" kb=0 d sub k p
+    local root="$1" d sub p paths=()
     [[ -d "$root" ]] || { echo 0; return; }
     for sub in "${CHROMIUM_ROOT_CACHE_SUBS[@]}"; do
         d="$root/$sub"; [[ -d "$d" ]] || continue
-        k=$(du -sk "$d" 2>/dev/null | cut -f1)
-        [[ "$k" =~ ^[0-9]+$ ]] && kb=$((kb + k))
+        paths+=("$d")
     done
     while IFS= read -r p; do
         [[ -n "$p" && -d "$p" ]] || continue
         for sub in "${CHROMIUM_PROFILE_CACHE_SUBS[@]}"; do
             d="$p/$sub"; [[ -d "$d" ]] || continue
-            k=$(du -sk "$d" 2>/dev/null | cut -f1)
-            [[ "$k" =~ ^[0-9]+$ ]] && kb=$((kb + k))
+            paths+=("$d")
         done
     done < <(chromium_browser_profiles "$root")
-    echo "$kb"
+    scan_paths_kb "${paths[@]}"
 }
 
 # 清理 Chromium 系浏览器缓存
@@ -4655,15 +4705,15 @@ cleanup_maven_repo() {
         echo -e "  ${RED}✗${NC} 未找到 clean-maven.sh ($clean_script)"
         return 1
     fi
-    if [[ $BATCH_MODE -eq 0 ]]; then
-        if ! confirm_action_always "执行 Maven 仓库智能清理（保留活跃依赖，删除超期未用依赖）"; then
+    if [[ $BATCH_MODE -eq 0 ]] && [[ "${CLEANUP_CONFIRMED:-0}" != "1" ]]; then
+        if ! confirm_action "执行 Maven 仓库智能清理（保留活跃依赖，删除超期未用依赖）"; then
             echo -e "  ${YELLOW}-${NC} 已跳过"
             return 0
         fi
     fi
     # 完整扫描模式: 逐 pom 跑 mvn dependency:tree 以保护完整依赖树(含传递依赖)，
-    # 避免误删仍在用的传递依赖导致构建失败。该子步骤在交互模式下已由
-    # confirm_action_always 显式确认，不会被默认勾选静默拖入。
+    # 避免误删仍在用的传递依赖导致构建失败。该子步骤在主流程已整体确认
+    # (CLEANUP_CONFIRMED=1) 或批量模式 (--run) 下自动放行。
     if bash "$clean_script" --skip-upgrade --workspace="$HOME/workspace"; then
         echo -e "  ${GREEN}✓${NC} Maven 仓库智能清理完成"
         log_action "SUCCESS" "Maven 仓库智能清理"
@@ -4899,6 +4949,15 @@ cleanup_orphan_appdata() {
         fi
         return
     fi
+    # 预收集已安装 App 的 BundleID（消除扫描时 K×A 次 defaults read）
+    local -a _installed_bundle_ids=()
+    local _ap _bid
+    for _ap in /Applications/*.app /System/Applications/*.app "$HOME"/Applications/*.app; do
+        [[ -e "$_ap" ]] || continue
+        _bid=$(defaults read "$_ap/Contents/Info" CFBundleIdentifier 2>/dev/null || true)
+        [[ -n "$_bid" ]] && _installed_bundle_ids+=("$_bid")
+    done
+
     for app_dir in "$HOME/Library/Application Support/"*; do
         [[ -d "$app_dir" ]] || continue
         local app_name=$(basename "$app_dir")
@@ -4922,15 +4981,9 @@ cleanup_orphan_appdata() {
             done
         fi
         if [[ $exists -eq 0 ]]; then
-            # 目录名可能是 bundle id（如 com.metacubex.ClashX.meta），比对 /Applications 下 App 的 CFBundleIdentifier
-            local app_path bundle_id
-            for app_path in /Applications/*.app /System/Applications/*.app "$HOME/Applications"/*.app; do
-                [[ -e "$app_path" ]] || continue
-                bundle_id=$(defaults read "$app_path/Contents/Info" CFBundleIdentifier 2>/dev/null || true)
-                if [[ -n "$bundle_id" && "$bundle_id" == "$app_name" ]]; then
-                    exists=1
-                    break
-                fi
+            # 目录名可能是 bundle id（如 com.metacubex.ClashX.meta），比对预收集的 CFBundleIdentifier
+            for bundle_id in "${_installed_bundle_ids[@]}"; do
+                [[ -n "$bundle_id" && "$bundle_id" == "$app_name" ]] && { exists=1; break; }
             done
         fi
         [[ $exists -eq 0 ]] || continue
@@ -5099,11 +5152,358 @@ parse_residue_rule() {
     RES_NOTE="${rest#*::}"
 }
 
-# 从 Dock 和 Launchpad 中移除指定 BundleID 的应用图标
-# macOS 专用, 删除 persistent-apps 中匹配的条目, 并清理 Launchpad 幽灵条目
+# Launchpad 数据库路径（当前用户，getconf 优先，TMPDIR 回退）
+launchpad_db_path() {
+    local db_root tmp
+    db_root=$(getconf DARWIN_USER_DIR 2>/dev/null || true)
+    if [[ -z "$db_root" ]]; then
+        tmp="${TMPDIR%/}"
+        if [[ "${tmp##*/}" != "T" || "$tmp" != /private/var/folders/* ]]; then
+            echo "[ERROR]  无法安全定位当前用户的 Launchpad 数据目录" >&2
+            return 1
+        fi
+        db_root="${tmp%/*}/0"
+    fi
+    printf '%s' "${db_root}/com.apple.dock.launchpad/db/db"
+}
+
+# 当前已安装应用的 BundleID 集合（小写，与 Launchpad 记录大小写无关地比对）
+# 扫描范围对齐 Applications / System/Applications / CoreServices / Network / 用户目录，递归 .app
+launchpad_installed_bundles() {
+    local root app id
+    local -a roots=("/Applications" "/System/Applications" "/System/Library/CoreServices" "/Network/Applications" "$HOME/Applications")
+    for root in "${roots[@]}"; do
+        [[ -d "$root" ]] || continue
+        while IFS= read -r app; do
+            [[ -d "$app" ]] || continue
+            id=$(defaults read "$app/Contents/Info" CFBundleIdentifier 2>/dev/null || true)
+            [[ -n "$id" ]] && printf '%s\n' "${id,,}"
+        done < <(find "$root" -type d -name "*.app" 2>/dev/null)
+    done
+}
+
+# Spotlight 复核：BundleID 对应的应用是否实际存在于磁盘
+# 无法确认（格式非法/mdfind 失败）时保留条目，宁可漏删不可误删
+spotlight_exists() {
+    local bid="$1"
+    # 严格 BundleID 格式校验，防注入；无法确认时保留条目
+    [[ "$bid" =~ ^[A-Za-z0-9._-]+$ ]] || return 0
+    local results
+    if ! results=$(mdfind "kMDItemCFBundleIdentifier == \"${bid}\"cd" 2>/dev/null); then
+        return 0
+    fi
+    [[ -z "$results" ]] && return 1
+    local p
+    for p in $results; do
+        [[ -e "$p" ]] && return 0
+    done
+    return 1
+}
+
+# 校验数据库结构：必需表/列 + 已知删除触发器，防止在异常结构上误操作
+launchpad_check_schema() {
+    local db="$1" tbl cols need sql
+    for tbl in apps items image_cache; do
+        cols=$(sqlite3 "$db" "PRAGMA table_info(${tbl})" 2>/dev/null | cut -d'|' -f2)
+        for need in $(case "$tbl" in
+            apps) echo "item_id title bundleid" ;;
+            items) echo "rowid uuid type parent_id ordering" ;;
+            image_cache) echo "item_id" ;;
+        esac); do
+            if ! grep -qx "$need" <<< "$cols"; then
+                echo "[ERROR]  Launchpad 数据库缺少 ${tbl}.${need} 列，停止操作" >&2
+                return 1
+            fi
+        done
+    done
+    sql=$(sqlite3 "$db" "SELECT sql FROM sqlite_master WHERE type='trigger' AND tbl_name='items' AND name IN ('item_deleted','app_deleted')" 2>/dev/null)
+    grep -qi "DELETE FROM apps" <<< "$sql" || { echo "[ERROR]  触发器 item_deleted 内容异常，停止操作" >&2; return 1; }
+    grep -qi "DELETE FROM image_cache" <<< "$sql" || { echo "[ERROR]  触发器 app_deleted 内容异常，停止操作" >&2; return 1; }
+    return 0
+}
+
+# Launchpad 清理（bash 实现，替代 launchpad-clean.py）
+# 用法: run_launchpad_cleanup <count|preview|interactive> [--app FILTER] [--all] [--report-file FILE]
+run_launchpad_cleanup() {
+    local mode="${1:-preview}"
+    local app_filter="" select_all=false report_file=""
+    shift 2>/dev/null || true
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --app) app_filter="$2"; shift 2 ;;
+            --all) select_all=true; shift ;;
+            --report-file) report_file="$2"; shift 2 ;;
+            *) shift ;;
+        esac
+    done
+    case "$mode" in
+        count|preview|interactive) ;;
+        *) echo "[ERROR]  未知模式: ${mode}（count|preview|interactive）" >&2; return 1 ;;
+    esac
+
+    # 定位数据库并校验
+    local db
+    db=$(launchpad_db_path) || return 1
+    if [[ -L "$db" || ! -f "$db" || ! -O "$db" ]]; then
+        echo "[ERROR]  Launchpad 数据库不存在、权限不足或路径不安全: $db" >&2
+        return 1
+    fi
+    launchpad_check_schema "$db" || return 1
+
+    # 收集已安装应用 BundleID（小写）
+    local installed
+    installed=$(launchpad_installed_bundles)
+
+    # 查询候选图标（sqlite3 需显式 tab 分隔）
+    local raw
+    raw=$(sqlite3 -separator $'\t' "$db" "
+        SELECT i.rowid,i.uuid,i.type,a.title,a.bundleid
+        FROM apps a JOIN items i ON i.rowid=a.item_id
+        WHERE i.type=4 ORDER BY a.title,i.rowid;
+    " 2>/dev/null) || raw=""
+
+    # 过滤候选：排除 com.apple.* / 已安装 / Spotlight 确认存在；--app 为标题或 BundleID 的精确匹配
+    local candidates="" line item_id uuid type title bid
+    while IFS=$'\t' read -r item_id uuid type title bid; do
+        [[ -z "$title" || -z "$bid" ]] && continue
+        [[ "${bid,,}" == com.apple.* ]] && continue
+        if [[ -n "$app_filter" ]]; then
+            if [[ "${title,,}" != "$app_filter" && "${bid,,}" != "$app_filter" ]]; then
+                continue
+            fi
+        fi
+        printf '%s\n' "$installed" | grep -qxF "${bid,,}" && continue
+        spotlight_exists "$bid" && continue
+        candidates+="${item_id}"$'\t'"${uuid}"$'\t'"${type}"$'\t'"${title}"$'\t'"${bid}"$'\n'
+    done <<< "$raw"
+
+    local count
+    count=$(printf '%s' "$candidates" | grep -c . || true)
+
+    # 写 report 文件（缺失应用 BundleID，供残留数据清理复用）
+    if [[ -n "$report_file" ]]; then
+        mkdir -p "$(dirname "$report_file")" 2>/dev/null || true
+        printf '%s' "$candidates" | awk -F'\t' '{print $5}' > "$report_file"
+    fi
+
+    case "$mode" in
+        count) echo "$count"; return 0 ;;
+    esac
+
+    if [[ "$count" -eq 0 ]]; then
+        echo "发现 0 个疑似缺失应用的 Launchpad 图标"
+        return 0
+    fi
+
+    echo "发现 $count 个疑似缺失应用的 Launchpad 图标："
+    local i=0
+    while IFS=$'\t' read -r item_id uuid type title bid; do
+        [[ -z "$item_id" ]] && continue
+        i=$((i + 1))
+        echo "  ${i}) '${title}' (${bid})"
+    done <<< "$candidates"
+
+    if [[ "$mode" == "preview" ]]; then
+        return 0
+    fi
+
+    # 非 TTY 环境只列出不删除
+    if [[ ! -t 0 || ! -t 1 ]]; then
+        echo "非交互环境：仅列出候选，不删除。"
+        return 0
+    fi
+
+    # 选择要删除的条目
+    local selected="" reply idx l
+    if "$select_all"; then
+        selected="$candidates"
+    else
+        echo "请核实应用已卸载；未索引或未挂载磁盘上的应用也可能出现在此列表。"
+        printf "输入待删除编号（空格分隔，回车取消）: "
+        read -r reply || true
+        [[ -z "$reply" ]] && return 0
+        local max=$count
+        for idx in $reply; do
+            if [[ ! "$idx" =~ ^[0-9]+$ || "$idx" -lt 1 || "$idx" -gt "$max" ]]; then
+                echo "[ERROR]  无效编号: ${idx}（范围 1-${max}）" >&2
+                return 1
+            fi
+            l=$(printf '%s' "$candidates" | sed -n "${idx}p")
+            [[ -n "$l" ]] && selected+="${l}"$'\n'
+        done
+    fi
+
+    # 显示将删除的图标
+    local titles=""
+    while IFS=$'\t' read -r item_id uuid type title bid; do
+        [[ -z "$title" ]] && continue
+        titles+="'${title}', "
+    done <<< "$selected"
+    titles="${titles%, }"
+    echo "将删除图标: ${titles}"
+
+    printf "确认删除这些图标并刷新 Dock? [y/N]: "
+    read -r confirm || true
+    if [[ "$confirm" != "y" && "$confirm" != "Y" ]]; then
+        return 0
+    fi
+
+    # 删除前重新检查安装状态（防扫描期间重装）
+    local recheck bidline
+    recheck=$(launchpad_installed_bundles)
+    while IFS=$'\t' read -r item_id uuid type title bid; do
+        [[ -z "$bid" ]] && continue
+        if printf '%s\n' "$recheck" | grep -qxF "${bid,,}"; then
+            echo "[ERROR]  选中应用已存在或无法确认状态，未删除" >&2
+            return 1
+        fi
+    done <<< "$selected"
+
+    # 删除前逐行复核条目未变化（防并发修改）
+    local expect item_row
+    while IFS=$'\t' read -r item_id uuid type title bid; do
+        [[ -z "$item_id" ]] && continue
+        expect="${item_id}"$'\t'"${uuid}"$'\t'"${type}"$'\t'"${title}"$'\t'"${bid}"
+        item_row=$(sqlite3 -separator $'\t' "$db" "
+            SELECT i.rowid,i.uuid,i.type,a.title,a.bundleid
+            FROM items i JOIN apps a ON a.item_id=i.rowid WHERE i.rowid=${item_id};
+        " 2>/dev/null)
+        if [[ "$item_row" != "$expect" ]]; then
+            echo "[ERROR]  Launchpad 条目已变化，未删除" >&2
+            return 1
+        fi
+    done <<< "$selected"
+
+    # 备份数据库（独立文件 + quick_check 校验）
+    local backup_dir="${HOME}/Library/Application Support/disk-clean/launchpad-backups"
+    if [[ -L "$backup_dir" || ! -d "$backup_dir" ]]; then
+        mkdir -p "$backup_dir" 2>/dev/null || { echo "[ERROR]  备份目录创建失败" >&2; return 1; }
+    fi
+    if [[ -L "$backup_dir" || $(stat -f "%Lp" "$backup_dir" 2>/dev/null) != "700" ]]; then
+        chmod 700 "$backup_dir" 2>/dev/null || { echo "[ERROR]  备份目录权限设置失败" >&2; return 1; }
+    fi
+    local backup_path="${backup_dir}/launchpad-$(date +%s).db"
+    if ! sqlite3 "$db" ".backup '${backup_path}'" 2>/dev/null; then
+        echo "[ERROR]  数据库备份失败" >&2
+        return 1
+    fi
+    chmod 600 "$backup_path" 2>/dev/null || true
+    if [[ "$(sqlite3 "$backup_path" "PRAGMA quick_check;" 2>/dev/null)" != "ok" ]]; then
+        echo "[ERROR]  数据库备份校验失败" >&2
+        rm -f "$backup_path" 2>/dev/null || true
+        return 1
+    fi
+    echo "已备份 Launchpad 数据库: ${backup_path}"
+
+    # 删除条目（单事务）
+    local del_sql="BEGIN IMMEDIATE;"
+    while IFS=$'\t' read -r item_id uuid type title bid; do
+        [[ -z "$item_id" ]] && continue
+        del_sql+="DELETE FROM items WHERE rowid=${item_id} AND uuid='${uuid}' AND type=4;"
+    done <<< "$selected"
+    del_sql+="COMMIT;"
+    if ! sqlite3 "$db" "$del_sql" 2>/dev/null; then
+        echo "[ERROR]  条目清理失败，事务回滚" >&2
+        return 1
+    fi
+
+    # 刷新 Dock
+    killall -u "$(id -un)" Dock 2>/dev/null || echo "图标已删除；Dock 刷新未完成，请重新登录或手动刷新 Dock。"
+
+    # 复核应用表与缓存表已同步清理（触发器应保证）
+    local leftovers item_list=""
+    while IFS=$'\t' read -r item_id uuid type title bid; do
+        [[ -n "$item_id" ]] && item_list+="${item_id},"
+    done <<< "$selected"
+    item_list="${item_list%,}"
+    leftovers=$(sqlite3 "$db" "
+        SELECT (SELECT COUNT(*) FROM apps WHERE item_id IN (${item_list})) +
+               (SELECT COUNT(*) FROM image_cache WHERE item_id IN (${item_list}));
+    " 2>/dev/null)
+    if [[ "$leftovers" != "0" ]]; then
+        echo "[WARN]  检测到 ${leftovers} 条关联残留（apps/image_cache），可从备份 ${backup_path} 恢复" >&2
+    fi
+
+    local deleted_count
+    deleted_count=$(printf '%s' "$selected" | grep -c . || true)
+    echo "已删除 ${deleted_count} 个启动器图标（未删除应用及用户数据）。"
+    return 0
+}
+
+# 为一组「已确认缺失」的 BundleID 清理标准位置残留数据
+# 复用 APP_RESIDUE_ROOTS（Application Support/Caches/Logs/Containers/Group Containers/
+# HTTPStorages/WebKit），锚定匹配 BundleID 派生名（兼容 .plist/.savedState/group. 前缀）
+# 安全边界：仅当应用未安装时才删除；扫描清单已整体确认 (CLEANUP_CONFIRMED=1) 时免二次确认
+cleanup_residue_for_missing_apps() {
+    local report_file="${CACHE_DIR:-${HOME}/.cache/.disk_cleanup_cache}/launchpad-missing-bids.txt"
+    [[ -f "$report_file" ]] || return 0
+    local installed bid bid_esc regex root entry stem k kb
+    installed=$(installed_app_bundle_ids)
+    local total=0 cleaned=0
+    while IFS= read -r bid; do
+        [[ -n "$bid" ]] || continue
+        [[ "$bid" == com.apple.* ]] && continue
+        # 防御：扫描期间被重新安装的应用直接跳过
+        printf '%s\n' "$installed" | grep -qxF "$bid" && continue
+        bid_esc="${bid//./\\.}"
+        regex="^(${bid_esc}|group\\.${bid_esc})"
+        local matches=()
+        for root in "${APP_RESIDUE_ROOTS[@]}"; do
+            [[ -d "$root" ]] || continue
+            while IFS= read -r entry; do
+                [[ -n "$entry" ]] || continue
+                stem="${entry##*/}"
+                stem="${stem%.plist}"
+                stem="${stem%.savedState}"
+                [[ "$stem" =~ $regex ]] && matches+=("$entry")
+            done < <(find "$root" -mindepth 1 -maxdepth 1 -print 2>/dev/null)
+        done
+        [[ ${#matches[@]} -eq 0 ]] && continue
+        kb=0
+        for entry in "${matches[@]}"; do
+            k=$(du -sk "$entry" 2>/dev/null | cut -f1)
+            [[ "$k" =~ ^[0-9]+$ ]] && kb=$((kb + k))
+        done
+        echo -e "  - ${bid}: 发现 ${#matches[@]} 项残留 ($(format_size_kb "$kb"))"
+        for entry in "${matches[@]}"; do
+            echo -e "    • ${entry/#$HOME/~}"
+        done
+        if [[ "${CLEANUP_CONFIRMED:-0}" != "1" ]] && [[ -t 0 ]] && ! confirm_action "删除 ${bid} 残留" "$(format_size_kb "$kb")"; then
+            echo -e "  ${YELLOW}-${NC} 已跳过 ${bid}"
+            continue
+        fi
+        local deleted=0 dock_removed=0
+        for entry in "${matches[@]}"; do
+            rm -rf -- "$entry" 2>/dev/null && deleted=$((deleted + 1))
+        done
+        # 同步从 Dock 移除残留图标
+        remove_from_dock "^${bid_esc}$" && dock_removed=1
+        echo -e "  ${GREEN}✓${NC} ${bid}: 已删除 ${deleted}/${#matches[@]} 项残留"
+        [[ "$dock_removed" -eq 1 ]] && echo -e "  ${GREEN}✓${NC} 已从 Dock 移除 ${bid} 图标"
+        total=$((total + deleted))
+        cleaned=$((cleaned + 1))
+    done < "$report_file"
+    [[ $cleaned -gt 0 ]] && echo -e "  ${GREEN}残留数据清理完成: ${cleaned} 个应用, 共 ${total} 项${NC}"
+    rm -f "$report_file" 2>/dev/null || true
+    return 0
+}
+
+cleanup_launchpad_entries() {
+    if [[ "${DRY_RUN:-0}" -eq 1 ]]; then
+        run_launchpad_cleanup preview
+        return 0
+    fi
+    run_launchpad_cleanup interactive
+    # 图标清理后，同步清理这些缺失应用在标准位置的残留数据 + Dock 图标
+    cleanup_residue_for_missing_apps
+}
+
+# 从 Dock 中移除指定 BundleID 的应用图标。
+# Launchpad 数据库由独立菜单项处理，禁止自动重置其他图标布局。
 remove_from_dock() {
     local id_re="$1"
-    local dock_removed=0 launchpad_removed=0
+    local dock_removed=0
+    [[ -n "$id_re" ]] || return 1
 
     # 1. Dock persistent-apps
     local dock_plist="$HOME/Library/Preferences/com.apple.dock.plist"
@@ -5121,33 +5521,8 @@ remove_from_dock() {
         fi
     fi
 
-    # 2. Launchpad: 清理已卸载应用的幽灵条目
-    # Launchpad 数据库在 /private/var/folders 下, 需要 sudo 访问
-    # 如果应用已不在 /Applications, 重建 Launchpad 数据库
-    local launchpad_db
-    launchpad_db=$(find /private/var/folders -name db -path "*com.apple.dock.launchpad*" 2>/dev/null | head -1)
-    if [[ -n "$launchpad_db" ]]; then
-        local app_exists=0
-        # 检查应用是否还在系统中
-        local app_path
-        app_path=$(mdfind "kMDItemCFBundleIdentifier == ${id_re//\\/}" 2>/dev/null | head -1)
-        [[ -z "$app_path" ]] && app_path=$(find /Applications -maxdepth 1 -iname "*itools*" 2>/dev/null | head -1)
-        [[ -n "$app_path" ]] && app_exists=1
-
-        if [[ "$app_exists" -eq 0 ]]; then
-            # 应用已不存在, 尝试从 Launchpad 数据库删除
-            if sudo sqlite3 "$launchpad_db" "DELETE FROM apps WHERE bundleid LIKE '${id_re//\\/}'" 2>/dev/null; then
-                launchpad_removed=1
-            else
-                # 数据库删除失败, 重建整个 Launchpad
-                defaults write com.apple.dock ResetLaunchPad -bool TRUE 2>/dev/null
-                launchpad_removed=1
-            fi
-        fi
-    fi
-
-    # 刷新 Dock 和 Launchpad
-    [[ "$dock_removed" -eq 1 || "$launchpad_removed" -eq 1 ]] && killall Dock 2>/dev/null
+    [[ "$dock_removed" -eq 1 ]] || return 1
+    killall -u "$(id -un)" Dock 2>/dev/null || true
     return 0
 }
 
@@ -5920,9 +6295,9 @@ cleanup_build_tool_caches() {
         if [[ -d "$HOME/.m2/repository" ]]; then
             local m2_size
             m2_size=$(get_dir_size "$HOME/.m2/repository")
-            # 用 confirm_action_always: 即使主循环已整体确认 (CLEANUP_CONFIRMED=1) 也要显式问一次,
-            # 避免默认勾选后静默触发 clean-maven.sh 的长时间依赖扫描
-            if confirm_action_always "同时智能清理 Maven 本地仓库 (~/.m2, 保留活跃依赖)" "$m2_size"; then
+            # 扫描清单已整体确认 (CLEANUP_CONFIRMED=1) 时不再重复询问；
+            # 单独运行本菜单项（未整体确认）仍会询问，避免静默触发长时间依赖扫描
+            if confirm_action "同时智能清理 Maven 本地仓库 (~/.m2, 保留活跃依赖)" "$m2_size"; then
                 cleanup_maven_repo
             fi
         fi
@@ -6067,13 +6442,7 @@ cleanup_trae_cn_cache() {
 # ai-hub 下载的本地工具仓库依赖 (node_modules)
 # 这些目录是 ai-hub 安装工具时落地/克隆的源码依赖, 删除后重新执行 ai-hub 安装即可恢复。
 ai_hub_node_modules_kb() {
-    local root="$HOME/.local/share/ai-hub" kb=0 d k
-    [[ -d "$root" ]] || { echo 0; return; }
-    while IFS= read -r -d '' d; do
-        k=$(du -sk "$d" 2>/dev/null | cut -f1)
-        [[ "$k" =~ ^[0-9]+$ ]] && kb=$((kb + k))
-    done < <(find "$root" -maxdepth 2 -type d -name node_modules -print0 2>/dev/null)
-    echo "$kb"
+    scan_find_kb "$HOME/.local/share/ai-hub" -maxdepth 2 -type d -name node_modules -prune
 }
 
 cleanup_ai_hub_node_modules() {
@@ -6232,17 +6601,16 @@ cleanup_xcode_all() {
 
 # 统计指定 Electron 应用列表的运行时缓存大小 (KB)
 scan_electron_apps_kb() {
-    local kb=0 app sub d k
+    local app sub d paths=()
     for app in "$@"; do
         d="$HOME/Library/Application Support/$app"
         [[ -d "$d" ]] || continue
         for sub in "${ELECTRON_SAFE_SUBS[@]}"; do
             [[ -d "$d/$sub" ]] || continue
-            k=$(du -sk "$d/$sub" 2>/dev/null | cut -f1)
-            [[ "$k" =~ ^[0-9]+$ ]] && kb=$((kb + k))
+            paths+=("$d/$sub")
         done
     done
-    echo "$kb"
+    scan_paths_kb "${paths[@]}"
 }
 
 # 组合项扫描: 在子 shell 中复用单项 scan_item 的预估逻辑, 避免重复实现
@@ -6274,11 +6642,18 @@ sum_scan_sizes() {
 }
 
 composite_scan_size() {
-    local comp sizes=()
+    local comp sizes=() partial=0 size total
     for comp in "$@"; do
-        sizes+=("$(scan_component_size "$comp")")
+        size=$(scan_component_size "$comp")
+        [[ "$size" != *权限不足* ]] || partial=1
+        sizes+=("$size")
     done
-    sum_scan_sizes "${sizes[@]}"
+    total=$(sum_scan_sizes "${sizes[@]}")
+    if [[ "$partial" -eq 1 ]]; then
+        printf '%s（部分权限不足/未估算）\n' "$total"
+    else
+        printf '%s\n' "$total"
+    fi
 }
 
 # =======================================================
@@ -6418,6 +6793,12 @@ scan_item() {
     
     case "$func" in
 
+        "cleanup_launchpad_entries")
+            local launchpad_count
+            launchpad_count=$(run_launchpad_cleanup count) || { SCAN_RESULT_SIZES[$idx]="未估算"; return 0; }
+            SCAN_RESULT_SIZES[$idx]="$launchpad_count 个疑似失效图标"
+            ;;
+
         "cleanup_jenkins")
             # 需要外部指定任务全名 (JENKINS_CLEAN_JOBS) 才能估算; 未配置时显示提示而非"扫描失败"
             if [[ -z "${JENKINS_CLEAN_JOBS:-}" ]]; then
@@ -6457,11 +6838,8 @@ scan_item() {
             # ~/Library/Containers: 只删 Cache.db 和 Caches 子目录，只统计这些的大小
             local containers_cache_kb=0
             if [[ -d "$HOME/Library/Containers" ]]; then
-                while IFS= read -r -d '' f; do
-                    local skb
-                    skb=$(du -sk "$f" 2>/dev/null | cut -f1)
-                    [[ "$skb" =~ ^[0-9]+$ ]] && containers_cache_kb=$((containers_cache_kb + skb))
-                done < <(find "$HOME/Library/Containers" \( -name "Cache.db" -o -name "Caches" -type d \) -print0 2>/dev/null)
+                # 匹配的 Caches 已由 du 递归统计，不再 find 遍历其内部。
+                containers_cache_kb=$(scan_find_kb "$HOME/Library/Containers" \( -name "Cache.db" -o -name "Caches" -type d \) -prune)
             fi
             local size2
             if [[ $containers_cache_kb -gt 0 ]]; then
@@ -6472,11 +6850,7 @@ scan_item() {
             # ~/Library/Mail: 只清理 V 目录下的 Envelope Index 等缓存
             local mail_cache_kb=0
             if [[ -d "$HOME/Library/Mail" ]]; then
-                while IFS= read -r -d '' f; do
-                    local skb
-                    skb=$(du -sk "$f" 2>/dev/null | cut -f1)
-                    [[ "$skb" =~ ^[0-9]+$ ]] && mail_cache_kb=$((mail_cache_kb + skb))
-                done < <(find "$HOME/Library/Mail" \( -name "Envelope Index" -o -name "Envelope Index-shm" -o -name "Envelope Index-wal" \) -print0 2>/dev/null)
+                mail_cache_kb=$(scan_find_kb "$HOME/Library/Mail" \( -name "Envelope Index" -o -name "Envelope Index-shm" -o -name "Envelope Index-wal" \))
             fi
             local size3
             if [[ $mail_cache_kb -gt 0 ]]; then
@@ -6614,10 +6988,10 @@ scan_item() {
             SCAN_RESULT_SIZES[$idx]="${SCAN_RESULT_SIZES[0]:-0KB}"
             ;;
         "cleanup_audit_logs")
-            SCAN_RESULT_SIZES[$idx]=$(sudo du -sh /private/var/audit 2>/dev/null | awk '{print $1}')
+            SCAN_RESULT_SIZES[$idx]=$(scan_protected_dir_size /private/var/audit)
             ;;
         "cleanup_system_diagnostics")
-            SCAN_RESULT_SIZES[$idx]=$(sudo du -sh /private/var/db/diagnostics 2>/dev/null | awk '{print $1}')
+            SCAN_RESULT_SIZES[$idx]=$(scan_protected_dir_size /private/var/db/diagnostics)
             ;;
         "cleanup_expired_backups")
             local total_kb=0
@@ -6644,7 +7018,7 @@ scan_item() {
                 [[ "$q" =~ ^[0-9]+$ ]] && qkb=$((qkb + q))
             done
             local qs
-            qs=$(find "$HOME/.qoder/projects" -type f -name '*.jsonl' -mtime +30 2>/dev/null | xargs -I{} du -k "{}" 2>/dev/null | awk '{sum+=$1} END {print int(sum)}')
+            qs=$(scan_find_kb "$HOME/.qoder/projects" -type f -name '*.jsonl' -mtime +30)
             [[ "$qs" =~ ^[0-9]+$ ]] && qkb=$((qkb + qs))
             if [[ $qkb -gt 0 ]]; then
                 SCAN_RESULT_SIZES[$idx]=$(awk -v k="$qkb" 'BEGIN { if (k>=1048576) printf "%.1fGB", k/1048576; else if (k>=1024) printf "%.1fMB", k/1024; else printf "%dKB", k }')
@@ -6667,7 +7041,7 @@ scan_item() {
             fi
             ;;
         "cleanup_var_folders_tmp")
-            SCAN_RESULT_SIZES[$idx]=$(sudo du -sh /private/var/folders 2>/dev/null | awk '{print $1}')
+            SCAN_RESULT_SIZES[$idx]=$(scan_protected_dir_size /private/var/folders)
             ;;
         "cleanup_eclipse_p2")
             SCAN_RESULT_SIZES[$idx]=$(get_dir_size "$HOME/.p2")
@@ -7302,6 +7676,7 @@ scan_item() {
             SCAN_RESULT_SIZES[$idx]="未估算"
             ;;
     esac
+    return 0
 }
 
 # 扫描所有项目
@@ -7616,43 +7991,118 @@ toggle_selection() {
 # ============================================
 
 # 扫描选中的项目 (并行加速)
-scan_selected_items() {
-    echo -e "\n${YELLOW}正在扫描选中的项目...${NC}"
-    SCAN_RESULT_NAMES=()
-    SCAN_RESULT_SIZES=()
-    
-    local tmp_dir="/tmp/disk_cleanup_scan_$"
-    mkdir -p "$tmp_dir"
-    local pids=()
-    
-    # 并行启动扫描
+scan_selected_workers() (
+    local tmp_dir="$1" timeout="$2" max_jobs="$3" pid item item_num num name default system func idx elapsed
+    local pids=() numbers=() started=() funcs=() names=()
+    local i remaining next=0 completed=0 total=0
+    # 每个扫描任务独立进程组，超时时连同 du/find 等子进程停止。
+    # 关闭扫描子进程的 job control，让其后代留在同一组。
+    set -m
+    trap 'for pid in "${pids[@]}"; do
+        [[ -n "$pid" ]] || continue
+        kill -TERM -- "-$pid" 2>/dev/null || true
+        kill -KILL -- "-$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    done' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
     for item_num in "${SELECTED_ITEMS[@]}"; do
         for item in "${MENU_ITEMS[@]}"; do
             IFS='|' read -r num name default system func <<< "$item"
             [[ "$num" == "$item_num" ]] || continue
-            (
-                local idx=$(get_scan_index "$num")
-                local size="0KB"
-                scan_item "$num" "$func" "$name"
-                size="${SCAN_RESULT_SIZES[$idx]:-0KB}"
-                echo "$num|$size" > "$tmp_dir/$num"
-            ) &
-            pids+=($!)
+            numbers+=("$num")
+            funcs+=("$func")
+            names+=("$name")
             break
         done
     done
-    
-    # 等待所有扫描完成
-    for pid in "${pids[@]}"; do
-        wait "$pid" 2>/dev/null
+    total=${#numbers[@]}
+    remaining=0
+    local scan_start=$SECONDS last_report=$SECONDS
+    printf '并行扫描: %s 项，最多 %s 个任务同时运行\n' "$total" "$max_jobs"
+
+    while (( completed < total )); do
+        while (( next < total && remaining < max_jobs )); do
+            num="${numbers[$next]}"
+            func="${funcs[$next]}"
+            name="${names[$next]}"
+            (
+                set +m
+                export DISK_CLEAN_SCAN_ONLY=1
+                idx=$(get_scan_index "$num")
+                if scan_item "$num" "$func" "$name"; then
+                    printf '%s\n' "${SCAN_RESULT_SIZES[$idx]:-未估算}" > "$tmp_dir/$num"
+                else
+                    printf '%s\n' "扫描失败" > "$tmp_dir/$num"
+                fi
+            ) </dev/null >/dev/null 2>&1 &
+            pids[$next]=$!
+            started[$next]=$SECONDS
+            next=$((next + 1))
+            remaining=$((remaining + 1))
+        done
+        for ((i=0; i<next; i++)); do
+            pid="${pids[$i]}"
+            [[ -n "$pid" ]] || continue
+            elapsed=$((SECONDS - started[i]))
+            if ! kill -0 "$pid" 2>/dev/null; then
+                wait "$pid" 2>/dev/null || true
+                [[ -s "$tmp_dir/${numbers[$i]}" ]] || printf '%s\n' "扫描失败" > "$tmp_dir/${numbers[$i]}"
+                pids[$i]=""
+            elif (( elapsed >= timeout )); then
+                    kill -TERM -- "-$pid" 2>/dev/null || true
+                    kill -KILL -- "-$pid" 2>/dev/null || true
+                    wait "$pid" 2>/dev/null || true
+                    printf '超时(>%ss)\n' "$timeout" > "$tmp_dir/${numbers[$i]}"
+                    pids[$i]=""
+            fi
+            if [[ -z "${pids[$i]}" ]]; then
+                completed=$((completed + 1))
+                remaining=$((remaining - 1))
+                printf '  [%s/%s] %s %s: %s (%ss)\n' "$completed" "$total" "${numbers[$i]}" "${names[$i]}" \
+                    "$(cat "$tmp_dir/${numbers[$i]}" 2>/dev/null)" "$elapsed"
+            fi
+        done
+        if (( remaining > 0 && SECONDS - last_report >= 10 )); then
+            printf '  扫描中: 已完成 %s/%s，耗时 %ss；仍在扫描:' "$completed" "$total" "$((SECONDS - scan_start))"
+            for ((i=0; i<next; i++)); do
+                [[ -z "${pids[$i]}" ]] || printf ' %s' "${numbers[$i]}"
+            done
+            printf '\n'
+            last_report=$SECONDS
+        fi
+        (( completed < total )) || break
+        (( next >= total || remaining >= max_jobs )) || continue
+        sleep 0.2
     done
+)
+
+scan_selected_items() {
+    echo -e "\n${YELLOW}正在扫描选中的项目...${NC}"
+    SCAN_RESULT_NAMES=()
+    SCAN_RESULT_SIZES=()
+
+    local tmp_dir timeout="${SCAN_ITEM_TIMEOUT:-300}" max_jobs="${SCAN_MAX_JOBS:-6}" scan_rc=0 scan_started=$SECONDS
+    local item_num item num name default system func
+    if [[ ! "$timeout" =~ ^[1-9][0-9]{0,5}$ ]]; then
+        echo "SCAN_ITEM_TIMEOUT 必须为正整数" >&2
+        return 2
+    fi
+    if [[ ! "$max_jobs" =~ ^([1-9]|[12][0-9]|3[0-2])$ ]]; then
+        echo "SCAN_MAX_JOBS 必须为 1-32 之间的整数" >&2
+        return 2
+    fi
+    tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/disk_cleanup_scan.XXXXXX") || return 1
+    # 所有工作进程均已重定向；屏蔽 Bash 的后台 job 状态通知。
+    scan_selected_workers "$tmp_dir" "$timeout" "$max_jobs" 2>/dev/null || scan_rc=$?
     
     # 收集结果
     for item_num in "${SELECTED_ITEMS[@]}"; do
         local result_file="$tmp_dir/$item_num"
-        [[ -f "$result_file" ]] || continue
-        local result=$(cat "$result_file")
-        local result_size="${result##*|}"
+        [[ "$item_num" =~ ^[0-9]+$ ]] || continue
+        local result_size
+        result_size=$(cat "$result_file" 2>/dev/null) || result_size="扫描失败"
         local idx=$(get_scan_index "$item_num")
         # 从 MENU_ITEMS 查找名称
         local item_name=""
@@ -7662,11 +8112,13 @@ scan_selected_items() {
         done
         SCAN_RESULT_NAMES[$idx]="$item_name"
         SCAN_RESULT_SIZES[$idx]="$result_size"
+        rm -f -- "$result_file"
     done
     
-    rm -rf "$tmp_dir"
+    rmdir "$tmp_dir" || return 1
+    [[ "$scan_rc" -eq 0 ]] || return "$scan_rc"
     echo ""
-    echo -e "${GREEN}扫描完成!${NC}\n"
+    echo -e "${GREEN}扫描完成! 总耗时 $((SECONDS - scan_started)) 秒${NC}\n"
 }
 # 批量执行模式标志
 BATCH_MODE=0
@@ -7689,6 +8141,7 @@ show_help() {
   ./disk-clean.sh --all            执行所有菜单项 (含高风险/需提权操作, 不推荐定时使用)
   ./disk-clean.sh --run 1,2,6      按菜单编号执行, 逗号/空格分隔
   ./disk-clean.sh --run 17         清理重复/失效启动器入口 (.desktop)，系统级失效软链自动提权
+  ./disk-clean.sh --run 25         macOS 按规则清理失效 Launchpad 图标及残留数据（应用已卸载的幽灵图标 + 标准位置残留，逐项确认，先备份）
   ./disk-clean.sh --run 18         清理过期 Maven 失败下载标记（保留全部制品与来源元数据）
   ./disk-clean.sh --list           列出所有菜单项及编号/风险等级
 
@@ -7705,6 +8158,8 @@ Jenkins 专项（在线 API，不直接删除数据目录；需要管理员权�
 
 通用选项:
   ./disk-clean.sh --dry-run ...    预演模式: 只扫描不删除, 显示预计释放空间
+  SCAN_ITEM_TIMEOUT=300           单项扫描超时秒数；扫描阶段不弹出 sudo 密码提示
+  SCAN_MAX_JOBS=6                 最大并行扫描项数（1-32），避免磁盘 I/O 争用
   ./disk-clean.sh --quiet          静默模式: 减少输出, 仅输出摘要 (配合非交互)
   ./disk-clean.sh --help           显示此帮助
 
@@ -7824,7 +8279,7 @@ run_non_interactive() {
                 IFS='|' read -r num name default system func <<< "$entry"
                 [[ "$num" == "$item" ]] || continue
                 case "$func" in
-                    cleanup_desktop_entries|cleanup_maven_old_versions)
+                    cleanup_desktop_entries|cleanup_maven_old_versions|cleanup_launchpad_entries)
                         if menu_item_available "$system" "$func"; then "$func" || return 1; fi ;;
                 esac
                 break
@@ -8334,7 +8789,7 @@ while true; do
     fi
     
     # 步骤2: 扫描选中的项目
-    scan_selected_items
+    scan_selected_items || { echo -e "${RED}扫描已中止，请重新选择。${NC}"; continue; }
     
     # 步骤3: 保留所有选中的项（含扫描为 0/空 的项），
     # 显示阶段统一以 0KB 呈现，避免勾选项从清单中消失。
@@ -8369,10 +8824,8 @@ while true; do
         idx=$(get_scan_index "$item_num")
         name="${SCAN_RESULT_NAMES[$idx]}"
         size="${SCAN_RESULT_SIZES[$idx]:-}"
-        # 统一显示：无效/空大小一律显示 0KB
-        if ! is_selectable_scan_size "$size" && [[ "$size" != "执行时扫描" ]]; then
-            size="0KB"
-        fi
+        # 保留超时、权限不足及失败等状态，不伪装成 0KB。
+        size=$(normalize_scan_size "$size")
         printf "  ✓ %-2s %-40s " "$item_num" "$name"
         echo -e "${YELLOW}${size}${NC}"
     done

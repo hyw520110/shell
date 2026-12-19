@@ -102,10 +102,25 @@ ensure_local_bin_in_path() {
         shell_rc="$HOME/.bashrc"
     fi
 
-    if [[ -n "$shell_rc" ]] && ! grep -q 'export PATH="$HOME/.local/bin:$PATH"' "$shell_rc" 2>/dev/null; then
+    # 统一 PATH 行已含 .local/bin 则无需追加（避免重复 PATH 行与注释）
+    if [[ -n "$shell_rc" ]] && grep -q '^\s*export PATH=' "$shell_rc" 2>/dev/null; then
+        local path_line
+        path_line=$(grep '^\s*export PATH=' "$shell_rc" 2>/dev/null | head -1)
+        case "$path_line" in
+            *"$HOME/.local/bin"*|*"\$HOME/.local/bin"*) return 0 ;;
+        esac
+    fi
+
+    # 统一 PATH 行不存在或未含 .local/bin：用 envs 合并而非追加独立行
+    if [[ -n "$shell_rc" ]] && [[ -x "$HOME/.local/bin/envs" ]]; then
+        "$HOME/.local/bin/envs" add PATH="$bin_dir" "$shell_rc" 2>/dev/null || true
+        return 0
+    fi
+
+    # envs 不可用时回退追加（无注释）
+    if [[ -n "$shell_rc" ]] && ! grep -q '^\s*export PATH=' "$shell_rc" 2>/dev/null; then
         {
             echo ""
-            echo "# AI Hub Python 路径配置"
             echo 'export PATH="$HOME/.local/bin:$PATH"'
         } >> "$shell_rc" 2>/dev/null || true
     fi

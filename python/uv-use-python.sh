@@ -149,17 +149,18 @@ ensure_path_config() {
 
     log_info "检查 shell 配置: $shell_rc"
 
-    # 检查是否已有 PATH 配置
-    if grep -q 'export PATH="$HOME/.local/bin:$PATH"' "$shell_rc" 2>/dev/null; then
-        log_info "PATH 配置已存在"
+    # 检查是否已有 PATH 配置（统一 PATH 行含 .local/bin 则跳过；否则用 envs 合并，不写注释）
+    local path_line
+    path_line=$(grep '^\s*export PATH=' "$shell_rc" 2>/dev/null | head -1 || true)
+    if [[ -n "$path_line" ]] && [[ "$path_line" == *".local/bin"* ]]; then
+        log_info "PATH 已含 .local/bin，跳过"
+    elif [[ -x "$HOME/.local/bin/envs" ]]; then
+        "$HOME/.local/bin/envs" add PATH="$HOME/.local/bin" "$shell_rc" 2>/dev/null || true
+        log_info "已通过 envs 合并 PATH"
     else
         log_warn "添加 PATH 配置到 $shell_rc"
-        {
-            echo ""
-            echo "# uv Python 路径配置 (由 uv-use-python.sh 添加)"
-            echo 'export PATH="$HOME/.local/bin:$PATH"'
-        } >> "$shell_rc"
-        log_success "已添加 PATH 配置"
+        echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$shell_rc"
+        log_info "已添加 PATH 配置"
     fi
 
     # 检查 PATH 顺序（确保 ~/.local/bin 在最前面）

@@ -730,16 +730,18 @@ set_default_python() {
     print_info "  $bin_dir/python -> $uv_python_path"
     print_info "  $bin_dir/python3 -> $uv_python_path"
 
-    # 确保 PATH 配置正确
+    # 确保 PATH 配置正确（统一 PATH 行已含 .local/bin 则跳过；否则用 envs 合并，不追加独立行/注释）
     local shell_rc=$(get_shell_config_file)
-    
-    if ! grep -q 'export PATH="$HOME/.local/bin:$PATH"' "$shell_rc" 2>/dev/null; then
+    local path_line
+    path_line=$(grep '^\s*export PATH=' "$shell_rc" 2>/dev/null | head -1 || true)
+    if [[ -n "$path_line" ]] && [[ "$path_line" == *".local/bin"* ]]; then
+        print_info "PATH 已含 .local/bin，跳过"
+    elif [[ -x "$HOME/.local/bin/envs" ]]; then
+        "$HOME/.local/bin/envs" add PATH="$HOME/.local/bin" "$shell_rc" 2>/dev/null || true
+        print_info "已通过 envs 合并 PATH"
+    else
         print_info "添加 PATH 配置到 $shell_rc"
-        {
-            echo ""
-            echo "# uv Python 路径配置"
-            echo 'export PATH="$HOME/.local/bin:$PATH"'
-        } >> "$shell_rc"
+        echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$shell_rc"
     fi
 
     # 验证

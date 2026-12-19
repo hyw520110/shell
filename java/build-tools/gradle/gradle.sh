@@ -35,11 +35,14 @@ download_with_adl() {
 
     local adl_path
     if adl_path=$(find_adl); then
+        # adl 自带详细完成行（耗时/平均速度），不再重复打印
         "$adl_path" "$url" "$output_dir" "$filename"
     elif command -v curl >/dev/null 2>&1; then
         curl -L --fail -o "$output" "$url"
+        info "下载完成: $filename"
     elif command -v wget >/dev/null 2>&1; then
         wget -O "$output" "$url"
+        info "下载完成: $filename"
     else
         echo "错误: 未找到可用下载工具，请安装 adl、curl 或 wget"
         return 1
@@ -106,24 +109,16 @@ normalize_install_dir() {
 }
 
 # === 工具函数 ===
-print_info() {
-    echo -e "${BLUE}[INFO]${NC} $*"
+info() {
+    echo -e "${BLUE}[INFO]  $*"
 }
 
-print_success() {
-    echo -e "${GREEN}[SUCCESS]${NC} $*"
+warn() {
+    echo -e "${YELLOW}[WARN]  $*"
 }
 
-print_warning() {
-    echo -e "${YELLOW}[WARNING]${NC} $*"
-}
-
-print_error() {
-    echo -e "${RED}[ERROR]${NC} $*" >&2
-}
-
-print_header() {
-    echo -e "${CYAN}${BOLD}>>> $*${NC}"
+error() {
+    echo -e "${RED}[ERROR]  $*" >&2
 }
 
 # === 显示帮助信息 ===
@@ -248,8 +243,8 @@ parse_arguments() {
                         USE_MIRROR="$OFFICIAL_MIRROR"
                         ;;
                     *)
-                        print_error "不支持的镜像源: $2"
-                        print_info "支持的镜像源: aliyun, huawei, tencent, official"
+                        error "不支持的镜像源: $2"
+                        info "支持的镜像源: aliyun, huawei, tencent, official"
                         exit 1
                         ;;
                 esac
@@ -272,7 +267,7 @@ parse_arguments() {
                 shift
                 ;;
             *)
-                print_error "未知选项: $1"
+                error "未知选项: $1"
                 show_usage
                 exit 1
                 ;;
@@ -291,8 +286,8 @@ check_dependencies() {
     done
 
     if [ ${#missing_deps[@]} -gt 0 ]; then
-        print_error "缺少依赖: ${missing_deps[*]}"
-        print_info "请先安装缺少的依赖，然后重试"
+        error "缺少依赖: ${missing_deps[*]}"
+        info "请先安装缺少的依赖，然后重试"
         exit 1
     fi
 }
@@ -330,28 +325,27 @@ download_gradle() {
 
     # 检查文件是否已存在且有效
     if check_file_valid "$archive_file" 1000000; then  # 至少1MB
-        print_info "文件已存在且有效: $archive_file"
+        info "文件已存在且有效: $archive_file"
         return 0
     fi
 
-    print_header "下载Gradle..."
+    # adl 路径自带详细完成行（耗时/速度），不再重复打印；
+    # curl/wget 回退路径的完成行由 download_with_adl 统一输出
     download_with_adl "$download_url" "$archive_file"
 
     # 验证下载的文件
     if ! check_file_valid "$archive_file" 1000000; then
-        print_error "下载的文件无效或太小"
+        error "下载的文件无效或太小"
         rm -f "$archive_file"
         exit 1
     fi
 
     # 检查压缩包是否有效
     if ! unzip -t "$archive_file" &> /dev/null; then
-        print_error "下载的文件不是有效的zip文件"
+        error "下载的文件不是有效的zip文件"
         rm -f "$archive_file"
         exit 1
     fi
-
-    print_success "下载完成: $filename"
 }
 
 # === 安装Gradle ===
@@ -363,15 +357,12 @@ install_gradle() {
     local filename="gradle-${GRADLE_VERSION}-bin.zip"
     archive_file="$DOWNLOAD_DIR/$filename"
 
-    print_info "准备安装 Gradle $GRADLE_VERSION"
-    print_info "安装目录: $INSTALL_DIR"
-    print_info "Gradle User Home: $GRADLE_USER_HOME"
-    print_info "镜像源: $USE_MIRROR"
+    info "准备安装 Gradle $GRADLE_VERSION (镜像: $USE_MIRROR)"
 
     if [ "$DRY_RUN" = true ]; then
-        print_info "试运行模式: 将下载 $download_url"
-        print_info "将下载到: $archive_file"
-        print_info "将解压到 $INSTALL_DIR"
+        info "试运行模式: 将下载 $download_url"
+        info "将下载到: $archive_file"
+        info "将解压到 $INSTALL_DIR"
         return 0
     fi
 
@@ -381,11 +372,9 @@ install_gradle() {
     # 下载Gradle
     download_gradle "$download_url" "$archive_file"
 
-    print_header "解压Gradle..."
-
     # 删除旧的安装目录
     if [ -d "$INSTALL_DIR/gradle-$GRADLE_VERSION" ]; then
-        print_warning "删除现有安装目录: $INSTALL_DIR/gradle-$GRADLE_VERSION"
+        warn "删除现有安装目录: $INSTALL_DIR/gradle-$GRADLE_VERSION"
         rm -rf "$INSTALL_DIR/gradle-$GRADLE_VERSION"
     fi
 
@@ -394,19 +383,19 @@ install_gradle() {
 
     # 解压Gradle
     if ! unzip -q "$archive_file" -d "$INSTALL_DIR"; then
-        print_error "解压失败"
+        error "解压失败"
         rm -rf "$INSTALL_DIR/gradle-$GRADLE_VERSION"
         exit 1
     fi
 
-    print_success "解压完成"
+    info "解压完成"
 
     # 创建符号链接
     if [ -L "$INSTALL_DIR/gradle-current" ]; then
         rm "$INSTALL_DIR/gradle-current"
     fi
     ln -sf "$INSTALL_DIR/gradle-$GRADLE_VERSION" "$INSTALL_DIR/gradle-current"
-    print_success "创建符号链接: $INSTALL_DIR/gradle-current"
+    info "创建符号链接: $INSTALL_DIR/gradle-current"
 
     # 配置Gradle镜像源
     configure_gradle_mirror
@@ -417,8 +406,6 @@ install_gradle() {
 
 # === 配置Gradle镜像源 ===
 configure_gradle_mirror() {
-    print_header "配置Gradle镜像源..."
-
     # 创建gradle配置目录
     local gradle_config_dir="$GRADLE_USER_HOME"
     mkdir -p "$gradle_config_dir"
@@ -455,137 +442,104 @@ allprojects {
 }
 EOF
 
-    print_success "Gradle镜像源配置完成: $init_file"
+    info "Gradle镜像源配置完成: $init_file"
 }
 
-# === 配置shell环境 ===
+# === 配置shell环境（统一走 envs：变量更新 + PATH 合并进统一行，禁止追加独立 PATH 行）===
 configure_shell() {
     if [ "$SKIP_SHELL_CONFIG" = true ]; then
-        print_info "跳过shell配置"
+        info "跳过shell配置"
         return 0
     fi
 
     if [ "$DRY_RUN" = true ]; then
-        print_info "试运行: 将配置shell环境变量"
+        info "试运行: 将配置shell环境变量"
         return 0
     fi
 
     local config_file
     config_file=$(get_shell_config_file)
 
-    print_info "配置shell环境: $config_file"
-
-    # 检查是否已配置
-    if grep -q "GRADLE_HOME" "$config_file" 2>/dev/null; then
-        if [ "$FORCE_REINSTALL" = false ]; then
-            print_warning "Gradle环境变量已配置，跳过添加"
-            print_info "使用 --force 选项强制重新配置"
-            return 0
-        fi
-
-        # 删除旧的Gradle配置
-        print_info "删除旧的Gradle配置..."
-        if [[ "$(uname)" == "Darwin" ]]; then
-            sed -i '' '/# Gradle环境配置/,/^$/d' "$config_file" 2>/dev/null || true
-        else
-            sed -i '/# Gradle环境配置/,/^$/d' "$config_file" 2>/dev/null || true
-        fi
-    fi
-
-    # 添加新的Gradle配置
-    cat >> "$config_file" << 'EOF'
+    # envs 脚本（与本脚本同仓库: <repo>/os/envs；gradle.sh 位于 java/build-tools/gradle/）
+    local envs_script="$SCRIPT_DIR/../../../os/envs"
+    if [ ! -f "$envs_script" ]; then
+        warn "未找到 $envs_script，回退手动写入配置块"
+        cat >> "$config_file" <<EOF
 
 # Gradle环境配置
-export GRADLE_HOME=$HOME/.gradle/gradle-current
-export PATH=$GRADLE_HOME/bin:$PATH
-export GRADLE_USER_HOME=$HOME/.gradle
+export GRADLE_HOME=$INSTALL_DIR/gradle-current
+export PATH=\$GRADLE_HOME/bin:\$PATH
+export GRADLE_USER_HOME=$GRADLE_USER_HOME
 EOF
-
-    # 替换为实际的路径
-    if [[ "$(uname)" == "Darwin" ]]; then
-        sed -i '' "s|export GRADLE_HOME=\$HOME/.gradle/gradle-current|export GRADLE_HOME=$INSTALL_DIR/gradle-current|" "$config_file"
-        sed -i '' "s|export GRADLE_USER_HOME=\$HOME/.gradle|export GRADLE_USER_HOME=$GRADLE_USER_HOME|" "$config_file"
-    else
-        sed -i "s|export GRADLE_HOME=\$HOME/.gradle/gradle-current|export GRADLE_HOME=$INSTALL_DIR/gradle-current|" "$config_file"
-        sed -i "s|export GRADLE_USER_HOME=\$HOME/.gradle|export GRADLE_USER_HOME=$GRADLE_USER_HOME|" "$config_file"
+        info "Gradle环境变量已配置（legacy 回退模式）"
+        return 0
     fi
 
-    print_success "Gradle环境变量已配置"
+    # envs add: 更新变量；GRADLE_HOME 还会自动把 \$GRADLE_HOME/bin 并入统一 PATH 行（去重）
+    "$envs_script" add GRADLE_HOME="$INSTALL_DIR/gradle-current" "$config_file"
+    "$envs_script" add GRADLE_USER_HOME="$GRADLE_USER_HOME" "$config_file"
+    info "Gradle环境变量已配置 (PATH 已合并进统一行)"
 }
 
 # === 验证安装 ===
 verify_installation() {
-    print_header "验证安装..."
-
-    # 临时添加到PATH
     export PATH="$INSTALL_DIR/gradle-current/bin:$PATH"
 
     if ! command -v gradle &> /dev/null; then
-        print_error "Gradle未正确安装或不在PATH中"
-        print_info "请执行以下命令使配置生效:"
-        print_info "  source $(get_shell_config_file)"
-        print_info "或者重启终端"
+        error "Gradle未正确安装或不在PATH中"
+        info "请执行: source $(get_shell_config_file)"
         return 1
     fi
 
     local installed_version
     installed_version=$(gradle --version | grep "Gradle" | head -1)
-    print_success "Gradle安装成功!"
-    print_info "版本: $installed_version"
-    print_info "GRADLE_HOME: $INSTALL_DIR/gradle-current"
-    print_info "GRADLE_USER_HOME: $GRADLE_USER_HOME"
-
-    # 测试Gradle命令
-    if gradle --version &> /dev/null; then
-        print_success "Gradle命令测试通过"
-    else
-        print_warning "Gradle命令测试失败，请检查环境配置"
-    fi
-
+    info "Gradle安装成功: $installed_version"
     return 0
 }
 
 # === 卸载Gradle ===
 uninstall_gradle() {
-    print_header "卸载Gradle..."
-
     if [ "$DRY_RUN" = true ]; then
-        print_info "试运行: 将删除以下内容:"
-        print_info "  安装目录: $INSTALL_DIR"
-        print_info "  Gradle配置: $GRADLE_USER_HOME"
+        info "试运行: 将删除以下内容:"
+        info "  安装目录: $INSTALL_DIR"
+        info "  Gradle配置: $GRADLE_USER_HOME"
         return 0
     fi
 
     # 删除安装目录
     if [ -d "$INSTALL_DIR" ]; then
-        print_info "删除安装目录: $INSTALL_DIR"
+        info "删除安装目录: $INSTALL_DIR"
         rm -rf "$INSTALL_DIR"
     else
-        print_warning "安装目录不存在: $INSTALL_DIR"
+        warn "安装目录不存在: $INSTALL_DIR"
     fi
 
-    # 清理shell配置
-    local config_file
+    # 清理shell配置（envs 移除变量并同步清理 PATH 派生条目）
+    local config_file envs_script
     config_file=$(get_shell_config_file)
-
-    if [ -f "$config_file" ] && grep -q "Gradle环境配置" "$config_file"; then
-        print_info "清理shell配置: $config_file"
-        if [[ "$(uname)" == "Darwin" ]]; then
-            sed -i '' '/# Gradle环境配置/,/^$/d' "$config_file"
-        else
-            sed -i '/# Gradle环境配置/,/^$/d' "$config_file"
+    envs_script="$SCRIPT_DIR/../../../os/envs"
+    if [ -f "$envs_script" ]; then
+        "$envs_script" remove GRADLE_HOME "$config_file" 2>/dev/null || true
+        "$envs_script" remove GRADLE_USER_HOME "$config_file" 2>/dev/null || true
+        info "Shell配置已清理 (变量 + PATH 派生条目)"
+    else
+        # legacy: 删除旧配置块
+        if [ -f "$config_file" ] && grep -q "Gradle环境配置" "$config_file" 2>/dev/null; then
+            if [[ "$(uname)" == "Darwin" ]]; then
+                sed -i '' '/# Gradle环境配置/,/^$/d' "$config_file"
+            else
+                sed -i '/# Gradle环境配置/,/^$/d' "$config_file"
+            fi
+            info "Shell配置已清理"
         fi
-        print_success "Shell配置已清理"
     fi
 
-    print_success "Gradle卸载完成"
-    print_info "请重启终端或执行: source $config_file"
+    info "Gradle卸载完成"
+    info "请重启终端或执行: source $config_file"
 }
 
 # === 主函数 ===
 main() {
-    print_header "Gradle一键安装配置脚本"
-
     # 解析参数
     parse_arguments "$@"
 
@@ -600,23 +554,8 @@ main() {
 
     # 检查是否已安装
     if check_gradle_installed && [ "$FORCE_REINSTALL" = false ]; then
-        print_info "Gradle已安装"
-        print_info "使用 --force 选项强制重新安装"
-
-        # 尝试获取版本信息
-        if command -v gradle &> /dev/null; then
-            local current_version
-            current_version=$(gradle --version | grep "Gradle" | head -1)
-            print_info "当前版本: $current_version"
-
-            # 显示当前配置
-            print_info "当前配置:"
-            print_info "  GRADLE_HOME: $(gradle --version | grep 'GRADLE_HOME' | awk '{print $2}')"
-            print_info "  GRADLE_USER_HOME: $(gradle --version | grep 'Gradle user home' | awk '{print $4}')"
-        else
-            print_info "  命令尚未加载到 PATH，请执行: source $(get_shell_config_file)"
-        fi
-
+        info "Gradle已安装 ($(gradle --version 2>/dev/null | grep 'Gradle' | head -1))"
+        info "使用 --force 强制重装"
         return 0
     fi
 
@@ -629,16 +568,9 @@ main() {
     # 验证安装
     verify_installation
 
-    print_header "安装完成!"
-    print_success "Gradle已成功安装并配置"
-
     if [ "$SKIP_SHELL_CONFIG" = false ]; then
-        print_info "请执行以下命令使配置生效:"
-        print_info "  source $(get_shell_config_file)"
-        print_info "或者重启终端"
+        info "执行 source $(get_shell_config_file) 使配置生效"
     fi
-
-    print_info "开始使用Gradle吧!"
 }
 
 # === 执行主函数 ===
