@@ -3,11 +3,11 @@
 # build-convert.sh — Maven <-> Gradle 构建文件转换工具（纯 Bash，无 Python）
 #
 # 用法:
-#   bash build-convert.sh --to gradle [--project-dir DIR] [--apply]
-#   bash build-convert.sh --to maven  [--project-dir DIR] [--apply]
+#   bash build-convert.sh -t gradle [-p DIR]
+#   bash build-convert.sh --to gradle [--project-dir DIR] [--dry-run]
 #
-# 默认 dry-run：只打印将生成的文件内容与映射摘要，不写入；
-# --apply 才写入（原件备份到 <项目>/.build-convert-backup/<时间戳>/）。
+# 默认直接写入；--dry-run 只打印将生成的文件内容与映射摘要，不写入。
+# 写入时原件备份到 <项目>/.build-convert-backup/<时间戳>/。
 #
 # 转换覆盖常用 80%：坐标、依赖 scope 映射、Spring Boot 插件、编译版本、属性。
 # 不支持项（profiles、assembly 描述符、flatten、shade、version catalog、Kotlin DSL、
@@ -27,7 +27,7 @@ log_error() { echo -e "$(date '+%Y-%m-%d %H:%M:%S') ${RED}[ERROR]${NC} $*" >&2; 
 # --- 全局状态 ---
 TARGET_SYSTEM=""
 PROJECT_DIR=""
-APPLY=false
+DRY_RUN=false
 WARNINGS=()
 BACKUP_DIR=""
 MODULE_COUNT=0
@@ -58,28 +58,92 @@ strip_xml_comments() {
     }' "$1" 2>/dev/null
 }
 
+# 剥离顶层 <parent>...</parent> 块（避免坐标误取到 parent）
+strip_xml_parent_block() {
+    awk '
+    BEGIN { in_parent = 0 }
+    {
+        line = $0
+        out = ""
+        while (length(line) > 0) {
+            if (!in_parent) {
+                s = index(line, "<parent")
+                if (s > 0) {
+                    out = out substr(line, 1, s - 1)
+                    line = substr(line, s)
+                    e = index(line, "</parent>")
+                    if (e > 0) {
+                        line = substr(line, e + 9)
+                        in_parent = 0
+                    } else {
+                        in_parent = 1
+                        line = ""
+                    }
+                } else {
+                    out = out line
+                    line = ""
+                }
+            } else {
+                e = index(line, "</parent>")
+                if (e > 0) {
+                    line = substr(line, e + 9)
+                    in_parent = 0
+                } else {
+                    line = ""
+                }
+            }
+        }
+        print out
+    }'
+}
+
+pom_project_field() { # $1=pom 文件 $2=标签（只取项目自身坐标区）
+    [ -f "$1" ] || return 0
+    # 自身坐标只可能出现在 <dependencies>/<dependencyManagement>/<build>/<profiles> 之前；
+    # 不截断时 sed 会把依赖块里首个 <groupId>/<version> 误当成项目坐标。
+    strip_xml_comments "$1" | strip_xml_parent_block \
+        | awk '/<dependencies[ >]/ || /<dependencyManagement[ >]/ || /<build[ >]/ || /<profiles[ >]/ { exit } { print }' \
+        | sed -n "s/.*<$2>\\([^<]*\\)<\\/$2>.*/\\1/p" | head -1
+}
+
+pom_parent_field() { # $1=pom 文件 $2=标签（仅读 parent 块）
+    [ -f "$1" ] || return 0
+    strip_xml_comments "$1" | awk -v tag="$2" '
+        /<parent[ >]/ { in_parent=1 }
+        in_parent && $0 ~ "<" tag ">" {
+            line=$0
+            sub(".*<" tag ">", "", line)
+            sub("</" tag ">.*", "", line)
+            print line
+            exit
+        }
+        /<\/parent>/ { in_parent=0 }
+    ' | head -1
+}
+
 pom_field() { # $1=pom 文件 $2=标签
     [ -f "$1" ] || return 0
     strip_xml_comments "$1" | sed -n "s/.*<$2>\([^<]*\)<\/$2>.*/\1/p" | head -1
 }
 
-# 解析 pom 依赖：<dependency> 块逐行输出 groupId|artifactId|version|scope|exclusions
+# 解析 pom 依赖：<dependency> 块逐行输出 groupId|artifactId|version|scope|exclusions|classifier
 pom_dependencies() {
     local pom=$1
     [ -f "$pom" ] || return 0
     strip_xml_comments "$pom" | awk '
-        BEGIN { RS="<"; FS=">"; in_dep=0; in_dm=0; in_ex=0; g=""; a=""; v=""; s=""; ex="" }
+        BEGIN { RS="<"; FS=">"; in_dep=0; in_dm=0; in_ex=0; g=""; a=""; v=""; s=""; ex=""; c="" }
         $1=="dependencyManagement" { in_dm=1; next }
         $1=="/dependencyManagement" { in_dm=0; next }
         in_dm { next }
-        $1=="dependency" { in_dep=1; g=""; a=""; v=""; s=""; ex=""; in_ex=0; next }
-        $1=="/dependency" { if (in_dep && a != "") print g "|" a "|" v "|" s "|" ex; in_dep=0; next }
+        $1=="dependency" { in_dep=1; g=""; a=""; v=""; s=""; ex=""; c=""; in_ex=0; next }
+        $1=="/dependency" { if (in_dep && a != "") print g "|" a "|" v "|" s "|" ex "|" c; in_dep=0; next }
         $1=="exclusions" { in_ex=1; next }
         $1=="/exclusions" { in_ex=0; next }
         in_dep && !in_ex && $1=="groupId" { g=$2 }
         in_dep && !in_ex && $1=="artifactId" { a=$2 }
         in_dep && !in_ex && $1=="version" { v=$2 }
         in_dep && !in_ex && $1=="scope" { s=$2 }
+        in_dep && !in_ex && $1=="classifier" { c=$2 }
         in_dep && in_ex && $1=="groupId" { ex = ex (ex==""?"":" ") $2 ":" }
         in_dep && in_ex && $1=="artifactId" { ex = ex $2 }
     '
@@ -95,6 +159,76 @@ pom_properties() {
         $1=="/properties" { in_prop=0; next }
         in_prop && $1 != "" && $1 != "/properties" { print $1 "=" $2 }
     '
+}
+
+pom_property_value() { # $1=pom $2=key
+    local pom=$1 key=$2
+    [ -f "$pom" ] || return 0
+    pom_properties "$pom" | awk -F= -v k="$key" '$1==k {print substr($0, index($0,$2)); exit}'
+}
+
+# 解析 <dependencyManagement> 显式管理的版本：输出 groupId:artifactId=version（展开 ${prop} 属性）
+pom_managed_versions() {
+    local pom=$1 props
+    [ -f "$pom" ] || return 0
+    props=$(pom_properties "$pom")
+    strip_xml_comments "$pom" | awk '
+        BEGIN { RS="<"; FS=">"; in_dm=0; in_dep=0; g=""; a=""; v="" }
+        $1=="dependencyManagement" { in_dm=1; next }
+        $1=="/dependencyManagement" { in_dm=0; next }
+        in_dm && $1=="dependency" { in_dep=1; g=""; a=""; v=""; next }
+        in_dm && $1=="/dependency" { if (in_dep && g!="" && a!="" && v!="") print g ":" a "=" v; in_dep=0; next }
+        in_dm && in_dep && $1=="groupId" { g=$2 }
+        in_dm && in_dep && $1=="artifactId" { a=$2 }
+        in_dm && in_dep && $1=="version" { v=$2 }
+    ' | while IFS='=' read -r key val; do
+        local p pv
+        while [[ "$val" =~ \$\{([^}]+)\} ]]; do
+            p="${BASH_REMATCH[1]}"
+            pv=$(printf '%s\n' "$props" | awk -F= -v k="$p" '$1==k {print substr($0, index($0,"=")+1); exit}')
+            [ -n "$pv" ] || break
+            val="${val/\$\{$p\}/$pv}"
+        done
+        printf '%s=%s\n' "$key" "$val"
+    done
+}
+
+managed_version_lookup() { # $1=managed map $2=groupId $3=artifactId
+    printf '%s\n' "$1" | awk -F= -v k="$2:$3" '$1==k {print substr($0, index($0,"=")+1); exit}'
+}
+
+# 本地 Spring Boot BOM 属性（尽力而为；用于推断带 classifier 依赖的版本）
+spring_boot_bom_props() { # $1=boot_ver
+    local bom="$HOME/.m2/repository/org/springframework/boot/spring-boot-dependencies/$1/spring-boot-dependencies-$1.pom"
+    [ -f "$bom" ] || return 0
+    strip_xml_comments "$bom" | awk '
+        BEGIN { RS="<"; FS=">"; in_prop=0 }
+        $1=="properties" { in_prop=1; next }
+        $1=="/properties" { in_prop=0; next }
+        in_prop && $1 != "" && $1 != "/properties" { print $1 "=" $2 }
+    '
+}
+
+bom_version_for_group() { # $1=groupId $2=boot_ver；按 group 末段.version 匹配 BOM 属性
+    [ -n "$2" ] || return 0
+    local prop="${1##*.}.version"
+    spring_boot_bom_props "$2" | awk -F= -v k="$prop" '$1==k {print substr($0, index($0,"=")+1); exit}'
+}
+
+# 根 pom 与 Spring Boot BOM 同名但值不同的 *.version 属性：导入 BOM 时需用 bomProperty 覆盖，
+# 否则 Gradle 的 platform 按最高版本胜出会升级依赖，与 Maven dependencyManagement 语义不等价。
+bom_property_overrides() { # $1=root_pom $2=boot_ver；输出 key=value
+    local root_pom=$1 boot_ver=$2 bom_props root_props
+    [ -n "$boot_ver" ] || return 0
+    bom_props=$(spring_boot_bom_props "$boot_ver")
+    [ -n "$bom_props" ] || return 0
+    root_props=$(pom_properties "$root_pom")
+    while IFS='=' read -r key val; do
+        case "$key" in *.version) ;; *) continue ;; esac
+        local bv
+        bv=$(printf '%s\n' "$bom_props" | awk -F= -v k="$key" '$1==k {print substr($0, index($0,"=")+1); exit}')
+        [ -n "$bv" ] && [ "$bv" != "$val" ] && printf '%s=%s\n' "$key" "$val"
+    done <<< "$root_props"
 }
 
 pom_has_plugin() { # $1=pom $2=插件 artifactId
@@ -114,29 +248,38 @@ maven2gradle() {
     local root_pom="$PROJECT_DIR/pom.xml"
     [ -f "$root_pom" ] || die "未找到根 pom.xml: $root_pom"
 
-    local group artifact version packaging
-    group=$(pom_field "$root_pom" groupId)
-    artifact=$(pom_field "$root_pom" artifactId)
-    version=$(pom_field "$root_pom" version)
-    packaging=$(pom_field "$root_pom" packaging)
+    local group artifact version packaging parent_gid parent_artifact managed_versions managed_count bom_overrides
+    # 根 pom dependencyManagement 显式版本需映射到 Gradle 坐标，否则 Gradle 无版本可解析
+    managed_versions=$(pom_managed_versions "$root_pom")
+    managed_count=$(printf '%s\n' "$managed_versions" | grep -c '=' || true)
+    # 根 pom 覆盖 BOM 同名属性时，导入 BOM 需用 bomProperty 覆盖，保持 Maven 依赖版本语义
+    bom_overrides=$(bom_property_overrides "$root_pom" "$(pom_parent_field "$root_pom" version)")
+    group=$(pom_project_field "$root_pom" groupId)
+    artifact=$(pom_project_field "$root_pom" artifactId)
+    version=$(pom_project_field "$root_pom" version)
+    packaging=$(pom_project_field "$root_pom" packaging)
+    parent_gid=$(pom_parent_field "$root_pom" groupId)
+    parent_artifact=$(pom_parent_field "$root_pom" artifactId)
     [ -n "$packaging" ] || packaging=jar
 
     # 坐标继承：自身缺失时从 parent 解析（parent 在项目内时）
     if [ -z "$group" ] || [ -z "$version" ]; then
         local parent_rel
-        parent_rel=$(strip_xml_comments "$root_pom" | sed -n "s/.*<relativePath>\([^<]*\)<\/relativePath>.*/\1/p" | head -1)
+        parent_rel=$(strip_xml_comments "$root_pom" | sed -n "s/.*<relativePath>\\([^<]*\\)<\\/relativePath>.*/\\1/p" | head -1)
         [ -n "$parent_rel" ] || parent_rel=../pom.xml
         local parent_pom="$PROJECT_DIR/$parent_rel"
         case "$parent_pom" in
             "$PROJECT_DIR"/*) ;;
             *) parent_pom="";;
         esac
-        if [ -z "$group" ] && [ -f "$parent_pom" ]; then group=$(pom_field "$parent_pom" groupId); fi
-        if [ -z "$version" ] && [ -f "$parent_pom" ]; then version=$(pom_field "$parent_pom" version); fi
+        if [ -z "$group" ] && [ -f "$parent_pom" ]; then group=$(pom_project_field "$parent_pom" groupId); fi
+        if [ -z "$version" ] && [ -f "$parent_pom" ]; then version=$(pom_project_field "$parent_pom" version); fi
     fi
-    [ -n "$artifact" ] || die "根 pom 缺少 artifactId（parent 也无法解析）"
-    [ -n "$group" ]   || { WARNINGS+=("根 pom groupId 缺失且 parent 不在项目内，需人工填写"); group="GROUP_ID_TODO"; }
-    [ -n "$version" ] || { WARNINGS+=("根 pom version 缺失且 parent 不在项目内，需人工填写"); version="0.0.1-SNAPSHOT"; }
+    [ -z "$group" ] && group="$parent_gid"
+    [ -z "$version" ] && version=$(pom_parent_field "$root_pom" version)
+    [ -n "$artifact" ] || die "根 pom 缺少 artifactId"
+    [ -n "$group" ]   || { WARNINGS+=("根 pom groupId 缺失且 parent 不可解析，需人工填写"); group="GROUP_ID_TODO"; }
+    [ -n "$version" ] || { WARNINGS+=("根 pom version 缺失且 parent 不可解析，需人工填写"); version="0.0.1-SNAPSHOT"; }
 
     # 属性 -> 编译版本
     local java_version=""
@@ -166,8 +309,17 @@ maven2gradle() {
     done < <(root_modules "$root_pom")
     MODULE_COUNT=${#pom_list[@]}
 
-    # settings.gradle
-    local settings_content="rootProject.name = '$artifact'\n"
+    # settings.gradle（project name 优先用项目自身 artifactId；与外部 parent 同名时回退到目录名）
+    local project_name="$artifact"
+    if [ -n "$parent_artifact" ] && [ "$artifact" = "$parent_artifact" ]; then
+        project_name="$(basename "$PROJECT_DIR")"
+        WARNINGS+=("根 pom artifactId 与 parent 相同（$artifact），settings.gradle 的 rootProject.name 已改为目录名 '$project_name'；如需其他名称请手动调整")
+    fi
+    local settings_content=""
+    if pom_has_plugin "$root_pom" spring-boot-maven-plugin || grep -q "spring-boot" "$root_pom" 2>/dev/null; then
+        settings_content+="pluginManagement {\n    repositories {\n        mavenLocal()\n        mavenCentral()\n        gradlePluginPortal()\n    }\n}\n\n"
+    fi
+    settings_content+="rootProject.name = '$project_name'\n"
     if [ "$MODULE_COUNT" -gt 1 ]; then
         while IFS= read -r mod; do
             [ -n "$mod" ] && settings_content+="include '$mod'\n"
@@ -183,13 +335,13 @@ maven2gradle() {
         if [ "$pom_abs" != "$root_pom" ]; then
             mod_rel="${pom_abs#$PROJECT_DIR/}"
             mod_rel="${mod_rel%/pom.xml}"
-            m_artifact=$(pom_field "$pom_abs" artifactId)
+            m_artifact=$(pom_project_field "$pom_abs" artifactId)
             [ -n "$m_artifact" ] || m_artifact=$(basename "$mod_rel")
             local m_group2
-            m_group2=$(pom_field "$pom_abs" groupId)
+            m_group2=$(pom_project_field "$pom_abs" groupId)
             [ -n "$m_group2" ] && m_group="$m_group2"
             local m_version2
-            m_version2=$(pom_field "$pom_abs" version)
+            m_version2=$(pom_project_field "$pom_abs" version)
             [ -n "$m_version2" ] && m_version="$m_version2"
             while IFS='=' read -r key val; do
                 case "$key" in
@@ -204,55 +356,143 @@ maven2gradle() {
         local gradle_file="$PROJECT_DIR/build.gradle"
         [ -n "$mod_rel" ] && gradle_file="$PROJECT_DIR/$mod_rel/build.gradle"
 
-        local content="plugins {\n    id 'java'\n"
-        pom_has_plugin "$pom_abs" spring-boot-maven-plugin && content+="    id 'org.springframework.boot'\n"
+        local is_aggregator=false
+        local m_packaging
+        m_packaging=$(pom_project_field "$pom_abs" packaging)
+        [ -z "$m_packaging" ] && [ "$pom_abs" = "$root_pom" ] && m_packaging="$packaging"
+        [ "$m_packaging" = "pom" ] && is_aggregator=true
+
+        local boot_ver=""
+        boot_ver=$(pom_parent_field "$root_pom" version)
+        [ -n "$boot_ver" ] || boot_ver=$(pom_property_value "$pom_abs" "spring-boot.version")
+
+        local content="plugins {\n"
+        if [ "$is_aggregator" = true ]; then
+            content+="    id 'base'\n"
+        else
+            content+="    id 'java-library'\n"
+            # Maven 语义的 BOM 导入：避免 Gradle 原生 platform 的最高版本升级破坏根 pom 版本覆盖
+            content+="    id 'io.spring.dependency-management' version '1.1.7'\n"
+        fi
+        # 不打 fatjar：不把 spring-boot-maven-plugin 映射为 org.springframework.boot/bootJar
         content+="}\n\n"
         content+="group = '$m_group'\nversion = '$m_version'\n"
-        [ -n "$m_java" ] && content+="java {\n    sourceCompatibility = '${m_java}'\n}\n\n"
-        [ -n "$m_java" ] || WARNINGS+=("${mod_rel}：未解析到 java.version/maven.compiler.source，需人工设置 sourceCompatibility")
+        if [ "$is_aggregator" != true ]; then
+            [ -n "$m_java" ] && content+="java {\n    sourceCompatibility = '${m_java}'\n    targetCompatibility = '${m_java}'\n}\n\n"
+            [ -n "$m_java" ] || WARNINGS+=("${mod_rel:-root}：未解析到 java.version/maven.compiler.source，需人工设置 sourceCompatibility")
+            content+="test {\n    useJUnitPlatform()\n    systemProperty 'java.awt.headless', 'true'\n}\n\n"
+        fi
+        content+="\nrepositories {\n    mavenLocal()\n    mavenCentral()\n}\n\n"
+        local bk bv
+        if [ "$is_aggregator" != true ] && [ -n "$boot_ver" ] && [ "$parent_artifact" = "spring-boot-starter-parent" ]; then
+            content+="dependencyManagement {\n    imports {\n        mavenBom(\"org.springframework.boot:spring-boot-dependencies:${boot_ver}\") {\n"
+            while IFS='=' read -r bk bv; do
+                [ -n "$bk" ] || continue
+                content+="            bomProperty '$bk', '$bv'\n"
+            done <<< "$bom_overrides"
+            content+="        }\n    }\n}\n\n"
+        fi
+
+        # dependencyManagement 显式版本已映射；其余依赖版本由 Spring Boot BOM 解析
+        if [ "$pom_abs" = "$root_pom" ] && strip_xml_comments "$root_pom" | grep -q "<dependencyManagement>"; then
+            if [ -z "$boot_ver" ] || [ "$parent_artifact" != "spring-boot-starter-parent" ]; then
+                WARNINGS+=("已映射 ${managed_count} 个显式版本，但未识别到 Spring Boot parent BOM，需人工核对剩余依赖版本")
+            fi
+        fi
 
         # 依赖 scope 映射
-        content+="dependencies {\n"
-        local dep_line g a v s ex mapped
-        while IFS='|' read -r g a v s ex; do
-            [ -n "$a" ] || continue
-            case "$s" in
-                test) mapped="testImplementation" ;;
-                provided) mapped="compileOnly" ;;
-                runtime) mapped="runtimeOnly" ;;
-                system) WARNINGS+=("system scope 依赖已跳过（需人工核对）: $g:$a"); continue ;;
-                api) mapped="api" ;;
-                *) mapped="implementation" ;;
-            esac
-            if [ -n "$ex" ]; then
-                # exclusion 存在时只输出配置块形式（避免重复依赖行）
-                content+="    $mapped('$g:$a${v:+:$v}') {\n"
-                local ex_pair
-                for ex_pair in $ex; do
-                    content+="        exclude group: '${ex_pair%:*}', module: '${ex_pair#*:}'\n"
-                done
-                content+="    }\n"
-            else
-                content+="    $mapped '$g:$a"
-                [ -n "$v" ] && content+=":$v"
-                content+="'\n"
-            fi
-        done < <(pom_dependencies "$pom_abs")
-        content+="}\n"
+        if [ "$is_aggregator" != true ]; then
+            content+="dependencies {\n"
+            local dep_line g a v s ex c mapped dep_notation
+            local has_lombok=false lombok_ver
+            while IFS='|' read -r g a v s ex c; do
+                [ -n "$a" ] || continue
+                case "$s" in
+                    test) mapped="testImplementation" ;;
+                    provided) mapped="compileOnly" ;;
+                    runtime) mapped="runtimeOnly" ;;
+                    system) WARNINGS+=("system scope 依赖已跳过（需人工核对）: $g:$a"); continue ;;
+                    api) mapped="api" ;;
+                    # Maven compile scope 对下游模块传递；Gradle implementation 不传递，故用 api
+                    *) mapped="api" ;;
+                esac
+                # 内部模块依赖（groupId+artifactId 匹配本项目模块）转为 project()
+                local is_internal=false mod
+                while IFS= read -r mod; do
+                    [ -n "$mod" ] || continue
+                    local mod_pom="$PROJECT_DIR/$mod/pom.xml"
+                    local mod_a mod_g
+                    mod_a=$(pom_project_field "$mod_pom" artifactId)
+                    [ -n "$mod_a" ] || mod_a="$mod"
+                    mod_g=$(pom_project_field "$mod_pom" groupId)
+                    [ -n "$mod_g" ] || mod_g="$group"
+                    if [ "$a" = "$mod_a" ] && [ "$g" = "$mod_g" ]; then
+                        dep_notation="project(':$mod')"
+                        is_internal=true
+                        break
+                    fi
+                done < <(root_modules "$root_pom")
 
-        # finalName
-        local final_name
-        final_name=$(strip_xml_comments "$pom_abs" | sed -n "s/.*<finalName>\([^<]*\)<\/finalName>.*/\1/p" | head -1)
-        [ -n "$final_name" ] && content+="\nbootJar {\n    archiveFileName = '$final_name'\n}\n"
+                if [ "$is_internal" = true ]; then
+                    content+="    $mapped $dep_notation\n"
+                    continue
+                fi
+
+                [ "$a" = "lombok" ] && has_lombok=true
+
+                # 无显式版本时查根 pom dependencyManagement；带 classifier 的依赖
+                # Gradle 必须显式给版本，尝试从本地 Spring Boot BOM 属性推断。
+                [ -n "$v" ] || v=$(managed_version_lookup "$managed_versions" "$g" "$a")
+                if [ -n "$c" ] && [ -z "$v" ]; then
+                    v=$(bom_version_for_group "$g" "$boot_ver")
+                    [ -n "$v" ] || WARNINGS+=("classifier 依赖无法推断版本，需人工补全: $g:$a:$c")
+                fi
+
+                if [ -n "$ex" ]; then
+                    content+="    $mapped('$g:$a${v:+:$v}${c:+:$c}') {\n"
+                    local ex_pair
+                    for ex_pair in $ex; do
+                        content+="        exclude group: '${ex_pair%:*}', module: '${ex_pair#*:}'\n"
+                    done
+                    content+="    }\n"
+                else
+                    content+="    $mapped '$g:$a${v:+:$v}${c:+:$c}'\n"
+                fi
+            done < <(pom_dependencies "$pom_abs")
+            if [ "$has_lombok" = true ]; then
+                lombok_ver=$(managed_version_lookup "$managed_versions" "org.projectlombok" "lombok")
+                content+="    annotationProcessor 'org.projectlombok:lombok${lombok_ver:+:$lombok_ver}'\n"
+                content+="    testCompileOnly 'org.projectlombok:lombok${lombok_ver:+:$lombok_ver}'\n"
+                content+="    testAnnotationProcessor 'org.projectlombok:lombok${lombok_ver:+:$lombok_ver}'\n"
+            fi
+            local launcher_ver
+            launcher_ver=$(managed_version_lookup "$managed_versions" "org.junit.platform" "junit-platform-launcher")
+            [ -n "$launcher_ver" ] && content+="    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:${launcher_ver}'\n"
+            content+="}\n"
+        fi
+
+        # finalName / mainClass：对齐 maven-jar-plugin(addClasspath, classpathPrefix=lib/)
+        # 与 maven-dependency-plugin:copy-dependencies，产出普通 jar + lib 依赖，不打 fatjar
+        local final_name main_class
+        final_name=$(strip_xml_comments "$pom_abs" | sed -n "s/.*<finalName>\\([^<]*\\)<\\/finalName>.*/\\1/p" | head -1)
+        main_class=$(strip_xml_comments "$pom_abs" | sed -n "s/.*<mainClass>\\([^<]*\\)<\\/mainClass>.*/\\1/p" | head -1)
+        if [ -n "$main_class" ]; then
+            content+="\njar {\n    manifest {\n        attributes 'Main-Class': '$main_class',\n"
+            content+="                   'Class-Path': provider { configurations.runtimeClasspath.collect { 'lib/' + it.name }.join(' ') }\n"
+            content+="    }\n}\n\n"
+            content+="tasks.register('copyRuntimeDeps', Copy) {\n    from(configurations.runtimeClasspath)\n    into(layout.buildDirectory.dir('lib'))\n}\njar.finalizedBy 'copyRuntimeDeps'\n"
+            [ -n "$final_name" ] && WARNINGS+=("${mod_rel:-root}：finalName 未映射，请按需配置 jar.archiveFileName")
+        fi
 
         emit_file "$gradle_file" "$content" "$mod_rel"
     done
+
+    log_info "已映射根 pom dependencyManagement 的 ${managed_count} 个显式版本到 Gradle 坐标"
 
     # 不支持项告警
     pom_has_plugin "$root_pom" maven-assembly-plugin && WARNINGS+=("assembly 描述符无 Gradle 等价物，需人工迁移（或改用 application/shadow 插件）") || true
     pom_has_plugin "$root_pom" flatten-maven-plugin && WARNINGS+=("flatten-maven-plugin 无 Gradle 等价物，需人工核对版本管理策略") || true
     if strip_xml_comments "$root_pom" | grep -q "<profile>"; then WARNINGS+=("POM <profiles> 未转换，需人工迁移到 Gradle（环境/依赖差异）"); fi
-    if strip_xml_comments "$root_pom" | grep -q "<dependencyManagement>"; then WARNINGS+=("dependencyManagement/BOM 未自动转换，需人工核对（Gradle platforms 或 libs.versions.toml）"); fi
     if [ "$packaging" = "war" ]; then WARNINGS+=("packaging=war，需人工加 war 插件或改 bootJar"); fi
 }
 
@@ -455,80 +695,120 @@ FILE_CONTENTS=()
 emit_file() { # $1=路径 $2=内容 $3=显示名（默认相对路径）
     local path=$1 content=$2
     local name=${3:-${path#$PROJECT_DIR/}}
-    echo "=== $name ===" >&2
-    printf '%b' "$content" >&2
-    echo >&2
+    if [ "$DRY_RUN" = true ]; then
+        echo "--- $name ---" >&2
+        printf '%b' "$content" >&2
+        echo >&2
+    fi
     FILE_PATHS+=("$path")
     FILE_CONTENTS+=("$content")
 }
 
 apply_writes() {
     BACKUP_DIR="$PROJECT_DIR/.build-convert-backup/$(date +%Y%m%d%H%M%S)"
-    local i path
+    local i path name backed=0 written=0
     for i in "${!FILE_PATHS[@]}"; do
         path="${FILE_PATHS[$i]}"
+        name="${path#$PROJECT_DIR/}"
         if [ -f "$path" ]; then
-            mkdir -p "$BACKUP_DIR/$(dirname "${path#$PROJECT_DIR/}")"
-            cp "$path" "$BACKUP_DIR/${path#$PROJECT_DIR/}"
-            log_info "已备份: ${path#$PROJECT_DIR/} -> $BACKUP_DIR/${path#$PROJECT_DIR/}"
+            mkdir -p "$BACKUP_DIR/$(dirname "$name")"
+            cp "$path" "$BACKUP_DIR/$name"
+            backed=$((backed + 1))
         fi
         mkdir -p "$(dirname "$path")"
         printf '%b' "${FILE_CONTENTS[$i]}" > "$path"
-        log_info "已写入: ${path#$PROJECT_DIR/}"
+        written=$((written + 1))
+        log_info "已写入: $name"
     done
-    # 源构建文件（pom.xml / settings.gradle）同样留档，方便回滚
-    local src f
+    # 源构建文件留档（仅在本次未被写入覆盖的源文件时补充）
+    local src base
     for src in "$PROJECT_DIR/pom.xml" "$PROJECT_DIR/settings.gradle" "$PROJECT_DIR/settings.gradle.kts"; do
         [ -f "$src" ] || continue
+        base=$(basename "$src")
+        # 若该源文件本次作为目标被写入，已在上面备份过
+        if [ -f "$BACKUP_DIR/$base" ]; then
+            continue
+        fi
         mkdir -p "$BACKUP_DIR"
-        cp "$src" "$BACKUP_DIR/$(basename "$src").maven-original"
-        log_info "已留档源文件: $(basename "$src")"
+        cp "$src" "$BACKUP_DIR/$base.original"
     done
-    local d
+    local d module_name
     for d in "$PROJECT_DIR"/*/; do
+        [ -d "$d" ] || continue
         [ -f "${d}pom.xml" ] || continue
-        mkdir -p "$BACKUP_DIR/${d##*/}"
-        cp "${d}pom.xml" "$BACKUP_DIR/${d##*/}/pom.xml.maven-original"
-        log_info "已留档源文件: ${d##*/}/pom.xml"
+        d="${d%/}"
+        module_name="${d##*/}"
+        if [ -f "$BACKUP_DIR/$module_name/pom.xml" ]; then
+            continue
+        fi
+        mkdir -p "$BACKUP_DIR/$module_name"
+        cp "${d}/pom.xml" "$BACKUP_DIR/$module_name/pom.xml.original"
     done
+    [ "$backed" -gt 0 ] && log_info "已备份 $backed 个被覆盖文件到 $BACKUP_DIR"
 }
 
 usage() {
     cat <<EOF
-用法: $0 --to <gradle|maven> [选项]
+用法: $0 [-t <gradle|maven>] [选项]
 
 选项:
-  --to gradle|maven   转换目标（必填）
-  --project-dir DIR   目标项目目录（默认: 自动向上查找 pom.xml / build.gradle）
-  --apply             实际写入（默认 dry-run 只预览）
-  -h, --help          显示帮助
+  -t, --to <gradle|maven>   转换目标（可选；不指定时自动判断）
+  -p, --project-dir <DIR>   目标项目目录（默认: 自动向上查找 pom.xml / build.gradle）
+  -n, --dry-run             仅预览，不写入（默认直接写入）
+  -h, --help                显示帮助
+
+说明:
+  不指定 --to 时：有 pom.xml 且无 Gradle 文件 -> 转 Gradle；有 Gradle 文件且无 pom.xml -> 转 Maven。
+  默认执行转换并写入文件；如只想预览请加 --dry-run。
 
 示例:
-  bash build-convert.sh --to gradle --project-dir ~/work/myapp
-  bash build-convert.sh --to gradle --project-dir ~/work/myapp --apply
-  bash build-convert.sh --to maven --project-dir ~/work/myapp
+  bash build-convert.sh -p ~/work/myapp
+  bash build-convert.sh -t gradle -p ~/work/myapp
+  bash build-convert.sh -t maven -p ~/work/myapp --dry-run
 EOF
 }
 
 # --- 主流程 ---
 
+has_pom() {
+    [ -f "$PROJECT_DIR/pom.xml" ]
+}
+
+has_gradle() {
+    [ -f "$PROJECT_DIR/build.gradle" ] || [ -f "$PROJECT_DIR/build.gradle.kts" ] \
+        || [ -f "$PROJECT_DIR/settings.gradle" ] || [ -f "$PROJECT_DIR/settings.gradle.kts" ]
+}
+
+detect_target() {
+    local pom=false gradle=false
+    has_pom && pom=true
+    has_gradle && gradle=true
+
+    if [ "$pom" = true ] && [ "$gradle" = false ]; then
+        echo gradle
+        return 0
+    fi
+    if [ "$gradle" = true ] && [ "$pom" = false ]; then
+        echo maven
+        return 0
+    fi
+    if [ "$pom" = true ] && [ "$gradle" = true ]; then
+        die "同时检测到 pom.xml 和 Gradle 构建文件，请用 -t/--to 指定转换方向"
+    fi
+    die "未检测到 pom.xml 或 Gradle 构建文件，请确认 --project-dir 是否正确"
+}
+
 main() {
     local to=""
     while [ $# -gt 0 ]; do
         case "$1" in
-            --to) [ $# -ge 2 ] || die "--to 需要参数"; to="$2"; shift 2 ;;
-            --project-dir) [ $# -ge 2 ] || die "--project-dir 需要参数"; PROJECT_DIR="$2"; shift 2 ;;
-            --apply) APPLY=true; shift ;;
+            -t|--to) [ $# -ge 2 ] || die "--to 需要参数"; to="$2"; shift 2 ;;
+            -p|--project-dir) [ $# -ge 2 ] || die "--project-dir 需要参数"; PROJECT_DIR="$2"; shift 2 ;;
+            -n|--dry-run) DRY_RUN=true; shift ;;
             -h|--help) usage; exit 0 ;;
             *) die "未知选项: $1（使用 -h 查看帮助）" ;;
         esac
     done
-
-    case "$to" in
-        gradle) TARGET_SYSTEM=gradle ;;
-        maven) TARGET_SYSTEM=maven ;;
-        *) usage >&2; die "--to 必须为 gradle 或 maven" ;;
-    esac
 
     # 定位项目目录
     if [ -z "$PROJECT_DIR" ]; then
@@ -544,6 +824,18 @@ main() {
         [ -d "$PROJECT_DIR" ] || die "项目目录不存在: $PROJECT_DIR"
     fi
     PROJECT_DIR=$(cd "$PROJECT_DIR" && pwd -P)
+
+    # 未指定 --to 时自动判断：有 pom 无 gradle -> 转 gradle；有 gradle 无 pom -> 转 maven
+    if [ -z "$to" ]; then
+        to=$(detect_target)
+        log_info "未指定 --to，自动检测转换方向: $to"
+    fi
+
+    case "$to" in
+        gradle) TARGET_SYSTEM=gradle ;;
+        maven) TARGET_SYSTEM=maven ;;
+        *) usage >&2; die "--to 必须为 gradle 或 maven" ;;
+    esac
 
     log_info "项目: $PROJECT_DIR"
 
@@ -565,11 +857,38 @@ main() {
         echo >&2
     fi
 
-    if [ "$APPLY" = true ]; then
-        apply_writes
-        log_info "完成。原件备份在 ${BACKUP_DIR}；转换后建议跑 package.sh --dry-run 验证构建命令。"
+    if [ "$DRY_RUN" = true ]; then
+        if [ "$TARGET_SYSTEM" = gradle ] && ! has_gradle; then
+            log_warn "当前为 dry-run，未写入任何文件；目录下仍没有 Gradle 构建文件。"
+        elif [ "$TARGET_SYSTEM" = maven ] && ! has_pom; then
+            log_warn "当前为 dry-run，未写入任何文件；目录下仍没有 pom.xml。"
+        else
+            log_info "dry-run 结束：未写入任何文件。"
+        fi
     else
-        log_info "dry-run 结束：未写入任何文件。确认内容无误后加 --apply 执行。"
+        apply_writes
+        if [ "$TARGET_SYSTEM" = gradle ] && ! has_gradle; then
+            die "转换已执行但目录下仍未检测到 Gradle 构建文件，请检查输出与权限"
+        fi
+        if [ "$TARGET_SYSTEM" = maven ] && ! has_pom; then
+            die "转换已执行但目录下仍未检测到 pom.xml，请检查输出与权限"
+        fi
+        if [ "$TARGET_SYSTEM" = gradle ] && [ ! -x "$PROJECT_DIR/gradlew" ] && command -v gradle >/dev/null 2>&1; then
+            log_info "检测到系统 gradle，尝试生成 Gradle Wrapper..."
+            if (cd "$PROJECT_DIR" && gradle wrapper >/dev/null 2>&1); then
+                if [ -x "$PROJECT_DIR/gradlew" ]; then
+                    log_info "已生成 Gradle Wrapper: ./gradlew"
+                else
+                    log_warn "gradle wrapper 执行完成，但未发现 ./gradlew；可手动检查。"
+                fi
+            else
+                log_warn "自动生成 Gradle Wrapper 失败，可手动执行: (cd \"$PROJECT_DIR\" && gradle wrapper)"
+            fi
+        fi
+        log_info "完成。原件备份在 ${BACKUP_DIR}；转换后建议跑 package.sh --dry-run 验证构建命令。"
+        if [ "$TARGET_SYSTEM" = gradle ] && [ ! -x "$PROJECT_DIR/gradlew" ] && ! command -v gradle >/dev/null 2>&1; then
+            log_warn "未检测到 ./gradlew 或系统 gradle。可先安装 Gradle（如 brew install gradle），或在已安装 Gradle 的机器上执行 'gradle wrapper' 生成 wrapper 后再用 ./package.sh -b gradle 构建。"
+        fi
     fi
 }
 

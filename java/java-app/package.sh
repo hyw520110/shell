@@ -38,11 +38,12 @@ CLEAN_BUILD=true
 SKIP_TESTS=true
 FLATTEN_SKIP="${FLATTEN_SKIP:-true}"
 PARALLEL_THREADS="1C"
-LOCAL_RUN=false
 BUILD_COMMAND=""
 BUILD_LOG_FILE=""
 VERBOSE_MODE=false
 BUILD_PROGRESS_INTERVAL_SECONDS="${BUILD_PROGRESS_INTERVAL_SECONDS:-30}"
+BUILD_PROGRESS_STARTED_AT=""
+BUILD_PROGRESS_TTY=false
 INSTALL_MODE=false
 FAILURE_REPORTED=false
 # 缺少 Python 3 或 build-metadata.py 时只提示一次降级
@@ -51,15 +52,18 @@ METADATA_FALLBACK_NOTIFIED=false
 DYNAMIC_CHANGED_MODULES=()
 DYNAMIC_CHANGES_DETECTED=false
 DYNAMIC_CHANGES_RESULT=0
+ALL_SOURCE_MODULES_CHANGED=false
 MAVEN_SNAPSHOT_FILE=""
 MAVEN_PENDING_SNAPSHOT=""
 COMMON_MODULES_TO_INSTALL=()
 MAVEN_MODULES_TO_BUILD=()
 MAVEN_ROOT_COORDINATE=""
+MAVEN_ROOT_INSTALL_REQUIRED=true
 # IDE 损坏 class 所在模块（强制 clean 重编范围）
 BAD_CLASS_MODULES=()
 # 本次是否真正执行了 Maven 构建（false=跳过构建复用产物）
 BUILD_EXECUTED=false
+FULL_BUILD=false
 BUILD_FORCE=false
 PREVIEW_MODE=false
 BUILD_JAVA_VERSION=""
@@ -98,8 +102,18 @@ get_cpu_cores() {
 # 初始化CPU核心数
 cpu_cores=$(get_cpu_cores)
 
-# 检测项目构建系统：Gradle 标志文件优先，否则 Maven。
+# 检测项目构建系统：仅显式 --builder=gradle|gradlew 或纯 Gradle 项目才走 Gradle。
+# 同时存在 pom.xml 与 Gradle 构建文件时，默认沿用原有 Maven(mvnd/mvn) 流程，
+# 避免仅因生成了 build.gradle/settings.gradle 就改变既有构建与产物路径。
 detect_build_system() {
+    if [ "$BUILDER_CHOICE" = "gradle" ] || [ "$BUILDER_CHOICE" = "gradlew" ]; then
+        echo gradle
+        return 0
+    fi
+    if [ -f "$PROJECT_ROOT_DIR/pom.xml" ]; then
+        echo maven
+        return 0
+    fi
     if [ -f "$PROJECT_ROOT_DIR/build.gradle" ] || [ -f "$PROJECT_ROOT_DIR/build.gradle.kts" ] \
         || [ -f "$PROJECT_ROOT_DIR/settings.gradle" ] || [ -f "$PROJECT_ROOT_DIR/settings.gradle.kts" ] \
         || [ -f "$PROJECT_ROOT_DIR/gradlew" ]; then
@@ -184,8 +198,8 @@ show_help() {
     cat << EOF
 用法: $0 [选项] [Maven Profile]
 
-  Gradle 项目（build.gradle / settings.gradle / gradlew）自动走 Gradle 构建（bootJar）；
-  Maven 专属参数（--builder、--settings、profile）在 Gradle 项目不适用。
+  同时存在 pom.xml 与 Gradle 构建文件时默认使用 Maven(mvnd/mvn)；
+  -b gradle 显式切到 Gradle 构建（普通 jar + lib 依赖，不打 fatjar）。
 
 参数:
   Maven Profile        Maven 构建配置文件 (默认: dev)
@@ -197,13 +211,12 @@ show_help() {
   --update-snapshots  强制检查依赖更新并重新构建（不能与 --offline 同用）
   --package-format=<default|fatjar|zip|tar.gz|all>  选择项目 package-* profile
   --no-clean          跳过清理阶段
-  --local-run         本地启动构建，不生成部署包（通常配合 -m、--install、--no-clean）
   --with-tests        执行测试
   --install           所选模块均使用 install；默认先安装内部依赖，再打包其余模块
   -f, --force-build   忽略成功快照，重新执行全量构建
   --change-base COMMIT 将指定 Git 基线后的变更纳入构建计划
   -s, --settings FILE 指定 Maven settings.xml
-  -b, --builder=<mvnd|mvn> 强制使用指定构建工具（默认: 自动探测，优先 mvnd）
+  -b, --builder=<mvnd|mvn|gradle> 强制使用指定构建工具（默认: 自动探测；Maven 优先 mvnd，Gradle 优先 gradlew）
   -t, --threads=<num> 并行线程数（默认: 1C，显式参数优先生效）
   -v, --verbose       详细输出模式，实时显示完整 Maven 输出
   -l, --list-modules  列出所有可用模块；配合 --format 输出可部署服务清单
@@ -229,8 +242,9 @@ show_help() {
   JAVA_HOME           Java 安装目录
   MAVEN_OPTS          Maven JVM 选项
   FLATTEN_SKIP        是否跳过 flatten-maven-plugin（默认: true）
-  STARTUP_LOG_LEVEL   DEBUG 显示构建命令及日志路径（默认: INFO）
-  BUILD_PROGRESS_INTERVAL_SECONDS  慢构建提示间隔（默认: 30 秒）
+  STARTUP_LOG_LEVEL   DEBUG 显示构建模块及其他调试信息（默认: INFO）
+  BUILD_PROGRESS_INTERVAL_SECONDS  非交互输出首次慢构建提示阈值（默认: 30 秒，仅提示一次）
+                                  交互终端按秒原地刷新计时
 
 EOF
 }
@@ -310,10 +324,33 @@ die() {
     exit 1
 }
 
+# 交互终端原地显示计时；不使用外部 date 命令逐秒计算。
+render_build_progress() {
+    local label=$1 elapsed=$2
+    [ "$elapsed" -ge 0 ] || elapsed=0
+    printf '\r\033[2K%s %02d:%02d（分:秒）' "$label" \
+        "$((elapsed / 60))" "$((elapsed % 60))"
+}
+
+stop_build_progress() {
+    if [ -n "${BUILD_PROGRESS_PID:-}" ]; then
+        kill "$BUILD_PROGRESS_PID" 2>/dev/null || true
+        wait "$BUILD_PROGRESS_PID" 2>/dev/null || true
+        BUILD_PROGRESS_PID=""
+    fi
+    if [ -n "$BUILD_PROGRESS_STARTED_AT" ]; then
+        if [[ "$BUILD_PROGRESS_TTY" == true ]]; then
+            render_build_progress 'Maven 本阶段耗时' "$((SECONDS - BUILD_PROGRESS_STARTED_AT))"
+            printf '\n'
+        fi
+        BUILD_PROGRESS_STARTED_AT=""
+    fi
+}
+
 # 清理函数
 cleanup() {
     local exit_code=$?
-    if [ -n "${BUILD_PROGRESS_PID:-}" ]; then kill "$BUILD_PROGRESS_PID" 2>/dev/null || true; fi
+    stop_build_progress
     if [ -n "${BUILD_PID:-}" ]; then kill -TERM "$BUILD_PID" 2>/dev/null || true; fi
     if [ $exit_code -ne 0 ] && [[ "${FAILURE_REPORTED:-false}" != true ]]; then
         log_error "构建过程异常退出，退出码: $exit_code"
@@ -422,10 +459,6 @@ parse_arguments() {
                 CLEAN_BUILD=false
                 shift
                 ;;
-            --local-run)
-                LOCAL_RUN=true
-                shift
-                ;;
             --with-tests)
                 SKIP_TESTS=false
                 shift
@@ -440,8 +473,8 @@ parse_arguments() {
                 ;;
             --builder=*)
                 BUILDER_CHOICE="${1#--builder=}"
-                if [[ "$BUILDER_CHOICE" != "mvnd" && "$BUILDER_CHOICE" != "mvn" ]]; then
-                    die "无效的 --builder 值: ${BUILDER_CHOICE}。应为 mvnd 或 mvn"
+                if [[ "$BUILDER_CHOICE" != "mvnd" && "$BUILDER_CHOICE" != "mvn" && "$BUILDER_CHOICE" != "gradle" && "$BUILDER_CHOICE" != "gradlew" ]]; then
+                    die "无效的 --builder 值: ${BUILDER_CHOICE}。应为 mvnd、mvn 或 gradle"
                 fi
                 shift
                 ;;
@@ -1287,8 +1320,9 @@ is_deployable_module() {
         local gradle_file="$module_dir/build.gradle"
         if [ ! -f "$gradle_file" ] && [ ! -f "$module_dir/build.gradle.kts" ]; then return 1; fi
         [ -f "$gradle_file" ] || gradle_file="$module_dir/build.gradle.kts"
-        # 可部署判定：声明 bootJar 任务或应用 Spring Boot 插件，且存在源码目录
-        grep -qE "bootJar|org\.springframework\.boot" "$gradle_file" 2>/dev/null || return 1
+        # 可部署判定：产出可执行 jar（Main-Class 或 bootJar 任务），且存在源码目录。
+        # 不能用 org.springframework.boot 字样判断：普通模块也会声明 BOM 或 starter。
+        grep -qE "Main-Class|bootJar" "$gradle_file" 2>/dev/null || return 1
         [ -d "$module_dir/src/main/java" ] || [ -d "$module_dir/src/main/kotlin" ] || return 1
         return 0
     fi
@@ -1309,9 +1343,9 @@ is_deployable_module() {
     has_application_entrypoint "$module_dir"
 }
 
-# 只读取项目自身 groupId，缺省时继承 parent；不把依赖或插件的 groupId 当成自身坐标。
-pom_module_group_id() {
-    strip_xml_comments "$1" | awk '
+# 只读取项目自身坐标，缺省时继承 parent；不把依赖或插件坐标当成自身坐标。
+pom_module_identity_value() {
+    strip_xml_comments "$1" | awk -v field="$2" '
         BEGIN { RS="<"; FS=">"; depth=0; parent=0; own=""; inherited="" }
         {
             raw=$1; tag=raw; sub(/[ \t\r\n].*$/, "", tag)
@@ -1322,12 +1356,59 @@ pom_module_group_id() {
             }
             value=$2; gsub(/[ \t\r\n]/, "", value)
             if (depth == 1 && tag == "parent") parent=1
-            if (depth == 1 && tag == "groupId") own=value
-            if (depth == 2 && parent && tag == "groupId") inherited=value
+            if (depth == 1 && tag == field) own=value
+            if (depth == 2 && parent && tag == field) inherited=value
             if (raw !~ /\/[ \t\r\n]*$/) depth++
         }
         END { print (own != "" ? own : inherited) }
     '
+}
+
+pom_module_group_id() {
+    pom_module_identity_value "$1" groupId
+}
+
+# 不执行 Maven 来查询仓库路径；无法可靠解析覆盖配置时保守地安装父 POM。
+maven_local_repository() {
+    local settings repository="" builder global_settings file
+    case "${MAVEN_OPTS:-} ${MAVEN_ARGS:-} ${JAVA_TOOL_OPTIONS:-} ${JDK_JAVA_OPTIONS:-}" in
+        *maven.repo.local*) return 1 ;;
+    esac
+    for file in "$PROJECT_ROOT_DIR/.mvn/maven.config" "$PROJECT_ROOT_DIR/.mvn/jvm.config"; do
+        if [ -f "$file" ] && grep -q 'maven.repo.local' "$file"; then return 1; fi
+    done
+    builder=$(command -v "$BUILD_COMMAND" 2>/dev/null) || return 1
+    global_settings="${MAVEN_GLOBAL_SETTINGS:-}"
+    if [ -z "$global_settings" ]; then
+        if [[ "$(basename "$builder")" == mvnd* ]]; then
+            global_settings="$(dirname "$builder")/../mvn/conf/settings.xml"
+        else
+            global_settings="$(dirname "$builder")/../conf/settings.xml"
+        fi
+    fi
+    # 用户 settings 优先，全局 settings 次之；普通默认仓库为 ~/.m2/repository。
+    for settings in "${MAVEN_SETTINGS:-$HOME/.m2/settings.xml}" "$global_settings"; do
+        [ -f "$settings" ] || continue
+        repository=$(strip_xml_comments "$settings" | awk -v RS='<' -F'>' '$1 ~ /^localRepository[[:space:]]*$/ {value=$2; gsub(/^[[:space:]]+|[[:space:]]+$/, "", value); print value; exit}')
+        [ -n "$repository" ] && break
+    done
+    repository="${repository:-$HOME/.m2/repository}"
+    repository="${repository//\$\{user.home\}/$HOME}"
+    [[ "$repository" == /* && "$repository" != *'$'* ]] || return 1
+    printf '%s\n' "$repository"
+}
+
+# 直接核对实际安装的父 POM，而非 Git 状态或子模块是否需要重编译。
+# 无本地制品、坐标未解析或仓库位置不确定时仍 install -N，避免子模块解析到失效父 POM。
+root_pom_is_installed() {
+    local pom="$PROJECT_ROOT_DIR/pom.xml" group artifact version repository installed
+    group=$(pom_module_group_id "$pom")
+    artifact=$(get_artifact_id_from_pom "$pom")
+    version=$(pom_module_identity_value "$pom" version)
+    [[ "$group" =~ ^[A-Za-z0-9_.-]+$ && "$artifact" =~ ^[A-Za-z0-9_.-]+$ && "$version" =~ ^[A-Za-z0-9_.-]+$ ]] || return 1
+    repository=$(maven_local_repository) || return 1
+    installed="$repository/${group//./\/}/$artifact/$version/$artifact-$version.pom"
+    [ -f "$installed" ] && cmp -s "$pom" "$installed"
 }
 
 # 返回真实 groupId:artifactId 匹配的内部依赖路径；不使用服务名/-api 命名推断。
@@ -1649,13 +1730,14 @@ find_matching_modules() {
     echo "$joined_modules"
 }
 
-# 构建 Gradle 命令：bootJar 产出可执行 jar，等价于 Maven package + spring-boot repackage。
+# 构建 Gradle 命令：jar 产出普通 jar（依赖由 copyRuntimeDeps 放到 build/lib），
+# 与本项目 Maven 的 maven-jar-plugin + copy-dependencies 对齐，不打 fatjar。
 build_gradle_command() {
     local gradle_args=()
     if [[ "$CLEAN_BUILD" == true ]]; then
         gradle_args+=("clean")
     fi
-    gradle_args+=("bootJar")
+    gradle_args+=("jar")
     if [[ "$SKIP_TESTS" == true ]]; then
         gradle_args+=("-x" "test")
     fi
@@ -1665,17 +1747,17 @@ build_gradle_command() {
     if [ -n "$PARALLEL_THREADS" ]; then
         gradle_args+=("--max-workers" "${PARALLEL_THREADS%C}")
     fi
-    # 模块选择：映射到子项目任务 :path:bootJar（空路径=根项目）
+    # 模块选择：映射到子项目任务 :path:jar（空路径=根项目）
     if [ -n "$TARGET_MODULE" ]; then
         local module_path
         module_path=$(find_gradle_module_path "$TARGET_MODULE") || return 1
         if [ -n "$module_path" ]; then
-            gradle_args+=(":$module_path:bootJar")
-            log_debug "Gradle 子项目: :$module_path:bootJar"
+            gradle_args+=(":$module_path:jar")
+            log_debug "Gradle 子项目: :$module_path:jar"
         fi
     fi
     # Gradle 与 Maven 参数语义不同项：明确告警而非静默忽略。
-    if [ "$INSTALL_MODE" = true ]; then log_warn "Gradle 无 install 语义，bootJar 直接产出可执行 jar"; fi
+    if [ "$INSTALL_MODE" = true ]; then log_warn "Gradle 无 install 语义，jar 直接产出普通 jar（依赖见 build/lib）"; fi
     if [ "$UPDATE_SNAPSHOTS" = true ]; then log_warn "Gradle 忽略 --update-snapshots"; fi
     if [ "$MAVEN_PROFILE" != "$DEFAULT_MAVEN_PROFILE" ]; then log_warn "Gradle 项目忽略 Maven profile: $MAVEN_PROFILE"; fi
     MAVEN_BUILD_ARGS=("${gradle_args[@]}")
@@ -1723,6 +1805,10 @@ build_maven_command() {
     fi
 
     plan_common_module_installs "$modules_to_build" || return 1
+    MAVEN_ROOT_INSTALL_REQUIRED=true
+    if [ "${#MAVEN_MODULES_TO_BUILD[@]}" -gt 0 ] && root_pom_is_installed; then
+        MAVEN_ROOT_INSTALL_REQUIRED=false
+    fi
     # 参数只描述单模块构建；具体目录和 install/package 由拓扑计划决定。
     # 基础命令
     if [[ "$CLEAN_BUILD" == true ]]; then
@@ -1791,10 +1877,33 @@ setup_build_environment() {
     log_debug "构建系统: $BUILD_SYSTEM"
     if [ "$BUILD_SYSTEM" = gradle ]; then
         [ -f "$PROJECT_ROOT_DIR/build.gradle" ] || [ -f "$PROJECT_ROOT_DIR/build.gradle.kts" ] || [ -f "$PROJECT_ROOT_DIR/settings.gradle" ] || [ -f "$PROJECT_ROOT_DIR/settings.gradle.kts" ] || [ -f "$PROJECT_ROOT_DIR/gradlew" ] || die "未找到 Gradle 构建文件（build.gradle / settings.gradle / gradlew）: $PROJECT_ROOT_DIR"
-        if [ -n "$BUILDER_CHOICE" ] || [ -n "${MAVEN_COMMAND:-}" ] || [ -n "$MAVEN_SETTINGS" ] || [ -n "${MAVEN_GLOBAL_SETTINGS:-}" ]; then
-            die "Gradle 项目不支持 --builder / MAVEN_COMMAND / Maven settings 参数"
+        if [ -n "${MAVEN_COMMAND:-}" ] || [ -n "$MAVEN_SETTINGS" ] || [ -n "${MAVEN_GLOBAL_SETTINGS:-}" ]; then
+            die "Gradle 项目不支持 MAVEN_COMMAND / Maven settings 参数"
         fi
-        if [ -x "$PROJECT_ROOT_DIR/gradlew" ]; then
+        if [ -n "$BUILDER_CHOICE" ]; then
+            case "$BUILDER_CHOICE" in
+                gradle|gradlew)
+                    if [ "$BUILDER_CHOICE" = "gradlew" ] && [ -x "$PROJECT_ROOT_DIR/gradlew" ]; then
+                        BUILD_COMMAND="$PROJECT_ROOT_DIR/gradlew"
+                    elif [ "$BUILDER_CHOICE" = "gradlew" ]; then
+                        die "--builder=gradlew 但未找到可执行的 ./gradlew"
+                    elif [ "$BUILDER_CHOICE" = "gradle" ] && command -v gradle >/dev/null 2>&1; then
+                        # 显式 -b gradle 时优先系统 gradle，避免首次运行下载 wrapper 分发
+                        BUILD_COMMAND="gradle"
+                    elif [ -x "$PROJECT_ROOT_DIR/gradlew" ]; then
+                        BUILD_COMMAND="$PROJECT_ROOT_DIR/gradlew"
+                    elif command -v gradle >/dev/null 2>&1; then
+                        BUILD_COMMAND="gradle"
+                    else
+                        die "--builder=gradle 但未找到 gradle（也没有 ./gradlew）"
+                    fi
+                    log_debug "使用 Gradle (--builder): $BUILD_COMMAND"
+                    ;;
+                mvnd|mvn)
+                    die "Gradle 项目不支持 --builder=$BUILDER_CHOICE，请使用 --builder=gradle 或省略"
+                    ;;
+            esac
+        elif [ -x "$PROJECT_ROOT_DIR/gradlew" ]; then
             BUILD_COMMAND="$PROJECT_ROOT_DIR/gradlew"
             log_debug "使用项目 gradlew"
         elif command -v gradle >/dev/null 2>&1; then
@@ -1919,13 +2028,39 @@ detect_gradle_changed_modules() {
     if [ "${#changed_modules[@]}" -eq 0 ]; then
         DYNAMIC_CHANGES_RESULT=0
     else
+        if [ "${#changed_modules[@]}" -eq "${#all_modules[@]}" ]; then ALL_SOURCE_MODULES_CHANGED=true; fi
         DYNAMIC_CHANGED_MODULES=("${changed_modules[@]}")
         DYNAMIC_CHANGES_RESULT=1
+        log_info "变更模块: ${changed_modules[*]}"
     fi
     : > "$snapshot_file"
     for module in "${!curr_fingerprints[@]}"; do
         printf '%s:%s\n' "$module" "${curr_fingerprints[$module]}" >> "$snapshot_file"
     done
+}
+
+# Gradle 产物存在性校验：源码指纹未变不代表 build/libs 已有产物（首次构建失败也会写入快照）。
+# 任一可部署模块缺 jar 时，即使源码无变更也不能跳过构建，否则部署包阶段必然失败。
+gradle_build_artifacts_present() {
+    local rel module_dir candidate found
+    while IFS= read -r rel; do
+        [ -z "$rel" ] && continue
+        [ "$rel" = "." ] && continue
+        module_dir="$PROJECT_ROOT_DIR/$rel"
+        is_deployable_module "$module_dir" || continue
+        found=false
+        for candidate in "$module_dir/build/libs/"*.jar; do
+            [ -f "$candidate" ] || continue
+            case "$(basename "$candidate")" in *-sources.jar|*-javadoc.jar) continue ;; esac
+            found=true
+            break
+        done
+        if [ "$found" != true ]; then
+            log_info "Gradle 产物缺失（$rel/build/libs），源码未变更也需执行构建"
+            return 1
+        fi
+    done < <(gradle_module_dirs)
+    return 0
 }
 
 # Maven 内容快照：递归模块 src/main、模块及其各级父目录 POM；不纳入脚本或运行参数。
@@ -2015,6 +2150,9 @@ detect_changed_modules_bash() {
         return 0
     fi
 
+    log_info "变更模块: ${changed_modules[*]}"
+    if [ "${#changed_modules[@]}" -eq "${#all_modules[@]}" ]; then ALL_SOURCE_MODULES_CHANGED=true; fi
+
     # 依赖展开：changed 模块的依赖者也要构建（迭代到不动点）
     local -A changed_set=()
     for module in "${changed_modules[@]}"; do
@@ -2078,9 +2216,13 @@ commit_maven_build_snapshot() {
 run_build_command() {
     local directory=$1
     shift
-    local build_start_time maven_exit_code
-    build_start_time=$(date +%s)
-    log_info "执行目录: $directory"
+    local maven_exit_code display_directory
+    case "$directory" in
+        "$PROJECT_ROOT_DIR"|"$PROJECT_ROOT_DIR/."|"$PROJECT_ROOT_DIR/") display_directory=. ;;
+        "$PROJECT_ROOT_DIR/"*) display_directory="./${directory#"$PROJECT_ROOT_DIR/"}" ;;
+        *) display_directory="$directory" ;;
+    esac
+    log_info "执行目录: $display_directory"
     log_info "执行命令: $*"
     if [[ "$VERBOSE_MODE" == true ]]; then
         if (cd -- "$directory" && exec "$@") 2>&1 | tee -a "$BUILD_LOG_FILE"; then
@@ -2092,23 +2234,29 @@ run_build_command() {
     else
         (cd -- "$directory" && exec "$@") >> "$BUILD_LOG_FILE" 2>&1 &
         BUILD_PID=$!
+        BUILD_PROGRESS_STARTED_AT=$SECONDS
+        BUILD_PROGRESS_TTY=false
+        if [[ -t 1 && "${TERM:-dumb}" != dumb ]]; then
+            BUILD_PROGRESS_TTY=true
+            render_build_progress 'Maven 构建进行中，已耗时' 0
+        fi
         (
-            progress_ticks=0
             while sleep 1; do
                 kill -0 "$BUILD_PID" 2>/dev/null || exit 0
-                progress_ticks=$((progress_ticks + 1))
-                if [ "$progress_ticks" -ge "$BUILD_PROGRESS_INTERVAL_SECONDS" ]; then
-                    printf 'Maven 构建进行中，已耗时 %ds\n' "$(( $(date +%s) - build_start_time ))"
-                    progress_ticks=0
+                elapsed=$((SECONDS - BUILD_PROGRESS_STARTED_AT))
+                if [[ "$BUILD_PROGRESS_TTY" == true ]]; then
+                    render_build_progress 'Maven 构建进行中，已耗时' "$elapsed"
+                elif [ "$elapsed" -ge "$BUILD_PROGRESS_INTERVAL_SECONDS" ]; then
+                    # CI、重定向和管道不写控制字符；每阶段只输出一次慢构建提示。
+                    printf 'Maven 构建进行中，已耗时 %ds\n' "$elapsed"
+                    exit 0
                 fi
             done
         ) &
         BUILD_PROGRESS_PID=$!
         if wait "$BUILD_PID"; then maven_exit_code=0; else maven_exit_code=$?; fi
         BUILD_PID=""
-        kill "$BUILD_PROGRESS_PID" 2>/dev/null || true
-        wait "$BUILD_PROGRESS_PID" 2>/dev/null || true
-        BUILD_PROGRESS_PID=""
+        stop_build_progress
     fi
     return "$maven_exit_code"
 }
@@ -2145,8 +2293,13 @@ execute_maven_build_plan() {
         fi
         return $?
     fi
-    # 只安装父 POM，不在根目录递归执行 package/install。
-    run_maven_module_step "$PROJECT_ROOT_DIR" install true "$preview" || return $?
+    # 父 POM 仅在仓库中缺失或内容不一致时非递归安装。
+    if [ "$MAVEN_ROOT_INSTALL_REQUIRED" = true ]; then
+        if [ "$preview" = false ]; then log_debug "父 POM 未安装、内容已变更或仓库无法确认，执行 install -N"; fi
+        run_maven_module_step "$PROJECT_ROOT_DIR" install true "$preview" || return $?
+    else
+        if [ "$preview" = false ]; then log_debug "父 POM 与本地仓库一致，跳过 install -N"; fi
+    fi
     for phase in install package; do
         for module in "${MAVEN_MODULES_TO_BUILD[@]}"; do
             case "$module" in /*|..|../*|*/../*|*/..) log_error "非法模块路径: $module"; return 1 ;; esac
@@ -2159,7 +2312,7 @@ execute_maven_build_plan() {
                 done
             fi
             [ "$goal" = "$phase" ] || continue
-            if [ "$preview" = false ]; then log_info "构建模块: ${module}（目标: ${goal}）"; fi
+            if [ "$preview" = false ]; then log_debug "构建模块: ${module}（目标: ${goal}）"; fi
             local non_recursive=false
             if strip_xml_comments "$PROJECT_ROOT_DIR/$module/pom.xml" | grep -qE '<packaging>[[:space:]]*pom[[:space:]]*</packaging>'; then non_recursive=true; fi
             run_maven_module_step "$PROJECT_ROOT_DIR/$module" "$goal" "$non_recursive" "$preview" || return $?
@@ -2209,10 +2362,20 @@ execute_build() {
 
     # 无变更模块（DYNAMIC_CHANGES_RESULT=0 且数组空）→ 跳过 Maven 构建，直接复用现有产物。
     # 首次运行（DYNAMIC_CHANGES_RESULT=1）或变更模块存在时正常构建。
-    if [ -z "$TARGET_MODULE" ] && [ "$INSTALL_MODE" != true ] && [ "$SKIP_TESTS" = true ] && [ -z "$bad_class" ] && [ "${DYNAMIC_CHANGES_RESULT:-0}" = "0" ] && [ "${#DYNAMIC_CHANGED_MODULES[@]}" -eq 0 ]; then
+    if [ -z "$TARGET_MODULE" ] && [ "$INSTALL_MODE" != true ] && [ "$SKIP_TESTS" = true ] && [ -z "$bad_class" ] && [ "${DYNAMIC_CHANGES_RESULT:-0}" = "0" ] && [ "${#DYNAMIC_CHANGED_MODULES[@]}" -eq 0 ] \
+        && { [ "$BUILD_SYSTEM" != gradle ] || gradle_build_artifacts_present; }; then
+        # Gradle 分支额外要求产物存在：跳过构建前必须确认 build/libs 已有可部署 jar。
         # 显式 --install 是安装动作，即使内容未变也不能据此断言仓库已同步。
         log_info "源码无变更，无需构建"
         return 0
+    fi
+
+    # 按原始变更集区分全量与增量；依赖展开到所有模块并不等于全量构建。
+    if [ -z "$TARGET_MODULE" ] && {
+        [ "$BUILD_FORCE" = true ] || [ "$UPDATE_SNAPSHOTS" = true ] || [ "$ALL_SOURCE_MODULES_CHANGED" = true ] ||
+        { [ "$DYNAMIC_CHANGES_RESULT" = 0 ] && [ "${#DYNAMIC_CHANGED_MODULES[@]}" -eq 0 ] && [ "${#BAD_CLASS_MODULES[@]}" -eq 0 ]; }
+    }; then
+        FULL_BUILD=true
     fi
 
     local maven_command
@@ -2301,9 +2464,9 @@ compute_input_signature() {
 
 # 分析构建输出并更新依赖配置文件
 analyze_build_output() {
-    # 服务顺序只由项目结构决定，与本次是否真正执行 Maven、是否指定模块无关：
-    # 复用产物、命中成功快照或增量构建时同样校验，避免启停脚本读到过期顺序。
-    log_debug "校验服务依赖顺序文件（与是否执行 Maven 无关）..."
+    # 仅全量构建成功后校验；独立刷新顺序文件使用 --gen-deps。
+    if [ "$BUILD_EXECUTED" != true ] || [ "$FULL_BUILD" != true ]; then return 0; fi
+    log_debug "校验服务依赖顺序文件..."
     generate_dependency_file false || {
         local status=$?
         log_error "服务依赖顺序校验失败，保留现有文件并停止打包"
@@ -2857,9 +3020,7 @@ main() {
     if execute_build; then
         analyze_build_output || { local status=$?; log_error "解析构建结果失败（退出码: ${status}）"; return "$status"; }
         # 脚本不触发 Maven 重编译，但部署脚本/资源变化仍需按输入签名更新归档。
-        if [ "$LOCAL_RUN" = false ]; then
-            create_missing_boot_deploy_packages || { local status=$?; log_error "生成部署包失败（退出码: ${status}）"; df -h "$PROJECT_ROOT_DIR" "${TMPDIR:-/tmp}" >&2 || true; return "$status"; }
-        fi
+        create_missing_boot_deploy_packages || { local status=$?; log_error "生成部署包失败（退出码: ${status}）"; df -h "$PROJECT_ROOT_DIR" "${TMPDIR:-/tmp}" >&2 || true; return "$status"; }
         commit_maven_build_snapshot || { log_error "保存构建成功快照失败"; return 1; }
         local script_end_time=$(date +%s)
         local script_duration=$((script_end_time - script_start_time))

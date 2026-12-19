@@ -53,6 +53,11 @@ GITER_CLONE_TIMEOUT="${GITER_CLONE_TIMEOUT:-0}"         # clone 整体超时秒�
 GITER_NETWORK_PROXY_MODE="${GITER_NETWORK_PROXY_MODE:-auto}"            # auto|off
 GITER_NETWORK_HTTP_VERSION="${GITER_NETWORK_HTTP_VERSION:-HTTP/1.1}"    # 规避 GitHub HTTP/2 断连
 GITER_PULL_TIMEOUT="${GITER_PULL_TIMEOUT:-1800}"                        # pull 子命令网络超时秒数（大仓库默认 30min）
+GITER_PULL_RETRIES="${GITER_PULL_RETRIES:-3}"                           # 传输中断时最多尝试次数
+GITER_SSH_ALIVE_INTERVAL="${GITER_SSH_ALIVE_INTERVAL:-5}"
+GITER_SSH_ALIVE_COUNT="${GITER_SSH_ALIVE_COUNT:-3}"
+[[ "$GITER_SSH_ALIVE_INTERVAL" =~ ^[1-9][0-9]{0,3}$ ]] || GITER_SSH_ALIVE_INTERVAL=5
+[[ "$GITER_SSH_ALIVE_COUNT" =~ ^[1-9][0-9]{0,2}$ ]] || GITER_SSH_ALIVE_COUNT=3
 
 # 未显式指定 -d/--dir 时默认处理当前执行目录所属仓库。
 AUTO_DISCOVER=0
@@ -532,7 +537,7 @@ append_csv_values_to_array() {
 setup_git_network_env() {
     export GIT_TERMINAL_PROMPT="${GIT_TERMINAL_PROMPT:-0}"
     if [[ -z "${GIT_SSH_COMMAND:-}" ]]; then
-        export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=${GITER_SSH_CONNECT_TIMEOUT} -o ServerAliveInterval=5 -o ServerAliveCountMax=1"
+        export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=${GITER_SSH_CONNECT_TIMEOUT} -o ServerAliveInterval=${GITER_SSH_ALIVE_INTERVAL} -o ServerAliveCountMax=${GITER_SSH_ALIVE_COUNT}"
     fi
 }
 
@@ -566,7 +571,7 @@ setup_main_network_proxy() {
                 proxy_endpoint="$(clone_proxy_host_port "$proxy" 2>/dev/null || true)"
                 if [[ -n "$proxy_endpoint" ]]; then
                     if connector="$(clone_socks_connector "$proxy_endpoint")"; then
-                        export GIT_SSH_COMMAND="ssh -o ProxyCommand='${connector}' -o BatchMode=yes -o ConnectTimeout=${GITER_SSH_CONNECT_TIMEOUT} -o ServerAliveInterval=5 -o ServerAliveCountMax=1"
+                        export GIT_SSH_COMMAND="ssh -o ProxyCommand='${connector}' -o BatchMode=yes -o ConnectTimeout=${GITER_SSH_CONNECT_TIMEOUT} -o ServerAliveInterval=${GITER_SSH_ALIVE_INTERVAL} -o ServerAliveCountMax=${GITER_SSH_ALIVE_COUNT}"
                         log_debug "主流程 SSH 经 SOCKS5 代理: $proxy_endpoint"
                     fi
                 fi
@@ -4873,12 +4878,54 @@ giter_clone_cli() {
     return $?
 }
 
+# 保留错误上下文，避免将含认证信息或签名参数的 URL 写入日志。
+print_pull_output() {
+    printf '%s\n' "$1" | sed -E 's@[[:alpha:]][[:alnum:]+.-]*://[^[:space:]]+@[URL 已隐藏]@g' >&2
+}
+
+pull_transport_failure() {
+    # 只重试明确的传输错误，不重试合并冲突、认证失败、磁盘写入失败。
+    local output="$1"
+    if printf '%s\n' "$output" | grep -qiE 'no space left|disk full|permission denied|authentication failed|access denied|unable to write|cannot write|write error|conflict|untracked working tree files|would be overwritten'; then
+        return 1
+    fi
+    printf '%s\n' "$output" | grep -qiE 'unexpected disconnect while reading sideband packet|early EOF|connection (reset|timed out|closed)|remote end hung up unexpectedly|broken pipe|RPC failed.*(curl 18|curl 28|curl 56|HTTP (502|503|504))'
+}
+
+run_pull_transfer() {
+    local attempt=1 status=0 output=""
+    while :; do
+        status=0
+        output="$(LC_ALL=C run_git_network_command_with_timeout "$GITER_PULL_TIMEOUT" "$@" 2>&1)" || status=$?
+        if [[ "$status" -eq 0 ]]; then
+            if [[ "$VERBOSE" -eq 1 ]]; then
+                print_pull_output "$output"
+            else
+                printf '%s\n' "$output" | grep -E 'Updating|Fast-forward|Already up|Avoid|From| \*|[0-9]+ file' | sed -E 's@[[:alpha:]][[:alnum:]+.-]*://[^[:space:]]+@[URL 已隐藏]@g' >&2 || true
+            fi
+            return 0
+        fi
+        print_pull_output "$output"
+        if [[ "$status" -eq 124 ]]; then
+            log_error "网络操作超时（${GITER_PULL_TIMEOUT}s），可使用 GITER_PULL_TIMEOUT=3600 重试。"
+            return "$status"
+        fi
+        if (( attempt >= GITER_PULL_RETRIES )) || ! pull_transport_failure "$output" || rebase_in_progress || merge_in_progress; then
+            return "$status"
+        fi
+        log_warn "远端传输中断，等待 $((attempt * 2)) 秒后重试（$((attempt + 1))/${GITER_PULL_RETRIES}）。"
+        sleep "$((attempt * 2))"
+        attempt=$((attempt + 1))
+    done
+}
+
 # pull 子命令：带代理加速的 git fetch + pull（不提交不推送）
 giter_pull_cli() {
     local target_dir="${PWD}"
     local rebase_mode=0
     local no_proxy=0
     local pull_depth=0
+    local fetch_only=0 fetch_remote="" fetch_branch=""
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -4887,6 +4934,11 @@ giter_pull_cli() {
                 target_dir="$2"; shift 2
                 ;;
             --rebase) rebase_mode=1; shift ;;
+            --fetch-only) fetch_only=1; shift ;;
+            --remote|--branch)
+                [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || { log_error "$1 需要有效参数"; return 2; }
+                if [[ "$1" == --remote ]]; then fetch_remote="$2"; else fetch_branch="$2"; fi
+                shift 2 ;;
             --depth)
                 [[ $# -ge 2 && "$2" =~ ^[0-9]+$ ]] || { log_error "--depth 需要数字参数"; return 2; }
                 pull_depth="$2"; shift 2
@@ -4902,6 +4954,9 @@ giter_pull_cli() {
 选项:
   -d, --dir PATH   目标仓库目录（默认: 当前目录）
   --rebase         使用 git pull --rebase（默认 git pull）
+  --fetch-only     仅获取远端对象及引用，不合并、不修改工作区
+  --remote NAME    --fetch-only 的远端（默认由 Git 选择）
+  --branch NAME    --fetch-only 的指定分支（默认 remote=origin）
   --depth NUM      空仓库时浅克隆深度（默认: 0=全量；1 只拉最新快照，快一个数量级）
   --no-proxy       禁用代理探测，直连操作
   -v, --verbose    显示详细日志
@@ -4909,11 +4964,13 @@ giter_pull_cli() {
 
 环境变量:
   GITER_PULL_TIMEOUT    pull 网络超时秒数（默认: 1800，即 30 分钟；0 表示不限制）
+  GITER_PULL_RETRIES    传输错误最多尝试次数（默认: 3，范围 1-10）
 
 示例:
   giter pull                    # 当前目录仓库
   giter pull -d ~/work/lhp     # 指定目录
   giter pull --rebase           # rebase 模式
+  giter pull --fetch-only --remote origin --branch main
   giter pull --depth 1          # 空仓库浅克隆加速（只拉最新快照）
   GITER_PULL_TIMEOUT=3600 giter pull -v   # 大仓库调大超时
 EOF
@@ -4937,21 +4994,49 @@ EOF
         return 1
     fi
 
-    # 代理探测与注入
+    cd "$target_dir" || { log_error "无法进入目录: $target_dir"; return 1; }
+    if [[ ! "$GITER_PULL_RETRIES" =~ ^([1-9]|10)$ || ! "$GITER_PULL_TIMEOUT" =~ ^(0|[1-9][0-9]{0,5})$ ]]; then
+        log_error "GITER_PULL_RETRIES 必须为 1-10，GITER_PULL_TIMEOUT 必须为非负整数。"
+        return 2
+    fi
+    if [[ "$fetch_only" -eq 1 ]]; then
+        if [[ "$rebase_mode" -eq 1 || "$pull_depth" -gt 0 ]]; then
+            log_error "--fetch-only 不能与 --rebase 或 --depth 同用。"
+            return 2
+        fi
+        if [[ -n "$fetch_branch" ]]; then
+            git check-ref-format "refs/heads/$fetch_branch" >/dev/null 2>&1 || { log_error "无效分支名"; return 2; }
+            fetch_remote="${fetch_remote:-origin}"
+        fi
+        if [[ -n "$fetch_remote" ]]; then
+            git remote get-url "$fetch_remote" >/dev/null 2>&1 || { log_error "指定远端不存在"; return 2; }
+        fi
+    elif [[ -n "$fetch_remote" || -n "$fetch_branch" ]]; then
+        log_error "--remote 和 --branch 仅用于 --fetch-only。"
+        return 2
+    elif git rev-parse --verify HEAD >/dev/null 2>&1; then
+        local branch
+        branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+        if [[ -z "$branch" ]] || ! git config --get "branch.${branch}.merge" >/dev/null 2>&1; then
+            log_error "当前分支没有配置上游（或 HEAD 已分离），停止自动合并。"
+            log_info "可先运行 giter pull --fetch-only --remote origin --branch ${branch:-main}，检查远端与本地历史。"
+            return 2
+        fi
+    fi
+
+    # 代理探测与注入；--no-proxy 不覆盖用户已有 SSH/Git 配置。
     if [[ "$no_proxy" -eq 1 ]]; then
-        log_info "已禁用代理，直连操作"
+        log_info "已禁用自动代理探测（保留已有 Git/SSH 配置）"
     else
         setup_main_network_proxy
     fi
-
-    cd "$target_dir" || { log_error "无法进入目录: $target_dir"; return 1; }
 
     # 空仓库检测：本地无任何提交时，git pull 会拉取全部历史（大仓库非常慢）。
     # 默认走全量 pull（尊重完整历史，超时已放宽到 GITER_PULL_TIMEOUT 默认 1800s）。
     # 如需快速只拉最新快照，可用 --depth 1 显式浅克隆。
     local local_commit_count
     local_commit_count=$(git rev-list --count HEAD 2>/dev/null || echo 0)
-    if [[ "$local_commit_count" -eq 0 && "$pull_depth" -gt 0 ]]; then
+    if [[ "$fetch_only" -eq 0 && "$local_commit_count" -eq 0 && "$pull_depth" -gt 0 ]]; then
         local origin_url
         origin_url=$(git remote get-url origin 2>/dev/null || true)
         if [[ -n "$origin_url" ]]; then
@@ -4971,35 +5056,26 @@ EOF
             log_info "浅克隆完成: $target_dir"
             return 0
         fi
-    elif [[ "$local_commit_count" -eq 0 ]]; then
+    elif [[ "$fetch_only" -eq 0 && "$local_commit_count" -eq 0 ]]; then
         log_warn "空仓库（无本地提交），将执行全量 pull（可加 --depth 1 浅克隆加速）"
     fi
 
     local pull_args=(pull)
     [[ "$rebase_mode" -eq 1 ]] && pull_args=(pull --rebase)
-
-    # 大仓库传输优化：增大 http.postBuffer 减少 sideband 中断
-    git config http.postBuffer 524288000 2>/dev/null || true
+    if [[ "$fetch_only" -eq 1 ]]; then
+        pull_args=(fetch)
+        if [[ -n "$fetch_remote" ]]; then pull_args+=(-- "$fetch_remote"); fi
+        if [[ -n "$fetch_branch" ]]; then pull_args+=("$fetch_branch"); fi
+    fi
 
     log_info "开始同步: $target_dir (${pull_args[*]})"
-    local pull_status=0 pull_output=""
-    if [[ "$VERBOSE" -eq 1 ]]; then
-        pull_output=$(run_git_network_command_with_timeout "$GITER_PULL_TIMEOUT" "${pull_args[@]}" 2>&1) || pull_status=$?
-        printf '%s\n' "$pull_output"
-    else
-        pull_output=$(run_git_network_command_with_timeout "$GITER_PULL_TIMEOUT" "${pull_args[@]}" 2>&1) || pull_status=$?
-        # 精简输出：只显示关键行
-        printf '%s\n' "$pull_output" | grep -E 'Updating|Fast-forward|Already up|Avoid|From| \*|[0-9]+ file' >&2 || true
-    fi
+    local pull_status=0
+    run_pull_transfer "${pull_args[@]}" || pull_status=$?
     if [[ "$pull_status" -ne 0 ]]; then
-        if [[ "$pull_status" -eq 124 ]]; then
-            log_error "pull 超时（${GITER_PULL_TIMEOUT}s），远端对象较多或网络较慢。"
-            log_error "可调大超时重试，例如: GITER_PULL_TIMEOUT=3600 giter pull -v"
-        else
-            log_error "pull 失败（退出码 ${pull_status}）。"
-        fi
+        log_error "${pull_args[0]} 失败（退出码 ${pull_status}），请查看上方 Git 错误。"
         return "$pull_status"
     fi
+    [[ "$fetch_only" -eq 0 ]] || log_info "仅 fetch 完成，工作区未合并。"
     log_info "同步完成: $target_dir"
 }
 
