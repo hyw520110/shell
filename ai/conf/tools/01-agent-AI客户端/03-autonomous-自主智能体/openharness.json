@@ -107,7 +107,7 @@
   "post_install": [
     {
       "description": "显示配置指引",
-      "command": "echo '\n========================================' && echo 'OpenHarness 安装完成！' && echo '========================================' && echo '' && echo 'oh 命令路径: ${config.oh_command}' && echo '' && echo '接下来需要配置 LLM Provider:' && echo '' && echo '  1. 交互式配置 (推荐):' && echo '     oh setup' && echo '' && echo '  2. 使用环境变量快速启动:' && echo '     export ANTHROPIC_API_KEY=your_key' && echo '     oh' && echo '' && echo '  3. 查看已配置的 Provider:' && echo '     oh provider list' && echo '' && echo '支持的 Provider: Claude, OpenAI, Kimi, DeepSeek, GitHub Copilot 等' && echo '' && echo '如果 oh 命令不在默认路径，请修改配置文件:' && echo '  ${SCRIPT_DIR}/conf/tools/01-agent-AI客户端/03-autonomous-自主智能体/openharness.json' && echo '  修改 config.oh_command 字段' && echo '========================================\n'"
+      "command": "echo 'OpenHarness 安装完成！'  && echo 'oh 命令路径: ${config.oh_command}' && echo '' && echo '接下来需要配置 LLM Provider:' && echo '' && echo '  1. 交互式配置 (推荐):' && echo '     oh setup' && echo '' && echo '  2. 使用环境变量快速启动:' && echo '     export ANTHROPIC_API_KEY=your_key' && echo '     oh' && echo '' && echo '  3. 查看已配置的 Provider:' && echo '     oh provider list' && echo '' && echo '支持的 Provider: Claude, OpenAI, Kimi, DeepSeek, GitHub Copilot 等' && echo '' && echo '如果 oh 命令不在默认路径，请修改配置文件:' && echo '  ${SCRIPT_DIR}/conf/tools/01-agent-AI客户端/03-autonomous-自主智能体/openharness.json' && echo '  修改 config.oh_command 字段' "
     }
   ],
   "post_uninstall": [

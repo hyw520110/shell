@@ -180,9 +180,7 @@ def deployHelmServices(Map buildOptions, def helpers) {
     }
     for (cluster in buildOptions.K8S_CLUSTER.tokenize(',').findAll { !it.contains(':disabled') }) {
         def clusterName = cluster.replaceAll(/:selected$/, '').trim()
-        echo "================================"
         echo "操作集群: ${clusterName} | 命名空间: ${k8sNamespace}"
-        echo "================================"
         withCredentials([file(credentialsId: "kubeconfig-${clusterName}", variable: 'KUBECONFIG')]) {
             for (row in selectedRows) {
                 def disableArgs = helpers.disabledHelmServiceArgs(deployableRows)
@@ -441,12 +439,10 @@ PY
                         def safeBranch = actualBranch.replaceAll(/[^A-Za-z0-9_.-]/, '-').take(80)
                         env.SAFE_BRANCH = safeBranch
                         env.IMAGE_TAG = "${safeBranch}-${env.SHORT_COMMIT_ID}-${BUILD_NUMBER}"
-                        echo "================================"
                         echo "构建环境: ${buildOptions.profile}"
                         echo "发布动作: ${buildOptions.deploy_action}"
                         echo "当前提交: ${env.COMMIT_ID}"
                         echo "镜像版本: ${env.IMAGE_TAG}"
-                        echo "================================"
                         helpers = load "${helperDir}/helpers.groovy"
                         publishJacocoChineseSummary = load("${helperDir}/jacoco-cn.groovy").call(env, currentBuild)
                         sendFeishuNotification = load("${helperDir}/feishu.groovy").call(env, buildOptions)

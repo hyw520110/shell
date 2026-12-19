@@ -62,7 +62,7 @@
   "post_install": [
     {
       "description": "显示安装后指引",
-      "command": "echo '\n========================================' && echo 'Open Skydive 安装完成！' && echo '========================================' && echo '' && echo '首次打开: open -a OpenSkydive' && echo '' && echo '需在系统设置中授予:' && echo '  - 屏幕录制权限' && echo '  - 辅助功能权限' && echo '  - 输入监控权限' && echo '' && echo 'CLI 使用 (需在源码目录):' && echo '  openskydive doctor        # 检查权限和配置' && echo '  openskydive run --dry-run --text \"open Safari\"  # 预演' && echo '  openskydive mcp           # MCP 服务器' && echo '' && echo '仓库: https://github.com/Anil-matcha/open-skydive' && echo '========================================\n'"
+      "command": "echo 'Open Skydive 安装完成！'  && echo '首次打开: open -a OpenSkydive' && echo '' && echo '需在系统设置中授予:' && echo '  - 屏幕录制权限' && echo '  - 辅助功能权限' && echo '  - 输入监控权限' && echo '' && echo 'CLI 使用 (需在源码目录):' && echo '  openskydive doctor        # 检查权限和配置' && echo '  openskydive run --dry-run --text \"open Safari\"  # 预演' && echo '  openskydive mcp           # MCP 服务器' && echo '' && echo '仓库: https://github.com/Anil-matcha/open-skydive' "
     }
   ]
 }

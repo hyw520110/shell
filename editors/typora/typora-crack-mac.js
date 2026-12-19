@@ -11,9 +11,7 @@ const { spawnSync } = require('child_process');
 let readlineSync = null; try { readlineSync = require('readline-sync'); } catch (e) { /* 非交互无需 */ }
 const os = require('os');
 
-// ================================
 // 配置
-// ================================
 const CONFIG_FILE = path.join(os.homedir(), '.typora_crack_config.json');
 const DEFAULT_APP_PATH = '/Applications/Typora.app';
 const ORIGINAL_PUB_KEY = `-----BEGIN PUBLIC KEY-----
@@ -26,9 +24,7 @@ qdk0Jb521wFJi/V6QAK6SLBiby5gYN6zQQ5RQpjXtR53MwzTdiAzGEuKdOtrY2Me
 DwIDAQAB
 -----END PUBLIC KEY-----`;
 
-// ================================
 // 工具函数
-// ================================
 function getBinaryPath(appPath) {
     return path.join(appPath, 'Contents', 'MacOS', 'Typora');
 }
@@ -56,9 +52,7 @@ function getNowDateStr() {
     return `${mm}/${dd}/${now.getFullYear()}`;
 }
 
-// ================================
 // 选择 Typora 路径
-// ================================
 function chooseTyporaPath() {
     // 非交互：直接使用默认路径
     if (fs.existsSync(getBinaryPath(DEFAULT_APP_PATH))) {
@@ -107,9 +101,7 @@ function chooseTyporaPath() {
     }
 }
 
-// ================================
 // 获取机器码和邮箱
-// ================================
 function getMachineCodeAndEmail(appPath) {
     const cache = readCache();
     // 非交互：优先命令行参数
@@ -184,9 +176,7 @@ function generateMachineCode(appPath) {
     return { machineCode, email: 'cracked@local.local' };
 }
 
-// ================================
 // 回滚还原
-// ================================
 function rollback(appPath) {
     console.log('\n🔄 开始回滚还原...');
     const binPath = getBinaryPath(appPath);
@@ -209,14 +199,10 @@ function rollback(appPath) {
     console.log('\n🎉 回滚完成！');
 }
 
-// ================================
 // 主流程
-// ================================
 (function main() {
     process.stdout.write('\x1Bc');
-    console.log('=================================');
     console.log('    Typora macOS 激活脚本');
-    console.log('=================================');
 
     const appPath = chooseTyporaPath();
     const binPath = getBinaryPath(appPath);

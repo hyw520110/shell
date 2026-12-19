@@ -57,7 +57,7 @@
   "post_install": [
     {
       "description": "显示使用指引",
-      "command": "echo '\n========================================' && echo 'RevFactory Harness 安装完成！' && echo '========================================' && echo '' && echo '在 Claude Code 中使用以下提示词:' && echo '' && echo '  1. Build a harness for this project' && echo '  2. Design an agent team for this domain' && echo '  3. Set up a harness' && echo '' && echo '支持 6 种架构模式:' && echo '  1. Pipeline - 顺序任务' && echo '  2. Fan-out/Fan-in - 并行任务' && echo '  3. Expert Pool - 专家池' && echo '  4. Producer-Reviewer - 生成-评审' && echo '  5. Supervisor - 监督者' && echo '  6. Hierarchical Delegation - 分层委派' && echo '' && echo '文档: https://github.com/revfactory/harness' && echo '========================================\n'"
+      "command": "echo 'RevFactory Harness 安装完成！'  && echo '在 Claude Code 中使用以下提示词:' && echo '' && echo '  1. Build a harness for this project' && echo '  2. Design an agent team for this domain' && echo '  3. Set up a harness' && echo '' && echo '支持 6 种架构模式:' && echo '  1. Pipeline - 顺序任务' && echo '  2. Fan-out/Fan-in - 并行任务' && echo '  3. Expert Pool - 专家池' && echo '  4. Producer-Reviewer - 生成-评审' && echo '  5. Supervisor - 监督者' && echo '  6. Hierarchical Delegation - 分层委派' && echo '' && echo '文档: https://github.com/revfactory/harness' "
     }
   ],
   "post_uninstall": [

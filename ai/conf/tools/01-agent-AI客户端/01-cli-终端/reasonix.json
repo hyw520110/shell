@@ -27,7 +27,7 @@
   "post_install": [
     {
       "description": "显示使用提示",
-      "command": "echo '\\n========================================' && echo 'DeepSeek Reasonix 安装完成！' && echo '========================================' && echo '' && echo '快速开始:' && echo '  npx reasonix code          # 编程代理 (推荐)' && echo '  npx reasonix chat         # 纯聊模式' && echo '  npx reasonix run \"任务\"   # 单次执行' && echo '' && echo '首次运行需要配置 DeepSeek API Key' && echo '获取 API Key: https://platform.deepseek.com/' && echo '' && echo '更多信息: https://github.com/esengine/DeepSeek-Reasonix' && echo '========================================\\n'"
+      "command": "echo 'DeepSeek Reasonix 安装完成！'  && echo '快速开始:' && echo '  npx reasonix code          # 编程代理 (推荐)' && echo '  npx reasonix chat         # 纯聊模式' && echo '  npx reasonix run \"任务\"   # 单次执行' && echo '' && echo '首次运行需要配置 DeepSeek API Key' && echo '获取 API Key: https://platform.deepseek.com/' && echo '' && echo '更多信息: https://github.com/esengine/DeepSeek-Reasonix' "
     }
   ],
   "post_uninstall": [

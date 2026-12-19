@@ -43,7 +43,7 @@
   "post_install": [
     {
       "description": "显示使用提示",
-      "command": "echo '' && echo '========================================' && echo 'DeepSeek TUI 安装完成！' && echo '========================================' && echo '' && echo '快速开始:' && echo '  deepseek --version     # 检查版本' && echo '  deepseek auth set       # 设置 API Key' && echo '  deepseek --model auto  # Auto 模式 (推荐)' && echo '' && echo '首次使用需要配置 DeepSeek API Key:' && echo '  deepseek auth set --provider deepseek' && echo '' && echo '获取 API Key: https://platform.deepseek.com/api_keys' && echo '' && echo '更多信息: https://github.com/Hmbown/DeepSeek-TUI' && echo '========================================' && echo ''"
+      "command": "echo 'DeepSeek TUI 安装完成！'  && echo '快速开始:' && echo '  deepseek --version     # 检查版本' && echo '  deepseek auth set       # 设置 API Key' && echo '  deepseek --model auto  # Auto 模式 (推荐)' && echo '' && echo '首次使用需要配置 DeepSeek API Key:' && echo '  deepseek auth set --provider deepseek' && echo '' && echo '获取 API Key: https://platform.deepseek.com/api_keys' && echo '' && echo '更多信息: https://github.com/Hmbown/DeepSeek-TUI' "
     }
   ],
   "post_uninstall": [

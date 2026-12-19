@@ -18,9 +18,7 @@
 运行安装脚本后，会看到以下提示：
 
 ```
-========================================
   vLLM 一键安装配置脚本
-========================================
 
 [OK] vLLM 安装完成!
 
@@ -515,8 +513,7 @@ curl http://localhost:8000/metrics
 ## 快速参考卡
 
 ```bash
-# ==================== 常用命令 ====================
-
+#  常用命令 
 # 启动/停止
 ~/vllm/start.sh              # 启动服务
 ~/vllm/stop.sh               # 停止服务
@@ -535,8 +532,7 @@ export HF_ENDPOINT=https://hf-mirror.com
 huggingface-cli download Qwen/Qwen2.5-7B-Instruct \
   --local-dir ~/vllm/models/Qwen_Qwen2.5-7B-Instruct
 
-# ==================== API 调用示例 ====================
-
+#  API 调用示例 
 # curl 测试
 curl http://localhost:8000/v1/chat/completions \
   -H "Content-Type: application/json" \

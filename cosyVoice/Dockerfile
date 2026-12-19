@@ -13,7 +13,6 @@ RUN apt-get install -y git build-essential curl wget ffmpeg unzip git git-lfs so
     apt-get clean && \
     git lfs install
 
-# ==================================================================
 # conda install and conda forge channel as default
 # ------------------------------------------------------------------
 # Install miniforge
@@ -32,7 +31,6 @@ RUN conda config --add channels conda-forge && \
     conda config --set channel_priority strict
 # ------------------------------------------------------------------
 # ~conda
-# ==================================================================
 
 RUN conda create -y -n ${VENV} python=3.10
 ENV CONDA_DEFAULT_ENV=${VENV}

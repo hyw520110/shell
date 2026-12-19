@@ -93,9 +93,7 @@
   "notes": "Kiro CLI 免费层：$0/月，50 积分/月，开放权重模型 + Claude Sonnet 4.5（有额度限制）。登录用免费层：Google/GitHub 社交登录或 AWS Builder ID（无需自己的 AWS 账户）。安装后必须先 kiro-cli login --license free --use-device-flow 才能发起对话。Kiro CLI 3.0+ 是单一 standalone kiro-cli 二进制，装到 ~/.local/bin（需在 PATH）。",
   "post_install": [
     "echo ''",
-    "echo '========================================'",
     "echo '  Kiro CLI 安装成功！'",
-    "echo '========================================'",
     "echo ''",
     "echo 'Kiro CLI 免费层可用（$0/月，50 积分/月）。'",
     "echo '安装后必须先登录才能发起对话：'",

@@ -85,7 +85,7 @@
     },
     {
       "description": "显示配置指引",
-      "command": "echo '\n========================================' && echo 'DeerFlow 安装完成！' && echo '========================================' && echo '' && echo '配置文件位置: ~/deer-flow/config.yaml' && echo '' && echo '接下来需要:' && echo '' && echo '  1. 编辑 config.yaml 配置模型' && echo '  2. 编辑 .env 配置 API keys' && echo '' && echo '  3. 启动服务:' && echo '     cd ~/deer-flow' && echo '     make dev          # 本地开发' && echo '     make docker-start # Docker 模式' && echo '' && echo '服务启动后访问: http://localhost:2026' && echo '========================================\n'"
+      "command": "echo 'DeerFlow 安装完成！'  && echo '配置文件位置: ~/deer-flow/config.yaml' && echo '' && echo '接下来需要:' && echo '' && echo '  1. 编辑 config.yaml 配置模型' && echo '  2. 编辑 .env 配置 API keys' && echo '' && echo '  3. 启动服务:' && echo '     cd ~/deer-flow' && echo '     make dev          # 本地开发' && echo '     make docker-start # Docker 模式' && echo '' && echo '服务启动后访问: http://localhost:2026' "
     }
   ],
   "post_uninstall": [

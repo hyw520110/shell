@@ -86,9 +86,7 @@
   "notes": "whichllm 自动检测 GPU/CPU/RAM，从 HuggingFace 排名推荐最适合本地运行的 LLM。国内使用需配置 HF_ENDPOINT=https://hf-mirror.com。常用命令：whichllm (推荐)、whichllm --gpu \"RTX 4090\" (模拟 GPU)、whichllm run (下载并对话)、whichllm snippet (生成代码)、whichllm plan \"llama 3 70b\" (规划所需硬件)、whichllm upgrade \"RTX 4090\" \"RTX 5090\" (对比升级)",
   "post_install": [
     "echo ''",
-    "echo '========================================'",
     "echo '  WhichLLM 安装成功！'",
-    "echo '========================================'",
     "echo ''",
     "# 检测 HuggingFace 连通性并配置镜像",
     "if ! curl -s --connect-timeout 5 https://huggingface.co >/dev/null 2>&1; then",

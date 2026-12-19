@@ -29,7 +29,7 @@
   "post_install": [
     {
       "description": "检查 OPEN_AI_KEY 环境变量",
-      "command": "if [ -z \"$OPEN_AI_KEY\" ]; then echo '\\n========================================' && echo '警告: OPEN_AI_KEY 环境变量未设置!' && echo '========================================' && echo '' && echo '请先设置 OpenAI API Key:' && echo '  export OPEN_AI_KEY=\"your-api-key\"' && echo '' && echo '建议添加到 ~/.zshrc 或 ~/.bashrc:' && echo '  echo \"export OPEN_AI_KEY=\\\"your-api-key\\\"\" >> ~/.zshrc' && echo '  source ~/.zshrc' && echo '' && echo '获取 API Key: https://platform.openai.com/api-keys' && echo '========================================\\n'; else echo 'OPEN_AI_KEY 已设置'; fi"
+      "command": "if [ -z \"$OPEN_AI_KEY\" ]; then echo '警告: OPEN_AI_KEY 环境变量未设置!'  && echo '请先设置 OpenAI API Key:' && echo '  export OPEN_AI_KEY=\"your-api-key\"' && echo '' && echo '建议添加到 ~/.zshrc 或 ~/.bashrc:' && echo '  echo \"export OPEN_AI_KEY=\\\"your-api-key\\\"\" >> ~/.zshrc' && echo '  source ~/.zshrc' && echo '' && echo '获取 API Key: https://platform.openai.com/api-keys' ; else echo 'OPEN_AI_KEY 已设置'; fi"
     }
   ],
   "post_uninstall": [
