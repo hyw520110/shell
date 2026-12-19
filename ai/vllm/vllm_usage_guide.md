@@ -20,7 +20,7 @@
 ```
   vLLM 一键安装配置脚本
 
-[OK] vLLM 安装完成!
+[INFO] vLLM 安装完成!
 
 [INFO] 安装目录: ~/vllm
 [INFO] 虚拟环境: ~/vllm/venv
