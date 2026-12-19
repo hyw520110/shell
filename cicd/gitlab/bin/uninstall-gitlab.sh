@@ -5,7 +5,7 @@ INSTALL_DIR="${GITLAB_INSTALL_DIR:-$HOME/gitlab}" MODE=auto PURGE=false KEEP=fal
 error() { printf '[ERROR]  %s\n' "$*" >&2; }
 help() {
     cat <<'EOF'
-用法: uninstall-gitlab.sh [选项]
+用法: ungitlab.sh [选项]
   -d, --dir DIR       Docker 实例目录（默认 ~/gitlab）
   --mode MODE         auto|docker|host
   --keep-data         保留配置和数据（默认）

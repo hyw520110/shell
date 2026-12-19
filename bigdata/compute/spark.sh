@@ -148,7 +148,7 @@ SPARK_HOME=/opt/spark/current
 
 if [ ! -d "${SPARK_HOME}" ]; then
     echo "错误: Spark未安装"
-    echo "请运行: install-spark.sh"
+    echo "请运行: spark.sh"
     exit 1
 fi
 
@@ -165,7 +165,7 @@ SPARK_HOME=/opt/spark/current
 
 if [ ! -d "${SPARK_HOME}" ]; then
     echo "错误: Spark未安装"
-    echo "请运行: install-spark.sh"
+    echo "请运行: spark.sh"
     exit 1
 fi
 
@@ -203,7 +203,7 @@ SPARK_HOME=/opt/spark/current
 
 if [ ! -d "${SPARK_HOME}" ]; then
     echo "错误: Spark未安装"
-    echo "请运行: install-spark.sh"
+    echo "请运行: spark.sh"
     exit 1
 fi
 
@@ -220,7 +220,7 @@ SPARK_HOME=/opt/spark/current
 
 if [ ! -d "${SPARK_HOME}" ]; then
     echo "错误: Spark未安装"
-    echo "请运行: install-spark.sh"
+    echo "请运行: spark.sh"
     exit 1
 fi
 

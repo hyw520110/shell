@@ -133,7 +133,7 @@ FLINK_HOME=/opt/flink/current
 
 if [ ! -d "${FLINK_HOME}" ]; then
     echo "错误: Flink未安装"
-    echo "请运行: install-flink.sh"
+    echo "请运行: flink.sh"
     exit 1
 fi
 
@@ -178,7 +178,7 @@ FLINK_HOME=/opt/flink/current
 
 if [ ! -d "${FLINK_HOME}" ]; then
     echo "错误: Flink未安装"
-    echo "请运行: install-flink.sh"
+    echo "请运行: flink.sh"
     exit 1
 fi
 

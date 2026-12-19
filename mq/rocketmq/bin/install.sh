@@ -573,7 +573,7 @@ start_standalone() {
     # 检查 Java 环境
     if ! command_exists java; then
         log_error "未找到 java 命令，请先安装 JDK 8+"
-        log_error "可使用 java/jdk/install-jdk17.sh 安装"
+        log_error "可使用 java/jdk/jdk.sh 安装"
         return 1
     fi
 

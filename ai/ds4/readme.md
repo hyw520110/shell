@@ -35,26 +35,26 @@ bash /Users/sky/work/shell/ai/ds4/ds4.sh <command>
 
 ```bash
 # 无参数：执行默认流程
-bash install-ds4.sh
+bash ds4.sh
 
 # 如需打开旧式管理菜单
-bash install-ds4.sh -i
+bash ds4.sh -i
 
 # 一键安装、下载默认模型并执行冒烟测试
-bash install-ds4.sh bootstrap -t q2-imatrix
+bash ds4.sh bootstrap -t q2-imatrix
 
 # 或分步执行
-bash install-ds4.sh install
-bash install-ds4.sh download -t q2-imatrix
-bash install-ds4.sh server-bg
-bash install-ds4.sh configure-clients
+bash ds4.sh install
+bash ds4.sh download -t q2-imatrix
+bash ds4.sh server-bg
+bash ds4.sh configure-clients
 ```
 
 检查状态：
 
 ```bash
-bash install-ds4.sh status
-bash install-ds4.sh doctor
+bash ds4.sh status
+bash ds4.sh doctor
 curl http://localhost:8000/v1/models
 ```
 
@@ -155,17 +155,17 @@ curl http://localhost:8000/v1/chat/completions \
 
 ```bash
 # 禁用外置盘检测
-DS4_USE_EXTERNAL_DISK=0 bash install-ds4.sh download q2-imatrix
+DS4_USE_EXTERNAL_DISK=0 bash ds4.sh download q2-imatrix
 
 # 指定模型目录
-DS4_MODEL_DIR=/Volumes/YourDisk/ds4/gguf bash install-ds4.sh download q2-imatrix
+DS4_MODEL_DIR=/Volumes/YourDisk/ds4/gguf bash ds4.sh download q2-imatrix
 ```
 
 下载优先使用 `adl`。可通过环境变量控制：
 
 ```bash
-DS4_USE_ADL=0 bash install-ds4.sh download q2-imatrix
-ADL_PATH=/path/to/adl bash install-ds4.sh download q2-imatrix
+DS4_USE_ADL=0 bash ds4.sh download q2-imatrix
+ADL_PATH=/path/to/adl bash ds4.sh download q2-imatrix
 ```
 
 ## 常用环境变量
@@ -204,13 +204,13 @@ ADL_PATH=/path/to/adl bash install-ds4.sh download q2-imatrix
 若当前机器硬件不满足 DS4 本机运行要求，默认流程只会跳过本机安装、下载和启动，仍会继续询问服务端口、探测同网段 DS4 API、确认客户端配置和执行诊断。也可显式把当前机器作为客户端，连接局域网内其他 DS4 主机：
 
 ```bash
-bash install-ds4.sh configure-clients -a http://<DS4机器局域网IP>:8000/v1
+bash ds4.sh configure-clients -a http://<DS4机器局域网IP>:8000/v1
 ```
 
 建议先执行：
 
 ```bash
-bash install-ds4.sh configure-clients
+bash ds4.sh configure-clients
 source ~/.ds4-env
 ```
 
@@ -218,10 +218,10 @@ source ~/.ds4-env
 
 ```bash
 # 自动选择本机/局域网 API 后输出指南
-bash install-ds4.sh client-guide
+bash ds4.sh client-guide
 
 # 指定示例地址后输出指南，适合 README 或外部脚本提取
-bash install-ds4.sh client-guide -a http://192.168.1.20:8000/v1 -k sk-ds4-local-host
+bash ds4.sh client-guide -a http://192.168.1.20:8000/v1 -k sk-ds4-local-host
 ```
 
 `configure-clients` 会按以下顺序选择客户端 Base URL：
@@ -235,13 +235,13 @@ bash install-ds4.sh client-guide -a http://192.168.1.20:8000/v1 -k sk-ds4-local-
 
 ```bash
 # 自动发现局域网 DS4 服务，并写入 ~/.ds4-env / Open WebUI 配置
-bash install-ds4.sh configure-clients
+bash ds4.sh configure-clients
 
 # 或显式指定服务地址，速度更快也更稳定
-DS4_REMOTE_API_BASE=http://192.168.1.20:8000/v1 bash install-ds4.sh configure-clients
+DS4_REMOTE_API_BASE=http://192.168.1.20:8000/v1 bash ds4.sh configure-clients
 
 # 只指定主机，让脚本按候选端口探测
-DS4_REMOTE_HOST=192.168.1.20 bash install-ds4.sh configure-clients
+DS4_REMOTE_HOST=192.168.1.20 bash ds4.sh configure-clients
 ```
 
 `~/.ds4-env` 会包含：
@@ -269,7 +269,7 @@ aider-ds4() {
 
 ### 客户端配置指南
 
-以下内容对应 `bash install-ds4.sh client-guide <api_base> <api_key>` 的输出结构。实际地址以脚本探测或你传入的地址为准。
+以下内容对应 `bash ds4.sh client-guide <api_base> <api_key>` 的输出结构。实际地址以脚本探测或你传入的地址为准。
 
 ```text
 ========================================
@@ -293,7 +293,7 @@ Model:    deepseek-v4-flash
   Open WebUI:
     OPENAI_API_BASE_URLS=http://<DS4机器局域网IP>:8000/v1
     OPENAI_API_KEYS=sk-ds4-local-<host>
-    bash install-ds4.sh configure-clients && ~/open-webui/start.sh
+    bash ds4.sh configure-clients && ~/open-webui/start.sh
 
   OpenCode AI:
     适合作为第二 coding agent 客户端接入 DS4；建议手动新增 OpenAI-compatible provider。
@@ -385,15 +385,15 @@ curl --noproxy '*' http://<DS4机器局域网IP>:8000/v1/models
 
 ```bash
 cd /Users/star/work/shell/ai/ds4
-./install-ds4.sh stop
-DS4_SERVER_ARGS="--ctx 65536" ./install-ds4.sh server-bg
+./ds4.sh stop
+DS4_SERVER_ARGS="--ctx 65536" ./ds4.sh server-bg
 curl --noproxy '*' http://<DS4机器局域网IP>:8000/v1/models
 ```
 
 确认返回 `context_length: 65536` 后，在客户端重新生成配置：
 
 ```bash
-./install-ds4.sh configure-clients -a http://<DS4机器局域网IP>:8000/v1
+./ds4.sh configure-clients -a http://<DS4机器局域网IP>:8000/v1
 source ~/.ds4-env
 aider-ds4
 ```
@@ -522,15 +522,15 @@ http://<DS4机器局域网IP>:8000/v1
 先在 DS4 机器上确认服务监听与防火墙设置：
 
 ```bash
-bash install-ds4.sh server-bg
-bash install-ds4.sh status
+bash ds4.sh server-bg
+bash ds4.sh status
 curl http://localhost:8000/v1/models
 ```
 
 `server-bg` 默认使用 `--host 0.0.0.0 --port 8000`，便于局域网客户端访问。若服务已在运行但只监听 `localhost:8000`，再次执行默认流程会提示是否重启并绑定到 `0.0.0.0`。只想本机访问时可执行：
 
 ```bash
-DS4_HOST=127.0.0.1 bash install-ds4.sh server-bg
+DS4_HOST=127.0.0.1 bash ds4.sh server-bg
 ```
 
 如果同网段没有自动发现，优先排查：
@@ -547,22 +547,22 @@ lsof -nP -iTCP:8000 -sTCP:LISTEN
 # 需要改为监听 0.0.0.0/局域网 IP，或使用反向代理/SSH 隧道暴露给客户端。
 
 # 2. 显式指定远端地址，绕过自动发现
-DS4_REMOTE_API_BASE=http://<DS4机器局域网IP>:8000/v1 bash install-ds4.sh configure-clients
+DS4_REMOTE_API_BASE=http://<DS4机器局域网IP>:8000/v1 bash ds4.sh configure-clients
 
 # 3. 指定发现目标和端口
-DS4_DISCOVERY_HOSTS=<DS4机器局域网IP> DS4_DISCOVERY_PORTS=8000 bash install-ds4.sh configure-clients
+DS4_DISCOVERY_HOSTS=<DS4机器局域网IP> DS4_DISCOVERY_PORTS=8000 bash ds4.sh configure-clients
 
 # 如确实需要额外探测 8080，显式指定多个端口
-DS4_DISCOVERY_PORTS=8000,8080 bash install-ds4.sh configure-clients
+DS4_DISCOVERY_PORTS=8000,8080 bash ds4.sh configure-clients
 
 # 4. 放宽模型名校验，适合代理层 /models 不返回 ds4 名称时
-DS4_DISCOVERY_STRICT=0 bash install-ds4.sh configure-clients
+DS4_DISCOVERY_STRICT=0 bash ds4.sh configure-clients
 ```
 
 然后在客户端机器上执行：
 
 ```bash
-bash install-ds4.sh configure-clients
+bash ds4.sh configure-clients
 source ~/.ds4-env
 curl "$DS4_API_BASE_URL/models"
 ```
@@ -583,20 +583,20 @@ http://localhost:8000/v1
 
 ```bash
 # 1. 查看安装、模型和服务状态
-bash install-ds4.sh status
+bash ds4.sh status
 
 # 2. 自动诊断
-bash install-ds4.sh doctor
+bash ds4.sh doctor
 
 # 3. 查看 API 和客户端发现结果
-bash install-ds4.sh discover
+bash ds4.sh discover
 
 # 4. 查看服务日志
 tail -f ~/ds4/ds4-server.log
 
 # 5. 重启服务
-bash install-ds4.sh stop
-bash install-ds4.sh server-bg
+bash ds4.sh stop
+bash ds4.sh server-bg
 ```
 
 常见问题：

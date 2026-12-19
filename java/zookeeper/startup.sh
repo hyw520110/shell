@@ -84,7 +84,7 @@ parse_arguments() {
 # === 检查是否已安装 ===
 check_installed() {
     if [[ ! -d "$INSTALL_DIR" ]]; then
-        print_error "ZooKeeper 未安装，请先运行 install-zookeeper.sh"
+        print_error "ZooKeeper 未安装，请先运行 zookeeper.sh"
         exit 1
     fi
 }

@@ -70,7 +70,7 @@ Spug 一键安装配置脚本
 Spug 是轻量级自动化运维平台，由 Python + Vue3 开发。
 功能包括：主机管理、批量执行、任务计划、监控告警、CI/CD、配置中心等。
 
-用法：./bin/install-spug.sh [选项]
+用法：./bin/spug.sh [选项]
 
 选项:
     -h, --help                  显示此帮助信息
@@ -85,19 +85,19 @@ Spug 是轻量级自动化运维平台，由 Python + Vue3 开发。
 
 示例:
     # Docker 模式（推荐）
-    ./bin/install-spug.sh
+    ./bin/spug.sh
     
     # 指定端口和密码
-    ./bin/install-spug.sh --port 8080 --admin-password MyPwd123
+    ./bin/spug.sh --port 8080 --admin-password MyPwd123
     
     # 主机模式安装
-    ./bin/install-spug.sh --mode host
+    ./bin/spug.sh --mode host
     
     # 配置自启动
-    ./bin/install-spug.sh --auto-start
+    ./bin/spug.sh --auto-start
     
     # 卸载
-    ./bin/install-spug.sh --uninstall
+    ./bin/spug.sh --uninstall
 
 使用指南:
     Docker 模式:

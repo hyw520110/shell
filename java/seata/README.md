@@ -5,12 +5,12 @@ Apache Seata 分布式事务服务端的安装与管理脚本。
 ## 唯一安装入口
 
 ```bash
-bash java/seata/bin/install-seata.sh [选项]
+bash java/seata/bin/seata.sh [选项]
 ```
 
 `java/java-env-setup.sh` 的「Seata」菜单项也指向该脚本。历史上根目录还有一个同名的
-`install-seata.sh`（2.0.0、运行时自生成 docker-compose 配置），两套实现长期重复，现已合并删除——
-目录中只保留 `bin/install-seata.sh` 这一套实现。
+`seata.sh`（2.0.0、运行时自生成 docker-compose 配置），两套实现长期重复，现已合并删除——
+目录中只保留 `bin/seata.sh` 这一套实现。
 
 ## 主要参数
 
@@ -50,25 +50,25 @@ bash java/seata/bin/install-seata.sh [选项]
 
 ```bash
 # 默认安装（官方二进制包 + 模板）
-bash java/seata/bin/install-seata.sh
+bash java/seata/bin/seata.sh
 
 # 指定目录与版本，强制覆盖
-bash java/seata/bin/install-seata.sh -d /opt/seata -v 2.5.0 -f
+bash java/seata/bin/seata.sh -d /opt/seata -v 2.5.0 -f
 
 # Nacos 作为配置/注册中心，数据库存储
-bash java/seata/bin/install-seata.sh -ct nacos -rt nacos -st db \
+bash java/seata/bin/seata.sh -ct nacos -rt nacos -st db \
     --db-host 127.0.0.1 --db-user root --db-password xxx
 
 # 安装并注册 systemd 服务
-bash java/seata/bin/install-seata.sh -s
+bash java/seata/bin/seata.sh -s
 
 # 卸载（停止服务并删除安装目录）
-bash java/seata/bin/install-seata.sh --uninstall -d /opt/seata
+bash java/seata/bin/seata.sh --uninstall -d /opt/seata
 ```
 
 ## 合并后的迁移说明
 
-原根目录 `install-seata.sh` 的能力由本脚本 + 仓库内 `docker-compose.yml` / `.env` 模板承接：
+原根目录 `seata.sh` 的能力由本脚本 + 仓库内 `docker-compose.yml` / `.env` 模板承接：
 
 - **端口**：改 `.env` 的 `SEATA_PORT`（原脚本的 `--port` 参数不再提供）。
 - **控制台 / MySQL / Redis**：改 `docker-compose.yml` 与 `.env`。原脚本运行时生成的 compose 含 redis 服务，

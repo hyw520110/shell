@@ -73,7 +73,7 @@ Kafka 一键安装配置脚本
 
 Apache Kafka 是高吞吐量的分布式消息队列系统，广泛用于日志处理、流式数据处理等场景。
 
-用法：./install-kafka.sh [选项]
+用法：./kafka.sh [选项]
 
 选项:
     -h, --help                  显示此帮助信息
@@ -87,11 +87,11 @@ Apache Kafka 是高吞吐量的分布式消息队列系统，广泛用于日志�
     --uninstall                 卸载 Kafka
 
 示例:
-    ./install-kafka.sh                           # 使用默认设置安装（Docker 模式）
-    ./install-kafka.sh --port 9093              # 指定 Kafka 端口
-    ./install-kafka.sh --mode host              # 主机模式安装
-    ./install-kafka.sh --auto-start             # 安装并配置自启动
-    ./install-kafka.sh --uninstall              # 卸载 Kafka
+    ./kafka.sh                           # 使用默认设置安装（Docker 模式）
+    ./kafka.sh --port 9093              # 指定 Kafka 端口
+    ./kafka.sh --mode host              # 主机模式安装
+    ./kafka.sh --auto-start             # 安装并配置自启动
+    ./kafka.sh --uninstall              # 卸载 Kafka
 
 使用指南:
     1. 启动 Kafka: cd $INSTALL_DIR && ./bin/startup.sh
@@ -877,7 +877,7 @@ EOF
         echo "  启用：sudo systemctl enable kafka"
         echo "  启动：sudo systemctl start kafka"
     else
-        echo "  未配置自启动，如需配置请运行：./install-kafka.sh --auto-start"
+        echo "  未配置自启动，如需配置请运行：./kafka.sh --auto-start"
     fi
 
     echo ""

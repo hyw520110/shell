@@ -599,7 +599,7 @@ Gitea 一键安装配置脚本
 
 Gitea 是轻量级自托管 Git 服务，类似 GitHub/GitLab，但更轻量。
 
-用法: ./install-gitea.sh [选项]
+用法: ./gitea.sh [选项]
 
 选项:
     -h, --help          显示此帮助信息

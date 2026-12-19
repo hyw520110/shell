@@ -9,7 +9,7 @@
 | `bin/` | 安装、启动、停止脚本目录 |
 | `docker-compose.example.yml` | 历史部署示例，不在仓库内直接运行 |
 | `bin/common.sh` | JDK、Compose 及真实安装目录的公共处理 |
-| `bin/install-sonarqube.sh` | SonarQube 安装脚本 |
+| `bin/sonarqube.sh` | SonarQube 安装脚本 |
 | `bin/setup-sonarlint-ide.sh` | SonarLint IDE 联动配置脚本 |
 
 ## 🚀 快速开始
@@ -17,7 +17,7 @@
 ### 使用 Docker 部署
 
 ```bash
-bash sonarqube/bin/install-sonarqube.sh --mode docker --dir ~/sonarqube
+bash sonarqube/bin/sonarqube.sh --mode docker --dir ~/sonarqube
 bash sonarqube/bin/startup.sh --dir ~/sonarqube
 ```
 
@@ -29,7 +29,7 @@ bash sonarqube/bin/startup.sh --dir ~/sonarqube
 
 ```bash
 cd sonarqube
-./bin/install-sonarqube.sh
+./bin/sonarqube.sh
 ```
 
 ### 安装中文汉化插件
@@ -38,7 +38,7 @@ cd sonarqube
 
 ```bash
 cd sonarqube
-./bin/install-sonarqube.sh --install-zh
+./bin/sonarqube.sh --install-zh
 ```
 
 ### 配置 IDE 联动

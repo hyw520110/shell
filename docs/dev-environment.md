@@ -42,13 +42,13 @@
 
 ```bash
 # IDE 安装
-./ide/install-pycharm.sh      # 如需添加
-./ide/install-webstorm.sh     # 如需添加
-./ide/install-datagrip.sh     # 如需添加
+./ide/pycharm.sh      # 如需添加
+./ide/webstorm.sh     # 如需添加
+./ide/datagrip.sh     # 如需添加
 
 # 开发工具
-./devtools/install-postman.sh # 如需添加
-./devtools/install-sdkman.sh  # 如需添加
+./devtools/postman.sh # 如需添加
+./devtools/sdkman.sh  # 如需添加
 ```
 
 ## 环境变量配置

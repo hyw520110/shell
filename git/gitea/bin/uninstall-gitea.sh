@@ -462,7 +462,7 @@ main() {
     
     echo ""
     print_success "Gitea 卸载完成!"
-    print_info "如需重新安装，请运行: ./install-gitea.sh"
+    print_info "如需重新安装，请运行: ./gitea.sh"
 }
 
 main "$@"

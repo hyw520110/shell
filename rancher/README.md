@@ -6,7 +6,7 @@
 
 | 脚本文件 | 说明 | 版本检测 | 帮助函数 |
 |---------|------|---------|---------|
-| `install-rancher.sh` | Rancher 安装脚本 | ✅ | ✅ |
+| `rancher.sh` | Rancher 安装脚本 | ✅ | ✅ |
 | `startup.sh` | Rancher 启动脚本 | ✅ | ✅ |
 | `stop.sh` | Rancher 停止脚本 | ✅ | ✅ |
 
@@ -16,7 +16,7 @@
 
 ```bash
 cd rancher
-./install-rancher.sh
+./rancher.sh
 
 # 启动 Rancher
 ./startup.sh

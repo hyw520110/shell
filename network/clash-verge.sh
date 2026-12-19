@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# install-clash-verge.sh
+# clash-verge.sh
 # 一键安装 / 更新 / 卸载 Clash Verge Rev（跨平台：macOS + Linux）
 # -----------------------------------------------------------------------------
 # - 自动检测平台/架构并选择正确包（macOS DMG / Linux .deb / .rpm）
@@ -10,14 +10,14 @@
 # - 已安装时，交互式询问：更新 / 卸载 / 取消
 # -----------------------------------------------------------------------------
 # 用法:
-#   ./install-clash-verge.sh                # 无参数默认安装（已安装则询问更新/卸载）
-#   ./install-clash-verge.sh --install      # 明确安装
-#   ./install-clash-verge.sh --update       # 强制更新到最新版
-#   ./install-clash-verge.sh --uninstall    # 卸载
-#   ./install-clash-verge.sh --download-dir /tmp/pkgs
-#   ./install-clash-verge.sh --download-dir ~/Downloads --install-dir /Applications
-#   ./install-clash-verge.sh --no-aria2     # 禁用 aria2，强制用 curl
-#   ./install-clash-verge.sh --force        # 跳过所有交互式确认
+#   ./clash-verge.sh                # 无参数默认安装（已安装则询问更新/卸载）
+#   ./clash-verge.sh --install      # 明确安装
+#   ./clash-verge.sh --update       # 强制更新到最新版
+#   ./clash-verge.sh --uninstall    # 卸载
+#   ./clash-verge.sh --download-dir /tmp/pkgs
+#   ./clash-verge.sh --download-dir ~/Downloads --install-dir /Applications
+#   ./clash-verge.sh --no-aria2     # 禁用 aria2，强制用 curl
+#   ./clash-verge.sh --force        # 跳过所有交互式确认
 # =============================================================================
 set -euo pipefail
 IFS=$'\n\t'
@@ -42,7 +42,7 @@ banner()  {
 # ---------------------------------------------------------------------------
 usage() {
   cat <<'EOF'
-Usage: ./install-clash-verge.sh [OPTIONS] [ACTION]
+Usage: ./clash-verge.sh [OPTIONS] [ACTION]
 
 ACTION（缺省时默认安装；已安装则交互式询问更新/卸载）:
   --install      安装 Clash Verge Rev（如已安装会提示先卸载/更新）
@@ -60,11 +60,11 @@ OPTIONS:
   --help, -h            显示本帮助
 
 示例:
-  ./install-clash-verge.sh                             # 首次使用，完全交互式
-  ./install-clash-verge.sh --install                   # 直接安装
-  ./install-clash-verge.sh --update --download-dir ~/Temp
-  ./install-clash-verge.sh --uninstall --force
-  ./install-clash-verge.sh --install --no-aria2
+  ./clash-verge.sh                             # 首次使用，完全交互式
+  ./clash-verge.sh --install                   # 直接安装
+  ./clash-verge.sh --update --download-dir ~/Temp
+  ./clash-verge.sh --uninstall --force
+  ./clash-verge.sh --install --no-aria2
 EOF
 }
 

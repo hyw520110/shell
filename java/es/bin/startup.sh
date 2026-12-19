@@ -31,7 +31,7 @@ done
 
 # sysctl -w vm.max_map_count=262144
 
- [ ! -n "$$JAVA_HOME" ] && [ -f /opt/shell/install-jdk.sh ] && /opt/shell/install-jdk.sh
+ [ ! -n "$$JAVA_HOME" ] && [ -f /opt/shell/jdk.sh ] && /opt/shell/jdk.sh
  [ ! -d $CURRENT_DIR/jdk/bin ] && mkdir -p $CURRENT_DIR/jdk/bin && ln -s $JAVA_HOME/bin/java $CURRENT_DIR/jdk/bin/java
 
 # ik分词器插件 https://github.com/medcl/elasticsearch-analysis-ik

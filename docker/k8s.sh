@@ -182,8 +182,8 @@ install_linux() {
     # 安装docker
     if ! check_dependency docker; then
         echo -e "${YELLOW}正在安装Docker...${NC}"
-        if [ -f ./install-docker-compose.sh ]; then
-            sudo bash ./install-docker-compose.sh
+        if [ -f ./docker-compose.sh ]; then
+            sudo bash ./docker-compose.sh
         else
             # 使用国内镜像安装Docker
             curl -fsSL https://get.docker.com | sudo sh -s -- --mirror Aliyun

@@ -281,7 +281,7 @@ check_java() {
     if ! command -v java &> /dev/null; then
         print_error "未检测到Java环境"
         print_info "请先安装Java，建议使用JDK 8+"
-        print_info "可以使用 jdk/install-jdk.sh 脚本安装Java"
+        print_info "可以使用 jdk/jdk.sh 脚本安装Java"
         exit 1
     fi
 

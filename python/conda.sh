@@ -7,7 +7,7 @@ Miniconda 安装脚本
 
 安装 Miniconda（Anaconda 的轻量版本），用于 Python 环境和包管理。
 
-用法: ./install-conda.sh [选项]
+用法: ./conda.sh [选项]
 
 选项:
     -h, --help            显示此帮助信息
@@ -21,8 +21,8 @@ Miniconda 安装脚本
     - 支持自定义安装版本
 
 示例:
-    ./install-conda.sh                           # 安装最新版本
-    ./install-conda.sh --version py39_4.12.0    # 安装指定版本
+    ./conda.sh                           # 安装最新版本
+    ./conda.sh --version py39_4.12.0    # 安装指定版本
 
 注意事项:
     - 需要网络连接下载安装包

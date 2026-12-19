@@ -8,8 +8,8 @@
 |---------|------|---------|---------|
 | `analyze_python_projects.py` | Python项目版本分析工具 | ✅ | ✅ |
 | `analyze_python_projects.sh` | Python项目版本分析脚本 | ✅ | ✅ |
-| `install-conda.sh` | Miniconda 安装脚本 | ❌ | ❌ |
-| `install-pyenv.sh` | pyenv Python版本管理工具安装 | ❌ | ❌ |
+| `conda.sh` | Miniconda 安装脚本 | ❌ | ❌ |
+| `pyenv.sh` | pyenv Python版本管理工具安装 | ❌ | ❌ |
 | `uv.sh` | uv 快速包管理器安装 | ✅ | ✅ |
 | `pydf.sh` | pydf 数据分析工具安装 | ❌ | ❌ |
 | `python_process_check.sh` | Python进程检查和监控 | ❌ | ❌ |
@@ -23,14 +23,14 @@
 
 ```bash
 cd python
-./install-conda.sh
+./conda.sh
 ```
 
 #### 方式2: 使用 pyenv（推荐开发者）
 
 ```bash
 cd python
-./install-pyenv.sh
+./pyenv.sh
 pyenv install 3.11.0
 pyenv global 3.11.0
 ```
@@ -121,13 +121,13 @@ Python项目版本分析报告
 - fastapi: 1
 ```
 
-### install-conda.sh - Miniconda 安装
+### conda.sh - Miniconda 安装
 
 **功能**：安装 Miniconda（Anaconda 的轻量版本）
 
 **安装方式**：
 ```bash
-./install-conda.sh
+./conda.sh
 ```
 
 **验证安装**：
@@ -153,13 +153,13 @@ conda env list
 conda remove -n myenv --all
 ```
 
-### install-pyenv.sh - pyenv 安装
+### pyenv.sh - pyenv 安装
 
 **功能**：安装 pyenv Python 版本管理工具
 
 **安装方式**：
 ```bash
-./install-pyenv.sh
+./pyenv.sh
 ```
 
 **验证安装**：
@@ -287,8 +287,8 @@ END_HOUR=22     # 结束检查时间
 | 类别 | 工具 | 状态 | 脚本路径 |
 |------|------|------|----------|
 | **运行环境** | Python解释器 | ✅ | - |
-| | pyenv | ✅ | python/install-pyenv.sh |
-| | conda | ✅ | python/install-conda.sh |
+| | pyenv | ✅ | python/pyenv.sh |
+| | conda | ✅ | python/conda.sh |
 | | uv | ✅ | python/uv.sh |
 | | venv | ⚠️ | Python内置 |
 | **包管理** | pip | ✅ | Python内置 |

@@ -76,7 +76,7 @@ parse_arguments() {
 # === 检查是否已安装 ===
 check_installed() {
     if [[ ! -d "$INSTALL_DIR" ]]; then
-        print_error "Dubbo Admin 未安装，请先运行 install-dubbo-admin.sh"
+        print_error "Dubbo Admin 未安装，请先运行 dubbo-admin.sh"
         exit 1
     fi
     

@@ -85,7 +85,7 @@ find_ds4_server_pid() {
     while read -r pid cmd; do
         [[ -n "${pid:-}" ]] || continue
         [[ "$pid" == "$$" ]] && continue
-        [[ "$cmd" == *"install-ds4.sh"* ]] && continue
+        [[ "$cmd" == *"ds4.sh"* ]] && continue
         base=$(ds4_command_basename "$cmd")
         [[ "$base" == "ds4-server" || "$cmd" == *"$INSTALL_DIR/ds4-server"* ]] || continue
         echo "$pid"
@@ -98,7 +98,7 @@ find_ds4_conflict_pid() {
     while read -r pid cmd; do
         [[ -n "${pid:-}" ]] || continue
         [[ "$pid" == "$$" ]] && continue
-        [[ "$cmd" == *"install-ds4.sh"* ]] && continue
+        [[ "$cmd" == *"ds4.sh"* ]] && continue
         base=$(ds4_command_basename "$cmd")
         case "$base" in
             ds4-server|ds4-bench)
@@ -901,7 +901,7 @@ write_ds4_env_file() {
 
     cat > "$env_file" <<EOF
 # DS4 local OpenAI-compatible endpoint
-# Managed by install-ds4.sh configure-clients
+# Managed by ds4.sh configure-clients
 $(print_client_env "$api_base" "$api_key")
 EOF
     chmod 600 "$env_file" 2>/dev/null || true

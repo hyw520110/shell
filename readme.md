@@ -78,13 +78,13 @@
 
 ```bash
 # 安装 JDK 8
-bash java/jdk/install-jdk8.sh
+bash java/jdk/jdk.sh
 
 # 安装 JDK 11
-bash java/jdk/install-jdk11.sh
+bash java/jdk/jdk.sh
 
 # 安装 JDK 17
-bash java/jdk/install-jdk17.sh
+bash java/jdk/jdk.sh
 
 # 切换 Java 版本（需先安装多个版本）
 bash java/jdk/switch-java.sh --version 11
@@ -96,8 +96,8 @@ bash java/jdk/switch-java.sh --version 11
 |-----|---------|------|
 | 全新服务器初始化 | `bash os/init/init-server.sh` | 系统优化、基础工具安装 |
 | 开发环境一键搭建 | `bash os/init/dev-setup.sh` | 安装常用开发工具链 |
-| Docker 环境部署 | `bash docker/install-docker.sh` | 安装 Docker + Docker Compose |
-| 中间件快速部署 | `bash middleware/redis/install-redis.sh` | 以 Redis 为例，其他类似 |
+| Docker 环境部署 | `bash docker/docker.sh` | 安装 Docker + Docker Compose |
+| 中间件快速部署 | `bash middleware/redis/redis.sh` | 以 Redis 为例，其他类似 |
 | AI 工具链管理 | `bash ai/ai-hub.sh` | 统一管理 124 个 AI 工具 |
 
 ---
@@ -583,11 +583,11 @@ chmod +x install-xxx.sh
 ```bash
 # 自定义 Java 安装路径
 export JAVA_HOME=/usr/local/java/jdk17
-bash java/jdk/install-jdk17.sh
+bash java/jdk/jdk.sh
 
 # 自定义 Docker 数据目录
 export DOCKER_DATA_DIR=/data/docker
-bash docker/install-docker.sh
+bash docker/docker.sh
 ```
 
 ### Q3: 网络受限环境如何使用？
@@ -611,10 +611,10 @@ export GH_PROXY=https://gh-proxy.example.com
 
 ```bash
 # 卸载 Redis
-bash middleware/redis/uninstall-redis.sh
+bash middleware/redis/unredis.sh
 
 # 卸载 Docker
-bash docker/uninstall-docker.sh
+bash docker/undocker.sh
 ```
 
 ---

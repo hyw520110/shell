@@ -8,7 +8,7 @@ Docker和Docker Compose自动安装脚本
 
 自动安装和配置Docker、Docker Compose，支持Linux和macOS系统。
 
-用法: ./install-docker-compose.sh [选项]
+用法: ./docker-compose.sh [选项]
 
 选项:
     -h, --help            显示此帮助信息
@@ -28,9 +28,9 @@ Docker和Docker Compose自动安装脚本
     - macOS: 10.15+ (支持Intel和Apple Silicon芯片)
 
 示例:
-    sudo ./install-docker-compose.sh                # 使用默认设置安装
-    sudo ./install-docker-compose.sh --skip-mirrors # 跳过镜像配置
-    sudo ./install-docker-compose.sh --compose-version 2.40.0 # 指定版本
+    sudo ./docker-compose.sh                # 使用默认设置安装
+    sudo ./docker-compose.sh --skip-mirrors # 跳过镜像配置
+    sudo ./docker-compose.sh --compose-version 2.40.0 # 指定版本
 
 注意事项:
     - 需要 root 权限运行

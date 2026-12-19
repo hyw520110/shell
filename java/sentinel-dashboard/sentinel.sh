@@ -161,7 +161,7 @@ parse_arguments() {
 check_docker() {
     if ! command -v docker &> /dev/null; then
         print_error "未检测到Docker"
-        print_info "请先安装Docker，可以使用 docker/install-docker-compose.sh 脚本"
+        print_info "请先安装Docker，可以使用 docker/docker-compose.sh 脚本"
         exit 1
     fi
     

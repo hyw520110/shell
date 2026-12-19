@@ -14,7 +14,7 @@ There is no central build system, package manifest, or test runner. Scripts are 
 
 ```bash
 bash <category>/<script>.sh           # run a script
-bash java/jdk/install-jdk17.sh        # e.g. install JDK 17
+bash java/jdk/jdk.sh        # e.g. install JDK 17
 bash java/jdk/switch-java.sh --version 11
 ```
 

@@ -80,7 +80,7 @@ parse_arguments() {
 # === 检查是否已安装 ===
 check_installed() {
     if [[ ! -d "$INSTALL_DIR" ]]; then
-        print_error "Rancher 未安装，请先运行 install-rancher.sh"
+        print_error "Rancher 未安装，请先运行 rancher.sh"
         exit 1
     fi
     

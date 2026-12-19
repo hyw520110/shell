@@ -3,11 +3,11 @@
 # 脚本名称：JDK 卸载脚本
 # 功能：卸载指定版本的 JDK，支持 macOS 和 Linux（apt/dnf/yum）
 # 用法：
-#   ./uninstall-jdk.sh [版本号] [-d 安装目录] [--prefix DIR]
-#   ./uninstall-jdk.sh              # 列出已安装的 JDK
-#   sudo ./uninstall-jdk.sh 21      # 卸载 JDK 21
-#   ./uninstall-jdk.sh -d /root/jdk # 卸载指定目录下的 JDK（免 root）
-#   ./uninstall-jdk.sh 21 -d ~/jdk  # 卸载 ~/jdk/jdk-21
+#   ./unjdk.sh [版本号] [-d 安装目录] [--prefix DIR]
+#   ./unjdk.sh              # 列出已安装的 JDK
+#   sudo ./unjdk.sh 21      # 卸载 JDK 21
+#   ./unjdk.sh -d /root/jdk # 卸载指定目录下的 JDK（免 root）
+#   ./unjdk.sh 21 -d ~/jdk  # 卸载 ~/jdk/jdk-21
 
 set -eo pipefail
 
@@ -47,7 +47,7 @@ USER_INSTALL_DIR=""
 # ============================================
 usage() {
     cat << 'EOF'
-用法: ./uninstall-jdk.sh [版本号] [选项]
+用法: ./unjdk.sh [版本号] [选项]
 
 参数:
   版本号            要卸载的 JDK 版本，如 21。不指定则列出已安装的 JDK
@@ -56,11 +56,11 @@ usage() {
   -h, --help       显示此帮助信息
 
 示例:
-  ./uninstall-jdk.sh                       # 列出已安装的 JDK
-  sudo ./uninstall-jdk.sh 21               # 卸载 JDK 21（自动探测）
-  ./uninstall-jdk.sh -d /root/jdk          # 卸载 /root/jdk 下所有 JDK
-  ./uninstall-jdk.sh 21 -d /root/jdk      # 卸载 /root/jdk/jdk-21
-  ./uninstall-jdk.sh 21 -d ~/jdk           # 免 root 卸载用户目录下的 JDK
+  ./unjdk.sh                       # 列出已安装的 JDK
+  sudo ./unjdk.sh 21               # 卸载 JDK 21（自动探测）
+  ./unjdk.sh -d /root/jdk          # 卸载 /root/jdk 下所有 JDK
+  ./unjdk.sh 21 -d /root/jdk      # 卸载 /root/jdk/jdk-21
+  ./unjdk.sh 21 -d ~/jdk           # 免 root 卸载用户目录下的 JDK
 
 支持平台: macOS、Linux (apt/dnf/yum + 手动解压安装)
 EOF

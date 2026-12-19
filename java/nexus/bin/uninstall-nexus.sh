@@ -50,7 +50,7 @@ show_usage() {
     cat << 'EOF'
 Nexus Repository 卸载脚本
 
-用法：./bin/uninstall-nexus.sh [选项]
+用法：./bin/unnexus.sh [选项]
 
 选项:
     -h, --help              显示此帮助信息
@@ -61,10 +61,10 @@ Nexus Repository 卸载脚本
     --dry-run               试运行模式（不实际删除）
 
 示例:
-    ./bin/uninstall-nexus.sh              # 交互式卸载
-    ./bin/uninstall-nexus.sh --force      # 强制卸载
-    ./bin/uninstall-nexus.sh --keep-data  # 保留数据文件
-    ./bin/uninstall-nexus.sh --mode docker # Docker 模式卸载
+    ./bin/unnexus.sh              # 交互式卸载
+    ./bin/unnexus.sh --force      # 强制卸载
+    ./bin/unnexus.sh --keep-data  # 保留数据文件
+    ./bin/unnexus.sh --mode docker # Docker 模式卸载
 
 警告:
     此操作将删除 Nexus 容器/服务、配置和仓库数据，请提前备份重要数据！
@@ -399,7 +399,7 @@ EOF
 
 如需重新安装，请运行:
   cd /path/to/shell/nexus
-  ./bin/install-nexus.sh
+  ./bin/nexus.sh
 
 EOF
 }

@@ -21,7 +21,7 @@ log_step()  { echo -e "${BLUE}[STEP]${NC} $1"; }
 log_debug() { echo -e "${CYAN}[DEBUG]${NC} $1"; }
 
 # ── 常量 ──
-SCRIPT_NAME="install-open-webui.sh"
+SCRIPT_NAME="open-webui.sh"
 DOWNLOAD_DIR="${HOME}/Downloads"
 INSTALL_DIR="${HOME}/open-webui"
 BACKEND_DIR="${INSTALL_DIR}/backend"
@@ -212,7 +212,7 @@ ds4_server_pid() {
     while read -r pid cmd; do
         [[ -n "${pid:-}" ]] || continue
         [[ "$pid" == "$$" ]] && continue
-        [[ "$cmd" == *"install-ds4.sh"* ]] && continue
+        [[ "$cmd" == *"ds4.sh"* ]] && continue
         base=$(ds4_command_basename "$cmd")
         [[ "$base" == "ds4-server" || "$cmd" == *"${ds4_dir}/ds4-server"* ]] || continue
         echo "$pid"
@@ -226,7 +226,7 @@ ds4_conflict_pid() {
     while read -r pid cmd; do
         [[ -n "${pid:-}" ]] || continue
         [[ "$pid" == "$$" ]] && continue
-        [[ "$cmd" == *"install-ds4.sh"* ]] && continue
+        [[ "$cmd" == *"ds4.sh"* ]] && continue
         base=$(ds4_command_basename "$cmd")
         case "$base" in
             ds4-server|ds4-bench)
@@ -746,7 +746,7 @@ write_openwebui_env_config() {
         cat "$tmp"
         [[ -s "$tmp" ]] && printf '\n'
         echo "# >>> open-webui auto config"
-        echo "# Managed by install-open-webui.sh. Put custom settings outside this block."
+        echo "# Managed by open-webui.sh. Put custom settings outside this block."
         echo "export WEBUI_SECRET_KEY=$(shell_quote "$secret")"
         echo "export WEBUI_NAME=$(shell_quote "$name")"
         echo "export WEBUI_AUTH=$(shell_quote "$auth")"

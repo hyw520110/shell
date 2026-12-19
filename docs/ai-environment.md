@@ -54,8 +54,8 @@ AI 服务器环境所需软件清单及安装时间估算。
 
 ```bash
 # 向量数据库
-./ai/vector/install-milvus.sh     # 如需添加
-./ai/vector/install-qdrant.sh     # 如需添加
+./ai/vector/milvus.sh     # 如需添加
+./ai/vector/qdrant.sh     # 如需添加
 
 # AI 中间件
 pip install langchain langserve   # 如需添加

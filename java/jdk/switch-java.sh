@@ -2,7 +2,7 @@
 
 # JDK 版本切换脚本
 # 用途: 在已安装的多个 JDK 版本之间快速切换
-# 依赖: install-jdk.sh 已安装的 JDK
+# 依赖: jdk.sh 已安装的 JDK
 
 set -euo pipefail
 
@@ -150,7 +150,7 @@ do_switch() {
     local target_dir="$install_dir/jdk-$target_version"
     if [ ! -d "$target_dir" ]; then
         error "JDK $target_version 未安装，目录不存在: $target_dir"
-        error "请先运行: $(dirname "$0")/install-jdk.sh -v $target_version -d $install_dir"
+        error "请先运行: $(dirname "$0")/jdk.sh -v $target_version -d $install_dir"
         return 1
     fi
 
@@ -195,7 +195,7 @@ cmd_list() {
 
     if [ "$found" -eq 0 ]; then
         error "未找到已安装的 JDK，目录: $INSTALL_DIR"
-        error "请先运行: $(dirname "$0")/install-jdk.sh"
+        error "请先运行: $(dirname "$0")/jdk.sh"
         exit 1
     fi
 }
@@ -247,7 +247,7 @@ cmd_interactive() {
 
     if [ ${#versions[@]} -eq 0 ]; then
         error "未找到已安装的 JDK，目录: $INSTALL_DIR"
-        error "请先运行: $(dirname "$0")/install-jdk.sh"
+        error "请先运行: $(dirname "$0")/jdk.sh"
         exit 1
     fi
 

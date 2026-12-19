@@ -46,8 +46,8 @@ cd java
 
 | 脚本文件 | 说明 | 版本检测 | 帮助函数 |
 |---------|------|---------|---------|
-| `jdk/install-jdk.sh` | JDK安装脚本 | ✅ | ✅ |
-| `jdk/uninstall-jdk.sh` | JDK卸载脚本 | ✅ | ✅ |
+| `jdk/jdk.sh` | JDK安装脚本 | ✅ | ✅ |
+| `jdk/unjdk.sh` | JDK卸载脚本 | ✅ | ✅ |
 | `jdk/import_cert.sh` | SSL证书导入工具 | ❌ | ❌ |
 
 ### 诊断工具
@@ -121,22 +121,22 @@ cd java
 
 **安装JDK**：
 ```bash
-./jdk/install-jdk.sh
+./jdk/jdk.sh
 ```
 
 **指定版本安装**：
 ```bash
-./jdk/install-jdk.sh 17
+./jdk/jdk.sh 17
 ```
 
 **卸载JDK**：
 ```bash
-./jdk/uninstall-jdk.sh
+./jdk/unjdk.sh
 ```
 
 **查看版本**：
 ```bash
-./jdk/install-jdk.sh --version
+./jdk/jdk.sh --version
 ```
 
 ### Arthas 诊断工具
@@ -238,7 +238,7 @@ cd java-app
 
 | 类别 | 工具 | 状态 | 脚本路径 |
 |------|------|------|----------|
-| **运行环境** | JDK | ✅ | jdk/install-jdk.sh |
+| **运行环境** | JDK | ✅ | jdk/jdk.sh |
 | | JRE | ✅ (JDK包含) | - |
 | | GraalVM | ❌ | - |
 | **构建工具** | Maven | ✅ | build-tools/maven/maven.sh |

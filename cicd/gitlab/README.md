@@ -1,13 +1,13 @@
 # GitLab 运维
 
-源码保存在本目录，安装、配置、数据和报表保存在仓库外。`bin/install-gitlab.sh` 负责安装，`bin/uninstall-gitlab.sh` 负责卸载，`bin/GitLabAPI.sh` 负责只读仓库统计。
+源码保存在本目录，安装、配置、数据和报表保存在仓库外。`bin/gitlab.sh` 负责安装，`bin/ungitlab.sh` 负责卸载，`bin/GitLabAPI.sh` 负责只读仓库统计。
 
 ## 安装
 
 ```bash
-bash cicd/gitlab/bin/install-gitlab.sh --help
-bash cicd/gitlab/bin/install-gitlab.sh --mode docker --dir ~/gitlab --dry-run
-sudo bash cicd/gitlab/bin/install-gitlab.sh --mode docker --dir /data/gitlab --domain git.example.com --port 8080 --ssh-port 2222
+bash cicd/gitlab/bin/gitlab.sh --help
+bash cicd/gitlab/bin/gitlab.sh --mode docker --dir ~/gitlab --dry-run
+sudo bash cicd/gitlab/bin/gitlab.sh --mode docker --dir /data/gitlab --domain git.example.com --port 8080 --ssh-port 2222
 ```
 
 Docker 安装使用本目录的 `docker-compose.yml` 模板，运行文件和 `.env` 写入指定安装目录；分发安装器时同时分发模板。密码不在终端显示，Docker 实例凭据保存在权限受限的 `.env` 中。主机模式使用 Linux Omnibus 包和系统配置目录。帮助与预演不提权，不安装依赖。
@@ -26,10 +26,10 @@ docker compose logs --tail 100 gitlab
 ## 卸载
 
 ```bash
-bash cicd/gitlab/bin/uninstall-gitlab.sh --dir ~/gitlab --mode docker --dry-run
-bash cicd/gitlab/bin/uninstall-gitlab.sh --dir ~/gitlab --mode docker
+bash cicd/gitlab/bin/ungitlab.sh --dir ~/gitlab --mode docker --dry-run
+bash cicd/gitlab/bin/ungitlab.sh --dir ~/gitlab --mode docker
 # 只有显式指定 --purge 才删除当前实例配置、数据和 Compose 数据卷
-bash cicd/gitlab/bin/uninstall-gitlab.sh --dir ~/gitlab --mode docker --purge
+bash cicd/gitlab/bin/ungitlab.sh --dir ~/gitlab --mode docker --purge
 ```
 
 默认保留配置与数据，`--keep-data` 可显式声明；`--force` 仅跳过确认。`--remove-images` 只处理当前 Compose 配置使用的镜像，不强制删除共享镜像，不全局匹配卷或容器。停止失败时不继续删除数据。主机模式需要 Linux/root，默认保留 Omnibus 配置与数据。

@@ -128,7 +128,7 @@ show_usage() {
     cat << 'EOF'
 ZooKeeper 一键安装配置脚本
 
-用法: ./install-zookeeper.sh [选项]
+用法: ./zookeeper.sh [选项]
 
 选项:
     -h, --help                  显示此帮助信息
@@ -150,16 +150,16 @@ ZooKeeper 一键安装配置脚本
 
 示例:
     # 单机模式
-    ./install-zookeeper.sh --deploy-mode standalone
+    ./zookeeper.sh --deploy-mode standalone
 
     # 分布式集群（3节点，需要指定主机IP）
-    ./install-zookeeper.sh --deploy-mode cluster --nodes 3 --host-ip 192.168.1.100
+    ./zookeeper.sh --deploy-mode cluster --nodes 3 --host-ip 192.168.1.100
 
     # 单机伪集群（3个节点）
-    ./install-zookeeper.sh --deploy-mode pseudo-cluster --nodes 3
+    ./zookeeper.sh --deploy-mode pseudo-cluster --nodes 3
 
     # 单机伪集群 + Docker
-    ./install-zookeeper.sh --deploy-mode pseudo-cluster --nodes 5 --docker
+    ./zookeeper.sh --deploy-mode pseudo-cluster --nodes 5 --docker
 
 环境要求:
     Docker 模式: Docker + Docker Compose

@@ -37,7 +37,7 @@ cd ../rocketmq-console
 ```bash
 cd mq/kafka
 # 安装 Kafka
-./install-kafka.sh
+./kafka.sh
 
 # 查看 README 了解详细使用方式
 cat readme.md
@@ -130,15 +130,15 @@ sh mqadmin queryMsgByTopic -n DefaultCluster -t TopicName
 ```
 kafka/
 ├── bin/
-├── install-kafka.sh    # 安装脚本
-├── uninstall-kafka.sh  # 卸载脚本
+├── kafka.sh    # 安装脚本
+├── unkafka.sh  # 卸载脚本
 └── readme.md           # 使用说明
 ```
 
 **常用操作**:
 ```bash
 # 安装 Kafka
-./install-kafka.sh
+./kafka.sh
 
 # 启动 Kafka 服务
 kafka-server-start.sh config/server.properties

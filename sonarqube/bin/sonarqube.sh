@@ -121,7 +121,7 @@ SonarQube是一个开源的代码质量平台，用于检测代码中的bug、�
     - 自动配置端口和启动脚本
     - 支持 Docker 和主机模式
 
-用法: ./install-sonarqube.sh [选项]
+用法: ./sonarqube.sh [选项]
 
 选项:
     -h, --help                  显示此帮助信息
@@ -137,14 +137,14 @@ SonarQube是一个开源的代码质量平台，用于检测代码中的bug、�
     --uninstall                 卸载SonarQube
 
 示例:
-    ./install-sonarqube.sh                          # 安装（自动检测避免重复）
-    ./install-sonarqube.sh --force                  # 强制重新安装
-    ./install-sonarqube.sh --update                 # 更新到最新版本
-    ./install-sonarqube.sh --install-zh             # 已有实例只安装/更新中文汉化插件
-    ./install-sonarqube.sh --status                 # 查看状态
-    ./install-sonarqube.sh --port 9900              # 指定端口
-    ./install-sonarqube.sh --mode host              # 主机模式安装
-    ./install-sonarqube.sh --uninstall              # 卸载SonarQube
+    ./sonarqube.sh                          # 安装（自动检测避免重复）
+    ./sonarqube.sh --force                  # 强制重新安装
+    ./sonarqube.sh --update                 # 更新到最新版本
+    ./sonarqube.sh --install-zh             # 已有实例只安装/更新中文汉化插件
+    ./sonarqube.sh --status                 # 查看状态
+    ./sonarqube.sh --port 9900              # 指定端口
+    ./sonarqube.sh --mode host              # 主机模式安装
+    ./sonarqube.sh --uninstall              # 卸载SonarQube
 
 使用指南:
     Docker模式:
@@ -339,7 +339,7 @@ docker_available() {
 check_docker() {
     if ! docker_available; then
         print_error "未检测到Docker"
-        print_info "请先安装Docker，可以使用 docker/install-docker-compose.sh 脚本"
+        print_info "请先安装Docker，可以使用 docker/docker-compose.sh 脚本"
         exit 1
     fi
 

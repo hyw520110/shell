@@ -7,7 +7,7 @@ pyenv 安装脚本
 
 安装 pyenv Python 版本管理工具，支持多个 Python 版本的同时管理。
 
-用法: ./install-pyenv.sh [选项]
+用法: ./pyenv.sh [选项]
 
 选项:
     -h, --help            显示此帮助信息
@@ -25,8 +25,8 @@ pyenv 安装脚本
     - macOS: 10.15+
 
 示例:
-    ./install-pyenv.sh              # 安装pyenv
-    ./install-pyenv.sh --version     # 显示版本信息
+    ./pyenv.sh              # 安装pyenv
+    ./pyenv.sh --version     # 显示版本信息
 
 安装后使用:
     # 列出可用版本

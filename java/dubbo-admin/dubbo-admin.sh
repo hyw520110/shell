@@ -109,7 +109,7 @@ show_usage() {
     cat << 'EOF'
 Dubbo Admin 一键安装配置脚本
 
-用法: ./install-dubbo-admin.sh [选项]
+用法: ./dubbo-admin.sh [选项]
 
 选项:
     -h, --help                  显示此帮助信息
@@ -131,10 +131,10 @@ Dubbo Admin 一键安装配置脚本
     Consul:   consul://localhost:8500
 
 示例:
-    ./install-dubbo-admin.sh                              # 默认安装
-    ./install-dubbo-admin.sh --port 9000                  # 指定端口
-    ./install-dubbo-admin.sh -r zookeeper://localhost:2181  # 指定注册中心
-    ./install-dubbo-admin.sh --uninstall                   # 卸载
+    ./dubbo-admin.sh                              # 默认安装
+    ./dubbo-admin.sh --port 9000                  # 指定端口
+    ./dubbo-admin.sh -r zookeeper://localhost:2181  # 指定注册中心
+    ./dubbo-admin.sh --uninstall                   # 卸载
 
 使用指南:
     1. 安装完成后，访问: http://localhost:8080

@@ -110,7 +110,7 @@ cd ai/vllm
 
 ```bash
 cd ai/open-webui
-./install-open-webui.sh
+./open-webui.sh
 # 浏览器打开 http://localhost:3000，选择本地 vLLM 模型
 ```
 

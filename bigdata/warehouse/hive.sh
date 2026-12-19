@@ -232,7 +232,7 @@ HIVE_HOME=/opt/hive/current
 
 if [ ! -d "${HIVE_HOME}" ]; then
     echo "错误: Hive未安装"
-    echo "请运行: install-hive.sh"
+    echo "请运行: hive.sh"
     exit 1
 fi
 
@@ -249,7 +249,7 @@ HIVE_HOME=/opt/hive/current
 
 if [ ! -d "${HIVE_HOME}" ]; then
     echo "错误: Hive未安装"
-    echo "请运行: install-hive.sh"
+    echo "请运行: hive.sh"
     exit 1
 fi
 
@@ -278,7 +278,7 @@ HIVE_HOME=/opt/hive/current
 
 if [ ! -d "${HIVE_HOME}" ]; then
     echo "错误: Hive未安装"
-    echo "请运行: install-hive.sh"
+    echo "请运行: hive.sh"
     exit 1
 fi
 
@@ -305,7 +305,7 @@ HIVE_HOME=/opt/hive/current
 
 if [ ! -d "${HIVE_HOME}" ]; then
     echo "错误: Hive未安装"
-    echo "请运行: install-hive.sh"
+    echo "请运行: hive.sh"
     exit 1
 fi
 

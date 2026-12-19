@@ -7,7 +7,7 @@
 | 脚本文件 | 说明 | 版本检测 | 帮助函数 |
 |---------|------|---------|---------|
 | `colima-manager.sh` | Colima 安装/卸载管理脚本 | ✅ | ✅ |
-| `install-docker-compose.sh` | Docker Compose 安装脚本 | ✅ | ✅ |
+| `docker-compose.sh` | Docker Compose 安装脚本 | ✅ | ✅ |
 | `k8s.sh` | Kubernetes 安装脚本 | ✅ | ✅ |
 | `backup.sh` | Docker Compose 备份脚本 | ✅ | ✅ |
 | `load.sh` | Docker 镜像加载脚本 | ✅ | ✅ |
@@ -21,7 +21,7 @@
 
 ```bash
 cd docker
-./install-docker-compose.sh
+./docker-compose.sh
 ```
 
 ### 管理 Colima
@@ -51,7 +51,7 @@ cd docker
 
 ### 核心脚本
 
-#### install-docker-compose.sh - Docker Compose 安装
+#### docker-compose.sh - Docker Compose 安装
 
 **功能**: 安装 Docker Compose 工具
 

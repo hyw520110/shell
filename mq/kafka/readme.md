@@ -22,33 +22,33 @@ Apache Kafka 是高吞吐量的分布式消息队列系统，广泛用于日志�
 cd mq/kafka
 
 # 使用默认设置安装
-./install-kafka.sh
+./kafka.sh
 
 # 指定端口安装
-./install-kafka.sh --port 9093
+./kafka.sh --port 9093
 
 # 安装并配置自启动
-./install-kafka.sh --auto-start
+./kafka.sh --auto-start
 ```
 
 ### 卸载
 
 ```bash
 # 交互式卸载
-./uninstall-kafka.sh
+./unkafka.sh
 
 # 强制卸载
-./uninstall-kafka.sh --force
+./unkafka.sh --force
 
 # 保留数据文件卸载
-./uninstall-kafka.sh --keep-data
+./unkafka.sh --keep-data
 ```
 
 ---
 
 ## 📝 脚本说明
 
-### install-kafka.sh - 安装脚本
+### kafka.sh - 安装脚本
 
 | 选项 | 说明 | 默认值 |
 |------|------|--------|
@@ -61,7 +61,7 @@ cd mq/kafka
 | `--dry-run` | 试运行模式 | `false` |
 | `--uninstall` | 卸载模式 | `false` |
 
-### uninstall-kafka.sh - 卸载脚本
+### unkafka.sh - 卸载脚本
 
 | 选项 | 说明 | 默认值 |
 |------|------|--------|
@@ -242,8 +242,8 @@ kafka/
 │   ├── kafka/          # Kafka 日志目录
 │   └── zookeeper/      # ZooKeeper 日志目录
 ├── docker-compose.yml  # Docker Compose 配置文件
-├── install-kafka.sh    # 安装脚本
-└── uninstall-kafka.sh  # 卸载脚本
+├── kafka.sh    # 安装脚本
+└── unkafka.sh  # 卸载脚本
 ```
 
 ---

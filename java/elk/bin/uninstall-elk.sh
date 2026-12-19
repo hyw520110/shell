@@ -51,7 +51,7 @@ show_usage() {
     cat << 'EOF'
 ELK Stack 卸载脚本
 
-用法：./bin/uninstall-elk.sh [选项]
+用法：./bin/unelk.sh [选项]
 
 选项:
     -h, --help              显示此帮助信息
@@ -63,11 +63,11 @@ ELK Stack 卸载脚本
     --components LIST       仅卸载指定组件，逗号分隔: elasticsearch,logstash,kibana
 
 示例:
-    ./bin/uninstall-elk.sh              # 交互式卸载
-    ./bin/uninstall-elk.sh --force      # 强制卸载
-    ./bin/uninstall-elk.sh --keep-data  # 保留数据文件
-    ./bin/uninstall-elk.sh -d /opt/elk  # 指定安装目录
-    ./bin/uninstall-elk.sh -d /data/elk --mode host --components elasticsearch,logstash --force
+    ./bin/unelk.sh              # 交互式卸载
+    ./bin/unelk.sh --force      # 强制卸载
+    ./bin/unelk.sh --keep-data  # 保留数据文件
+    ./bin/unelk.sh -d /opt/elk  # 指定安装目录
+    ./bin/unelk.sh -d /data/elk --mode host --components elasticsearch,logstash --force
 
 警告:
     此操作将删除 ELK 容器、配置和数据，请提前备份重要数据！
@@ -542,7 +542,7 @@ EOF
 
 如需重新安装，请运行:
   cd /path/to/shell/elk
-  ./bin/install-elk.sh
+  ./bin/elk.sh
 
 EOF
 }

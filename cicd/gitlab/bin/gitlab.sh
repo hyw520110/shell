@@ -107,7 +107,7 @@ GitLab 是完整的 DevOps 平台，支持：
 - 包管理
 - Wiki 文档
 
-用法：./bin/install-gitlab.sh [选项]
+用法：./bin/gitlab.sh [选项]
 
 选项:
     -h, --help                  显示此帮助信息
@@ -124,19 +124,19 @@ GitLab 是完整的 DevOps 平台，支持：
 
 示例:
     # Docker 模式（推荐，资源占用少）
-    sudo ./bin/install-gitlab.sh --mode docker
+    sudo ./bin/gitlab.sh --mode docker
     
     # 主机模式（Omnibus 包安装，功能完整）
-    sudo ./bin/install-gitlab.sh --mode host
+    sudo ./bin/gitlab.sh --mode host
     
     # 指定域名和端口
-    sudo ./bin/install-gitlab.sh --domain git.example.com --port 8080
+    sudo ./bin/gitlab.sh --domain git.example.com --port 8080
     
     # 配置自启动
-    sudo ./bin/install-gitlab.sh --auto-start
+    sudo ./bin/gitlab.sh --auto-start
     
     # 卸载
-    sudo ./bin/install-gitlab.sh --uninstall
+    sudo ./bin/gitlab.sh --uninstall
 
 使用指南:
     1. 访问 GitLab: http://<domain>:<port>
@@ -1006,7 +1006,7 @@ main() {
         if [[ "$arg" == --uninstall ]]; then uninstall=true; else forwarded+=("$arg"); fi
     done
     if "$uninstall"; then
-        exec bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/uninstall-gitlab.sh" "${forwarded[@]}"
+        exec bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ungitlab.sh" "${forwarded[@]}"
     fi
     print_header "GitLab 安装脚本"
     

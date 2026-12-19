@@ -25,16 +25,16 @@ Spug 是轻量级自动化运维平台，由 Python + Vue3 开发。功能涵盖
 cd cicd/spug
 
 # Docker 模式（推荐，自动检测 Docker）
-./bin/install-spug.sh
+./bin/spug.sh
 
 # 指定端口和密码
-./bin/install-spug.sh --port 8080 --admin-password MyPwd123
+./bin/spug.sh --port 8080 --admin-password MyPwd123
 
 # 配置自启动
-./bin/install-spug.sh --auto-start
+./bin/spug.sh --auto-start
 
 # 主机模式（需要手动配置 Python/MySQL/Redis/Nginx）
-./bin/install-spug.sh --mode host
+./bin/spug.sh --mode host
 ```
 
 ### 访问控制台
@@ -51,20 +51,20 @@ cd cicd/spug
 
 ```bash
 # 交互式卸载
-./bin/uninstall-spug.sh
+./bin/unspug.sh
 
 # 强制卸载
-./bin/uninstall-spug.sh --force
+./bin/unspug.sh --force
 
 # 保留数据文件卸载
-./bin/uninstall-spug.sh --keep-data
+./bin/unspug.sh --keep-data
 ```
 
 ---
 
 ## 📝 脚本说明
 
-### install-spug.sh - 安装脚本
+### spug.sh - 安装脚本
 
 | 选项 | 说明 | 默认值 |
 |------|------|--------|
@@ -78,7 +78,7 @@ cd cicd/spug
 | `--dry-run` | 试运行模式 | `false` |
 | `--uninstall` | 卸载模式 | `false` |
 
-### uninstall-spug.sh - 卸载脚本
+### unspug.sh - 卸载脚本
 
 | 选项 | 说明 | 默认值 |
 |------|------|--------|
@@ -101,10 +101,10 @@ cd cicd/spug
 
 ```bash
 # 自动检测并安装
-./bin/install-spug.sh
+./bin/spug.sh
 
 # 强制使用 Docker 模式
-./bin/install-spug.sh --mode docker
+./bin/spug.sh --mode docker
 ```
 
 **优点：**
@@ -121,7 +121,7 @@ cd cicd/spug
 - Nginx
 
 ```bash
-./bin/install-spug.sh --mode host
+./bin/spug.sh --mode host
 ```
 
 **适用场景：**
@@ -309,8 +309,8 @@ find /data/spug/logs -name "*.log" -mtime +30 -delete
 ```
 spug/
 ├── bin/
-│   ├── install-spug.sh    # 安装脚本
-│   ├── uninstall-spug.sh  # 卸载脚本
+│   ├── spug.sh    # 安装脚本
+│   ├── unspug.sh  # 卸载脚本
 │   ├── startup.sh         # 启动脚本
 │   ├── stop.sh            # 停止脚本
 │   └── status.sh          # 状态检查脚本

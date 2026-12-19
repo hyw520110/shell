@@ -61,7 +61,7 @@ show_usage() {
     cat << 'EOF'
 Rancher 一键安装配置脚本
 
-用法: ./install-rancher.sh [选项]
+用法: ./rancher.sh [选项]
 
 选项:
     -h, --help                  显示此帮助信息
@@ -73,10 +73,10 @@ Rancher 一键安装配置脚本
     --uninstall                 卸载 Rancher
 
 示例:
-    ./install-rancher.sh                           # 默认安装
-    ./install-rancher.sh --http-port 9000          # 自定义端口
-    ./install-rancher.sh --https-port 9443         # 自定义 HTTPS 端口
-    ./install-rancher.sh --uninstall               # 卸载 Rancher
+    ./rancher.sh                           # 默认安装
+    ./rancher.sh --http-port 9000          # 自定义端口
+    ./rancher.sh --https-port 9443         # 自定义 HTTPS 端口
+    ./rancher.sh --uninstall               # 卸载 Rancher
 
 使用指南:
     1. 安装完成后，访问: http://localhost:8080 或 https://localhost:8443

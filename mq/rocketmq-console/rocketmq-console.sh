@@ -59,7 +59,7 @@ show_usage() {
     cat << 'EOF'
 RocketMQ Console 一键安装配置脚本
 
-用法: ./install-rocketmq-console.sh [选项]
+用法: ./rocketmq-console.sh [选项]
 
 选项:
     -h, --help                  显示此帮助信息
@@ -70,10 +70,10 @@ RocketMQ Console 一键安装配置脚本
     --uninstall                 卸载 RocketMQ Console
 
 示例:
-    ./install-rocketmq-console.sh                           # 默认安装
-    ./install-rocketmq-console.sh --port 9000               # 指定端口
-    ./install-rocketmq-console.sh -n 192.168.1.100:9876     # 指定 NameServer
-    ./install-rocketmq-console.sh --uninstall               # 卸载
+    ./rocketmq-console.sh                           # 默认安装
+    ./rocketmq-console.sh --port 9000               # 指定端口
+    ./rocketmq-console.sh -n 192.168.1.100:9876     # 指定 NameServer
+    ./rocketmq-console.sh --uninstall               # 卸载
 
 使用指南:
     1. 安装完成后，访问: http://localhost:8080

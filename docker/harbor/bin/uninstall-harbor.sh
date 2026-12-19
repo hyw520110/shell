@@ -49,7 +49,7 @@ show_usage() {
     cat << 'EOF'
 Harbor 卸载脚本
 
-用法：./bin/uninstall-harbor.sh [选项]
+用法：./bin/unharbor.sh [选项]
 
 选项:
     -h, --help              显示此帮助信息
@@ -59,10 +59,10 @@ Harbor 卸载脚本
     --dry-run               试运行模式（不实际删除）
 
 示例:
-    ./bin/uninstall-harbor.sh              # 交互式卸载
-    ./bin/uninstall-harbor.sh --force      # 强制卸载
-    ./bin/uninstall-harbor.sh --keep-data  # 保留数据文件
-    ./bin/uninstall-harbor.sh -d /opt/harbor # 指定安装目录
+    ./bin/unharbor.sh              # 交互式卸载
+    ./bin/unharbor.sh --force      # 强制卸载
+    ./bin/unharbor.sh --keep-data  # 保留数据文件
+    ./bin/unharbor.sh -d /opt/harbor # 指定安装目录
 
 警告:
     此操作将删除 Harbor 容器、配置和镜像数据，请提前备份重要数据！
@@ -321,7 +321,7 @@ EOF
 
 如需重新安装，请运行:
   cd /path/to/shell/harbor
-  ./bin/install-harbor.sh
+  ./bin/harbor.sh
 
 EOF
 }

@@ -49,7 +49,7 @@ show_usage() {
     cat << 'EOF'
 JumpServer 卸载脚本
 
-用法：./bin/uninstall-jumpserver.sh [选项]
+用法：./bin/unjumpserver.sh [选项]
 
 选项:
     -h, --help              显示此帮助信息
@@ -59,10 +59,10 @@ JumpServer 卸载脚本
     --dry-run               试运行模式（不实际删除）
 
 示例:
-    ./bin/uninstall-jumpserver.sh              # 交互式卸载
-    ./bin/uninstall-jumpserver.sh --force      # 强制卸载
-    ./bin/uninstall-jumpserver.sh --keep-data  # 保留数据文件
-    ./bin/uninstall-jumpserver.sh -d /opt/jms  # 指定安装目录
+    ./bin/unjumpserver.sh              # 交互式卸载
+    ./bin/unjumpserver.sh --force      # 强制卸载
+    ./bin/unjumpserver.sh --keep-data  # 保留数据文件
+    ./bin/unjumpserver.sh -d /opt/jms  # 指定安装目录
 
 警告:
     此操作将删除 JumpServer 容器、配置和审计数据，请提前备份重要数据！
@@ -322,7 +322,7 @@ EOF
 
 如需重新安装，请运行:
   cd /path/to/shell/jumpserver
-  ./bin/install-jumpserver.sh
+  ./bin/jumpserver.sh
 
 EOF
 }

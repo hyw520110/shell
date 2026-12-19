@@ -52,14 +52,14 @@
 
 ```bash
 # 团队协作
-./server/install-mattermost.sh    # 如需添加
-./server/install-confluence.sh    # 如需添加
+./server/mattermost.sh    # 如需添加
+./server/confluence.sh    # 如需添加
 
 # 代码质量
-./cicd/install-sonarqube.sh       # 如需添加
+./sonarqube/bin/sonarqube.sh       # 如需添加
 
 # API 文档
-./server/install-yapi.sh          # 如需添加
+./server/yapi.sh          # 如需添加
 
 # 远程桌面 (已下载)
 # ToDesk: 双击安装 ~/Downloads/ToDesk_4.8.8.9.pkg

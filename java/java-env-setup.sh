@@ -584,7 +584,7 @@ update_cached_version() {
 
 # 定义Java开发环境推荐软件（按优先级排序：必需 → 推荐 → 可选）
 DEV_APPS=(
-    "JDK:jdk/install-jdk.sh:Java开发工具包:必需"
+    "JDK:jdk/jdk.sh:Java开发工具包:必需"
     "Git:../git/setup_git.sh:Git版本控制:必需"
     "Maven:build-tools/maven/maven.sh:Maven构建工具:推荐"
     "Gradle:build-tools/gradle/gradle.sh:Gradle构建工具:推荐"
@@ -604,13 +604,13 @@ IDE_APPS=(
 
 # 定义Java服务器环境推荐软件（按优先级排序：必需 → 推荐 → 可选）
 SERVER_APPS=(
-    "JDK:jdk/install-jdk.sh:Java运行环境:必需"
+    "JDK:jdk/jdk.sh:Java运行环境:必需"
     "Maven:build-tools/maven/maven.sh:Maven构建工具:推荐"
     "Arthas:arthas/arthas.sh:Java诊断工具:推荐"
     "MySQL:../database/mysql/bin/install.sh:关系型数据库:推荐"
-    "Nacos:nacos/install-nacos.sh:配置中心和服务发现:推荐"
+    "Nacos:nacos/nacos.sh:配置中心和服务发现:推荐"
     "Sentinel:sentinel-dashboard/sentinel.sh:流量控制:推荐"
-    "Seata:seata/bin/install-seata.sh:分布式事务:推荐"
+    "Seata:seata/bin/seata.sh:分布式事务:推荐"
     "RocketMQ:../mq/rocketmq/bin/install.sh:消息队列:推荐"
     "Redis:../database/redis/bin/install.sh:缓存数据库:推荐"
     "Prometheus:../monitor/prometheus/bin/install.sh:监控告警:推荐"
@@ -618,15 +618,15 @@ SERVER_APPS=(
     "Nginx:../web-server/nginx/bin/install.sh:Web服务器/反向代理:推荐"
     "MinIO:minio/bin/minio.sh:S3兼容对象存储:推荐"
     "ELK:elk/bin/elk.sh:日志收集分析平台:推荐"
-    "Kafka:../mq/kafka/install-kafka.sh:分布式事件流平台:推荐"
+    "Kafka:../mq/kafka/kafka.sh:分布式事件流平台:推荐"
     "XXL-Job:xxl-job/xxl-job.sh:分布式任务调度:推荐"
     "Nexus:nexus/bin/nexus.sh:私有Maven/NPM仓库:推荐"
-    "SonarQube:../sonarqube/bin/install-sonarqube.sh:代码质量管控:推荐"
-    "Dubbo Admin:dubbo-admin/install-dubbo-admin.sh:服务治理:推荐"
+    "SonarQube:../sonarqube/bin/sonarqube.sh:代码质量管控:推荐"
+    "Dubbo Admin:dubbo-admin/dubbo-admin.sh:服务治理:推荐"
     "SkyWalking:../apm/skywalking/bin/install.sh:链路追踪:可选"
     "Jenkins:../cicd/jenkins/jenkins.sh:持续集成/CI:可选"
-    "Spug:../cicd/spug/bin/install-spug.sh:自动化发布/运维平台:可选"
-    "ZooKeeper:zookeeper/install-zookeeper.sh:分布式协调服务:可选"
+    "Spug:../cicd/spug/bin/spug.sh:自动化发布/运维平台:可选"
+    "ZooKeeper:zookeeper/zookeeper.sh:分布式协调服务:可选"
     "ActiveMQ:../mq/activemq/bin/install.sh:传统消息队列:可选"
     "MongoDB:../database/mongodb/install.sh:文档数据库:可选"
     "PostgreSQL:../database/postgresql/install.sh:企业级关系型数据库:可选"
@@ -1757,8 +1757,8 @@ uninstall_apps() {
             # 特殊处理各软件卸载脚本路径
             case "$name" in
                 "JDK")
-                    uninstall_script_path="$script_dir/jdk/uninstall-jdk.sh"
-                    # uninstall-jdk.sh 不支持 --uninstall，用 -d 指定目录
+                    uninstall_script_path="$script_dir/jdk/unjdk.sh"
+                    # unjdk.sh 不支持 --uninstall，用 -d 指定目录
                     uninstall_cmd="bash \"$uninstall_script_path\""
                     ;;
                 "Maven")
@@ -1795,7 +1795,7 @@ uninstall_apps() {
             if [ -n "$app_install_dir" ]; then
                 case "$name" in
                     "JDK")
-                        # uninstall-jdk.sh 用 -d 指定安装根目录
+                        # unjdk.sh 用 -d 指定安装根目录
                         uninstall_cmd="$uninstall_cmd -d \"$app_install_dir\""
                         ;;
                     "MySQL")
