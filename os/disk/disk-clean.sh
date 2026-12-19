@@ -5493,7 +5493,10 @@ cleanup_launchpad_entries() {
         run_launchpad_cleanup preview
         return 0
     fi
-    run_launchpad_cleanup interactive
+    # report 文件与 cleanup_residue_for_missing_apps 共用默认路径，图标清理后据此清残留
+    local report_file="${CACHE_DIR:-${HOME}/.cache/.disk_cleanup_cache}/launchpad-missing-bids.txt"
+    mkdir -p "$(dirname "$report_file")" 2>/dev/null || true
+    run_launchpad_cleanup interactive --report-file "$report_file"
     # 图标清理后，同步清理这些缺失应用在标准位置的残留数据 + Dock 图标
     cleanup_residue_for_missing_apps
 }
