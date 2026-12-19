@@ -10,7 +10,7 @@
 | `analyze_python_projects.sh` | Python项目版本分析脚本 | ✅ | ✅ |
 | `install-conda.sh` | Miniconda 安装脚本 | ❌ | ❌ |
 | `install-pyenv.sh` | pyenv Python版本管理工具安装 | ❌ | ❌ |
-| `install-uv.sh` | uv 快速包管理器安装 | ✅ | ✅ |
+| `uv.sh` | uv 快速包管理器安装 | ✅ | ✅ |
 | `pydf.sh` | pydf 数据分析工具安装 | ❌ | ❌ |
 | `python_process_check.sh` | Python进程检查和监控 | ❌ | ❌ |
 | `uninstall_pip_package.sh` | 批量卸载pip包 | ❌ | ❌ |
@@ -39,7 +39,7 @@ pyenv global 3.11.0
 
 ```bash
 cd python
-./install-uv.sh
+./uv.sh
 uv venv myenv
 source myenv/bin/activate
 ```
@@ -188,13 +188,13 @@ pyenv version
 pyenv versions
 ```
 
-### install-uv.sh - uv 包管理器安装
+### uv.sh - uv 包管理器安装
 
 **功能**：安装 uv（极快的 Python 包和项目管理器）
 
 **安装方式**：
 ```bash
-./install-uv.sh
+./uv.sh
 ```
 
 **验证安装**：
@@ -289,10 +289,10 @@ END_HOUR=22     # 结束检查时间
 | **运行环境** | Python解释器 | ✅ | - |
 | | pyenv | ✅ | python/install-pyenv.sh |
 | | conda | ✅ | python/install-conda.sh |
-| | uv | ✅ | python/install-uv.sh |
+| | uv | ✅ | python/uv.sh |
 | | venv | ⚠️ | Python内置 |
 | **包管理** | pip | ✅ | Python内置 |
-| | uv | ✅ | python/install-uv.sh |
+| | uv | ✅ | python/uv.sh |
 | | poetry | ❌ | - |
 | | pipenv | ❌ | - |
 | **开发工具** | black | ❌ | - |

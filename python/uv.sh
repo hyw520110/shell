@@ -768,7 +768,7 @@ show_quick_start_guide() {
     echo -e "  ${YELLOW}uv python list${NC}                  列出已安装的 Python"
     echo -e "  ${YELLOW}uv python install 3.11 3.12 3.13${NC}  安装多个版本"
     echo -e "  ${YELLOW}uv python pin 3.12${NC}              当前目录固定 Python 版本"
-    echo -e "  ${YELLOW}./install-uv.sh --use-python 3.12${NC} 设置全局默认 Python 版本"
+    echo -e "  ${YELLOW}./uv.sh --use-python 3.12${NC} 设置全局默认 Python 版本"
     echo ""
 
     echo -e "${BOLD}🚀 项目管理:${NC}"
