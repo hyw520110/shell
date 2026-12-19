@@ -317,7 +317,7 @@ run_health_check() {
 print_health_report() {
     local app="$1"
     echo ""
-    echo "======== Eclipse 诊断报告 ========"
+    echo "Eclipse 诊断报告"
     echo "系统      : $(uname -s) $(uname -r) / $(detect_arch)"
     echo "安装位置  : $app"
     echo "版本      : $(get_version)"
@@ -332,7 +332,6 @@ print_health_report() {
         local n
         for n in "${NOTES[@]}"; do echo "   ! $n"; done
     fi
-    echo "=================================="
     echo ""
 }
 

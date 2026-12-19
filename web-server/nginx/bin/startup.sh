@@ -168,7 +168,7 @@ start_host_nginx() {
 
 # 启动Docker模式Nginx
 start_docker_nginx() {
-    echo -e "${GREEN}=== 使用Docker模式启动Nginx ===${NC}"
+    echo -e "${GREEN}使用Docker模式启动Nginx${NC}"
     
     local compose_file="$BASE_DIR/docker-compose.yml"
     if [ ! -f "$compose_file" ]; then

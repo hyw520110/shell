@@ -8,7 +8,7 @@ set -e
 set -u
 set -o pipefail
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -17,14 +17,14 @@ readonly CYAN='\033[0;36m'
 readonly BOLD='\033[1m'
 readonly NC='\033[0m'
 
-# === 常量定义 ===
+# 常量定义
 readonly ARGOCD_VERSION="${ARGOCD_VERSION:-v2.13.0}"
 readonly ARGOCD_CLI_VERSION="${ARGOCD_CLI_VERSION:-$ARGOCD_VERSION}"
 readonly DEFAULT_INSTALL_DIR="$HOME/argocd"
 readonly DEFAULT_DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads}"
 readonly ARGOCD_NAMESPACE="${ARGOCD_NAMESPACE:-argocd}"
 
-# === 全局变量 ===
+# 全局变量
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 DOWNLOAD_DIR="$DEFAULT_DOWNLOAD_DIR"
 INSTALL_MODE="auto"     # auto, kubectl, helm, cli-only
@@ -32,14 +32,14 @@ UNINSTALL_MODE=false
 DRY_RUN=false
 EXPOSE_SERVICE=false
 
-# === 工具函数 ===
+# 工具函数
 print_info() { echo -e "${BLUE}[INFO]${NC} $*"; }
 print_success() { echo -e "${GREEN}[SUCCESS]${NC} $*"; }
 print_warning() { echo -e "${YELLOW}[WARNING]${NC} $*"; }
 print_error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 print_header() { echo -e "${CYAN}${BOLD}>>> $*${NC}"; }
 
-# === 显示帮助 ===
+# 显示帮助
 show_usage() {
     cat << 'EOF'
 ArgoCD 一键安装配置脚本
@@ -96,7 +96,7 @@ ArgoCD 是 Kubernetes 原生声明式持续交付工具，遵循 GitOps 模式�
 EOF
 }
 
-# === 解析参数 ===
+# 解析参数
 parse_arguments() {
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -146,7 +146,7 @@ parse_arguments() {
     done
 }
 
-# === 检测系统 ===
+# 检测系统
 detect_system() {
     local os=""
     local arch=""
@@ -166,7 +166,7 @@ detect_system() {
     echo "${os}-${arch}"
 }
 
-# === 检查 Kubernetes ===
+# 检查 Kubernetes
 check_kubernetes() {
     if ! command -v kubectl &> /dev/null; then
         print_error "kubectl 未安装"
@@ -189,7 +189,7 @@ check_kubernetes() {
     return 0
 }
 
-# === 检查 Helm ===
+# 检查 Helm
 check_helm() {
     if command -v helm &> /dev/null; then
         print_success "Helm 已安装"
@@ -198,7 +198,7 @@ check_helm() {
     return 1
 }
 
-# === 确定安装模式 ===
+# 确定安装模式
 determine_install_mode() {
     if [[ "$INSTALL_MODE" != "auto" ]]; then
         return 0
@@ -233,7 +233,7 @@ determine_install_mode() {
     fi
 }
 
-# === 下载文件（带权限修复）===
+# 下载文件（带权限修复）
 download_file() {
     local url="$1"
     local output="$2"
@@ -267,7 +267,7 @@ download_file() {
     fi
 }
 
-# === 安装 ArgoCD CLI ===
+# 安装 ArgoCD CLI
 install_cli() {
     print_header "安装 ArgoCD CLI"
 
@@ -318,7 +318,7 @@ install_cli() {
     print_success "ArgoCD CLI 安装完成: $INSTALL_DIR/bin/argocd"
 }
 
-# === 使用 kubectl 安装 ArgoCD ===
+# 使用 kubectl 安装 ArgoCD
 install_with_kubectl() {
     print_header "使用 kubectl 安装 ArgoCD Server"
 
@@ -353,7 +353,7 @@ install_with_kubectl() {
     fi
 }
 
-# === 使用 Helm 安装 ArgoCD ===
+# 使用 Helm 安装 ArgoCD
 install_with_helm() {
     print_header "使用 Helm 安装 ArgoCD Server"
 
@@ -391,7 +391,7 @@ install_with_helm() {
     fi
 }
 
-# === 暴露 ArgoCD Server 服务 ===
+# 暴露 ArgoCD Server 服务
 expose_service() {
     print_header "暴露 ArgoCD Server 服务"
 
@@ -413,7 +413,7 @@ expose_service() {
     fi
 }
 
-# === 配置环境变量 ===
+# 配置环境变量
 setup_environment() {
     print_header "配置环境变量"
 
@@ -444,7 +444,7 @@ setup_environment() {
     export PATH="$INSTALL_DIR/bin:$PATH"
 }
 
-# === 配置自动补全 ===
+# 配置自动补全
 setup_completion() {
     print_header "配置命令自动补全"
 
@@ -490,7 +490,7 @@ setup_completion() {
     esac
 }
 
-# === 卸载 ArgoCD ===
+# 卸载 ArgoCD
 uninstall_argocd() {
     print_header "卸载 ArgoCD"
 
@@ -535,7 +535,7 @@ uninstall_argocd() {
     print_success "ArgoCD 卸载完成"
 }
 
-# === 显示安装信息 ===
+# 显示安装信息
 show_post_install_info() {
     print_header "安装完成"
 
@@ -579,7 +579,7 @@ show_post_install_info() {
     echo -e "${CYAN}更多信息: https://argo-cd.readthedocs.io/${NC}"
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     print_header "ArgoCD 安装脚本"
 

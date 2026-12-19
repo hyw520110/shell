@@ -18,7 +18,7 @@ FLINK_SCALA_VERSION="2.12"
 FLINK_INSTALL_DIR="/opt/flink"
 FLINK_URL="https://downloads.apache.org/flink/flink-${FLINK_VERSION}/flink-${FLINK_VERSION}-bin-scala_${FLINK_SCALA_VERSION}.tgz"
 
-echo -e "${GREEN}=== Apache Flink 实时流计算引擎 安装脚本 ===${NC}"
+echo -e "${GREEN}Apache Flink 实时流计算引擎 安装脚本${NC}"
 
 # 检查Java环境
 if ! command -v java &> /dev/null; then
@@ -386,7 +386,7 @@ EOF
 rm -rf ${TEMP_DIR}
 
 # 显示安装信息
-echo -e "${GREEN}=== Apache Flink安装完成 ===${NC}"
+echo -e "${GREEN}Apache Flink安装完成${NC}"
 echo -e "安装目录: ${FLINK_INSTALL_DIR}/current"
 echo -e "配置文件: ${FLINK_CONF}"
 echo -e "检查点目录: /tmp/flink-checkpoints"

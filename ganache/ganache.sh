@@ -310,7 +310,6 @@ cmd_status() {
 show_status() {
     echo ""
     log "Ganache 状态"
-    echo "================================"
     
     # 检查是否安装
     if check_ganache_installed; then

@@ -8,7 +8,7 @@ set -e
 set -u
 set -o pipefail
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -17,7 +17,7 @@ readonly CYAN='\033[0;36m'
 readonly BOLD='\033[1m'
 readonly NC='\033[0m'
 
-# === 常量定义 ===
+# 常量定义
 readonly JUMPSERVER_VERSION="v3.10.0"
 readonly JUMPSERVER_IMAGE="jumpserver/jumpserver"
 readonly DEFAULT_INSTALL_DIR="/data/jumpserver"
@@ -25,7 +25,7 @@ readonly DEFAULT_JUMPSERVER_DOMAIN="jumpserver.local"
 readonly DEFAULT_SECRET_KEY=$(openssl rand -hex 50)
 readonly DEFAULT_BOOTSTRAP_TOKEN=$(openssl rand -hex 16)
 
-# === 全局变量 ===
+# 全局变量
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 JUMPSERVER_DOMAIN="$DEFAULT_JUMPSERVER_DOMAIN"
 JUMPSERVER_PORT="8080"
@@ -37,7 +37,7 @@ AUTO_START=false
 DRY_RUN=false
 UNINSTALL_MODE=false
 
-# === 工具函数 ===
+# 工具函数
 print_info() {
     echo -e "${BLUE}[INFO]${NC} $*"
 }
@@ -62,7 +62,7 @@ log() {
     echo "[$(date +'%Y-%m-%d %H:%M:%S')] $*"
 }
 
-# === 显示帮助信息 ===
+# 显示帮助信息
 show_usage() {
     cat << 'EOF'
 JumpServer 一键安装配置脚本
@@ -112,7 +112,7 @@ JumpServer 是广受欢迎的开源堡垒机，支持：
 EOF
 }
 
-# === 解析命令行参数 ===
+# 解析命令行参数
 parse_arguments() {
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -169,7 +169,7 @@ parse_arguments() {
     done
 }
 
-# === 检查前置条件 ===
+# 检查前置条件
 check_prerequisites() {
     print_header "检查前置条件"
     
@@ -222,7 +222,7 @@ check_prerequisites() {
     print_success "前置条件检查通过"
 }
 
-# === 创建安装目录 ===
+# 创建安装目录
 create_directories() {
     print_header "创建安装目录"
     
@@ -236,7 +236,7 @@ create_directories() {
     print_success "目录创建完成：$INSTALL_DIR"
 }
 
-# === 生成 .env 文件 ===
+# 生成 .env 文件
 generate_env_file() {
     print_header "生成环境变量配置"
     
@@ -278,7 +278,7 @@ EOF
     print_success "环境变量配置生成完成"
 }
 
-# === 凭据管理 ===
+# 凭据管理
 # 优先命令行/环境变量传入值；其次从配置目录隐藏文件读取（重装复用）；
 # 均无则随机生成并写入隐藏文件（权限 600），保证首次安装即强随机凭据
 ensure_secret() {
@@ -301,7 +301,7 @@ ensure_secret() {
     printf -v "$varname" '%s' "$val"
 }
 
-# === 创建 docker-compose.yml ===
+# 创建 docker-compose.yml
 create_docker_compose() {
     print_header "创建 Docker Compose 配置文件"
     
@@ -490,7 +490,7 @@ EOF
     print_success "Docker Compose 文件创建完成"
 }
 
-# === 创建启动脚本 ===
+# 创建启动脚本
 create_startup_script() {
     print_header "创建启动脚本"
     
@@ -557,7 +557,7 @@ EOF
     print_success "启动脚本创建完成"
 }
 
-# === 创建停止脚本 ===
+# 创建停止脚本
 create_stop_script() {
     print_header "创建停止脚本"
     
@@ -596,7 +596,7 @@ EOF
     print_success "停止脚本创建完成"
 }
 
-# === 创建状态检查脚本 ===
+# 创建状态检查脚本
 create_status_script() {
     print_header "创建状态检查脚本"
     
@@ -615,7 +615,7 @@ INSTALL_DIR="\$(dirname "\$SCRIPT_DIR")"
 
 cd "\$INSTALL_DIR"
 
-echo "=== JumpServer 服务状态 ==="
+echo "JumpServer 服务状态"
 echo ""
 
 # 检查容器状态
@@ -626,21 +626,21 @@ else
 fi
 
 echo ""
-echo "=== JumpServer 访问信息 ==="
+echo "JumpServer 访问信息"
 echo "访问地址：http://${JUMPSERVER_DOMAIN}:${JUMPSERVER_PORT}"
 echo "管理员账号：admin（首次登录后在 Web 界面修改密码）"
 echo "数据库/Redis 凭据文件: $JUMP_CONFIG_DIR/.db_password、.redis_password"
 echo ""
 
-echo "=== 资源使用 ==="
+echo "资源使用"
 docker stats --no-stream 2>/dev/null || echo "stats 信息不可用"
 
 echo ""
-echo "=== 数据目录大小 ==="
+echo "数据目录大小"
 du -sh "\$INSTALL_DIR/data" 2>/dev/null || echo "无法获取数据目录大小"
 
 echo ""
-echo "=== 最近日志 ==="
+echo "最近日志"
 if command -v docker compose &> /dev/null; then
     docker compose logs --tail=20 core 2>/dev/null || echo "日志不可用"
 else
@@ -652,7 +652,7 @@ EOF
     print_success "状态检查脚本创建完成"
 }
 
-# === 配置自启动服务 ===
+# 配置自启动服务
 configure_autostart() {
     print_header "配置自启动服务"
     
@@ -702,7 +702,7 @@ EOF
     fi
 }
 
-# === 启动 JumpServer ===
+# 启动 JumpServer
 start_jumpserver() {
     print_header "启动 JumpServer 服务"
     
@@ -734,7 +734,7 @@ start_jumpserver() {
     print_success "JumpServer 服务已启动"
 }
 
-# === 卸载 JumpServer ===
+# 卸载 JumpServer
 uninstall_jumpserver() {
     print_header "卸载 JumpServer"
     
@@ -784,7 +784,7 @@ uninstall_jumpserver() {
     print_success "JumpServer 卸载完成"
 }
 
-# === 显示安装后信息 ===
+# 显示安装后信息
 show_post_install_info() {
     print_header "安装完成"
     
@@ -822,7 +822,7 @@ EOF
     print_warning "首次登录后请立即修改管理员密码！"
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     print_header "JumpServer 堡垒机安装脚本"
     

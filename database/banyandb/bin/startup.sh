@@ -260,7 +260,7 @@ start_host() {
 
 # 显示服务信息
 show_service_info() {
-    log_info "==================== 服务信息 ===================="
+    log_info "服务信息"
     
     if [[ "$USE_DOCKER" == true ]]; then
         log_info "Docker 容器信息:"
@@ -283,13 +283,11 @@ show_service_info() {
     fi
     
     log_info "配置文件: $CONFIG_FILE"
-    log_info "=================================================="
 }
 
 # 主函数
 main() {
     log_info "BanyanDB 启动脚本"
-    log_info "=================="
     
     # 解析参数
     parse_arguments "$@"

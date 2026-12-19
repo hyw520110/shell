@@ -26,7 +26,7 @@ set -euo pipefail
 
 SCRIPT_NAME="$(basename "$0")"
 
-# === 常量 ===
+# 常量
 GH_OWNER="milvus-io"
 GH_REPO="milvus"
 COMPOSE_URL="https://raw.githubusercontent.com/${GH_OWNER}/${GH_REPO}/master/deployments/docker/standalone/docker-compose.yml"
@@ -42,7 +42,7 @@ MINIO_CONTAINER="milvus-minio"
 HEALTH_PORT=9091
 GRPC_PORT=19530
 
-# === 颜色 ===
+# 颜色
 readonly RED=$'\033[0;31m'
 readonly GREEN=$'\033[0;32m'
 readonly YELLOW=$'\033[1;33m'
@@ -54,7 +54,7 @@ print_success() { echo -e "${GREEN}[OK]${NC} $*" >&2; }
 print_warn()  { echo -e "${YELLOW}[WARN]${NC} $*" >&2; }
 print_error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 
-# === 检测 docker（Kiri 优先，回退系统 docker）===
+# 检测 docker（Kiri 优先，回退系统 docker）
 find_docker() {
     # Kiri 自带 CLI 优先（若 Kiri 已装且 daemon 在）
     if [[ -x "$HOME/.kiri/bin/docker" ]]; then
@@ -68,7 +68,7 @@ find_docker() {
     return 1
 }
 
-# === 检测已装版本（运行中容器的镜像 tag）===
+# 检测已装版本（运行中容器的镜像 tag）
 get_current_version() {
     local dk
     dk=$(find_docker) || return 1
@@ -79,7 +79,7 @@ get_current_version() {
     fi
 }
 
-# === 检测最新版本（GitHub API，限流回退 URL 探测）===
+# 检测最新版本（GitHub API，限流回退 URL 探测）
 get_latest_version() {
     local api="https://api.github.com/repos/${GH_OWNER}/${GH_REPO}/releases/latest"
     local json ver
@@ -114,7 +114,7 @@ get_latest_version() {
     return 1
 }
 
-# === 下载官方 compose ===
+# 下载官方 compose
 download_compose() {
     mkdir -p "$INSTALL_DIR"
     local target="$INSTALL_DIR/docker-compose.yml"
@@ -128,7 +128,7 @@ download_compose() {
     print_success "compose 已下载（${target}）"
 }
 
-# === 用镜像加速改写 compose（仅 milvusdb/ → daocloud；etcd 保持 quay.io 直连）===
+# 用镜像加速改写 compose（仅 milvusdb/ → daocloud；etcd 保持 quay.io 直连）
 apply_mirror() {
     local target="$INSTALL_DIR/docker-compose.yml"
     if grep -q "${MIRROR}/milvusdb" "$target"; then
@@ -140,7 +140,7 @@ apply_mirror() {
     print_info "已应用镜像加速（${MIRROR}，milvus/minio；etcd 保持 quay.io 直连）"
 }
 
-# === 等 milvus 健康（9091/healthz）===
+# 等 milvus 健康（9091/healthz）
 wait_healthy() {
     local dk timeout_s=180 i
     dk=$(find_docker) || return 1
@@ -156,7 +156,7 @@ wait_healthy() {
     return 1
 }
 
-# === 安装 ===
+# 安装
 action_install() {
     local dk
     dk=$(find_docker) || { print_error "未找到 docker（需 Kiri 或系统 docker）"; return 1; }
@@ -182,7 +182,7 @@ action_install() {
     print_info "数据: $INSTALL_DIR/volumes"
 }
 
-# === 更新 ===
+# 更新
 action_update() {
     local dk
     dk=$(find_docker) || { print_error "未找到 docker"; return 1; }
@@ -214,7 +214,7 @@ action_update() {
     print_success "Milvus 已升级到 $latest"
 }
 
-# === 卸载 ===
+# 卸载
 action_uninstall() {
     local dk
     dk=$(find_docker) || { print_error "未找到 docker"; return 1; }
@@ -237,7 +237,7 @@ action_uninstall() {
     print_success "Milvus 卸载完成"
 }
 
-# === 状态 ===
+# 状态
 action_status() {
     local dk
     dk=$(find_docker) || { print_error "未找到 docker"; return 1; }
@@ -253,7 +253,7 @@ action_status() {
     "$dk" ps --filter "name=milvus" --format "  {{.Names}}: {{.Status}}" 2>/dev/null || true
 }
 
-# === 帮助 ===
+# 帮助
 show_help() {
     cat <<EOF
 Milvus 管理脚本（向量数据库，Docker/Kiri standalone）
@@ -280,7 +280,7 @@ Milvus 管理脚本（向量数据库，Docker/Kiri standalone）
 EOF
 }
 
-# === 主流程 ===
+# 主流程
 ACTION=""
 PURGE=0
 v=""

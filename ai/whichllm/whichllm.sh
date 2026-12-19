@@ -83,9 +83,7 @@ check_installed() {
 run_uvx() {
     info "使用 uvx 直接运行 whichllm..."
     echo ""
-    echo "========================================"
     echo "  uvx whichllm@latest"
-    echo "========================================"
     echo ""
     uvx whichllm@latest "$@"
 }
@@ -292,9 +290,7 @@ main() {
 
     # 执行安装
     echo ""
-    echo "========================================"
     echo "  whichllm 安装"
-    echo "========================================"
     echo ""
 
     case "$INSTALL_METHOD" in
@@ -319,9 +315,7 @@ main() {
 
     # 显示安装后信息
     echo ""
-    echo "========================================"
     echo "  WhichLLM 安装成功！"
-    echo "========================================"
     echo ""
 
     # 配置 HuggingFace 镜像

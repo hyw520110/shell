@@ -26,7 +26,7 @@ HADOOP_YARN_NM_PORT="8042"
 HADOOP_YARN_RM_WEB_PORT="8088"
 HADOOP_YARN_NM_WEB_PORT="8042"
 
-echo -e "${GREEN}=== Apache Hadoop ${HADOOP_VERSION} 安装脚本 ===${NC}"
+echo -e "${GREEN}Apache Hadoop${HADOOP_VERSION}安装脚本${NC}"
 
 # 检查Java环境
 if ! command -v java &> /dev/null; then
@@ -525,7 +525,7 @@ cat << 'EOF' | sudo tee ${HADOOP_INSTALL_DIR}/examples/hdfs-operations.sh > /dev
 #!/bin/bash
 # HDFS操作示例
 
-echo "=== HDFS基本操作 ==="
+echo "HDFS基本操作"
 
 # 创建目录
 echo "创建目录 /user/hadoop/example"
@@ -563,7 +563,7 @@ hdfs dfs -du -h /user/hadoop/example
 echo "查看目录大小"
 hdfs dfs -du -s -h /user/hadoop/example
 
-echo "=== HDFS管理命令 ==="
+echo "HDFS管理命令"
 
 # 查看HDFS状态
 echo "查看HDFS状态"
@@ -622,7 +622,7 @@ EOF
 rm -rf ${TEMP_DIR}
 
 # 显示安装信息
-echo -e "${GREEN}=== Hadoop安装完成 ===${NC}"
+echo -e "${GREEN}Hadoop安装完成${NC}"
 echo -e "安装目录: ${HADOOP_INSTALL_DIR}"
 echo -e "数据目录: ${HADOOP_DATA_DIR}"
 echo -e "配置目录: ${HADOOP_CONF_DIR}"

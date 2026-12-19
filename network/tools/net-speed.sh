@@ -1198,9 +1198,8 @@ cmd_deploy_iperf_server() {
 main_menu() {
     get_network_info
     while true; do
-        echo -e "\n${BOLD}=========================================="
+        echo -e "\n${BOLD}"
         echo -e "      综合网络测速工具"
-        echo -e "==========================================${NC}"
         echo -e "  1. 本机外网测速 (Speedtest) — 测到公网服务器的带宽/延迟"
         echo -e "  2. 点对点压测客户端 (iperf3) — 连另一台机器的 iperf3 服务"
         echo -e "  3. 点对点压测服务端 (iperf3) — 在本机等待对方来测"

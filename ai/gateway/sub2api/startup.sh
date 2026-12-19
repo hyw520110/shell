@@ -137,9 +137,7 @@ main() {
             status_check
             ;;
         *)
-            echo -e "${BOLD}=========================================="
             echo -e "  sub2api 自动化部署系统 (2026)"
-            echo -e "==========================================${RESET}"
 
             local mode=$(detect_docker)
             case "$mode" in

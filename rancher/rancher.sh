@@ -5,7 +5,7 @@
 
 set -e
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -14,7 +14,7 @@ readonly CYAN='\033[0;36m'
 readonly BOLD='\033[1m'
 readonly NC='\033[0m'
 
-# === 常量定义 ===
+# 常量定义
 readonly RANCHER_VERSION="v2.8.5"
 readonly RANCHER_IMAGE="rancher/rancher"
 readonly DEFAULT_INSTALL_DIR="$HOME/rancher"
@@ -22,7 +22,7 @@ readonly DEFAULT_HTTP_PORT=8080
 readonly DEFAULT_HTTPS_PORT=8443
 readonly DOCKER_COMPOSE_FILE="docker-compose.yml"
 
-# === 全局变量 ===
+# 全局变量
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 HTTP_PORT="$DEFAULT_HTTP_PORT"
 HTTPS_PORT="$DEFAULT_HTTPS_PORT"
@@ -30,7 +30,7 @@ DATA_DIR="$INSTALL_DIR/data"
 DRY_RUN=false
 UNINSTALL_MODE=false
 
-# === 工具函数 ===
+# 工具函数
 print_info() {
     echo -e "${BLUE}[INFO]${NC} $*"
 }
@@ -51,12 +51,12 @@ print_header() {
     echo -e "${CYAN}${BOLD}>>> $*${NC}"
 }
 
-# === 检查命令是否存在 ===
+# 检查命令是否存在
 command_exists() {
     command -v "$1" &>/dev/null
 }
 
-# === 显示帮助信息 ===
+# 显示帮助信息
 show_usage() {
     cat << 'EOF'
 Rancher 一键安装配置脚本
@@ -88,7 +88,7 @@ Rancher 一键安装配置脚本
 EOF
 }
 
-# === 解析命令行参数 ===
+# 解析命令行参数
 parse_arguments() {
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -129,7 +129,7 @@ parse_arguments() {
     done
 }
 
-# === 检查依赖 ===
+# 检查依赖
 check_dependencies() {
     if ! command_exists docker; then
         print_error "Docker 未安装，请先安装 Docker"
@@ -144,7 +144,7 @@ check_dependencies() {
     print_success "依赖检查通过"
 }
 
-# === 检查端口是否被占用 ===
+# 检查端口是否被占用
 check_ports() {
     local ports=("$HTTP_PORT" "$HTTPS_PORT")
     
@@ -160,7 +160,7 @@ check_ports() {
     done
 }
 
-# === 安装 Rancher ===
+# 安装 Rancher
 install_rancher() {
     print_header "安装 Rancher"
     
@@ -232,7 +232,7 @@ EOF
     fi
 }
 
-# === 卸载 Rancher ===
+# 卸载 Rancher
 uninstall_rancher() {
     print_header "卸载 Rancher"
     
@@ -282,7 +282,7 @@ uninstall_rancher() {
     print_success "Rancher 卸载完成"
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     print_header "Rancher 一键安装配置脚本"
     
@@ -320,5 +320,5 @@ main() {
     print_info "  3. 定期备份数据目录: $DATA_DIR"
 }
 
-# === 执行主函数 ===
+# 执行主函数
 main "$@"

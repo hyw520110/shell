@@ -1944,7 +1944,7 @@ setup_build_environment() {
 print_build_failure_output() {
     local log_file=$1
 
-    log_error "=== 完整构建输出 ==="
+    log_error "完整构建输出"
     cat "$log_file" >&2
 }
 

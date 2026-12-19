@@ -7,7 +7,7 @@ set -e
 set -u
 set -o pipefail
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -16,7 +16,7 @@ readonly CYAN='\033[0;36m'
 readonly BOLD='\033[1m'
 readonly NC='\033[0m'
 
-# === 默认配置 ===
+# 默认配置
 readonly DEFAULT_INSTALL_DIR="$HOME/spug"
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 FORCE_MODE=false
@@ -24,7 +24,7 @@ KEEP_DATA=false
 DRY_RUN=false
 INSTALL_MODE="auto"
 
-# === 工具函数 ===
+# 工具函数
 print_info() {
     echo -e "${BLUE}[INFO]${NC} $*"
 }
@@ -45,7 +45,7 @@ print_header() {
     echo -e "${CYAN}${BOLD}>>> $*${NC}"
 }
 
-# === 显示帮助信息 ===
+# 显示帮助信息
 show_usage() {
     cat << 'EOF'
 Spug 卸载脚本
@@ -71,7 +71,7 @@ Spug 卸载脚本
 EOF
 }
 
-# === 解析命令行参数 ===
+# 解析命令行参数
 parse_arguments() {
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -108,7 +108,7 @@ parse_arguments() {
     done
 }
 
-# === 检查是否安装 Docker ===
+# 检查是否安装 Docker
 check_docker() {
     if command -v docker &> /dev/null; then
         if docker info &> /dev/null; then
@@ -118,7 +118,7 @@ check_docker() {
     return 1
 }
 
-# === 确定卸载模式 ===
+# 确定卸载模式
 detect_install_mode() {
     if [[ "$INSTALL_MODE" == "auto" ]]; then
         # 检测安装模式
@@ -140,15 +140,13 @@ detect_install_mode() {
     fi
 }
 
-# === 确认卸载 ===
+# 确认卸载
 confirm_uninstall() {
     if [[ "$FORCE_MODE" == "true" ]]; then
         return 0
     fi
     
-    print_warning "=========================================="
     print_warning "       Spug 卸载确认"
-    print_warning "=========================================="
     echo ""
     echo "安装目录：$INSTALL_DIR"
     echo "卸载模式：$INSTALL_MODE"
@@ -195,7 +193,7 @@ confirm_uninstall() {
     fi
 }
 
-# === 停止服务 ===
+# 停止服务
 stop_service() {
     print_header "停止 Spug 服务"
     
@@ -234,7 +232,7 @@ stop_service() {
     print_success "服务已停止"
 }
 
-# === 删除 Docker 资源 ===
+# 删除 Docker 资源
 remove_docker_resources() {
     print_header "删除 Docker 资源"
     
@@ -261,7 +259,7 @@ remove_docker_resources() {
     print_success "Docker 资源已清理"
 }
 
-# === 删除文件 ===
+# 删除文件
 remove_files() {
     print_header "删除文件"
     
@@ -290,7 +288,7 @@ remove_files() {
     fi
 }
 
-# === 删除服务配置 ===
+# 删除服务配置
 remove_service_config() {
     print_header "删除服务配置"
     
@@ -328,7 +326,7 @@ remove_service_config() {
     fi
 }
 
-# === 清理数据库（可选）===
+# 清理数据库（可选）
 cleanup_database() {
     print_header "清理数据库（可选）"
     
@@ -361,7 +359,7 @@ cleanup_database() {
     fi
 }
 
-# === 清理 Docker 镜像（可选）===
+# 清理 Docker 镜像（可选）
 cleanup_images() {
     print_header "清理 Docker 镜像（可选）"
     
@@ -388,7 +386,7 @@ cleanup_images() {
     fi
 }
 
-# === 显示卸载摘要 ===
+# 显示卸载摘要
 show_summary() {
     print_header "卸载完成"
     
@@ -421,7 +419,7 @@ EOF
 EOF
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     print_header "Spug 自动化运维平台卸载脚本"
     

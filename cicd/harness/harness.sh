@@ -98,9 +98,7 @@ wait_for_ready() {
 
 show_access_info() {
     echo ""
-    log_info "========================================"
     log_info "Harness 安装完成！"
-    log_info "========================================"
     echo ""
     log_info "访问地址:"
     log_info "  Web UI:     http://localhost:${HARNESS_PORT}"
@@ -120,7 +118,6 @@ show_access_info() {
     log_info "  状态:      docker ps --filter name=${HARNESS_CONTAINER_NAME}"
     echo ""
     log_info "文档:       https://developer.harness.io/docs/open-source"
-    log_info "========================================"
     echo ""
 }
 

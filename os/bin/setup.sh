@@ -1,6 +1,5 @@
 #!/bin/bash
 
-# ==============================================================================
 # setup.sh — 跨平台服务器安全加固与操作审计 (Linux + macOS)
 #
 # 统一入口脚本，整合以下模块：
@@ -14,11 +13,10 @@
 #   bash setup.sh --all        # 一键执行全部模块
 #   bash setup.sh --check      # 仅检测环境，不执行任何变更
 #   bash setup.sh -h | --help  # 显示帮助
-# ==============================================================================
 
 set -eo pipefail
 
-# ========================== 用户配置区 ==========================
+# 用户配置区
 # 以下参数可按需修改，修改后直接运行脚本即可生效
 
 # SSH 加固
@@ -35,7 +33,7 @@ MACOS_USERS=("admin" "deploy")
 LINUX_USERS=("user1" "user2")
 SUDO_NOPASSWD=true   # 是否为安全组设置免密 sudo
 
-# ========================== 配置结束 ==========================
+# 配置结束
 
 # --- 颜色 ---
 RED='\033[0;31m'
@@ -50,9 +48,7 @@ NC='\033[0m'
 OS_TYPE=""
 HAS_SUDO=false
 
-# ==============================================================
 #                       基础工具函数
-# ==============================================================
 
 log_info()  { echo -e "${GREEN}[INFO]${NC} $1"; }
 log_warn()  { echo -e "${YELLOW}[WARN]${NC} $1"; }
@@ -129,9 +125,7 @@ set_sshd_config() {
     fi
 }
 
-# ==============================================================
 #                      平台检测与提权
-# ==============================================================
 
 detect_platform() {
     case "$(uname -s)" in
@@ -182,15 +176,13 @@ print_env_summary() {
     echo ""
 }
 
-# ==============================================================
 #              模块 1: SSH 加固 (init_security)
-# ==============================================================
 
 # --- macOS SSH ---
 security_ssh_macos() {
     local sshd_config="/etc/ssh/sshd_config"
     local _changed=0
-    log_info "===== SSH 加固 (macOS) ====="
+    log_info "SSH 加固 (macOS)"
 
     safe_backup "$sshd_config"
 
@@ -248,7 +240,7 @@ security_ssh_macos() {
 security_ssh_linux() {
     local sshd_config="/etc/ssh/sshd_config"
     local _changed=0
-    log_info "===== SSH 加固 (Linux) ====="
+    log_info "SSH 加固 (Linux)"
 
     safe_backup "$sshd_config"
 
@@ -302,13 +294,11 @@ security_ssh_linux() {
     echo "  重启 sshd:          sudo systemctl restart sshd"
 }
 
-# ==============================================================
 #             模块 2: 防火墙 (init_security 续)
-# ==============================================================
 
 # --- macOS 防火墙 ---
 security_firewall_macos() {
-    log_info "===== 防火墙配置 (macOS) ====="
+    log_info "防火墙配置 (macOS)"
 
     # ALF (Application Layer Firewall)
     log_info "启用 macOS 应用防火墙 (ALF)..."
@@ -345,7 +335,7 @@ security_firewall_macos() {
 
 # --- Linux 防火墙 ---
 security_firewall_linux() {
-    log_info "===== 防火墙与 SELinux 配置 (Linux) ====="
+    log_info "防火墙与 SELinux 配置 (Linux)"
 
     if ! confirm_action "您将要修改 firewalld 和 SELinux 配置，这是高权限操作"; then
         log_warn "防火墙配置已跳过"
@@ -390,16 +380,14 @@ security_firewall_linux() {
     echo "  重新启用 SELinux:    sudo setenforce 1  # 或修改 /etc/selinux/config 后重启"
 }
 
-# ==============================================================
 #             模块 3: 操作审计 (init_audit)
-# ==============================================================
 
 # --- macOS OpenBSM ---
 audit_macos() {
     local audit_conf="/etc/security/audit_control"
     local audit_user="/etc/security/audit_user"
 
-    log_info "===== 操作审计 (macOS OpenBSM) ====="
+    log_info "操作审计 (macOS OpenBSM)"
 
     if [ ! -x "/usr/sbin/audit" ]; then
         log_error "未找到 /usr/sbin/audit，macOS 是否完整安装？"
@@ -494,7 +482,7 @@ OPENBSM_CTRL
 audit_linux() {
     local rules_file="/etc/audit/rules.d/99-custom-security.rules"
 
-    log_info "===== 操作审计 (Linux auditd) ====="
+    log_info "操作审计 (Linux auditd)"
 
     if ! command -v augenrules &>/dev/null; then
         log_error "未找到 augenrules，请先安装 auditd"
@@ -567,15 +555,13 @@ AUDIT_RULES
     echo "  查看规则统计:   sudo auditctl -l -v"
 }
 
-# ==============================================================
 #            模块 4: 内核参数 (init_kernel)
-# ==============================================================
 
 # --- macOS sysctl ---
 kernel_macos() {
     local sysctl_conf="/etc/sysctl.conf"
 
-    log_info "===== 内核参数 (macOS sysctl) ====="
+    log_info "内核参数 (macOS sysctl)"
 
     safe_backup "$sysctl_conf"
 
@@ -632,7 +618,7 @@ MACOS_SYSCTL
 kernel_linux() {
     local sysctl_file="/etc/sysctl.d/99-custom-security-tuning.conf"
 
-    log_info "===== 内核参数 (Linux sysctl) ====="
+    log_info "内核参数 (Linux sysctl)"
 
     cat <<'LINUX_SYSCTL' | sudo tee "$sysctl_file" >/dev/null
 # --- 由 setup.sh 配置的安全与网络参数 ---
@@ -682,13 +668,11 @@ LINUX_SYSCTL
     echo "  查看所有网络参数:   sudo sysctl -a | grep -E 'net\\.(ipv4|ipv6)\\.'"
 }
 
-# ==============================================================
 #          模块 5: 用户与组管理 (init_user)
-# ==============================================================
 
 # --- macOS dscl ---
 user_macos() {
-    log_info "===== 用户与组 (macOS dscl) ====="
+    log_info "用户与组 (macOS dscl)"
 
     # 创建组
     if ! dscl . -read "/Groups/${SECURITY_GROUP_NAME}" &>/dev/null; then
@@ -772,7 +756,7 @@ _configure_sudo_macos() {
 
 # --- Linux useradd/groupadd ---
 user_linux() {
-    log_info "===== 用户与组 (Linux useradd) ====="
+    log_info "用户与组 (Linux useradd)"
 
     if [ "$(id -u)" -ne 0 ]; then
         # 非 root 时通过 sudo 执行
@@ -835,15 +819,11 @@ _configure_sudo_linux() {
     log_ok "sudo 规则已创建: ${sudo_file}"
 }
 
-# ==============================================================
 #                    一键执行所有模块
-# ==============================================================
 
 run_all_modules() {
     echo ""
-    echo -e "${BOLD}${BLUE}==========================================${NC}"
     echo -e "${BOLD}${BLUE}  一键安全加固与审计配置 — ${OS_TYPE}${NC}"
-    echo -e "${BOLD}${BLUE}==========================================${NC}"
     echo ""
 
     # 展示将要执行的步骤
@@ -885,9 +865,7 @@ run_all_modules() {
     fi
     echo ""
 
-    echo -e "${BOLD}${GREEN}==========================================${NC}"
     echo -e "${BOLD}${GREEN}  全部模块执行完毕${NC}"
-    echo -e "${BOLD}${GREEN}==========================================${NC}"
     echo ""
     _print_post_checklist
 }
@@ -913,9 +891,7 @@ _print_post_checklist() {
     fi
 }
 
-# ==============================================================
 #                     主菜单 / CLI 入口
-# ==============================================================
 
 show_help() {
     echo "用法: bash setup.sh [选项]"

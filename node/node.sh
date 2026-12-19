@@ -727,10 +727,8 @@ install_node_with_fnm() {
                 
                 configure_fnm_shell_env "$HOME/.fnm" || echo_warn "自动更新 shell 配置失败，请手动配置 fnm"
                 echo ""
-                echo_info "=========================================="
                 echo_info "fnm 环境变量已自动写入 shell 配置文件。"
                 echo_info "请重新打开终端，或执行: source ~/.zshrc / source ~/.bashrc"
-                echo_info "=========================================="
                 echo ""
                 return 0
             else

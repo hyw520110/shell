@@ -20,7 +20,7 @@ MLFLOW_PORT="5000"
 MLFLOW_BACKEND_STORE="${MLFLOW_DATA_DIR}/mlflow.db"
 MLFLOW_ARTIFACT_ROOT="${MLFLOW_DATA_DIR}/artifacts"
 
-echo -e "${GREEN}=== MLflow 机器学习实验跟踪平台 安装脚本 ===${NC}"
+echo -e "${GREEN}MLflow 机器学习实验跟踪平台 安装脚本${NC}"
 
 # 检查Python环境
 if ! command -v python3 &> /dev/null; then
@@ -485,7 +485,7 @@ EOF
 echo -e "${YELLOW}清理临时文件...${NC}"
 
 # 显示安装信息
-echo -e "${GREEN}=== MLflow安装完成 ===${NC}"
+echo -e "${GREEN}MLflow安装完成${NC}"
 echo -e "安装目录: ${MLFLOW_INSTALL_DIR}"
 echo -e "数据目录: ${MLFLOW_DATA_DIR}"
 echo -e "数据库: ${MLFLOW_BACKEND_STORE}"

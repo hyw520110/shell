@@ -487,7 +487,7 @@ do_install() {
     os=$(detect_os)
 
     if [[ "${2:-}" == "--dry-run" ]]; then
-        info "=== 安装计划 (dry-run) ==="
+        info "安装计划 (dry-run)"
         if [[ "$os" == "macos" ]]; then
             info "系统: macOS"
             info "Ventoy 官方无 macOS 桌面版（GitHub Issues #35/#680/#3423）"
@@ -546,7 +546,7 @@ do_install() {
 # ─── 执行 upgrade: 升级 U 盘上的 Ventoy ─────────────────
 do_upgrade() {
     if [[ "${2:-}" == "--dry-run" ]]; then
-        info "=== 升级计划 (dry-run) ==="
+        info "升级计划 (dry-run)"
         info "目标设备: $VENTOY_DEVICE"
         info "当前版本: ${CURRENT_VERSION:-未知}"
         info "最新版本: $LATEST_TAG"

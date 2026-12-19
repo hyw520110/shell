@@ -394,7 +394,7 @@ install() {
     echo "Prometheus、Node Exporter、Alertmanager 安装和配置完成"
 }
 
-# === Docker 模式安装 ===
+# Docker 模式安装
 install_docker() {
     echo "使用 Docker 模式安装 Prometheus..."
     mkdir -p "$INSTALL_DIR"
@@ -492,7 +492,7 @@ EOF
     echo "启动: $INSTALL_DIR/start.sh"
 }
 
-# === 卸载 ===
+# 卸载
 uninstall_prometheus() {
     echo "卸载 Prometheus..."
 
@@ -540,7 +540,7 @@ uninstall_prometheus() {
     echo "Prometheus 卸载完成"
 }
 
-# === 主入口 ===
+# 主入口
 main() {
     parse_args "$@"
 

@@ -5,7 +5,7 @@
 
 set -e
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -14,21 +14,21 @@ readonly CYAN='\033[0;36m'
 readonly BOLD='\033[1m'
 readonly NC='\033[0m'
 
-# === 常量定义 ===
+# 常量定义
 readonly ROCKETMQ_CONSOLE_VERSION="2.0.0"
 readonly ROCKETMQ_CONSOLE_IMAGE="apache/rocketmq-dashboard"
 readonly DEFAULT_INSTALL_DIR="$HOME/rocketmq-console"
 readonly DEFAULT_PORT=8080
 readonly DOCKER_COMPOSE_FILE="docker-compose.yml"
 
-# === 全局变量 ===
+# 全局变量
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 PORT="$DEFAULT_PORT"
 ROCKETMQ_NAME_SERVER="localhost:9876"
 DRY_RUN=false
 UNINSTALL_MODE=false
 
-# === 工具函数 ===
+# 工具函数
 print_info() {
     echo -e "${BLUE}[INFO]${NC} $*"
 }
@@ -49,12 +49,12 @@ print_header() {
     echo -e "${CYAN}${BOLD}>>> $*${NC}"
 }
 
-# === 检查命令是否存在 ===
+# 检查命令是否存在
 command_exists() {
     command -v "$1" &>/dev/null
 }
 
-# === 显示帮助信息 ===
+# 显示帮助信息
 show_usage() {
     cat << 'EOF'
 RocketMQ Console 一键安装配置脚本
@@ -84,7 +84,7 @@ RocketMQ Console 一键安装配置脚本
 EOF
 }
 
-# === 解析命令行参数 ===
+# 解析命令行参数
 parse_arguments() {
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -121,7 +121,7 @@ parse_arguments() {
     done
 }
 
-# === 检查依赖 ===
+# 检查依赖
 check_dependencies() {
     if ! command_exists docker; then
         print_error "Docker 未安装，请先安装 Docker"
@@ -136,7 +136,7 @@ check_dependencies() {
     print_success "依赖检查通过"
 }
 
-# === 检查端口是否被占用 ===
+# 检查端口是否被占用
 check_port() {
     if lsof -Pi :$PORT -sTCP:LISTEN -t >/dev/null 2>&1; then
         print_warning "端口 $PORT 已被占用"
@@ -148,7 +148,7 @@ check_port() {
     fi
 }
 
-# === 安装 RocketMQ Console ===
+# 安装 RocketMQ Console
 install_console() {
     print_header "安装 RocketMQ Console"
     
@@ -201,7 +201,7 @@ EOF
     print_info "NameServer: ${ROCKETMQ_NAME_SERVER}"
 }
 
-# === 卸载 RocketMQ Console ===
+# 卸载 RocketMQ Console
 uninstall_console() {
     print_header "卸载 RocketMQ Console"
     
@@ -232,7 +232,7 @@ uninstall_console() {
     print_success "RocketMQ Console 卸载完成"
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     print_header "RocketMQ Console 一键安装配置脚本"
     
@@ -264,5 +264,5 @@ main() {
     print_info "  重启: cd $INSTALL_DIR && docker compose restart"
 }
 
-# === 执行主函数 ===
+# 执行主函数
 main "$@"

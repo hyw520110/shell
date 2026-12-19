@@ -237,7 +237,7 @@ install_maven() {
 
     $use_sudo ln -sfn "$extract_dir" "$INSTALL_DIR/current"
     
-    # ===== 升级安全流程：验证新版可用后才删除旧版 =====
+    # 升级安全流程：验证新版可用后才删除旧版
     # 仅在"确实从旧版升级"且旧版是独立目录（非新版本目录）时执行。
     if [[ -n "$old_version" && "$old_dir" != "$extract_dir" && -d "$old_dir" ]]; then
         info "验证新版本 Maven $version 可用性..."

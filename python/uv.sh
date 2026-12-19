@@ -2,7 +2,7 @@
 
 set -euo pipefail  # 出错时退出，使用未定义变量时退出，管道失败时退出
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -12,7 +12,7 @@ readonly CYAN='\033[0;36m'
 readonly BOLD='\033[1m'
 readonly NC='\033[0m' # 无颜色
 
-# === 常量定义 ===
+# 常量定义
 readonly UV_INSTALL_SCRIPT_URL="https://astral.sh/uv/install.sh"
 readonly DEFAULT_UV_DIR="$HOME/.local/bin"
 readonly UV_BINARY="$DEFAULT_UV_DIR/uv"
@@ -20,7 +20,7 @@ readonly DEFAULT_PYPI_MIRROR="https://pypi.tuna.tsinghua.edu.cn/simple"
 readonly ALIYUN_PYPI_MIRROR="https://mirrors.aliyun.com/pypi/simple/"
 readonly PYPI_ORG_MIRROR="https://pypi.org/simple/"
 
-# === 全局变量 ===
+# 全局变量
 UV_DIR="$DEFAULT_UV_DIR"
 INSTALL_PYTHON_VERSION=""
 USE_PYTHON_VERSION=""

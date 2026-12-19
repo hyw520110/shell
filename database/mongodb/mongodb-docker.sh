@@ -4,7 +4,7 @@
 
 set -euo pipefail
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -17,13 +17,13 @@ log_warn() { echo -e "${YELLOW}[WARN]${NC} $*"; }
 log_error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 log_ok() { echo -e "${GREEN}[OK]${NC} $*"; }
 
-# === 常量 ===
+# 常量
 MONGODB_VERSION="7.0.0"
 DEFAULT_INSTALL_DIR="$HOME/mongodb"
 DEFAULT_DOWNLOAD_DIR="$HOME/Downloads"
 DEFAULT_PORT=27017
 
-# === 全局变量 ===
+# 全局变量
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-$DEFAULT_DOWNLOAD_DIR}"
 PORT="$DEFAULT_PORT"
@@ -31,7 +31,7 @@ INSTALL_MODE="auto"   # auto|docker|host
 UNINSTALL_MODE=false
 DRY_RUN=false
 
-# === 帮助 ===
+# 帮助
 show_usage() {
     cat <<EOF
 MongoDB 安装脚本
@@ -55,7 +55,7 @@ MongoDB 安装脚本
 EOF
 }
 
-# === 参数解析 ===
+# 参数解析
 parse_args() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -79,7 +79,7 @@ parse_args() {
     done
 }
 
-# === 检测系统 ===
+# 检测系统
 detect_os() {
     case "$(uname -s)" in
         Darwin*) echo "macos" ;;
@@ -90,12 +90,12 @@ detect_os() {
 
 OS_TYPE=$(detect_os)
 
-# === Docker 检测 ===
+# Docker 检测
 docker_available() {
     command -v docker &>/dev/null && docker info &>/dev/null
 }
 
-# === 下载函数 ===
+# 下载函数
 download_file() {
     local url="$1" output="$2"
     local output_dir="$(dirname "$output")"
@@ -139,7 +139,7 @@ verify_archive() {
     [ -f "$file" ] && [ -s "$file" ] && tar -tzf "$file" &>/dev/null
 }
 
-# === Docker 模式安装 ===
+# Docker 模式安装
 install_docker() {
     log_info "使用 Docker 模式安装 MongoDB"
 
@@ -207,7 +207,7 @@ EOF
     log_info "启动: $INSTALL_DIR/start.sh"
 }
 
-# === 主机模式安装 ===
+# 主机模式安装
 install_host() {
     log_info "使用主机模式安装 MongoDB"
 
@@ -326,7 +326,7 @@ EOF
     log_ok "MongoDB 主机模式安装完成"
 }
 
-# === 卸载 ===
+# 卸载
 uninstall_mongodb() {
     log_info "卸载 MongoDB..."
 
@@ -365,7 +365,7 @@ uninstall_mongodb() {
     log_ok "MongoDB 卸载完成"
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     parse_args "$@"
 

@@ -5,7 +5,7 @@
 
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# === 公共安装函数（内联，自包含）===
+# 公共安装函数（内联，自包含）
 log_info()  { echo "[INFO]  $*" >&2; }
 log_warn()  { echo "[WARN]  $*" >&2; }
 log_error() { echo "[ERROR]  $*" >&2; }
@@ -143,7 +143,7 @@ install_app() {
     log_ok "$name 安装完成"
     return 0
 }
-# === 公共安装函数结束 ===
+# 公共安装函数结束
 
 
 APP_NAME="Chat2DB"

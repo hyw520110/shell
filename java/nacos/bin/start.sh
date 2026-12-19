@@ -155,7 +155,7 @@ C_YELLOW='\033[1;33m'
 C_BLUE='\033[0;34m'
 C_NC='\033[0m'
 
-echo -e "${C_BLUE}=== Nacos 启动脚本 ===${C_NC}"
+echo -e "${C_BLUE}Nacos 启动脚本${C_NC}"
 echo -e "${C_BLUE}Nacos Home: $NACOS_HOME${C_NC}"
 
 # 检查 startup.sh 是否存在

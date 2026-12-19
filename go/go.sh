@@ -5,7 +5,7 @@
 
 set -e
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -14,7 +14,7 @@ readonly CYAN='\033[0;36m'
 readonly BOLD='\033[1m'
 readonly NC='\033[0m' # 无颜色
 
-# === 常量定义 ===
+# 常量定义
 readonly DEFAULT_GO_VERSION="1.23.5"
 readonly GITHUB_RELEASE_URL="https://go.dev/dl/"
 readonly GITHUB_API_URL="https://api.github.com/repos/golang/go/releases/latest"
@@ -25,7 +25,7 @@ readonly GO_PROXY_TENCENT="https://mirrors.cloud.tencent.com/go/,direct"
 readonly GO_PROXY_QINIU="https://goproxy.cn,direct"
 readonly GO_PROXY_OFFICIAL="https://proxy.golang.org,direct"
 
-# === 全局变量 ===
+# 全局变量
 GO_VERSION="$DEFAULT_GO_VERSION"
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 GOPATH="$DEFAULT_GOPATH"
@@ -35,7 +35,7 @@ UNINSTALL_MODE=false
 SKIP_SHELL_CONFIG=false
 FORCE_REINSTALL=false
 
-# === 工具函数 ===
+# 工具函数
 print_info() {
     echo -e "${BLUE}[INFO]${NC} $*"
 }
@@ -56,7 +56,7 @@ print_header() {
     echo -e "${CYAN}${BOLD}>>> $*${NC}"
 }
 
-# === 显示帮助信息 ===
+# 显示帮助信息
 show_usage() {
     cat << 'EOF'
 Go一键安装配置脚本
@@ -99,7 +99,7 @@ Go代理说明:
 EOF
 }
 
-# === 检测操作系统 ===
+# 检测操作系统
 detect_os() {
     case "$(uname -s)" in
         Linux*)     echo "linux";;
@@ -109,7 +109,7 @@ detect_os() {
     esac
 }
 
-# === 检测系统架构 ===
+# 检测系统架构
 detect_architecture() {
     case "$(uname -m)" in
         x86_64)     echo "amd64";;
@@ -119,7 +119,7 @@ detect_architecture() {
     esac
 }
 
-# === 获取shell配置文件 ===
+# 获取shell配置文件
 get_shell_config_file() {
     local shell_name
     shell_name="$(basename "$SHELL")"
@@ -149,7 +149,7 @@ get_shell_config_file() {
     esac
 }
 
-# === 解析命令行参数 ===
+# 解析命令行参数
 parse_arguments() {
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -216,7 +216,7 @@ parse_arguments() {
     done
 }
 
-# === 检查依赖 ===
+# 检查依赖
 check_dependencies() {
     local missing_deps=()
     
@@ -233,7 +233,7 @@ check_dependencies() {
     fi
 }
 
-# === 获取Go版本URL ===
+# 获取Go版本URL
 get_go_download_url() {
     local version="$1"
     local os="$2"
@@ -247,7 +247,7 @@ get_go_download_url() {
     echo "https://go.dev/dl/${filename}"
 }
 
-# === 检查Go是否已安装 ===
+# 检查Go是否已安装
 check_go_installed() {
     if command -v go &> /dev/null; then
         return 0
@@ -256,7 +256,7 @@ check_go_installed() {
     fi
 }
 
-# === 安装Go ===
+# 安装Go
 install_go() {
     local os
     local arch
@@ -338,7 +338,7 @@ install_go() {
     print_success "创建GOPATH目录: $GOPATH"
 }
 
-# === 配置shell环境 ===
+# 配置shell环境
 configure_shell() {
     if [ "$SKIP_SHELL_CONFIG" = true ]; then
         print_info "跳过shell配置"
@@ -393,7 +393,7 @@ EOF
     print_success "Go环境变量已配置"
 }
 
-# === 配置Go环境 ===
+# 配置Go环境
 configure_go_env() {
     if [ "$DRY_RUN" = true ]; then
         print_info "试运行: 将配置Go环境"
@@ -418,7 +418,7 @@ configure_go_env() {
     fi
 }
 
-# === 验证安装 ===
+# 验证安装
 verify_installation() {
     print_header "验证安装..."
     
@@ -451,7 +451,7 @@ verify_installation() {
     return 0
 }
 
-# === 卸载Go ===
+# 卸载Go
 uninstall_go() {
     print_header "卸载Go..."
     
@@ -499,7 +499,7 @@ uninstall_go() {
     print_info "请重启终端或执行: source $config_file"
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     print_header "Go一键安装配置脚本"
     
@@ -555,5 +555,5 @@ main() {
     print_info "开始使用Go吧!"
 }
 
-# === 执行主函数 ===
+# 执行主函数
 main "$@"

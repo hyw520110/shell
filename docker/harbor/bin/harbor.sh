@@ -8,7 +8,7 @@ set -e
 set -u
 set -o pipefail
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -17,14 +17,14 @@ readonly CYAN='\033[0;36m'
 readonly BOLD='\033[1m'
 readonly NC='\033[0m'
 
-# === 常量定义 ===
+# 常量定义
 readonly HARBOR_VERSION="v2.9.0"
 readonly HARBOR_OFFLINE_PACKAGE="harbor-offline-installer-${HARBOR_VERSION}.tgz"
 readonly HARBOR_DOWNLOAD_URL="https://github.com/goharbor/harbor/releases/download/${HARBOR_VERSION}/${HARBOR_OFFLINE_PACKAGE}"
 readonly DEFAULT_INSTALL_DIR="/data/harbor"
 readonly DEFAULT_HARBOR_DOMAIN="harbor.local"
 
-# === 全局变量 ===
+# 全局变量
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 HARBOR_DOMAIN="$DEFAULT_HARBOR_DOMAIN"
 HARBOR_PASSWORD=""  # 首次安装随机生成，保存至 $INSTALL_DIR/config/.harbor_password
@@ -37,7 +37,7 @@ DRY_RUN=false
 UNINSTALL_MODE=false
 SKIP_DOWNLOAD=false
 
-# === 工具函数 ===
+# 工具函数
 print_info() {
     echo -e "${BLUE}[INFO]${NC} $*"
 }
@@ -62,7 +62,7 @@ log() {
     echo "[$(date +'%Y-%m-%d %H:%M:%S')] $*"
 }
 
-# === 显示帮助信息 ===
+# 显示帮助信息
 show_usage() {
     cat << 'EOF'
 Harbor 一键安装配置脚本
@@ -117,7 +117,7 @@ Harbor 是一个开源的容器镜像仓库，支持：
 EOF
 }
 
-# === 解析命令行参数 ===
+# 解析命令行参数
 parse_arguments() {
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -182,7 +182,7 @@ parse_arguments() {
     done
 }
 
-# === 检查前置条件 ===
+# 检查前置条件
 check_prerequisites() {
     print_header "检查前置条件"
     
@@ -244,7 +244,7 @@ check_prerequisites() {
     print_success "前置条件检查通过"
 }
 
-# === 创建安装目录 ===
+# 创建安装目录
 create_directories() {
     print_header "创建安装目录"
     
@@ -258,7 +258,7 @@ create_directories() {
     print_success "目录创建完成：$INSTALL_DIR"
 }
 
-# === 下载 Harbor 安装包 ===
+# 下载 Harbor 安装包
 download_harbor() {
     print_header "下载 Harbor 安装包"
     
@@ -303,7 +303,7 @@ download_harbor() {
     fi
 }
 
-# === 解压 Harbor 安装包 ===
+# 解压 Harbor 安装包
 extract_harbor() {
     print_header "解压 Harbor 安装包"
     
@@ -325,7 +325,7 @@ extract_harbor() {
     print_success "解压完成"
 }
 
-# === 凭据管理 ===
+# 凭据管理
 # 优先命令行传入值；其次从配置目录隐藏文件读取（重装复用）；
 # 均无则随机生成并写入隐藏文件（权限 600），保证首次安装即强随机凭据
 ensure_secret() {
@@ -348,7 +348,7 @@ ensure_secret() {
     printf -v "$varname" '%s' "$val"
 }
 
-# === 生成 Harbor 配置文件 ===
+# 生成 Harbor 配置文件
 generate_harbor_config() {
     print_header "生成 Harbor 配置文件"
     
@@ -420,7 +420,7 @@ EOF
     print_success "Harbor 配置文件生成完成"
 }
 
-# === 安装 Harbor ===
+# 安装 Harbor
 install_harbor() {
     print_header "安装 Harbor"
     
@@ -443,7 +443,7 @@ install_harbor() {
     print_success "Harbor 安装完成"
 }
 
-# === 创建启动脚本 ===
+# 创建启动脚本
 create_startup_script() {
     print_header "创建启动脚本"
     
@@ -508,7 +508,7 @@ EOF
     print_success "启动脚本创建完成"
 }
 
-# === 创建停止脚本 ===
+# 创建停止脚本
 create_stop_script() {
     print_header "创建停止脚本"
     
@@ -547,7 +547,7 @@ EOF
     print_success "停止脚本创建完成"
 }
 
-# === 创建状态检查脚本 ===
+# 创建状态检查脚本
 create_status_script() {
     print_header "创建状态检查脚本"
     
@@ -567,7 +567,7 @@ HARBOR_DIR="\$INSTALL_DIR/harbor"
 
 cd "\$HARBOR_DIR"
 
-echo "=== Harbor 服务状态 ==="
+echo "Harbor 服务状态"
 echo ""
 
 # 检查容器状态
@@ -578,20 +578,20 @@ else
 fi
 
 echo ""
-echo "=== Harbor 访问信息 ==="
+echo "Harbor 访问信息"
 echo "访问地址：http://${HARBOR_DOMAIN}:${HARBOR_PORT}"
 echo "管理员账号：admin"
 echo ""
 
-echo "=== 资源使用 ==="
+echo "资源使用"
 docker stats --no-stream 2>/dev/null || echo "stats 信息不可用"
 
 echo ""
-echo "=== 数据目录大小 ==="
+echo "数据目录大小"
 du -sh "${INSTALL_DIR}/data" 2>/dev/null || echo "无法获取数据目录大小"
 
 echo ""
-echo "=== 最近日志 ==="
+echo "最近日志"
 if command -v docker compose &> /dev/null; then
     docker compose logs --tail=20 core 2>/dev/null || echo "日志不可用"
 else
@@ -603,7 +603,7 @@ EOF
     print_success "状态检查脚本创建完成"
 }
 
-# === 配置自启动服务 ===
+# 配置自启动服务
 configure_autostart() {
     print_header "配置自启动服务"
     
@@ -653,7 +653,7 @@ EOF
     fi
 }
 
-# === 启动 Harbor ===
+# 启动 Harbor
 start_harbor() {
     print_header "启动 Harbor 服务"
     
@@ -685,7 +685,7 @@ start_harbor() {
     print_success "Harbor 服务已启动"
 }
 
-# === 卸载 Harbor ===
+# 卸载 Harbor
 uninstall_harbor() {
     print_header "卸载 Harbor"
     
@@ -731,7 +731,7 @@ uninstall_harbor() {
     print_success "Harbor 卸载完成"
 }
 
-# === 显示安装后信息 ===
+# 显示安装后信息
 show_post_install_info() {
     print_header "安装完成"
     
@@ -769,7 +769,7 @@ EOF
     print_warning "首次登录后请立即修改管理员密码！"
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     print_header "Harbor 容器镜像仓库安装脚本"
     

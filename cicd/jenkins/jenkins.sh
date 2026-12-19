@@ -38,7 +38,7 @@ ops_external_dir() {
     printf '%s\n' "$target"
 }
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -57,7 +57,7 @@ confirm_action() {
     [[ "${_ans}" =~ ^[Yy]$ ]]
 }
 
-# === 常量 ===
+# 常量
 JENKINS_VERSION="${JENKINS_VERSION:-}"
 DEFAULT_INSTALL_DIR="$HOME/jenkins"
 DEFAULT_DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads}"
@@ -67,7 +67,7 @@ DEFAULT_HTTP_LISTEN_ADDRESS="${JENKINS_LISTEN_ADDRESS:-0.0.0.0}"
 DEFAULT_JENKINS_USER="${JENKINS_USER:-jenkins}"
 MIN_JAVA_VERSION=17
 
-# === 全局变量 ===
+# 全局变量
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 DOWNLOAD_DIR="$DEFAULT_DOWNLOAD_DIR"
 HTTP_PORT="$DEFAULT_HTTP_PORT"
@@ -92,7 +92,7 @@ START_MODE=false
 STOP_MODE=false
 LAST_BACKUP_DIR=""
 
-# === 帮助 ===
+# 帮助
 show_usage() {
     cat <<EOF
 Jenkins 安装脚本
@@ -147,7 +147,7 @@ Jenkins 安装脚本
 EOF
 }
 
-# === 参数解析 ===
+# 参数解析
 # 检测最新 LTS 版本（从 get.jenkins.io latest 重定向提取版本号）
 get_latest_version() {
     local location
@@ -223,12 +223,12 @@ parse_args() {
     done
 }
 
-# === Docker 检测 ===
+# Docker 检测
 docker_available() {
     command -v docker &>/dev/null && docker info &>/dev/null
 }
 
-# === Java 检测 ===
+# Java 检测
 get_java_version() {
     local java_cmd="${1:-java}"
     if ! command -v "$java_cmd" &>/dev/null; then
@@ -286,7 +286,7 @@ find_java_cmd() {
     return 1
 }
 
-# === 用户管理 ===
+# 用户管理
 user_exists() {
     local user="$1"
     id "$user" &>/dev/null
@@ -379,9 +379,7 @@ fix_permissions() {
     ok "权限修复完成"
 }
 
-# ============================================================
 #                      端口占用检测
-# ============================================================
 
 # 检测端口是否被占用（兼容 Linux + macOS）
 port_in_use() {
@@ -842,7 +840,7 @@ handle_port_conflict() {
     local cmdline="${first_owner#*|}"
 
     if port_only_has_jenkins_owners "$port" "$owner_infos"; then
-        # ======= 策略 A: Jenkins 自身占用 =======
+        # 策略 A: Jenkins 自身占用
         warn "${desc} ${port} 已被 Jenkins 占用"
         print_port_owners "$owner_infos"
         echo ""
@@ -871,7 +869,7 @@ handle_port_conflict() {
                 ;;
         esac
     else
-        # ======= 策略 B: 非 Jenkins 进程占用 =======
+        # 策略 B: 非 Jenkins 进程占用
         warn "${desc} ${port} 被其他服务占用，或同端口存在不同监听地址:"
         print_port_owners_with_endpoints "$port" "$owner_infos"
         if jenkins_has_port_listener "$port"; then
@@ -985,7 +983,7 @@ handle_port_conflict() {
     fi
 }
 
-# === 下载函数 ===
+# 下载函数
 download_file() {
     local url="$1" output="$2"
     local output_dir="$(dirname "$output")"
@@ -1024,7 +1022,7 @@ download_file() {
     return 1
 }
 
-# === 健康检查 ===
+# 健康检查
 health_check() {
     local url="$1" max_wait="${2:-60}" deadline remaining request_timeout
     deadline=$((SECONDS + max_wait))
@@ -1040,7 +1038,7 @@ health_check() {
     return 1
 }
 
-# === Docker 模式安装 ===
+# Docker 模式安装
 install_docker() {
     info "使用 Docker 模式安装 Jenkins"
 
@@ -1139,7 +1137,7 @@ EOF
     info "访问: http://localhost:${HTTP_PORT}"
 }
 
-# === 主机模式安装 ===
+# 主机模式安装
 install_host() {
     info "使用主机模式安装 Jenkins"
 
@@ -1271,7 +1269,7 @@ EOF
     ok "Jenkins 主机模式安装完成"
 }
 
-# === 备份 ===
+# 备份
 backup_jenkins() {
     local backup_dir="$INSTALL_DIR.backup.$(date +%Y%m%d%H%M%S).XXXXXX"
     [[ -d "$INSTALL_DIR" ]] || { warn '安装目录不存在，无需备份'; return 0; }
@@ -1314,7 +1312,7 @@ backup_jenkins() {
     ok "备份完成: $backup_dir"
 }
 
-# === 卸载 ===
+# 卸载
 uninstall_jenkins() {
     info '卸载当前目录对应的 Jenkins 实例'
     if [[ "$DRY_RUN" == true ]]; then info "[Dry-run] 卸载 ${INSTALL_DIR}，清除数据: $PURGE_MODE"; return 0; fi
@@ -1353,7 +1351,7 @@ uninstall_jenkins() {
     ok 'Jenkins 卸载完成'
 }
 
-# === 状态检查 ===
+# 状态检查
 show_status() {
     info "Jenkins 状态检查"
     echo ""
@@ -1404,7 +1402,7 @@ show_status() {
     
 }
 
-# === 重启 ===
+# 重启
 restart_jenkins() {
     if [[ -f "$INSTALL_DIR/docker-compose.yml" ]]; then
         jenkins_compose restart || return 1
@@ -1437,7 +1435,7 @@ restore_host_jenkins_upgrade() {
     info '旧版本文件已恢复，启动命令已执行'
 }
 
-# === 升级 ===
+# 升级
 upgrade_jenkins() {
     info "升级 Jenkins 到版本: $JENKINS_VERSION"
     
@@ -1519,7 +1517,7 @@ upgrade_jenkins() {
     ok "升级完成"
 }
 
-# === 主函数 ===
+# 主函数
 jenkins_compose() {
     if docker compose version >/dev/null 2>&1; then
         docker compose -f "$INSTALL_DIR/docker-compose.yml" --project-directory "$INSTALL_DIR" "$@"
@@ -1568,7 +1566,7 @@ edit_jenkins_script() {
     fi
 }
 
-# === 密码重置 ===
+# 密码重置
 # 生成 bcrypt 哈希（尝试多种方式）
 gen_bcrypt_hash() {
     local password="$1"
@@ -1704,7 +1702,7 @@ with open('$user_dir/config.xml', 'w') as f:
     info "访问地址: $(listen_url "$HTTP_LISTEN_ADDRESS" "$HTTP_PORT")"
 }
 
-# === 启动 ===
+# 启动
 start_jenkins() {
     if [[ -f "$INSTALL_DIR/docker-compose.yml" ]]; then
         jenkins_compose up -d || return 1
@@ -1716,7 +1714,7 @@ start_jenkins() {
     health_check "$(listen_url "$HTTP_LISTEN_ADDRESS" "$HTTP_PORT")" 60
 }
 
-# === 停止 ===
+# 停止
 stop_jenkins() {
     if [[ -f "$INSTALL_DIR/docker-compose.yml" ]]; then
         jenkins_compose down || return 1

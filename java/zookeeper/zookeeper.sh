@@ -6,7 +6,7 @@
 
 set -e
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -15,7 +15,7 @@ readonly CYAN='\033[0;36m'
 readonly BOLD='\033[1m'
 readonly NC='\033[0m'
 
-# === 常量定义 ===
+# 常量定义
 readonly ZOOKEEPER_VERSION="3.9.2"
 readonly ZOOKEEPER_IMAGE="apache/zookeeper"
 readonly DEFAULT_INSTALL_DIR="$HOME/zookeeper"
@@ -23,7 +23,7 @@ readonly DEFAULT_DATA_DIR="$HOME/zookeeper/data"
 readonly DOCKER_COMPOSE_FILE="docker-compose.yml"
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads}"
 
-# === 全局变量 ===
+# 全局变量
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 DATA_DIR="$DEFAULT_DATA_DIR"
 DEPLOY_MODE="standalone"  # standalone, cluster, pseudo-cluster
@@ -37,7 +37,7 @@ UNINSTALL_MODE=false
 ENABLE_SERVICE=false
 HOST_IP=""                # 集群模式下的主机 IP
 
-# === 工具函数 ===
+# 工具函数
 print_info() {
     echo -e "${BLUE}[INFO]${NC} $*"
 }
@@ -58,7 +58,7 @@ print_header() {
     echo -e "${CYAN}${BOLD}>>> $*${NC}"
 }
 
-# === 检查命令是否存在 ===
+# 检查命令是否存在
 command_exists() {
     command -v "$1" &>/dev/null
 }
@@ -105,7 +105,7 @@ verify_tar_gz() {
     [ -f "$file" ] && tar -tzf "$file" >/dev/null 2>&1
 }
 
-# === 检测操作系统 ===
+# 检测操作系统
 detect_os() {
     case "$(uname -s)" in
         Linux*)     echo "linux";;
@@ -114,7 +114,7 @@ detect_os() {
     esac
 }
 
-# === 检测系统架构 ===
+# 检测系统架构
 detect_architecture() {
     case "$(uname -m)" in
         x86_64)     echo "amd64";;
@@ -123,7 +123,7 @@ detect_architecture() {
     esac
 }
 
-# === 显示帮助信息 ===
+# 显示帮助信息
 show_usage() {
     cat << 'EOF'
 ZooKeeper 一键安装配置脚本
@@ -174,7 +174,7 @@ ZooKeeper 一键安装配置脚本
 EOF
 }
 
-# === 解析命令行参数 ===
+# 解析命令行参数
 parse_arguments() {
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -248,7 +248,7 @@ parse_arguments() {
     fi
 }
 
-# === 检查依赖 ===
+# 检查依赖
 check_dependencies() {
     local os_type=$(detect_os)
     
@@ -292,7 +292,7 @@ check_dependencies() {
     fi
 }
 
-# === 检查端口是否被占用 ===
+# 检查端口是否被占用
 check_ports() {
     local nodes=${1:-1}
     local start_port=${2:-$HOST_BASE_PORT}
@@ -310,7 +310,7 @@ check_ports() {
     done
 }
 
-# === Docker 模式安装 ===
+# Docker 模式安装
 install_docker_mode() {
     print_header "Docker 模式安装 ZooKeeper"
     print_info "部署模式: $DEPLOY_MODE"
@@ -471,7 +471,7 @@ CLUSTER
     fi
 }
 
-# === 主机模式安装 ===
+# 主机模式安装
 install_host_mode() {
     print_header "主机模式安装 ZooKeeper"
     print_info "部署模式: $DEPLOY_MODE"
@@ -637,7 +637,7 @@ EOF
     fi
 }
 
-# === 卸载 ZooKeeper ===
+# 卸载 ZooKeeper
 uninstall_zookeeper() {
     print_header "卸载 ZooKeeper"
     
@@ -686,7 +686,7 @@ uninstall_zookeeper() {
     print_success "ZooKeeper 卸载完成"
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     print_header "ZooKeeper 一键安装配置脚本"
     
@@ -745,5 +745,5 @@ main() {
     fi
 }
 
-# === 执行主函数 ===
+# 执行主函数
 main "$@"

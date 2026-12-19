@@ -289,7 +289,7 @@ do_status(){
   echo "  安装目录: $INSTALL_DIR $([[ -d $INSTALL_DIR ]] && echo '[存在]' || echo '[不存在]')"
   echo "  版本: $(installed_version)"
   echo "  二进制链接: $BIN_LINK $([[ -e $BIN_LINK ]] && echo '-> '$(readlink -f "$BIN_LINK" 2>/dev/null || true) || echo '[不存在]')"
-  echo "  dpkg: $(dpkg -l 2>/dev/null | awk '$1=="ii" && $2=="deskreen"{print $3; found=1} END{if(!found) print "未安装"}')"
+  echo "dpkg: $(dpkg -l 2>/dev/null | awk '$1"ii" && $2=="deskreen"{print $3; found=1} END{if(!found) print "未安装"}')"
   if pgrep -fa deskreen >/dev/null 2>&1; then
     echo "  进程: 运行中"
     pgrep -fa deskreen | sed 's/^/    /'

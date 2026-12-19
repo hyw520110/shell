@@ -74,7 +74,7 @@ warn()    { printf '%b\n' "${YELLOW}[WARN]${NC}  $*" >&2; }
 error()   { printf '%b\n' "${RED}[ERROR]${NC}  $*" >&2; }
 debug()   { [ "$VERBOSE" -eq 1 ] && printf '%b\n' "${CYAN}[DEBUG]${NC}  $*" >&2 || true; }
 
-# === 通用工具 ===
+# 通用工具
 get_current_version() {
     if [ -x "$MIHOMO_BIN" ]; then
         "$MIHOMO_BIN" -v 2>/dev/null | grep -oE 'v?[0-9]+\.[0-9]+\.[0-9]+' | head -1 | sed 's/^v//'
@@ -277,7 +277,7 @@ app_proxy_port() {
     return 1
 }
 
-# === ClashX Meta 检测 ===
+# ClashX Meta 检测
 detect_clashx_meta() {
     local pid port
     if ! $IS_MACOS; then
@@ -302,7 +302,7 @@ detect_clashx_meta() {
     fi
 }
 
-# === Clash Verge Rev 检测 ===
+# Clash Verge Rev 检测
 detect_verge_rev() {
     local pid port
     pid=$(ps -eo pid=,args= 2>/dev/null | awk '
@@ -337,7 +337,7 @@ detect_verge_rev() {
     fi
 }
 
-# === mihomo 检测 ===
+# mihomo 检测
 detect_mihomo() {
     local pid
     pid=$(owned_pids mihomo | head -1)
@@ -352,7 +352,7 @@ detect_mihomo() {
     fi
 }
 
-# === 启动 ClashX Meta ===
+# 启动 ClashX Meta
 start_clashx_meta() {
     local status
     if ! $IS_MACOS; then
@@ -395,7 +395,7 @@ start_clashx_meta() {
     fi
 }
 
-# === 启动 Clash Verge Rev ===
+# 启动 Clash Verge Rev
 start_verge_rev() {
     local status
     status=$(detect_verge_rev)
@@ -452,7 +452,7 @@ start_verge_rev() {
     fi
 }
 
-# === 安装 mihomo ===
+# 安装 mihomo
 install_mihomo() {
     if [ -x "$MIHOMO_BIN" ]; then
         info "mihomo 已安装: $MIHOMO_BIN ($(get_current_version))"
@@ -472,7 +472,7 @@ install_mihomo() {
     fi
 }
 
-# === 升级 mihomo ===
+# 升级 mihomo
 update_mihomo() {
     if ! [ -x "$MIHOMO_BIN" ]; then
         error "mihomo 未安装，请先执行 setup"
@@ -503,7 +503,7 @@ update_mihomo() {
     fi
 }
 
-# === 配置 mihomo ===
+# 配置 mihomo
 configure_mihomo() {
     if [ -f "$MIHOMO_CONFIG" ] && grep -q "mixed-port: ${BACKEND_PORT}" "$MIHOMO_CONFIG" 2>/dev/null; then
         info "mihomo 配置已存在且端口正确，跳过"
@@ -545,7 +545,7 @@ EOF
     success "mihomo 配置完成（请手动导入订阅）"
 }
 
-# === 启动 mihomo ===
+# 启动 mihomo
 start_mihomo() {
     if ! [ -x "$MIHOMO_BIN" ]; then
         error "mihomo 未安装，请先执行 setup"
@@ -665,7 +665,7 @@ port_listening() {
     fi
 }
 
-# === 启动前端代理 ===
+# 启动前端代理
 start_front_proxy() {
     local port_pids pid child attempt
     command -v python3 >/dev/null 2>&1 && [ -f "$FRONT_PROXY" ] || { error '需要 Python 3 和 proxy-failover.py'; return 1; }
@@ -734,7 +734,7 @@ start_front_proxy() {
     return 1
 }
 
-# === 确保所有软件运行 ===
+# 确保所有软件运行
 ensure_all_running() {
     echo ""
     info "检测代理软件..."
@@ -825,7 +825,7 @@ release_front_port() {
     return 1
 }
 
-# === 停止 ===
+# 停止
 # 用法: stop_all [-f]
 #   无参数: 停止前端代理 + mihomo，选延迟最低的 ClashX Meta/Verge Rev 接管 7890，停掉另一个（释放冗余）
 #   -f:    全部退出，包括 ClashX Meta 和 Verge Rev（释放所有资源）
@@ -956,7 +956,7 @@ stop_all() {
     return 1
 }
 
-# === 状态 ===
+# 状态
 show_status() {
     local cx_status cx_port vr_status vr_port mh_status mh_port
     cx_status=$(detect_clashx_meta)
@@ -978,7 +978,7 @@ show_status() {
         fp_status="运行中"
     fi
 
-    echo "=== 代理状态 ==="
+    echo "代理状态"
     echo ""
     _st() { case "$1" in running:*|运行中) printf "${GREEN}%s${NC}" "运行中" ;; stopped:*|未运行) printf "${RED}%s${NC}" "未运行" ;; *) printf "%s" "$2" ;; esac; }
     printf "  %-22s %-8s " "前端代理" "(7890)"; _st "$fp_status" "$fp_status"; echo ""
@@ -1021,9 +1021,9 @@ show_status() {
     fi
 }
 
-# === 仅检测 ===
+# 仅检测
 detect_only() {
-    echo "=== 代理软件检测 ==="
+    echo "代理软件检测"
     echo ""
     local status port
     if $IS_MACOS; then
@@ -1053,7 +1053,7 @@ detect_only() {
     echo '  ? 表示尚未确认对应内核的代理监听端口，GUI 控制端口不作为代理端口。'
 }
 
-# === 开机自启管理 ===
+# 开机自启管理
 AUTOSTART_LABEL="com.hyw.proxy-failover"
 AUTOSTART_PLIST="$HOME/Library/LaunchAgents/${AUTOSTART_LABEL}.plist"
 AUTOSTART_SYSTEMD_DIR="$HOME/.config/systemd/user"
@@ -1167,7 +1167,7 @@ autostart_status() {
     warn "开机自启: 未检测到 launchctl/systemctl --user"
 }
 
-# === 主流程 ===
+# 主流程
 main() {
 case "${1:-}" in
     setup)

@@ -107,7 +107,7 @@ remove_path() {
     fi
 }
 
-# ==================== CLI ====================
+# CLI
 
 install_cli() {
     check_home
@@ -165,7 +165,7 @@ status_cli() {
     fi
 }
 
-# ==================== APP（桌面 IDE） ====================
+# APP（桌面 IDE）
 
 ide_arch() {
     case "$(uname -m)" in
@@ -281,7 +281,7 @@ status_app() {
     return 0
 }
 
-# ==================== 入口 ====================
+# 入口
 
 dispatch() {
     local action="$1" target="$2"

@@ -80,9 +80,7 @@ export JAVA="$JAVA_HOME/bin/java"
 export BASE_DIR=`cd $(dirname $0)/..; pwd`
 export CUSTOM_SEARCH_LOCATIONS=file:${BASE_DIR}/conf/
 
-#===========================================================================================
 # JVM Configuration
-#===========================================================================================
 if [[ "${MODE}" == "standalone" ]]; then
     JAVA_OPT="${JAVA_OPT} -Xms512m -Xmx512m -Xmn256m"
     JAVA_OPT="${JAVA_OPT} -Dnacos.standalone=true"

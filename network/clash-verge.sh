@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# =============================================================================
 # clash-verge.sh
 # 一键安装 / 更新 / 卸载 Clash Verge Rev（跨平台：macOS + Linux）
 # -----------------------------------------------------------------------------
@@ -18,7 +17,6 @@
 #   ./clash-verge.sh --download-dir ~/Downloads --install-dir /Applications
 #   ./clash-verge.sh --no-aria2     # 禁用 aria2，强制用 curl
 #   ./clash-verge.sh --force        # 跳过所有交互式确认
-# =============================================================================
 set -euo pipefail
 IFS=$'\n\t'
 

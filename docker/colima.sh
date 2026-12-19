@@ -22,7 +22,7 @@ set -euo pipefail
 
 SCRIPT_NAME="$(basename "$0")"
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED=$'\033[0;31m'
 readonly GREEN=$'\033[0;32m'
 readonly YELLOW=$'\033[1;33m'
@@ -31,7 +31,7 @@ readonly CYAN=$'\033[0;36m'
 readonly BOLD=$'\033[1m'
 readonly NC=$'\033[0m'
 
-# === 默认配置 ===
+# 默认配置
 CPU=4
 MEMORY=8
 DISK=100
@@ -41,14 +41,14 @@ ACTION="install"
 PURGE=false
 YES=false
 
-# === 工具函数 ===
+# 工具函数
 print_info()  { echo -e "${BLUE}[INFO]${NC} $*"; }
 print_success() { echo -e "${GREEN}[SUCCESS]${NC} $*"; }
 print_warn()  { echo -e "${YELLOW}[WARN]${NC} $*"; }
 print_error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 print_header() { echo -e "${CYAN}${BOLD}>>> $*${NC}"; }
 
-# === 显示帮助 ===
+# 显示帮助
 show_help() {
     cat << EOF
 Colima 管理脚本
@@ -86,7 +86,7 @@ Colima 是 macOS/Linux 上的轻量级容器运行时，基于 Lima 虚拟机，
 EOF
 }
 
-# === 解析参数 ===
+# 解析参数
 parse_args() {
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -159,7 +159,7 @@ confirm_action() {
     [[ "$reply" =~ ^[Yy]$ ]]
 }
 
-# === 检测系统 ===
+# 检测系统
 detect_os() {
     if [[ "$OSTYPE" == "darwin"* ]]; then
         echo "macos"
@@ -170,7 +170,7 @@ detect_os() {
     fi
 }
 
-# === 检测芯片 ===
+# 检测芯片
 detect_arch() {
     local arch
     arch=$(uname -m)
@@ -181,14 +181,14 @@ detect_arch() {
     esac
 }
 
-# === 获取 macOS 主版本 ===
+# 获取 macOS 主版本
 macos_major_version() {
     local version
     version=$(sw_vers -productVersion)
     echo "${version%%.*}"
 }
 
-# === macOS 是否需要 QEMU ===
+# macOS 是否需要 QEMU
 macos_requires_qemu() {
     local host_arch="$1"
     local macos_major
@@ -203,7 +203,7 @@ macos_requires_qemu() {
     [[ "$host_arch" == "x86_64" || "$ARCH" == "x86_64" ]]
 }
 
-# === 安装 Homebrew (macOS) ===
+# 安装 Homebrew (macOS)
 install_homebrew() {
     if command -v brew &> /dev/null; then
         print_success "Homebrew 已安装: $(brew --version | head -1)"
@@ -236,7 +236,7 @@ install_homebrew() {
     print_success "Homebrew 安装完成"
 }
 
-# === 安装 Colima ===
+# 安装 Colima
 install_colima() {
     local os=$(detect_os)
 
@@ -270,7 +270,7 @@ install_colima() {
     print_success "Colima 安装完成"
 }
 
-# === 安装 Docker CLI ===
+# 安装 Docker CLI
 install_docker_cli() {
     print_header "安装 Docker CLI"
 
@@ -296,7 +296,7 @@ install_docker_cli() {
     print_success "Docker CLI 安装完成"
 }
 
-# === 安装 Docker Compose ===
+# 安装 Docker Compose
 install_docker_compose() {
     print_header "安装 Docker Compose"
 
@@ -320,7 +320,7 @@ install_docker_compose() {
     print_success "Docker Compose 安装完成"
 }
 
-# === 修复 Docker 凭据助手配置 ===
+# 修复 Docker 凭据助手配置
 repair_docker_credential_store() {
     local config_file helper_path backup_file temp_file config_mode
 
@@ -402,7 +402,7 @@ PY
     print_success "Docker 凭据配置已修复，备份文件: $backup_file"
 }
 
-# === 配置 Colima ===
+# 配置 Colima
 ensure_qemu_dependency() {
     local os host_arch macos_major
     os=$(detect_os)
@@ -509,7 +509,7 @@ configure_colima() {
     print_success "Colima 启动命令执行完成"
 }
 
-# === 配置 Docker Context ===
+# 配置 Docker Context
 configure_docker_context() {
     print_header "配置 Docker Context"
 
@@ -523,7 +523,7 @@ configure_docker_context() {
     print_success "Docker Context 已配置"
 }
 
-# === 检查 Docker daemon ===
+# 检查 Docker daemon
 verify_docker() {
     local info_output
 
@@ -542,7 +542,7 @@ verify_docker() {
     print_success "Docker daemon 已连接。"
 }
 
-# === 卸载 Colima ===
+# 卸载 Colima
 uninstall_colima_stack() {
     print_header "卸载 Colima"
     local os
@@ -604,7 +604,7 @@ uninstall_colima_stack() {
     print_success "Colima 卸载流程完成"
 }
 
-# === 显示使用说明 ===
+# 显示使用说明
 show_usage() {
     print_header "安装完成"
 
@@ -638,7 +638,7 @@ ${BOLD}更多信息:${NC}
 EOF
 }
 
-# === 交互式配置 ===
+# 交互式配置
 interactive_config() {
     echo ""
     print_header "Colima 安装配置"
@@ -661,7 +661,7 @@ interactive_config() {
     echo ""
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     print_header "Colima 管理脚本"
 

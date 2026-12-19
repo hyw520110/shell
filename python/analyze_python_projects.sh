@@ -112,7 +112,6 @@ echo "Python项目版本分析工具"
 echo "目标目录: $TARGET_DIR"
 echo "目标版本: $TARGET_VERSION"
 echo "搜索深度: $MAX_DEPTH"
-echo "========================================"
 echo ""
 
 eval $CMD

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# =============================================================================
 # service.sh - mihomo 服务管理脚本
 # -----------------------------------------------------------------------------
 # - 跨平台：Linux (systemd) + macOS (LaunchAgent)
@@ -19,7 +18,6 @@
 #   ./service.sh switch <NODE> [GROUP]        # 切换到指定节点（非交互式）
 #   ./service.sh test [NODE]                  # 测试节点延迟（默认测试所有）
 #   ./service.sh api                          # 显示 API 信息
-# =============================================================================
 set -euo pipefail
 
 # ---------------------------------------------------------------------------
@@ -209,7 +207,7 @@ json_get_value() {
 # 服务管理
 # ---------------------------------------------------------------------------
 cmd_status() {
-  info "=== mihomo 服务状态 ==="
+  info "mihomo 服务状态"
 
   if is_macos; then
     local plist="${HOME}/Library/LaunchAgents/com.mihomo.plist"
@@ -238,7 +236,7 @@ cmd_status() {
   fi
 
   echo ""
-  info "=== 进程信息 ==="
+  info "进程信息"
   if pgrep -x "$BINARY_NAME" >/dev/null 2>&1; then
     local pid
     pid="$(pgrep -x "$BINARY_NAME" | head -1)"
@@ -249,7 +247,7 @@ cmd_status() {
   fi
 
   echo ""
-  info "=== 端口监听 ==="
+  info "端口监听"
   local mixed_port api_port
   mixed_port="$(grep -E '^[[:space:]]*mixed-port:' "$CONFIG_FILE" 2>/dev/null | awk '{print $2}')"
   api_port="$(grep -E '^[[:space:]]*external-controller:' "$CONFIG_FILE" 2>/dev/null | awk -F'[:]' '{print $NF}')"
@@ -276,7 +274,7 @@ cmd_status() {
   fi
 
   echo ""
-  info "=== 配置文件 ==="
+  info "配置文件"
   if [ -f "$CONFIG_FILE" ]; then
     ok "配置: $CONFIG_FILE ($(wc -l < "$CONFIG_FILE") 行)"
   else
@@ -285,7 +283,7 @@ cmd_status() {
 
   # API 连接测试
   echo ""
-  info "=== API 连接 ==="
+  info "API 连接"
   load_api_config
   local version
   version="$(api_get '/version' 2>/dev/null || true)"
@@ -465,7 +463,7 @@ for name, p in d.get("proxies", {}).items():
 
 cmd_groups() {
   load_api_config
-  info "=== 代理组列表 ==="
+  info "代理组列表"
   local groups
   groups="$(get_groups)"
   if [ -z "$groups" ]; then
@@ -482,7 +480,7 @@ cmd_groups() {
 
 cmd_nodes() {
   load_api_config
-  info "=== 节点列表 ==="
+  info "节点列表"
   local nodes
   nodes="$(get_nodes)"
   if [ -z "$nodes" ]; then
@@ -640,12 +638,12 @@ cmd_test() {
 
 cmd_api() {
   load_api_config
-  info "=== mihomo API 信息 ==="
+  info "mihomo API 信息"
   echo "地址: http://${API_HOST}:${API_PORT}"
   [ -n "$API_SECRET" ] && echo "密钥: ${API_SECRET}" || echo "密钥: (无)"
 
   echo ""
-  info "=== 连接测试 ==="
+  info "连接测试"
   local version
   version="$(api_get '/version' 2>/dev/null || true)"
   if [ -n "$version" ]; then
@@ -656,7 +654,7 @@ cmd_api() {
   fi
 
   echo ""
-  info "=== 运行信息 ==="
+  info "运行信息"
   local config
   config="$(api_get '/configs' 2>/dev/null || true)"
   if [ -n "$config" ]; then

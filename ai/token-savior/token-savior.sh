@@ -24,7 +24,7 @@ MIN_PYTHON_MAJOR=3
 MIN_PYTHON_MINOR=11
 INSTALL_DIR="${HOME}/.local/share/ai-hub/mcp-servers/token-savior"
 
-# === Python 版本检测 ===
+# Python 版本检测
 get_python_version() {
     local py="$1"
     "$py" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")' 2>/dev/null || echo ""
@@ -41,7 +41,7 @@ check_python_version() {
     [[ "$major" -ge "$MIN_PYTHON_MAJOR" ]] && [[ "$minor" -ge "$MIN_PYTHON_MINOR" ]]
 }
 
-# === 查找可用的 Python ===
+# 查找可用的 Python
 find_python() {
     local candidates=(
         "python3.13"
@@ -71,7 +71,7 @@ find_python() {
     return 1
 }
 
-# === 列出所有已安装的 Python 版本 ===
+# 列出所有已安装的 Python 版本
 list_installed_pythons() {
     echo -e "${CYAN}已安装的 Python 版本:${NC}"
     local found=false
@@ -108,7 +108,7 @@ list_installed_pythons() {
     fi
 }
 
-# === 使用 uv 安装 ===
+# 使用 uv 安装
 install_with_uv() {
     info "使用 uv 安装 token-savior..."
 
@@ -136,7 +136,7 @@ install_with_uv() {
     fi
 }
 
-# === 使用 pip 安装 ===
+# 使用 pip 安装
 install_with_pip() {
     local py="$1"
 
@@ -164,7 +164,7 @@ install_with_pip() {
     fi
 }
 
-# === 使用 Homebrew 安装 Python ===
+# 使用 Homebrew 安装 Python
 install_python_brew() {
     local version="${1:-3.11}"
 
@@ -178,7 +178,7 @@ install_python_brew() {
     ok "Python ${version} 安装成功"
 }
 
-# === 交互式选择安装方式 ===
+# 交互式选择安装方式
 select_install_method() {
     echo ""
     echo "选择安装方式:"
@@ -223,7 +223,7 @@ select_install_method() {
     esac
 }
 
-# === 卸载 ===
+# 卸载
 uninstall() {
     info "卸载 token-savior..."
 
@@ -240,9 +240,9 @@ uninstall() {
     ok "卸载完成"
 }
 
-# === 状态检查 ===
+# 状态检查
 check_status() {
-    echo -e "${CYAN}=== token-savior 状态检查 ===${NC}"
+    echo -e "${CYAN}token-savior 状态检查${NC}"
     echo ""
 
     # 检查 Python 版本
@@ -274,7 +274,7 @@ check_status() {
     fi
 }
 
-# === 帮助信息 ===
+# 帮助信息
 show_help() {
     cat <<EOF
 ${GREEN}token-savior 安装脚本${NC}
@@ -307,7 +307,7 @@ EOF
     exit 0
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     local method=""
 
@@ -323,10 +323,8 @@ main() {
         esac
     done
 
-    echo "========================================"
     echo "  token-savior 安装"
     echo "  要求: Python >= ${MIN_PYTHON_MAJOR}.${MIN_PYTHON_MINOR}"
-    echo "========================================"
     echo ""
 
     if [[ -n "$method" ]]; then
@@ -348,9 +346,7 @@ main() {
     fi
 
     echo ""
-    echo "========================================"
     echo "  安装完成"
-    echo "========================================"
     echo ""
     echo "MCP 配置示例:"
     echo '{'

@@ -8,9 +8,7 @@ set -e
 # 获取脚本所在目录
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
 
-# ============================================
 # 共享工具函数
-# ============================================
 
 # 下载目录
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads}"
@@ -62,9 +60,7 @@ require_root() {
     fi
 }
 
-# ============================================
 # 安装配置
-# ============================================
 
 # Default Installation Directory
 DEFAULT_INSTALL_DIR="$HOME/jdk"

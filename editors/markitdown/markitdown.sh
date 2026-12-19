@@ -44,13 +44,12 @@ echo -e "${GREEN}🔍 验证安装状态...${NC}"
 uv tool list | grep markitdown
 
 # 4. 输出使用指南
-echo -e "\n${GREEN}=========================================${NC}"
+echo -e "\n${GREEN}${NC}"
 echo -e "${GREEN}🎉 MarkItDown 配置完成！常用命令指南：${NC}"
-echo -e "${GREEN}=========================================${NC}"
 echo -e "1. 转换单个文件:"
 echo -e "   ${YELLOW}markitdown input.pdf -o output.md${NC}"
 echo -e "2. 批量转换当前目录下所有 PDF:"
 echo -e "   ${YELLOW}for f in *.pdf; do markitdown \"\$f\" -o \"\${f%.pdf}.md\"; done${NC}"
 echo -e "3. 查看支持的格式与帮助:"
 echo -e "   ${YELLOW}markitdown --help${NC}"
-echo -e "=========================================\n"
+echo -e "\n"

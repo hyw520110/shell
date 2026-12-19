@@ -52,7 +52,7 @@ done
 command -v docker >/dev/null 2>&1 || { echo '未找到 Docker 命令' >&2; exit 1; }
 docker info >/dev/null 2>&1 || { echo 'Docker 引擎不可用' >&2; exit 1; }
 
-# === 颜色 ===
+# 颜色
 RED=$'\033[0;31m'
 GREEN=$'\033[0;32m'
 YELLOW=$'\033[1;33m'
@@ -63,7 +63,7 @@ success() { echo -e "${GREEN}[SUCCESS]${NC} $*" >&2; }
 warn()    { echo -e "${YELLOW}[WARN]${NC} $*" >&2; }
 error()   { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 
-# === 自动检测镜像 ===
+# 自动检测镜像
 detect_image() {
     local images
     images=$(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -v '<none>' | sort -u || true)
@@ -91,7 +91,7 @@ detect_image() {
     echo "$images" | sed -n "$((10#$choice))p"
 }
 
-# === 确保容器运行 ===
+# 确保容器运行
 ensure_container() {
     local image="$1"
     docker image inspect "$image" >/dev/null 2>&1 || { error "镜像不存在，请先下载: $image"; return 1; }
@@ -128,7 +128,7 @@ ensure_container() {
     success "容器 ${CONTAINER_NAME} 已运行"
 }
 
-# === 配置 SSH ===
+# 配置 SSH
 configure_ssh() {
 
     # 1. 密钥目录
@@ -287,7 +287,7 @@ done
     return 1
 }
 
-# === 停止 ===
+# 停止
 stop_container() {
     if docker container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
         docker stop "$CONTAINER_NAME" >/dev/null
@@ -302,7 +302,7 @@ stop_container() {
     fi
 }
 
-# === 状态 ===
+# 状态
 show_status() {
     local running ready=true
     running=$(docker ps --format '{{.Names}}' 2>/dev/null | awk -v name="$CONTAINER_NAME" '$0 == name { n++ } END { print n+0 }')
@@ -323,7 +323,7 @@ show_status() {
     [[ "$ready" == true ]]
 }
 
-# === 主流程 ===
+# 主流程
 rollback_setup() {
     local status=$?
     if [[ "$status" -ne 0 && -n "$PREVIOUS_CONTAINER" ]]; then
@@ -361,7 +361,7 @@ case "$ACTION" in
         ensure_container "$image"
         configure_ssh
         echo ""
-        echo "=== 部署测试服务器就绪 ==="
+        echo "部署测试服务器就绪"
         echo "容器:    ${CONTAINER_NAME}"
         echo "SSH:     localhost:${SSH_PORT} (root)"
         echo "密钥:    ${SSH_KEY_DIR}/id_rsa"

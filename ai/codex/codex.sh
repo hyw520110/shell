@@ -8,7 +8,7 @@ CODEX_REPO_DIR="$(dirname "$CODEX_AI_DIR")"
 
 codex_error() { printf '[codex] 错误: %s\n' "$*" >&2; }
 
-# === 桌面应用安装（原 ide 安装脚本的逻辑，已整合至此） ===
+# 桌面应用安装（原 ide 安装脚本的逻辑，已整合至此）
 CODEX_APP_DMG_URL="https://persistent.oaistatic.com/codex-app-prod/Codex.dmg"
 CODEX_APP_COMPAT_VERSION="26.721.41059"
 CODEX_APP_COMPAT_BUILD="5848"

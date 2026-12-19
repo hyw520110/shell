@@ -310,7 +310,6 @@ stop_host() {
 # 主函数
 main() {
     log_info "BanyanDB 停止脚本"
-    log_info "=================="
     
     # 解析参数
     parse_arguments "$@"

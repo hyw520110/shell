@@ -6,18 +6,18 @@
 
 set -euo pipefail  # 严格错误处理模式
 
-# === 引入公共函数库 ===
+# 引入公共函数库
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common.sh"
 
-# === 配置参数 ===
+# 配置参数
 # 使用common.sh中的默认值
 
-# === 全局变量 ===
+# 全局变量
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 FORCE_STOP=false
 
-# === 帮助信息 ===
+# 帮助信息
 show_help() {
     cat << EOF
 用法: $0 [选项]
@@ -34,7 +34,7 @@ show_help() {
 EOF
 }
 
-# === 命令行参数解析 ===
+# 命令行参数解析
 parse_arguments() {
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -65,10 +65,10 @@ parse_arguments() {
     done
 }
 
-# === 日志函数 ===
+# 日志函数
 # 使用common.sh中的日志函数
 
-# === 服务控制函数 ===
+# 服务控制函数
 stop_rocketmq_processes() {
     log_info "停止 NameServer 和 Broker 进程"
 
@@ -112,7 +112,7 @@ stop_rocketmq_processes() {
 
 # 使用common.sh中的check_running_processes函数
 
-# === 主函数 ===
+# 主函数
 main() {
     # 解析命令行参数
     parse_arguments "$@"
@@ -133,5 +133,5 @@ main() {
     fi
 }
 
-# === 执行主函数 ===
+# 执行主函数
 main "$@"

@@ -1,11 +1,11 @@
 #!/bin/bash
 
-# === 基础配置 ===
+# 基础配置
 WORKSPACE_PATH="${1:-$HOME/workspace}"
 LOG_FILE="$HOME/python-cleanup.log"
 RETENTION_DAYS=60
 
-# === 日志系统 ===
+# 日志系统
 exec > >(tee -a "$LOG_FILE") 2>&1
 log() {
     echo "[$(date +'%Y-%m-%d %H:%M:%S')] $*"
@@ -49,7 +49,7 @@ main() {
         fi
     fi
 
-    log "=== 开始清理 Python 环境碎片与缓存 ==="
+    log "开始清理 Python 环境碎片与缓存"
     
     local pip_cache="$HOME/Library/Caches/pip"
     [[ ! -d "$pip_cache" ]] && pip_cache="$HOME/.cache/pip"
@@ -92,14 +92,13 @@ main() {
     local final_total=$((final_pip + final_uv))
     
     local saved=$((initial_total - final_total))
-    log "=========================================="
     if (( saved > 0 )); then
         log "全局缓存清理完毕，共释放: $(format_size $saved) 🎉"
         log "(不包含 $cache_deleted 个本地 __pycache__ 等清理出的离散空间)"
     else
         log "缓存无需清理。"
     fi
-    log "=== Python 环境清理完成 ==="
+    log "Python 环境清理完成"
 }
 
 main "$@"

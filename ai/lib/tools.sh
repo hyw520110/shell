@@ -359,7 +359,7 @@ build_tool_menu_options() {
             badge=$(tool_category_badge "$BT_cat")
         fi
 
-        # === 变体工具合并处理 ===
+        # 变体工具合并处理
         if [[ -n "$BT_group" ]]; then
             if [[ " $_seen_groups " == *" $BT_group "* ]]; then
                 ((i++)); continue  # 跳过，已在合并条目中显示
@@ -399,7 +399,7 @@ build_tool_menu_options() {
             display_text="${g_status_icon}${badge}${_g_disp_name} ${_g_count}版本${NC} - ${g_extra}"
             add=true
         fi
-        # === 变体工具合并处理结束 ===
+        # 变体工具合并处理结束
 
         if [[ "$add" != "true" ]]; then
             if [[ "$status" == "true" ]]; then

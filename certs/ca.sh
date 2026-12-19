@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# === 🔐 默认配置 ===
+# 🔐 默认配置
 DEFAULT_COUNTRY="CN"
 DEFAULT_STATE="zhejiang"
 DEFAULT_CITY="hangzhou"
@@ -11,7 +11,7 @@ DEFAULT_DAYS=365
 DEFAULT_KEY_SIZE=2048
 DEFAULT_PREFIX="server"
 
-# === 🧾 变量初始化（由用户输入或参数决定）===
+# 🧾 变量初始化（由用户输入或参数决定）
 KEY_FILE=""
 CSR_FILE=""
 CRT_FILE=""
@@ -21,7 +21,7 @@ PREFIX=""
 # 获取脚本名称，用于输出提示信息
 SCRIPT_NAME=$(basename "$0")
 
-# === 📌 函数定义 ===
+# 📌 函数定义
 
 # 显示本地证书信息
 function show_local_cert_info() {
@@ -285,7 +285,7 @@ function interactive_generate_cert() {
 
 }
 
-# === 🚀 主程序逻辑 ===
+# 🚀 主程序逻辑
 
 OTHER_ARGS=()
 parse_args "$@"

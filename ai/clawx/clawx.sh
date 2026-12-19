@@ -203,14 +203,12 @@ install_main() {
     esac
 
     echo ""
-    echo -e "${BLUE}================================================${NC}"
     echo -e "${GREEN}ClawX 特性：${NC}"
     echo -e "  • OpenClaw AI Agent 图形管理界面"
     echo -e "  • 多渠道 AI 对话管理"
     echo -e "  • 定时任务自动化"
     echo -e "  • Skills 市场"
     echo -e "  • 安全的 API 密钥存储"
-    echo -e "${BLUE}================================================${NC}"
 }
 
 help() {

@@ -4,9 +4,9 @@ WORKSPACE_PATH="${1:-$HOME/workspace}"
 LOG_FILE="$HOME/python-deps-upgrade.log"
 
 exec > >(tee -a "$LOG_FILE") 2>&1
-echo "[$(date +'%Y-%m-%d %H:%M:%S')] === 开始升级并统一 Python 依赖 ==="
+echo "[$(date +'%Y-%m-%d %H:%M:%S')]  开始升级并统一 Python 依赖"
 
-# === 排除目录配置 ===
+# 排除目录配置
 # 在这里添加你不希望被自动升级的第三方开源项目路径的关键词
 EXCLUDE_PATTERNS=(
     "spring-cloud-alibaba"
@@ -135,5 +135,5 @@ for proj in "${SELECTED_PROJECTS[@]}"; do
     done
 done
 
-echo "[$(date +'%Y-%m-%d %H:%M:%S')] === 升级完成 ==="
+echo "[$(date +'%Y-%m-%d %H:%M:%S')]  升级完成"
 echo "提示: 对于 requirements.txt，这会安装最新版本包，你可以使用 pip freeze 重写它；对于带有 lock 文件的项目(uv/poetry)，锁文件已被自动更新。"

@@ -1745,9 +1745,7 @@ show_config() {
     local auth_file="${codex_home}/auth.json"
 
     echo ""
-    echo "========================================"
     echo "         Codex 配置"
-    echo "========================================"
     echo "CODEX_HOME: $codex_home"
 
     if [[ -f "$config_file" ]]; then
@@ -1764,7 +1762,6 @@ show_config() {
         warn "auth.json 不存在: $auth_file"
     fi
 
-    echo "========================================"
 }
 
 validate_config() {
@@ -1820,9 +1817,7 @@ validate_config() {
     fi
 
     echo ""
-    echo "========================================"
     echo "         配置预览"
-    echo "========================================"
     echo "Provider 名称: $provider_name"
     if client_enabled "$clients" codex; then
         echo "CODEX_HOME: $codex_home"
@@ -1903,7 +1898,6 @@ validate_config() {
     if client_enabled "$clients" opencode; then
         echo "  OpenCode: opencode（原生 provider）"
     fi
-    echo "========================================"
 }
 
 confirm_apply() {

@@ -8,9 +8,7 @@ set -e
 # 获取脚本所在目录
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
 
-# ============================================
 # 共享工具函数
-# ============================================
 
 # 下载目录
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads}"
@@ -64,11 +62,9 @@ require_root() {
     fi
 }
 
-# ============================================
 # 安装配置
-# ============================================
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -77,7 +73,7 @@ readonly CYAN='\033[0;36m'
 readonly BOLD='\033[1m'
 readonly NC='\033[0m' # 无颜色
 
-# === 常量定义 ===
+# 常量定义
 readonly DEFAULT_GRADLE_VERSION="8.10.2"
 readonly GRADLE_RELEASE_URL="https://services.gradle.org/distributions/"
 readonly DEFAULT_INSTALL_DIR="$HOME/gradle"
@@ -87,7 +83,7 @@ readonly HUAWEI_MIRROR="https://mirrors.huaweicloud.com/gradle/"
 readonly TENCENT_MIRROR="https://mirrors.cloud.tencent.com/gradle/"
 readonly OFFICIAL_MIRROR="https://services.gradle.org/distributions/"
 
-# === 全局变量 ===
+# 全局变量
 GRADLE_VERSION="$DEFAULT_GRADLE_VERSION"
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 GRADLE_USER_HOME="$DEFAULT_GRADLE_USER_HOME"
@@ -108,7 +104,7 @@ normalize_install_dir() {
     fi
 }
 
-# === 工具函数 ===
+# 工具函数
 info() {
     echo -e "${BLUE}[INFO]  $*"
 }
@@ -121,7 +117,7 @@ error() {
     echo -e "${RED}[ERROR]  $*" >&2
 }
 
-# === 显示帮助信息 ===
+# 显示帮助信息
 show_usage() {
     cat << 'EOF'
 Gradle一键安装配置脚本
@@ -162,7 +158,7 @@ Gradle一键安装配置脚本
 EOF
 }
 
-# === 检测操作系统 ===
+# 检测操作系统
 detect_os() {
     case "$(uname -s)" in
         Linux*)     echo "linux";;
@@ -172,7 +168,7 @@ detect_os() {
     esac
 }
 
-# === 检测系统架构 ===
+# 检测系统架构
 detect_architecture() {
     case "$(uname -m)" in
         x86_64)     echo "amd64";;
@@ -182,7 +178,7 @@ detect_architecture() {
     esac
 }
 
-# === 获取shell配置文件 ===
+# 获取shell配置文件
 get_shell_config_file() {
     local shell_name
     shell_name="$(basename "$SHELL")"
@@ -212,7 +208,7 @@ get_shell_config_file() {
     esac
 }
 
-# === 解析命令行参数 ===
+# 解析命令行参数
 parse_arguments() {
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -275,7 +271,7 @@ parse_arguments() {
     done
 }
 
-# === 检查依赖 ===
+# 检查依赖
 check_dependencies() {
     local missing_deps=()
 
@@ -292,7 +288,7 @@ check_dependencies() {
     fi
 }
 
-# === 获取Gradle版本URL ===
+# 获取Gradle版本URL
 get_gradle_download_url() {
     local version="$1"
 
@@ -304,7 +300,7 @@ get_gradle_download_url() {
     echo "${USE_MIRROR}${filename}"
 }
 
-# === 检查Gradle是否已安装 ===
+# 检查Gradle是否已安装
 check_gradle_installed() {
     # 先检查命令是否在 PATH
     if command -v gradle &> /dev/null; then
@@ -317,7 +313,7 @@ check_gradle_installed() {
     return 1
 }
 
-# === 下载Gradle ===
+# 下载Gradle
 download_gradle() {
     local download_url="$1"
     local archive_file="$2"
@@ -348,7 +344,7 @@ download_gradle() {
     fi
 }
 
-# === 安装Gradle ===
+# 安装Gradle
 install_gradle() {
     local download_url
     local archive_file
@@ -404,7 +400,7 @@ install_gradle() {
     rm -f "$archive_file"
 }
 
-# === 配置Gradle镜像源 ===
+# 配置Gradle镜像源
 configure_gradle_mirror() {
     # 创建gradle配置目录
     local gradle_config_dir="$GRADLE_USER_HOME"
@@ -445,7 +441,7 @@ EOF
     info "Gradle镜像源配置完成: $init_file"
 }
 
-# === 配置shell环境（统一走 envs：变量更新 + PATH 合并进统一行，禁止追加独立 PATH 行）===
+# 配置shell环境（统一走 envs：变量更新 + PATH 合并进统一行，禁止追加独立 PATH 行）
 configure_shell() {
     if [ "$SKIP_SHELL_CONFIG" = true ]; then
         info "跳过shell配置"
@@ -481,7 +477,7 @@ EOF
     info "Gradle环境变量已配置 (PATH 已合并进统一行)"
 }
 
-# === 验证安装 ===
+# 验证安装
 verify_installation() {
     export PATH="$INSTALL_DIR/gradle-current/bin:$PATH"
 
@@ -497,7 +493,7 @@ verify_installation() {
     return 0
 }
 
-# === 卸载Gradle ===
+# 卸载Gradle
 uninstall_gradle() {
     if [ "$DRY_RUN" = true ]; then
         info "试运行: 将删除以下内容:"
@@ -538,7 +534,7 @@ uninstall_gradle() {
     info "请重启终端或执行: source $config_file"
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     # 解析参数
     parse_arguments "$@"
@@ -573,5 +569,5 @@ main() {
     fi
 }
 
-# === 执行主函数 ===
+# 执行主函数
 main "$@"

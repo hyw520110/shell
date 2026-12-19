@@ -9,7 +9,7 @@ set -u
 set -o pipefail
 umask 077
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -18,7 +18,7 @@ readonly CYAN='\033[0;36m'
 readonly BOLD='\033[1m'
 readonly NC='\033[0m'
 
-# === 常量定义 ===
+# 常量定义
 readonly GITLAB_VERSION="16.6.0"
 readonly GITLAB_PACKAGE="gitlab-ce-${GITLAB_VERSION}-ce.0.el7.x86_64.rpm"
 readonly GITLAB_DOWNLOAD_URL="https://packages.gitlab.com/install/repositories/gitlab/gitlab-ce/script.rpm.sh"
@@ -27,13 +27,13 @@ readonly DEFAULT_GITLAB_DOMAIN="gitlab.local"
 readonly DEFAULT_GITLAB_PORT="80"
 readonly DEFAULT_GITLAB_SSH_PORT="22"
 
-# === 生成随机密码 ===
+# 生成随机密码
 generate_random_password() {
     openssl rand -base64 12 2>/dev/null || tr -dc 'a-zA-Z0-9' < /dev/urandom | head -c 16
 }
 readonly DEFAULT_ROOT_PASSWORD=$(generate_random_password)
 
-# === 全局变量 ===
+# 全局变量
 INSTALL_MODE="auto"  # auto, docker, host
 INSTALL_DIR="${GITLAB_INSTALL_DIR:-$HOME/gitlab}"
 GITLAB_DOMAIN="$DEFAULT_GITLAB_DOMAIN"
@@ -45,7 +45,7 @@ AUTO_START=true
 DRY_RUN=false
 SKIP_DOWNLOAD=false
 
-# === 工具函数 ===
+# 工具函数
 print_info() {
     echo -e "${BLUE}[INFO]${NC} $*"
 }
@@ -70,7 +70,7 @@ log() {
     echo "[$(date +'%Y-%m-%d %H:%M:%S')] $*"
 }
 
-# === 获取本机 IP 地址 ===
+# 获取本机 IP 地址
 get_local_ip() {
     local ip=""
     
@@ -93,7 +93,7 @@ get_local_ip() {
     echo "$ip"
 }
 
-# === 显示帮助信息 ===
+# 显示帮助信息
 show_usage() {
     cat << 'EOF'
 GitLab 一键安装配置脚本
@@ -148,7 +148,7 @@ GitLab 是完整的 DevOps 平台，支持：
 EOF
 }
 
-# === 解析命令行参数 ===
+# 解析命令行参数
 parse_arguments() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -205,7 +205,7 @@ parse_arguments() {
     done
 }
 
-# === 检查是否安装 Docker ===
+# 检查是否安装 Docker
 check_docker() {
     if command -v docker &> /dev/null; then
         if docker info &> /dev/null; then
@@ -215,7 +215,7 @@ check_docker() {
     return 1
 }
 
-# === 检查前置条件 ===
+# 检查前置条件
 check_prerequisites() {
     print_header "检查前置条件"
     
@@ -309,7 +309,7 @@ check_prerequisites() {
     fi
 }
 
-# === Docker Compose 模式安装 ===
+# Docker Compose 模式安装
 docker_install() {
     print_header "Docker Compose 模式安装"
     
@@ -344,7 +344,7 @@ docker_install() {
     fi
 }
 
-# === 创建安装目录 ===
+# 创建安装目录
 create_directories() {
     print_header "创建安装目录"
     
@@ -358,7 +358,7 @@ create_directories() {
     print_success "目录创建完成：$INSTALL_DIR"
 }
 
-# === 创建 docker-compose.yml ===
+# 创建 docker-compose.yml
 create_docker_compose() {
     if [[ "$DRY_RUN" == true ]]; then print_info "[Dry-run] 创建 Compose 配置"; return; fi
     local template="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/docker-compose.yml"
@@ -366,7 +366,7 @@ create_docker_compose() {
     cp -- "$template" "$INSTALL_DIR/docker-compose.yml"
 }
 
-# === 创建环境变量文件 ===
+# 创建环境变量文件
 create_env_file() {
     print_header "创建环境变量配置"
     
@@ -389,7 +389,7 @@ EOF
     print_success "环境变量配置创建完成"
 }
 
-# === 主机模式安装（Omnibus 包）===
+# 主机模式安装（Omnibus 包）
 host_install() {
     print_header "主机模式安装（Omnibus 包）"
     
@@ -422,7 +422,7 @@ host_install() {
     fi
 }
 
-# === 检测操作系统 ===
+# 检测操作系统
 detect_os() {
     print_info "检测操作系统..."
     
@@ -445,7 +445,7 @@ detect_os() {
     fi
 }
 
-# === 安装依赖 ===
+# 安装依赖
 install_dependencies() {
     print_header "安装依赖"
     
@@ -470,7 +470,7 @@ install_dependencies() {
     print_success "依赖安装完成"
 }
 
-# === 安装 GitLab 包 ===
+# 安装 GitLab 包
 install_gitlab_package() {
     print_header "下载并安装 GitLab"
     
@@ -496,7 +496,7 @@ install_gitlab_package() {
     print_success "GitLab 安装完成"
 }
 
-# === 配置 GitLab ===
+# 配置 GitLab
 configure_gitlab() {
     print_header "配置 GitLab"
     
@@ -546,7 +546,7 @@ EOF
     print_success "GitLab 配置完成"
 }
 
-# === 创建主机模式脚本 ===
+# 创建主机模式脚本
 create_host_scripts() {
     print_header "创建管理脚本"
     
@@ -583,13 +583,13 @@ EOF
     # 状态脚本
     cat > "$HOME/gitlab/bin/status.sh" << 'EOF'
 #!/bin/bash
-echo "=== GitLab 服务状态 ==="
+echo "GitLab 服务状态"
 gitlab-ctl status
 echo ""
-echo "=== 进程状态 ==="
+echo "进程状态"
 gitlab-ctl proc-status
 echo ""
-echo "=== 磁盘使用 ==="
+echo "磁盘使用"
 df -h /var/opt/gitlab
 EOF
     chmod +x "$HOME/gitlab/bin/status.sh"
@@ -597,7 +597,7 @@ EOF
     print_success "管理脚本创建完成"
 }
 
-# === 创建启动脚本（Docker 模式）===
+# 创建启动脚本（Docker 模式）
 create_startup_script() {
     print_header "创建启动脚本"
     
@@ -660,7 +660,7 @@ EOF
     print_success "启动脚本创建完成"
 }
 
-# === 创建停止脚本（Docker 模式）===
+# 创建停止脚本（Docker 模式）
 create_stop_script() {
     print_header "创建停止脚本"
     
@@ -701,7 +701,7 @@ EOF
     print_success "停止脚本创建完成"
 }
 
-# === 创建状态检查脚本（Docker 模式）===
+# 创建状态检查脚本（Docker 模式）
 create_status_script() {
     print_header "创建状态检查脚本"
     
@@ -722,7 +722,7 @@ INSTALL_DIR="\$(dirname "\$SCRIPT_DIR")"
 
 cd "\$INSTALL_DIR"
 
-echo "=== GitLab 服务状态 ==="
+echo "GitLab 服务状态"
 echo ""
 
 # 检查容器状态
@@ -733,20 +733,20 @@ else
 fi
 
 echo ""
-echo "=== GitLab 访问信息 ==="
+echo "GitLab 访问信息"
 echo "访问地址：http://${GITLAB_DOMAIN}:${GITLAB_PORT}"
 echo "管理员账号：root"
 echo ""
 
-echo "=== 资源使用 ==="
+echo "资源使用"
 docker stats --no-stream gitlab 2>/dev/null || echo "stats 信息不可用"
 
 echo ""
-echo "=== 数据目录大小 ==="
+echo "数据目录大小"
 du -sh "\$INSTALL_DIR/data" 2>/dev/null || echo "无法获取数据目录大小"
 
 echo ""
-echo "=== 最近日志 ==="
+echo "最近日志"
 if docker compose version &> /dev/null; then
     docker compose logs --tail=20 gitlab 2>/dev/null || echo "日志不可用"
 else
@@ -758,7 +758,7 @@ EOF
     print_success "状态检查脚本创建完成"
 }
 
-# === 启动 Docker 服务 ===
+# 启动 Docker 服务
 start_docker_service() {
     print_header "启动 GitLab 服务"
     
@@ -791,7 +791,7 @@ start_docker_service() {
     print_success "GitLab 服务已启动"
 }
 
-# === 启动主机服务 ===
+# 启动主机服务
 start_host_service() {
     print_header "启动 GitLab 服务"
     
@@ -816,7 +816,7 @@ start_host_service() {
     print_success "GitLab 服务已启动"
 }
 
-# === 配置 Docker 自启动 ===
+# 配置 Docker 自启动
 configure_docker_autostart() {
     print_header "配置 Docker 自启动服务"
     
@@ -866,7 +866,7 @@ EOF
     fi
 }
 
-# === 配置主机自启动 ===
+# 配置主机自启动
 configure_host_autostart() {
     print_header "配置主机自启动服务"
     
@@ -886,7 +886,7 @@ configure_host_autostart() {
 }
 
 
-# === 显示安装后信息 ===
+# 显示安装后信息
 show_post_install_info() {
     print_header "安装完成"
     
@@ -960,7 +960,7 @@ EOF
     print_warning "首次登录后请立即修改管理员密码！"
 }
 
-# === 交互式配置（无参数时触发）===
+# 交互式配置（无参数时触发）
 interactive_config() {
     echo ""
     print_header "GitLab 安装配置（交互模式）"
@@ -988,7 +988,7 @@ interactive_config() {
     echo ""
 }
 
-# === 主函数 ===
+# 主函数
 resolve_install_dir() {
     local p="$1" parent leaf
     p="${p/#\~/$HOME}"; [[ "$p" == /* ]] || p="$PWD/$p"

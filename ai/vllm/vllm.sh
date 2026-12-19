@@ -3703,11 +3703,11 @@ echo "测试 vLLM API..."
 echo ""
 
 # 测试模型列表
-echo "=== 模型列表 ==="
+echo "模型列表"
 curl -s http://localhost:${DEFAULT_PORT}/v1/models | python -m json.tool
 
 echo ""
-echo "=== 生成测试 ==="
+echo "生成测试"
 curl -s http://localhost:${DEFAULT_PORT}/v1/completions \\
   -H "Content-Type: application/json" \\
   -d '{
@@ -3718,7 +3718,7 @@ curl -s http://localhost:${DEFAULT_PORT}/v1/completions \\
   }' | python -m json.tool
 
 echo ""
-echo "=== 聊天测试 ==="
+echo "聊天测试"
 curl -s http://localhost:${DEFAULT_PORT}/v1/chat/completions \\
   -H "Content-Type: application/json" \\
   -d '{
@@ -4155,10 +4155,8 @@ main() {
   adopt_existing_engine_from_config
 
   echo ""
-  echo "========================================"
   echo "  vLLM 一键安装配置脚本"
   echo "  引擎: ${ENGINE}"
-  echo "========================================"
   echo ""
   
   detect_os

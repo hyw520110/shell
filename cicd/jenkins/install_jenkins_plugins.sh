@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
-# ============================================================================
 # Jenkins 插件状态、显式 REST 安装与官方管理器下载
-# ============================================================================
 # 用途：批量安装本仓库 Jenkinsfile 所需的全部 Jenkins 插件
 # 默认只读状态；--install 提交安装，--download 下载到新目录；不自动重启。
 
 set -euo pipefail
 
-# ======================== 配置区 ========================
+# 配置区
 JENKINS_URL="${JENKINS_URL:-http://localhost:8080}"
 JENKINS_USER="${JENKINS_USER:-admin}"
 # Jenkins API Token（推荐）或密码；API 不可用时安装失败。
@@ -19,7 +17,6 @@ MODE=status
 OUTPUT_DIR=""
 PLUGIN_MANAGER_JAR=""
 AUTH_DIR=""
-# ========================================================
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -110,7 +107,7 @@ ALL_REQUIRED=(
     "pipeline-utility-steps|pipeline-utility-steps|流水线配套|直接依赖"
 )
 
-# ======================== 函数 ========================
+# 函数
 
 # 获取已安装插件的 shortName 列表（通过 REST API）
 get_installed_plugins() {
@@ -183,7 +180,7 @@ install_plugin_api() {
 # 重启 Jenkins
 
 
-# ======================== 主流程 ========================
+# 主流程
 
 main() {
     command -v python3 >/dev/null || { log_error '缺少 python3'; return 2; }

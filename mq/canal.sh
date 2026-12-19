@@ -19,7 +19,7 @@ CANAL_DATA_DIR="/data/canal"
 CANAL_ADMIN_PORT="8089"
 CANAL_INSTANCE_NAME="example"
 
-echo -e "${GREEN}=== Canal MySQL binlog增量同步工具 安装脚本 ===${NC}"
+echo -e "${GREEN}Canal MySQL binlog增量同步工具 安装脚本${NC}"
 
 # 检查Java环境
 if ! command -v java &> /dev/null; then
@@ -50,7 +50,7 @@ fi
 echo -e "${YELLOW}检测到操作系统: ${OS} ${OS_VERSION}${NC}"
 
 # 提示MySQL配置
-echo -e "${YELLOW}=== MySQL配置要求 ===${NC}"
+echo -e "${YELLOW}MySQL配置要求${NC}"
 echo -e "${YELLOW}1. MySQL需要开启binlog${NC}"
 echo -e "${YELLOW}2. MySQL配置示例:${NC}"
 cat << 'EOF'
@@ -398,7 +398,7 @@ EOF
 rm -rf ${TEMP_DIR}
 
 # 显示安装信息
-echo -e "${GREEN}=== Canal安装完成 ===${NC}"
+echo -e "${GREEN}Canal安装完成${NC}"
 echo -e "安装目录: ${CANAL_INSTALL_DIR}"
 echo -e "数据目录: ${CANAL_DATA_DIR}"
 echo -e "配置目录: ${CANAL_CONF}"

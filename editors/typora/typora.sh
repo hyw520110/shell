@@ -8,7 +8,7 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INSTALL_DIR="/Applications"
 
-# === 公共安装函数（内联，自包含）===
+# 公共安装函数（内联，自包含）
 RED=$'\033[0;31m'; GREEN=$'\033[0;32m'; YELLOW=$'\033[1;33m'; BLUE=$'\033[0;34m'; NC=$'\033[0m'
 log_info()   { echo -e "${BLUE}[INFO]${NC}  $*" >&2; }
 log_warn()   { echo -e "${YELLOW}[WARN]${NC}  $*" >&2; }
@@ -160,7 +160,7 @@ install_app() {
     log_ok "$name 安装完成"
     return 0
 }
-# === 公共安装函数结束 ===
+# 公共安装函数结束
 
 
 APP_NAME="Typora"
@@ -176,7 +176,7 @@ APP_GLOB="Typora.app"
 TARGET="/Applications/Typora.app"
 URL="https://downloads.typora.io/mac/Typora.dmg"
 
-# === 破解 Typora（JS patch + 二进制 patch）===
+# 破解 Typora（JS patch + 二进制 patch）
 # 1. JS patch: LicenseIndex.*.js 中 ecp 解码函数 → 强制返回 [true, 0, false, 0]
 #    + hasActivated 双保险
 # 2. 二进制 patch: shouldPreventLicensePanelShow → 直接返回 YES（阻止弹窗）
@@ -188,7 +188,7 @@ crack_typora() {
     local binary="${TARGET}/Contents/MacOS/Typora"
     local js_ok=false bin_ok=false
 
-    # === 1. JS patch ===
+    # 1. JS patch
     local license_js=""
     for f in "$TARGET/Contents/Resources/TypeMark/page-dist/static/js/LicenseIndex"*.js; do
         [[ -f "$f" ]] && { license_js="$f"; break; }
@@ -216,7 +216,7 @@ crack_typora() {
         js_ok=true
     fi
 
-    # === 2. 二进制 patch ===
+    # 2. 二进制 patch
     if [[ -f "$binary" ]]; then
         local need_patch=false
         local nfat_arch
@@ -267,16 +267,16 @@ with open('$binary', 'wb') as f:
         fi
     fi
 
-    # === 3. 清理旧 RSA 残留 ===
+    # 3. 清理旧 RSA 残留
     rm -f ~/Library/Application\ Support/Typora/license.plist 2>/dev/null || true
     defaults delete abnerworks.Typora typora-license 2>/dev/null || true
     rm -f "${TARGET}/Contents/MacOS/Typora.bak" 2>/dev/null || true
 
-    # === 4. 重新签名 ===
+    # 4. 重新签名
     log_info "重新签名 Typora..."
     codesign --force --deep -s - "$TARGET" 2>/dev/null || log_warn "签名警告（不影响使用）"
 
-    # === 5. 重启 ===
+    # 5. 重启
     open -a "Typora" 2>/dev/null || true
     log_ok "Typora 已破解并重启"
     return 0

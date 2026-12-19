@@ -273,9 +273,7 @@ verify_uninstall() {
 # 显示卸载后信息
 show_post_uninstall_info() {
     echo ""
-    log "========================================="
     log "  Ganache 卸载完成!"
-    log "========================================="
     echo ""
     
     if [[ "$KEEP_CONFIG" == true ]]; then
@@ -295,9 +293,7 @@ show_post_uninstall_info() {
 
 # 主函数
 main() {
-    log "========================================="
     log "  Ganache 卸载脚本"
-    log "========================================="
     
     parse_args "$@"
     

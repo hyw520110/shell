@@ -32,7 +32,7 @@ NC='\033[0m' # No Color
 ACCESS_KEY="$DEFAULT_ACCESS_KEY"
 SECRET_KEY="$DEFAULT_SECRET_KEY"
 
-# === 凭据管理 ===
+# 凭据管理
 # 优先命令行传入值；其次从配置目录隐藏文件读取（重装/重启复用）；
 # 均无则随机生成并写入隐藏文件（权限 600），保证首次安装即强随机凭据
 ensure_secret() {

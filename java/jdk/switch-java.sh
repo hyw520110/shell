@@ -6,11 +6,11 @@
 
 set -euo pipefail
 
-# === 默认配置 ===
+# 默认配置
 DEFAULT_INSTALL_DIR="$HOME/jdk"
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 
-# === 颜色输出 ===
+# 颜色输出
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
@@ -22,7 +22,7 @@ success() { printf "${GREEN}[OK]${NC} %s\n" "$1"; }
 warn()    { printf "${YELLOW}[WARN]${NC} %s\n" "$1"; }
 error()   { printf "${RED}[ERROR]${NC} %s\n" "$1" >&2; }
 
-# === 平台检测 ===
+# 平台检测
 is_mac() { [[ "$(uname -s)" == "Darwin" ]]; }
 
 # 获取真实的 JAVA_HOME（macOS 需指向 Contents/Home）
@@ -71,7 +71,7 @@ safe_sed() {
     rm -f "${file}.bak" 2>/dev/null || true
 }
 
-# === 核心功能 ===
+# 核心功能
 
 # 列出已安装的 JDK
 list_installed_jdks() {
@@ -174,7 +174,7 @@ do_switch() {
     "$new_java_home/bin/java" -version 2>&1 | head -3
 }
 
-# === 命令实现 ===
+# 命令实现
 
 cmd_list() {
     info "已安装的 JDK 版本 ($INSTALL_DIR):"
@@ -265,7 +265,7 @@ cmd_interactive() {
     do_switch "$target_version" "$INSTALL_DIR"
 }
 
-# === 帮助信息 ===
+# 帮助信息
 show_help() {
     cat << EOF
 JDK 版本切换脚本
@@ -294,7 +294,7 @@ JDK 版本切换脚本
 EOF
 }
 
-# === 参数解析 ===
+# 参数解析
 main() {
     local action="interactive"
     local target_version=""

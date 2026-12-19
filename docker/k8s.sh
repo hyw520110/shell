@@ -414,7 +414,7 @@ main() {
         start_cluster
         verify_installation
 
-        echo -e "\n${GREEN}===== 安装完成 ====${NC}"
+        echo -e "\n${GREEN}安装完成${NC}"
         echo -e "运行以下命令配置shell环境:"
         echo -e "  Linux/macOS: eval \$(minikube docker-env)"
         echo -e "管理集群:"
@@ -424,7 +424,7 @@ main() {
         echo -e "访问控制台: minikube dashboard"
         echo -e "${YELLOW}注意: 如果使用非root用户运行，某些操作可能需要sudo权限${NC}"
     else
-        echo -e "\n${GREEN}===== 工具安装完成 ====${NC}"
+        echo -e "\n${GREEN}工具安装完成${NC}"
         echo -e "要启动集群，请运行: minikube start --driver=$driver_type"
     fi
 }

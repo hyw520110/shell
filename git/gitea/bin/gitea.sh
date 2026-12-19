@@ -5,7 +5,7 @@
 # 支持 Docker Compose 和主机系统两种安装模式
 # Docker 已安装则优先 Docker Compose，否则主机系统模式
 
-# === 颜色定义（放在最前面，确保 sudo 执行时也能使用）===
+# 颜色定义（放在最前面，确保 sudo 执行时也能使用）
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -14,7 +14,7 @@ readonly CYAN='\033[0;36m'
 readonly BOLD='\033[1m'
 readonly NC='\033[0m'
 
-# === 日志函数 ===
+# 日志函数
 log() { echo "[$(date +'%Y-%m-%d %H:%M:%S')] $*"; }
 print_header() { echo -e "${CYAN}${BOLD}>>> $*${NC}"; }
 print_info() { echo -e "${BLUE}[INFO]${NC} $*"; }
@@ -22,7 +22,7 @@ print_success() { echo -e "${GREEN}[SUCCESS]${NC} $*"; }
 print_warn() { echo -e "${YELLOW}[WARN]${NC} $*"; }
 print_error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 
-# === 自动 sudo 提权（仅 Linux 系统需要）===
+# 自动 sudo 提权（仅 Linux 系统需要）
 # macOS 上 Homebrew 安装在用户目录，不需要 root 权限
 if [[ $EUID -ne 0 ]]; then
     if [[ "$OSTYPE" == "darwin"* ]]; then
@@ -38,7 +38,7 @@ set -e
 set -u
 set -o pipefail
 
-# === 常量与路径定义 ===
+# 常量与路径定义
 readonly GITEA_BIN_NAME="gitea"
 readonly RECOMMENDED_USER="git"
 readonly RECOMMENDED_SSH_PORT="2222"
@@ -89,7 +89,7 @@ find_active_gitea_root() {
     echo "$DEFAULT_HOME_DIR"
 }
 
-# === 基础信息获取 ===
+# 基础信息获取
 get_latest_gitea_version() {
     local version
     version=$(curl -sL https://api.github.com/repos/go-gitea/gitea/releases/latest | grep '"tag_name":' | cut -d'"' -f4 | sed 's/^v//')
@@ -107,7 +107,7 @@ readonly DEFAULT_GITEA_DB="sqlite3"
 readonly INSTALL_DIR=$(find_active_gitea_root)
 readonly GITEA_USER="$RECOMMENDED_USER"
 
-# === 检测配置是否符合推荐标准 ===
+# 检测配置是否符合推荐标准
 # 返回值: 0=健康, 1=需要优化
 check_config_health() {
     local ini=$1
@@ -143,13 +143,13 @@ check_config_health() {
     return 0
 }
 
-# === 生成随机密码 ===
+# 生成随机密码
 generate_random_password() {
     openssl rand -base64 12 2>/dev/null || tr -dc 'a-zA-Z0-9' < /dev/urandom | head -c 16
 }
 readonly DEFAULT_ROOT_PASSWORD=$(generate_random_password)
 
-# === 全局变量 ===
+# 全局变量
 INSTALL_MODE="auto"
 GITEA_DOMAIN="$DEFAULT_GITEA_DOMAIN"
 GITEA_PORT="$DEFAULT_GITEA_PORT"
@@ -161,7 +161,7 @@ AUTO_START=true
 # SSH 模式: "builtin"=内置SSH服务器(方案1), "system"=系统SSH(方案2)
 GITEA_SSH_MODE="system"
 
-# === 辅助工具函数 ===
+# 辅助工具函数
 sed_i() {
     if [[ "$(uname -s)" == "Darwin" ]]; then
         sed -i '' "$@"
@@ -360,7 +360,7 @@ restart_macos_launchdaemon() {
     start_macos_launchdaemon
 }
 
-# === 获取网络接口信息（macOS）===
+# 获取网络接口信息（macOS）
 get_network_interfaces_macos() {
     local result=""
     # 获取所有网络接口（排除 lo 开头的回环接口）
@@ -395,7 +395,7 @@ get_network_interfaces_macos() {
     printf "%s" "$result"
 }
 
-# === 获取网络接口信息（Linux）===
+# 获取网络接口信息（Linux）
 get_network_interfaces_linux() {
     local result=""
     local interfaces=""
@@ -426,7 +426,7 @@ get_network_interfaces_linux() {
     echo -e "$result"
 }
 
-# === 获取本地 IP（支持多网卡选择，显示接口名和状态）===
+# 获取本地 IP（支持多网卡选择，显示接口名和状态）
 # 注意: 交互式信息输出到 stderr，仅最终 IP 输出到 stdout
 get_local_ip() {
     local interfaces_info=""
@@ -513,7 +513,7 @@ get_local_ip() {
     fi
 }
 
-# === 检测 hosts 文件中是否已配置指定域名 ===
+# 检测 hosts 文件中是否已配置指定域名
 check_hosts_entry() {
     local domain="$1"
     if grep -qE "^[^#]*\s${domain}(\s|$)" /etc/hosts 2>/dev/null; then
@@ -522,7 +522,7 @@ check_hosts_entry() {
     return 1  # 不存在
 }
 
-# === 添加 hosts 记录（需要提权）===
+# 添加 hosts 记录（需要提权）
 add_hosts_entry() {
     local ip="$1"
     local domain="$2"
@@ -552,7 +552,7 @@ add_hosts_entry() {
     fi
 }
 
-# === 检测操作系统 ===
+# 检测操作系统
 detect_os() {
     if [[ "$OSTYPE" == "darwin"* ]]; then
         echo "macos"
@@ -565,7 +565,7 @@ detect_os() {
     fi
 }
 
-# === 检测架构 ===
+# 检测架构
 detect_arch() {
     case "$(uname -m)" in
         x86_64) echo "amd64" ;;
@@ -574,7 +574,7 @@ detect_arch() {
     esac
 }
 
-# === 检查 Docker ===
+# 检查 Docker
 check_docker() {
     if command -v docker &> /dev/null && docker info &> /dev/null; then
         return 0
@@ -582,7 +582,7 @@ check_docker() {
     return 1
 }
 
-# === 检查 docker-compose ===
+# 检查 docker-compose
 check_docker_compose() {
     if docker compose version &> /dev/null; then
         return 0
@@ -592,7 +592,7 @@ check_docker_compose() {
     return 1
 }
 
-# === 显示帮助 ===
+# 显示帮助
 show_help() {
     cat << 'EOF'
 Gitea 一键安装配置脚本
@@ -618,7 +618,7 @@ Gitea 是轻量级自托管 Git 服务，类似 GitHub/GitLab，但更轻量。
 EOF
 }
 
-# === 交互式配置 ===
+# 交互式配置
 interactive_config() {
     # 支持非交互模式
     if [[ "${GITEA_NON_INTERACTIVE:-false}" == "true" ]]; then
@@ -669,7 +669,7 @@ interactive_config() {
     echo ""
 }
 
-# === 显示安装配置 ===
+# 显示安装配置
 show_config() {
     echo "安装配置:"
     echo "  安装模式：$INSTALL_MODE"
@@ -689,7 +689,7 @@ show_config() {
     echo ""
 }
 
-# === 检查前置条件 ===
+# 检查前置条件
 check_prerequisites() {
     print_header "检查前置条件"
 
@@ -735,7 +735,7 @@ check_prerequisites() {
     done
 }
 
-# === Docker Compose 安装 ===
+# Docker Compose 安装
 install_docker() {
     print_header "Docker Compose 模式安装"
 
@@ -834,7 +834,7 @@ EOF
     print_success "Gitea 启动完成"
 }
 
-# === 系统用户管理 ===
+# 系统用户管理
 setup_system_user() {
     print_info "检测系统用户 $GITEA_USER..."
     
@@ -875,7 +875,7 @@ setup_system_user() {
     fi
 }
 
-# === 主机模式安装 ===
+# 主机模式安装
 install_host() {
     print_header "主机模式安装"
 
@@ -969,7 +969,7 @@ EOF
     fi
 }
 
-# === macOS Homebrew 安装 ===
+# macOS Homebrew 安装
 install_host_macos_brew() {
     print_info "使用 Homebrew 安装 Gitea..."
 
@@ -1066,7 +1066,7 @@ EOF
     fi
 }
 
-# === 更新 Gitea 配置为系统 SSH 模式 ===
+# 更新 Gitea 配置为系统 SSH 模式
 update_gitea_config_for_system_ssh() {
     local app_ini="$1"
     print_info "更新 Gitea 配置为系统 SSH 模式..."
@@ -1093,7 +1093,7 @@ update_gitea_config_for_system_ssh() {
     print_success "Gitea 配置已更新为系统 SSH 模式"
 }
 
-# === 根据 SSH 模式更新 Gitea 配置 ===
+# 根据 SSH 模式更新 Gitea 配置
 update_gitea_config_for_ssh_mode() {
     local app_ini="$1"
     local start_ssh_server="false"
@@ -1123,7 +1123,7 @@ update_gitea_config_for_ssh_mode() {
     print_success "Gitea 配置已更新为 ${GITEA_SSH_MODE} SSH 模式"
 }
 
-# === macOS 手动安装 (无 Homebrew) ===
+# macOS 手动安装 (无 Homebrew)
 install_host_macos() {
     local gitea_path="$1"
 
@@ -1175,7 +1175,7 @@ EOF
     print_success "Gitea 启动完成"
 }
 
-# === Linux 主机安装 ===
+# Linux 主机安装
 install_host_linux() {
     local gitea_path="$1"
 
@@ -1220,7 +1220,7 @@ EOF
     print_success "Gitea 启动完成"
 }
 
-# === 显示安装完成信息 ===
+# 显示安装完成信息
 show_post_install_info() {
     print_header "安装完成"
 
@@ -1333,7 +1333,7 @@ show_post_install_info() {
     echo "  https://docs.gitea.com/"
 }
 
-# === 卸载 ===
+# 卸载
 uninstall_gitea() {
     print_header "卸载 Gitea"
 
@@ -1367,7 +1367,7 @@ uninstall_gitea() {
     print_success "Gitea 已卸载"
 }
 
-# === 辅助工具函数 ===
+# 辅助工具函数
 sed_i() {
     if [[ "$(uname -s)" == "Darwin" ]]; then
         sed -i '' "$@"
@@ -1404,7 +1404,7 @@ restart_gitea_service() {
     esac
 }
 
-# === 检测服务是否运行 ===
+# 检测服务是否运行
 is_running() {
     local ini
     ini=$(find_active_app_ini)
@@ -1441,7 +1441,7 @@ is_running() {
     return 1
 }
 
-# === 启动服务 ===
+# 启动服务
 start_gitea() {
     local ini
     ini=$(find_active_app_ini)
@@ -1465,7 +1465,7 @@ start_gitea() {
     print_success "Gitea 启动命令已发出"
 }
 
-# === 停止服务 ===
+# 停止服务
 stop_gitea() {
     local ini
     ini=$(find_active_app_ini)
@@ -1489,7 +1489,7 @@ stop_gitea() {
     print_success "Gitea 已停止"
 }
 
-# === 查看状态 ===
+# 查看状态
 show_status() {
     print_header "Gitea 状态"
     local ini=$(find_active_app_ini)
@@ -1512,7 +1512,7 @@ show_status() {
     fi
 }
 
-# === 修复/优化现有配置 ===
+# 修复/优化现有配置
 repair_config() {
     print_header "修复/优化现有配置"
     
@@ -1563,7 +1563,7 @@ repair_config() {
     print_success "配置修复与优化完成！"
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     echo -e "${CYAN}${BOLD}>>> Gitea 安装脚本${NC}"
 

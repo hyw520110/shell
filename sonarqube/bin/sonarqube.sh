@@ -6,7 +6,7 @@
 
 set -euo pipefail
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -15,7 +15,7 @@ readonly CYAN='\033[0;36m'
 readonly BOLD='\033[1m'
 readonly NC='\033[0m'
 
-# === 常量定义 ===
+# 常量定义
 readonly SONARQUBE_VERSION="25.7.0.110598"
 readonly SONARQUBE_IMAGE="sonarqube"
 readonly SONARQUBE_ZH_PLUGIN_VERSION="25.7"
@@ -64,7 +64,7 @@ ops_external_dir() {
 }
 
 
-# === 全局变量 ===
+# 全局变量
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 SONARQUBE_PORT="$DEFAULT_SONARQUBE_PORT"
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads}"
@@ -87,7 +87,7 @@ normalize_install_dir() {
     fi
 }
 
-# === 工具函数 ===
+# 工具函数
 print_info() {
     echo -e "${BLUE}[INFO]${NC} $*"
 }
@@ -108,7 +108,7 @@ print_header() {
     echo -e "${CYAN}${BOLD}>>> $*${NC}"
 }
 
-# === 显示帮助信息 ===
+# 显示帮助信息
 show_usage() {
     cat << 'EOF'
 SonarQube一键安装配置脚本
@@ -159,7 +159,7 @@ SonarQube是一个开源的代码质量平台，用于检测代码中的bug、�
 EOF
 }
 
-# === 解析命令行参数 ===
+# 解析命令行参数
 parse_arguments() {
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -217,7 +217,7 @@ parse_arguments() {
     done
 }
 
-# === 检测已安装的 SonarQube ===
+# 检测已安装的 SonarQube
 detect_installed_sonarqube() {
     local installed_version=""
     
@@ -252,7 +252,7 @@ detect_installed_sonarqube() {
     return 1
 }
 
-# === 显示状态 ===
+# 显示状态
 show_status() {
     print_header "SonarQube 安装状态"
     echo ""
@@ -303,7 +303,7 @@ show_status() {
     fi
 }
 
-# === 检查系统要求 ===
+# 检查系统要求
 check_system_requirements() {
     if [ "$(uname -s)" != "Linux" ]; then
         print_info "非 Linux 系统，跳过 vm.max_map_count 检查"
@@ -331,7 +331,7 @@ check_system_requirements() {
     fi
 }
 
-# === 检查Docker ===
+# 检查Docker
 docker_available() {
     command -v docker &>/dev/null && docker info &>/dev/null
 }
@@ -346,7 +346,7 @@ check_docker() {
     print_info "检测到Docker: $(docker --version)"
 }
 
-# === 检查Docker Compose ===
+# 检查Docker Compose
 check_docker_compose() {
     if command -v docker-compose &> /dev/null; then
         print_info "检测到Docker Compose: $(docker-compose --version)"
@@ -361,7 +361,7 @@ check_docker_compose() {
     fi
 }
 
-# === 创建Docker Compose配置 ===
+# 创建Docker Compose配置
 create_docker_compose() {
     print_header "创建Docker Compose配置..."
     
@@ -444,7 +444,7 @@ copy_bin_scripts() {
     # 安装后的入口可独立运行（路径保护函数已内联）。
 }
 
-# === 下载文件通用函数 ===
+# 下载文件通用函数
 download_file() {
     local url="$1" output="$2"
     local output_dir="$(dirname "$output")"
@@ -482,7 +482,7 @@ download_file() {
     return 1
 }
 
-# === 重启 SonarQube ===
+# 重启 SonarQube
 restart_sonarqube() {
     if [ "$DRY_RUN" = true ]; then
         print_info "[Dry-run] 将重启 SonarQube"
@@ -519,7 +519,7 @@ restart_sonarqube() {
     print_warning "未找到可用启动脚本，插件将在下次启动 SonarQube 时生效"
 }
 
-# === 安装中文汉化插件 ===
+# 安装中文汉化插件
 install_zh_plugin() {
     print_header "安装 SonarQube 中文汉化插件..."
     print_info "插件版本: $SONARQUBE_ZH_PLUGIN_VERSION"
@@ -550,7 +550,7 @@ install_zh_plugin() {
     restart_sonarqube
 }
 
-# === 主机模式安装 ===
+# 主机模式安装
 install_host_sonarqube() {
     print_header "使用主机系统安装模式..."
 
@@ -613,7 +613,7 @@ install_host_sonarqube() {
     print_success "SonarQube 主机模式安装完成"
 }
 
-# === 更新 SonarQube ===
+# 更新 SonarQube
 update_sonarqube() {
     print_header "更新 SonarQube..."
     
@@ -657,7 +657,7 @@ update_sonarqube() {
     fi
 }
 
-# === 安装SonarQube ===
+# 安装SonarQube
 install_sonarqube() {
     print_info "准备安装 SonarQube"
     print_info "版本: $SONARQUBE_VERSION"
@@ -698,7 +698,7 @@ install_sonarqube() {
     print_success "SonarQube安装完成"
 }
 
-# === 验证安装 ===
+# 验证安装
 verify_installation() {
     print_header "验证安装..."
     
@@ -724,7 +724,7 @@ verify_installation() {
     return 0
 }
 
-# === 卸载SonarQube ===
+# 卸载SonarQube
 uninstall_sonarqube() {
     print_header "卸载SonarQube..."
     
@@ -766,7 +766,7 @@ uninstall_sonarqube() {
     print_success "SonarQube卸载完成"
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     print_header "SonarQube一键安装配置脚本"
     
@@ -826,5 +826,5 @@ main() {
     print_info "  cd $INSTALL_DIR && ./bin/startup.sh"
 }
 
-# === 执行主函数 ===
+# 执行主函数
 main "$@"

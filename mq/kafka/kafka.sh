@@ -7,7 +7,7 @@ set -e
 set -u
 set -o pipefail
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -16,7 +16,7 @@ readonly CYAN='\033[0;36m'
 readonly BOLD='\033[1m'
 readonly NC='\033[0m'
 
-# === 常量定义 ===
+# 常量定义
 readonly KAFKA_VERSION="3.7.0"
 readonly ZOOKEEPER_VERSION="3.9.2"
 readonly KAFKA_IMAGE="apache/kafka"
@@ -27,7 +27,7 @@ readonly DEFAULT_INSTALL_DIR="$HOME/kafka"
 readonly DOCKER_COMPOSE_FILE="docker-compose.yml"
 readonly SERVICE_NAME="kafka"
 
-# === 全局变量 ===
+# 全局变量
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 KAFKA_PORT="$DEFAULT_KAFKA_PORT"
 ZOOKEEPER_PORT="$DEFAULT_ZOOKEEPER_PORT"
@@ -37,7 +37,7 @@ UNINSTALL_MODE=false
 AUTO_START=false
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads}"
 
-# === 工具函数 ===
+# 工具函数
 print_info() {
     echo -e "${BLUE}[INFO]${NC} $*"
 }
@@ -58,7 +58,7 @@ print_header() {
     echo -e "${CYAN}${BOLD}>>> $*${NC}"
 }
 
-# === 自动特权提升 ===
+# 自动特权提升
 require_root() {
     if [[ $EUID -ne 0 ]]; then
         echo "需要root权限，正在提权..."
@@ -66,7 +66,7 @@ require_root() {
     fi
 }
 
-# === 显示帮助信息 ===
+# 显示帮助信息
 show_usage() {
     cat << 'EOF'
 Kafka 一键安装配置脚本
@@ -103,7 +103,7 @@ Apache Kafka 是高吞吐量的分布式消息队列系统，广泛用于日志�
 EOF
 }
 
-# === 解析命令行参数 ===
+# 解析命令行参数
 parse_arguments() {
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -152,7 +152,7 @@ parse_arguments() {
     done
 }
 
-# === 检查前置条件 ===
+# 检查前置条件
 check_prerequisites() {
     print_header "检查前置条件"
     
@@ -192,7 +192,7 @@ check_prerequisites() {
     fi
 }
 
-# === 创建安装目录 ===
+# 创建安装目录
 create_directories() {
     print_header "创建安装目录"
     
@@ -205,7 +205,7 @@ create_directories() {
     print_success "目录创建完成：$INSTALL_DIR"
 }
 
-# === 下载文件通用函数 ===
+# 下载文件通用函数
 download_file() {
     local url="$1"
     local output="$2"
@@ -271,7 +271,7 @@ verify_archive() {
     [ -s "$archive" ] && tar -tzf "$archive" >/dev/null 2>&1
 }
 
-# === 主机模式安装 Kafka ===
+# 主机模式安装 Kafka
 install_host_kafka() {
     print_header "使用主机系统安装模式..."
 
@@ -403,7 +403,7 @@ EOF
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 INSTALL_DIR="$(dirname "$SCRIPT_DIR")"
 
-echo "=== Kafka 服务状态 ==="
+echo "Kafka 服务状态"
 if pgrep -f "kafka-server-start" > /dev/null 2>&1; then
     echo "Kafka: 运行中"
 else
@@ -417,14 +417,14 @@ else
 fi
 
 echo ""
-echo "=== 端口监听 ==="
+echo "端口监听"
 if command -v lsof >/dev/null 2>&1; then
     lsof -i :9092 -sTCP:LISTEN 2>/dev/null || echo "端口 9092: 未监听"
     lsof -i :2181 -sTCP:LISTEN 2>/dev/null || echo "端口 2181: 未监听"
 fi
 
 echo ""
-echo "=== 最近日志 ==="
+echo "最近日志"
 tail -n 5 "$INSTALL_DIR/logs/server.log" 2>/dev/null || echo "暂无日志"
 EOF
     chmod +x "$INSTALL_DIR/bin/status.sh"
@@ -432,7 +432,7 @@ EOF
     print_success "Kafka 主机模式安装完成"
 }
 
-# === 创建 Docker Compose 文件 ===
+# 创建 Docker Compose 文件
 create_docker_compose() {
     print_header "创建 Docker Compose 配置文件"
     
@@ -516,7 +516,7 @@ EOF
     print_success "Docker Compose 文件创建完成"
 }
 
-# === 创建启动脚本 ===
+# 创建启动脚本
 create_startup_script() {
     print_header "创建启动脚本"
     
@@ -580,7 +580,7 @@ EOF
     print_success "启动脚本创建完成"
 }
 
-# === 创建停止脚本 ===
+# 创建停止脚本
 create_stop_script() {
     print_header "创建停止脚本"
     
@@ -619,7 +619,7 @@ EOF
     print_success "停止脚本创建完成"
 }
 
-# === 创建状态检查脚本 ===
+# 创建状态检查脚本
 create_status_script() {
     print_header "创建状态检查脚本"
     
@@ -638,7 +638,7 @@ INSTALL_DIR="$(dirname "$SCRIPT_DIR")"
 
 cd "$INSTALL_DIR"
 
-echo "=== Kafka 服务状态 ==="
+echo "Kafka 服务状态"
 echo ""
 
 # 检查容器状态
@@ -649,7 +649,7 @@ else
 fi
 
 echo ""
-echo "=== 资源使用 ==="
+echo "资源使用"
 if command -v docker compose &> /dev/null; then
     docker compose top 2>/dev/null || echo "top 信息不可用"
 else
@@ -657,7 +657,7 @@ else
 fi
 
 echo ""
-echo "=== 最近日志 ==="
+echo "最近日志"
 if command -v docker compose &> /dev/null; then
     docker compose logs --tail=20
 else
@@ -669,7 +669,7 @@ EOF
     print_success "状态检查脚本创建完成"
 }
 
-# === 配置自启动服务 ===
+# 配置自启动服务
 configure_autostart() {
     print_header "配置自启动服务"
     
@@ -688,7 +688,7 @@ configure_autostart() {
     fi
 }
 
-# === 配置 systemd 服务 ===
+# 配置 systemd 服务
 configure_systemd() {
     print_info "配置 systemd 服务"
     
@@ -734,7 +734,7 @@ EOF
     fi
 }
 
-# === 启动服务 ===
+# 启动服务
 start_service() {
     print_header "启动 Kafka 服务"
     
@@ -766,7 +766,7 @@ start_service() {
     print_success "Kafka 服务已启动"
 }
 
-# === 卸载 Kafka ===
+# 卸载 Kafka
 uninstall_kafka() {
     print_header "卸载 Kafka"
     
@@ -811,7 +811,7 @@ uninstall_kafka() {
     print_success "Kafka 卸载完成"
 }
 
-# === 显示安装后信息 ===
+# 显示安装后信息
 show_post_install_info() {
     print_header "安装完成"
 
@@ -884,7 +884,7 @@ EOF
     echo -e "${CYAN}更多信息请访问：https://kafka.apache.org/${NC}"
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     print_header "Apache Kafka 安装脚本"
     

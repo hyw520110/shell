@@ -399,7 +399,7 @@ _menu_select_impl() {
 
         local _show_all_grid=false
 
-        # ==== 2. 顶部滚动提示 ====
+        # 2. 顶部滚动提示
         if [[ "$_show_all_grid" != "true" ]]; then
             if [[ $_top_ind -eq 1 ]]; then
                 printf "\r%b\n" "${GRAY}  ↑ 向上还有 ${scroll_offset} 项${NC}" >&2
@@ -407,7 +407,7 @@ _menu_select_impl() {
                 ((_list_printed++))
             fi
 
-            # ==== 3. 渲染可见列表项 ====
+            # 3. 渲染可见列表项
             local _last_header=-1
             local in_header=false
             local _vi=$scroll_offset
@@ -517,7 +517,7 @@ _menu_select_impl() {
                 ((_vi++))
             done
 
-            # ==== 4. 底部滚动提示 ====
+            # 4. 底部滚动提示
             if [[ "$_has_more_below" == "true" ]]; then
                 printf "\r%b\n" "${GRAY}  ↓ 向下还有 $((_lcnt - _vi)) 项${NC}" >&2
                 ((_lines_printed++))
@@ -525,7 +525,7 @@ _menu_select_impl() {
             fi
         fi
 
-        # ==== 5. 填充空行（保持底部对齐）====
+        # 5. 填充空行（保持底部对齐）
         if [[ "$_alt_screen_active" == "true" ]]; then
             while [[ "$_show_all_fits" != "true" && $_list_printed -lt $list_h ]]; do
                 printf "\r\n" >&2

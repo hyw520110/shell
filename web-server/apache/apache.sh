@@ -578,9 +578,7 @@ EOF
     fi
     
     echo ""
-    echo "=========================================="
     echo "Apache HTTP Server 安装完成！"
-    echo "=========================================="
     echo "安装目录: $apache_home"
     echo "配置文件: $apache_home/conf/httpd.conf"
     echo "日志目录: $apache_home/logs"
@@ -595,14 +593,11 @@ EOF
     echo "  版本: $apache_home/bin/httpd -v"
     echo ""
     echo "访问地址: http://localhost:8080"
-    echo "=========================================="
 }
 
 # 主程序
 main() {
-    echo "=========================================="
     echo "Apache HTTP Server 一键安装、配置脚本"
-    echo "=========================================="
     echo ""
     
     # 检测操作系统

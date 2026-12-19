@@ -9,9 +9,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # 获取当前 shell 进程组 ID，用于清理所有子进程
 MAIN_PID=$$
 
-# ==============================================================================
 # 1. 核心安全边界配置 (Global Constants)
-# ==============================================================================
 readonly MIN_USERS=1                # 最少 1 个用户
 readonly MAX_USERS_DEFAULT=50000    # 单机/集群安全上限 5万
 readonly MIN_DURATION=10            # 最短压测 10 秒
@@ -23,9 +21,7 @@ readonly MAX_MULT=5.0               # 最大递进倍率 5.0x
 readonly MIN_MEM_CRITICAL=50         # 内存低于 50MB 强制退出 (极端情况)
 readonly MIN_MEM_WARN=1024          # 内存低于 1GB 发出警告 (发出建议提示)
 
-# ==============================================================================
 # 2. 基础路径与默认值
-# ==============================================================================
 VENV_PATH="$HOME/.locust-env"
 VENV_PYTHON="$VENV_PATH/bin/python3"
 BASE_REPORT_DIR="$HOME/locust_reports"  # 报告目录改到用户主目录
@@ -58,9 +54,7 @@ SESSION_START_TIME=""
 ITERATION_DURATIONS=()
 CONCURRENT_HISTORY=()
 
-# ==============================================================================
 # 3. 辅助函数定义 (置于头部以便全局调用)
-# ==============================================================================
 
 log_info() { echo -e "\033[0;32m[INFO]  $1\033[0m"; }
 log_warn() { echo -e "\033[0;33m[WARN]  $1\033[0m"; }
@@ -296,9 +290,8 @@ show_duration_summary() {
     local session_end_time=$(date +%s)
     [ -z "$SESSION_START_TIME" ] && return
     local total_duration=$((session_end_time - SESSION_START_TIME))
-    echo -e "\n=============================================================================="
+    echo -e "\n"
     echo "⏱️  压测耗时汇总报告 | 标签: $SESSION_LABEL"
-    echo "=============================================================================="
     echo "任务开始时间: $(date -r $SESSION_START_TIME '+%Y-%m-%d %H:%M:%S')"
     echo ""
     echo "各轮次执行明细:"
@@ -309,7 +302,6 @@ show_duration_summary() {
     done
     echo "------------------------------------------------------------------------------"
     echo "总运行耗时: $(format_duration $total_duration)"
-    echo "=============================================================================="
 }
 
 show_help() {
@@ -342,9 +334,7 @@ show_help() {
     exit 0
 }
 
-# ==============================================================================
 # 4. 参数解析与执行入口
-# ==============================================================================
 
 while getopts "hH:u:t:r:m:c:L:S:F:w:M:W:P:A:dxq" opt; do
     case $opt in
@@ -440,9 +430,8 @@ while true; do
     REPORT_BASE="${REPORT_DIR}/${DOMAIN}_u${CURRENT_USERS}_i${ITER}_$(date +%H%M%S)"
     CSV_STATS="${REPORT_BASE}_stats.csv"
     
-    echo -e "\n=============================================================================="
+    echo -e "\n"
     echo -e "\033[1;35m🚀 [轮次 $ITER] 并发: $CURRENT_USERS | 时长: ${CURRENT_RUN_TIME}s | 标签: $SESSION_LABEL\033[0m"
-    echo "=============================================================================="
     
     T_START=$(date +%s)
     v_locust="$VENV_PATH/bin/locust"

@@ -86,9 +86,7 @@ check_installed() {
 
 # 打印状态信息
 print_status() {
-    echo -e "${BLUE}============================================${NC}"
     echo -e "${BLUE}  MOSS-TTS-Nano 安装管理${NC}"
-    echo -e "${BLUE}============================================${NC}"
     echo ""
 }
 
@@ -202,9 +200,7 @@ create_dirs() {
 # 安装完成信息
 print_install_complete() {
     echo ""
-    echo -e "${GREEN}============================================${NC}"
     echo -e "${GREEN}  MOSS-TTS-Nano 安装完成！${NC}"
-    echo -e "${GREEN}============================================${NC}"
     echo ""
     echo -e "使用方法："
     echo -e "  1. 激活虚拟环境："

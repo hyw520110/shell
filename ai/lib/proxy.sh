@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# ==================== 代理检测模块 ====================
+# 代理检测模块
 # 代理相关变量已在首次引用时初始化
 # 这里提供检测和验证功能
 
@@ -169,7 +169,7 @@ check_proxy_connectivity() {
     return 0
 }
 
-# ==================== GitHub 镜像源模块 ====================
+# GitHub 镜像源模块
 
 # GitHub 镜像源全局常量（可在 global.json 中覆盖）
 # 使用方法: ${GITHUB_MIRROR_RAW}/user/repo/branch/path

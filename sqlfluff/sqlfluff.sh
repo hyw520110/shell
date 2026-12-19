@@ -7,18 +7,18 @@ set -euo pipefail
 # 非交互 SSH 默认 PATH 往往不加载 Homebrew / 用户 bin。
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:$PATH"
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
 readonly BLUE='\033[0;34m'
 readonly NC='\033[0m'
 
-# === 常量定义 ===
+# 常量定义
 readonly DEFAULT_INSTALL_DIR="$HOME/.local/share/sqlfluff"
 readonly DEFAULT_CONFIG_FILE="$HOME/.sqlfluff"
 
-# === 全局变量 ===
+# 全局变量
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 CONFIG_FILE="$DEFAULT_CONFIG_FILE"
 DRY_RUN=false
@@ -29,13 +29,13 @@ AUTO_CONFIG=true
 SQLFLUFF_BIN=""
 WITH_DBT=false
 
-# === 工具函数 ===
+# 工具函数
 info() { echo -e "${BLUE}[INFO]${NC} $*"; }
 success() { echo -e "${GREEN}[SUCCESS]${NC} $*"; }
 warn() { echo -e "${YELLOW}[WARN]${NC} $*"; }
 error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 
-# === 显示帮助 ===
+# 显示帮助
 show_usage() {
     cat << 'EOF'
 SQLFluff 安装脚本
@@ -87,7 +87,7 @@ SQLFluff 是一个 SQL linter 和格式化工具，用于检查和修复 SQL 代
 EOF
 }
 
-# === 解析参数 ===
+# 解析参数
 parse_args() {
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -136,7 +136,7 @@ parse_args() {
     done
 }
 
-# === 检查 Python ===
+# 检查 Python
 check_python() {
     if ! command -v python3 &>/dev/null; then
         error "未找到 Python 3"
@@ -158,7 +158,7 @@ check_python() {
     success "检测到 Python: $python_version"
 }
 
-# === 检查 pip ===
+# 检查 pip
 check_pip() {
     if ! python3 -m pip --version &>/dev/null; then
         warn "当前 Python 全局 pip 不可用；将使用虚拟环境自带 pip"
@@ -168,7 +168,7 @@ check_pip() {
     success "检测到 pip"
 }
 
-# === 隔离安装路径 ===
+# 隔离安装路径
 venv_dir() {
     printf '%s\n' "$INSTALL_DIR/venv"
 }
@@ -244,7 +244,7 @@ ensure_user_bin_path() {
     fi
 }
 
-# === 检测已安装的 SQLFluff ===
+# 检测已安装的 SQLFluff
 detect_installed_sqlfluff() {
     local installed_version=""
     local candidates=()
@@ -279,7 +279,7 @@ detect_installed_sqlfluff() {
     return 1
 }
 
-# === 获取最新版本 ===
+# 获取最新版本
 get_latest_version() {
     local latest_version=""
     local pip_cmd="python3 -m pip"
@@ -293,7 +293,7 @@ get_latest_version() {
     echo "$latest_version"
 }
 
-# === 安装 SQLFluff ===
+# 安装 SQLFluff
 install_sqlfluff() {
     info "安装 SQLFluff..."
     
@@ -386,7 +386,7 @@ install_sqlfluff() {
     fi
 }
 
-# === 更新 SQLFluff ===
+# 更新 SQLFluff
 update_sqlfluff() {
     local current_version=""
     detect_installed_sqlfluff >/dev/null 2>&1 || true
@@ -442,7 +442,7 @@ update_sqlfluff() {
     fi
 }
 
-# === 创建默认配置 ===
+# 创建默认配置
 create_default_config() {
     if [[ -f "$CONFIG_FILE" ]]; then
         info "配置文件已存在: $CONFIG_FILE"
@@ -512,7 +512,7 @@ EOF
     success "创建默认配置: $CONFIG_FILE"
 }
 
-# === 显示状态 ===
+# 显示状态
 show_status() {
     info "SQLFluff 安装状态"
     echo ""
@@ -555,7 +555,7 @@ show_status() {
     info "  venv: $(venv_dir)"
 }
 
-# === 卸载 ===
+# 卸载
 uninstall_sqlfluff() {
     info "卸载 SQLFluff..."
     
@@ -582,7 +582,7 @@ uninstall_sqlfluff() {
     fi
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     parse_args "$@"
     

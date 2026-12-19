@@ -21,7 +21,7 @@ DORIS_FE_HTTP_PORT="8030"
 DORIS_FE_QUERY_PORT="9030"
 DORIS_BE_PORT="9060"
 
-echo -e "${GREEN}=== Apache Doris 实时分析数据库 安装脚本 ===${NC}"
+echo -e "${GREEN}Apache Doris 实时分析数据库 安装脚本${NC}"
 
 # 检查Java环境
 if ! command -v java &> /dev/null; then
@@ -432,7 +432,7 @@ EOF
 rm -rf ${TEMP_DIR}
 
 # 显示安装信息
-echo -e "${GREEN}=== Apache Doris安装完成 ===${NC}"
+echo -e "${GREEN}Apache Doris安装完成${NC}"
 echo -e "安装目录: ${DORIS_INSTALL_DIR}"
 echo -e "数据目录: ${DORIS_DATA_DIR}"
 echo -e "日志目录: ${DORIS_LOG_DIR}"

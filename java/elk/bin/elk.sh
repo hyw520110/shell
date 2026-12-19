@@ -9,7 +9,7 @@ set -e
 set -u
 set -o pipefail
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -18,7 +18,7 @@ readonly CYAN='\033[0;36m'
 readonly BOLD='\033[1m'
 readonly NC='\033[0m'
 
-# === 常量定义 ===
+# 常量定义
 readonly ELK_VERSION="8.11.1"
 readonly ELASTICSEARCH_IMAGE="docker.elastic.co/elasticsearch/elasticsearch"
 readonly LOGSTASH_IMAGE="docker.elastic.co/logstash/logstash"
@@ -31,7 +31,7 @@ readonly DEFAULT_LS_HTTP_PORT=5044
 readonly DOCKER_COMPOSE_FILE="docker-compose.yml"
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads}"
 
-# === 全局变量 ===
+# 全局变量
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 ES_PORT="$DEFAULT_ES_PORT"
 KIBANA_PORT="$DEFAULT_KIBANA_PORT"
@@ -45,7 +45,7 @@ DRY_RUN=false
 UNINSTALL_MODE=false
 ES_PASSWORD=""  # Elasticsearch 内置用户密码（首次安装随机生成，保存至 config/.es_password）
 
-# === 工具函数 ===
+# 工具函数
 print_info() {
     echo -e "${BLUE}[INFO]${NC} $*"
 }
@@ -132,7 +132,7 @@ log() {
     echo "[$(date +'%Y-%m-%d %H:%M:%S')] $*"
 }
 
-# === 显示帮助信息 ===
+# 显示帮助信息
 show_usage() {
     cat << 'EOF'
 ELK Stack 一键安装配置脚本
@@ -193,7 +193,7 @@ ELK 是 Elasticsearch、Logstash、Kibana 的简称，用于日志收集、分�
 EOF
 }
 
-# === 解析命令行参数 ===
+# 解析命令行参数
 parse_arguments() {
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -262,7 +262,7 @@ parse_arguments() {
     done
 }
 
-# === 检查是否安装 Docker ===
+# 检查是否安装 Docker
 check_docker() {
     if command -v docker &> /dev/null; then
         if docker info &> /dev/null; then
@@ -272,7 +272,7 @@ check_docker() {
     return 1
 }
 
-# === 检查前置条件 ===
+# 检查前置条件
 check_prerequisites() {
     print_header "检查前置条件"
     
@@ -344,7 +344,7 @@ check_prerequisites() {
     fi
 }
 
-# === 创建安装目录 ===
+# 创建安装目录
 create_directories() {
     print_header "创建安装目录"
     
@@ -363,7 +363,7 @@ create_directories() {
     print_success "目录创建完成：$INSTALL_DIR"
 }
 
-# === Docker Compose 模式安装 ===
+# Docker Compose 模式安装
 docker_install() {
     print_header "Docker Compose 模式安装"
     
@@ -401,7 +401,7 @@ docker_install() {
     fi
 }
 
-# === 凭据管理 ===
+# 凭据管理
 # 优先命令行/环境变量传入值；其次从配置目录隐藏文件读取（重装复用）；
 # 均无则随机生成并写入隐藏文件（权限 600），保证首次安装即强随机凭据
 ensure_secret() {
@@ -424,7 +424,7 @@ ensure_secret() {
     printf -v "$varname" '%s' "$val"
 }
 
-# === 创建 Docker Compose 文件 ===
+# 创建 Docker Compose 文件
 create_docker_compose() {
     print_header "创建 Docker Compose 配置文件"
     
@@ -565,7 +565,7 @@ EOF
     print_success "Docker Compose 文件创建完成"
 }
 
-# === 创建 Elasticsearch 配置文件 ===
+# 创建 Elasticsearch 配置文件
 create_es_config() {
     print_header "创建 Elasticsearch 配置文件"
     
@@ -589,7 +589,7 @@ EOF
     print_success "Elasticsearch 配置文件创建完成"
 }
 
-# === 创建 Logstash 配置文件 ===
+# 创建 Logstash 配置文件
 create_logstash_config() {
     print_header "创建 Logstash 配置文件"
     
@@ -647,7 +647,7 @@ EOF
     print_success "Logstash 配置文件创建完成"
 }
 
-# === 创建 Kibana 配置文件 ===
+# 创建 Kibana 配置文件
 create_kibana_config() {
     print_header "创建 Kibana 配置文件"
     
@@ -671,7 +671,7 @@ EOF
     print_success "Kibana 配置文件创建完成"
 }
 
-# === 创建 Filebeat 配置文件 ===
+# 创建 Filebeat 配置文件
 create_filebeat_config() {
     if [[ "$INSTALL_COMPONENTS" != *"filebeat"* ]]; then
         return
@@ -718,7 +718,7 @@ EOF
     print_success "Filebeat 配置文件创建完成"
 }
 
-# === 创建启动脚本 ===
+# 创建启动脚本
 create_startup_script() {
     print_header "创建启动脚本"
     
@@ -785,7 +785,7 @@ EOF
     print_success "启动脚本创建完成"
 }
 
-# === 创建停止脚本 ===
+# 创建停止脚本
 create_stop_script() {
     print_header "创建停止脚本"
     
@@ -824,7 +824,7 @@ EOF
     print_success "停止脚本创建完成"
 }
 
-# === 创建状态检查脚本 ===
+# 创建状态检查脚本
 create_status_script() {
     print_header "创建状态检查脚本"
     
@@ -843,7 +843,7 @@ INSTALL_DIR="$(dirname "$SCRIPT_DIR")"
 
 cd "$INSTALL_DIR"
 
-echo "=== ELK 服务状态 ==="
+echo "ELK 服务状态"
 echo ""
 
 # 检查容器状态
@@ -854,15 +854,15 @@ else
 fi
 
 echo ""
-echo "=== Elasticsearch 集群状态 ==="
+echo "Elasticsearch 集群状态"
 curl -s -u elastic:${ES_PASSWORD} "http://localhost:${ES_PORT:-9200}/_cluster/health?pretty" 2>/dev/null || echo "无法连接 Elasticsearch"
 
 echo ""
-echo "=== 资源使用 ==="
+echo "资源使用"
 docker stats --no-stream elasticsearch logstash kibana 2>/dev/null || echo "stats 信息不可用"
 
 echo ""
-echo "=== 最近日志 ==="
+echo "最近日志"
 if command -v docker compose &> /dev/null; then
     docker compose logs --tail=20 elasticsearch
 else
@@ -870,7 +870,7 @@ else
 fi
 
 echo ""
-echo "=== 数据目录大小 ==="
+echo "数据目录大小"
 du -sh "$INSTALL_DIR/data" 2>/dev/null || echo "无法获取数据目录大小"
 EOF
     
@@ -878,7 +878,7 @@ EOF
     print_success "状态检查脚本创建完成"
 }
 
-# === 启动 Docker 服务 ===
+# 启动 Docker 服务
 start_docker_service() {
     print_header "启动 ELK 服务"
     
@@ -928,7 +928,7 @@ start_docker_service() {
     print_success "ELK 服务已启动"
 }
 
-# === 配置 Docker 自启动 ===
+# 配置 Docker 自启动
 configure_docker_autostart() {
     print_header "配置 Docker 自启动服务"
     
@@ -978,7 +978,7 @@ EOF
     fi
 }
 
-# === 主机模式安装 ===
+# 主机模式安装
 host_install() {
     print_header "主机模式安装"
     
@@ -1015,7 +1015,7 @@ host_install() {
     fi
 }
 
-# === 检查主机依赖 ===
+# 检查主机依赖
 check_host_dependencies() {
     print_info "检查主机依赖..."
     
@@ -1034,7 +1034,7 @@ check_host_dependencies() {
     print_success "依赖检查通过"
 }
 
-# === 安装 Elasticsearch ===
+# 安装 Elasticsearch
 install_elasticsearch() {
     print_info "安装 Elasticsearch..."
     
@@ -1077,7 +1077,7 @@ EOF
     print_success "Elasticsearch 安装完成"
 }
 
-# === 安装 Logstash ===
+# 安装 Logstash
 install_logstash() {
     print_info "安装 Logstash..."
     
@@ -1120,7 +1120,7 @@ EOF
     print_success "Logstash 安装完成"
 }
 
-# === 安装 Kibana ===
+# 安装 Kibana
 install_kibana() {
     print_info "安装 Kibana..."
     
@@ -1157,7 +1157,7 @@ EOF
     print_success "Kibana 安装完成"
 }
 
-# === 创建主机模式启动脚本 ===
+# 创建主机模式启动脚本
 create_host_startup_script() {
     print_header "创建主机模式启动脚本"
     
@@ -1224,7 +1224,7 @@ EOF
     print_success "启动脚本创建完成"
 }
 
-# === 配置主机模式自启动 ===
+# 配置主机模式自启动
 configure_host_autostart() {
     print_header "配置主机模式自启动"
     
@@ -1297,7 +1297,7 @@ EOF
     print_info "启动：sudo systemctl start elasticsearch logstash kibana"
 }
 
-# === 卸载 ELK ===
+# 卸载 ELK
 uninstall_elk() {
     print_header "卸载 ELK"
     
@@ -1319,7 +1319,7 @@ uninstall_elk() {
     print_success "ELK 卸载完成"
 }
 
-# === 卸载 Docker 模式 ===
+# 卸载 Docker 模式
 uninstall_docker() {
     print_info "停止 Docker 容器..."
     cd "$INSTALL_DIR"
@@ -1349,7 +1349,7 @@ uninstall_docker() {
     fi
 }
 
-# === 卸载主机模式 ===
+# 卸载主机模式
 uninstall_host() {
     print_info "停止服务..."
 
@@ -1372,7 +1372,7 @@ uninstall_host() {
     fi
 }
 
-# === 显示安装后信息 ===
+# 显示安装后信息
 show_post_install_info() {
     print_header "安装完成"
     
@@ -1421,7 +1421,7 @@ EOF
     echo -e "${CYAN}更多信息请访问：https://www.elastic.co/elastic-stack${NC}"
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     print_header "ELK Stack 安装脚本"
     

@@ -18,7 +18,7 @@ CLICKHOUSE_INSTALL_DIR="/opt/clickhouse"
 CLICKHOUSE_DATA_DIR="/var/lib/clickhouse"
 CLICKHOUSE_LOG_DIR="/var/log/clickhouse"
 
-echo -e "${GREEN}=== ClickHouse OLAP分析数据库 安装脚本 ===${NC}"
+echo -e "${GREEN}ClickHouse OLAP分析数据库 安装脚本${NC}"
 
 # 检测操作系统
 if [ -f /etc/os-release ]; then
@@ -384,7 +384,7 @@ WHERE sale_date >= '2024-01-01' AND sale_date <= '2024-01-31';
 EOF
 
 # 显示安装信息
-echo -e "${GREEN}=== ClickHouse安装完成 ===${NC}"
+echo -e "${GREEN}ClickHouse安装完成${NC}"
 echo -e "安装目录: ${CLICKHOUSE_INSTALL_DIR}"
 echo -e "数据目录: ${CLICKHOUSE_DATA_DIR}"
 echo -e "日志目录: ${CLICKHOUSE_LOG_DIR}"

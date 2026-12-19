@@ -8,9 +8,7 @@ set -e
 # 获取脚本所在目录
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
 
-# ============================================
 # 共享工具函数
-# ============================================
 
 # 下载目录
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads}"
@@ -73,11 +71,9 @@ require_root() {
     fi
 }
 
-# ============================================
 # 安装配置
-# ============================================
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -86,7 +82,7 @@ readonly CYAN='\033[0;36m'
 readonly BOLD='\033[1m'
 readonly NC='\033[0m' # 无颜色
 
-# === 常量定义 ===
+# 常量定义
 readonly DEFAULT_MVND_VERSION="latest"
 readonly MVND_DIR="$HOME/mvnd"
 readonly MAVEN_MIRROR_ALIYUN="https://maven.aliyun.com/repository/public"
@@ -94,7 +90,7 @@ readonly MAVEN_MIRROR_TENCENT="https://mirrors.cloud.tencent.com/nexus/repositor
 readonly MAVEN_MIRROR_HUAWEI="https://mirrors.huaweicloud.com/repository/maven/"
 readonly DEFAULT_LOCAL_REPO="$HOME/.m2/repository"
 
-# === 全局变量 ===
+# 全局变量
 readonly SCRIPT_NAME="$(basename "$0")"
 MVND_VERSION="$DEFAULT_MVND_VERSION"
 INSTALL_DIR="$MVND_DIR"
@@ -120,7 +116,7 @@ normalize_install_dir() {
     fi
 }
 
-# === 工具函数 ===
+# 工具函数
 print_info() {
     echo -e "${BLUE}[INFO]${NC} $*"
 }
@@ -141,12 +137,12 @@ print_header() {
     echo -e "${CYAN}${BOLD}>>> $*${NC}"
 }
 
-# === 检查命令是否存在 ===
+# 检查命令是否存在
 command_exists() {
     command -v "$1" &>/dev/null
 }
 
-# === 检测操作系统 ===
+# 检测操作系统
 detect_os() {
     case "$(uname -s)" in
         Linux*)     echo "linux";;
@@ -156,7 +152,7 @@ detect_os() {
     esac
 }
 
-# === 检测系统架构 ===
+# 检测系统架构
 detect_architecture() {
     case "$(uname -m)" in
         x86_64)     echo "amd64";;
@@ -166,7 +162,7 @@ detect_architecture() {
     esac
 }
 
-# === 获取shell配置文件 ===
+# 获取shell配置文件
 get_shell_config_file() {
     local shell_name
     shell_name="$(basename "$SHELL")"
@@ -196,7 +192,7 @@ get_shell_config_file() {
     esac
 }
 
-# === 显示帮助信息 ===
+# 显示帮助信息
 show_usage() {
     cat << EOF
 Maven Daemon (mvnd) 一键安装配置脚本
@@ -251,7 +247,7 @@ mvnd 与 mvn 的区别:
 EOF
 }
 
-# === 解析命令行参数 ===
+# 解析命令行参数
 parse_arguments() {
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -332,7 +328,7 @@ parse_arguments() {
     done
 }
 
-# === 检查依赖 ===
+# 检查依赖
 check_dependencies() {
     local missing_deps=()
 
@@ -361,7 +357,7 @@ check_dependencies() {
     fi
 }
 
-# === 安装依赖 ===
+# 安装依赖
 install_dependencies() {
     local deps=("$@")
     local os_type=$(detect_os)
@@ -399,7 +395,7 @@ install_dependencies() {
     esac
 }
 
-# === 获取最新版本 ===
+# 获取最新版本
 # 优先 GitHub API；限流/失败时回退到"下载 URL 存在性探测"（从已知版本往上找）
 get_latest_version() {
     local GITHUB_REPO="https://api.github.com/repos/apache/maven-mvnd/releases/latest"
@@ -444,7 +440,7 @@ get_latest_version() {
     return 1
 }
 
-# === 检测 mvnd 是否已安装 ===
+# 检测 mvnd 是否已安装
 check_mvnd_installed() {
     local quiet_mode=false
     if [[ "$1" == "--quiet" ]]; then
@@ -503,7 +499,7 @@ check_mvnd_installed() {
     fi
 }
 
-# === 下载mvnd ===
+# 下载mvnd
 download_mvnd() {
     local version="$1"
     local os_type=$(detect_os)
@@ -594,7 +590,7 @@ download_mvnd() {
     print_success "下载完成: $filename"
 }
 
-# === 安装mvnd ===
+# 安装mvnd
 install_mvnd() {
     local version="$1"
     local os_type=$(detect_os)
@@ -655,7 +651,7 @@ install_mvnd() {
     rm -f "$download_file"
 }
 
-# === 配置Maven镜像源 ===
+# 配置Maven镜像源
 configure_maven_mirror() {
     if [[ -z "$USE_MIRROR" ]]; then
         print_info "使用官方源，跳过镜像配置"
@@ -709,7 +705,7 @@ EOF
     print_success "Maven 镜像源配置完成"
 }
 
-# === 配置shell环境 ===
+# 配置shell环境
 configure_shell() {
     if [[ "$SKIP_SHELL_CONFIG" == true ]]; then
         print_info "跳过 shell 配置"
@@ -779,7 +775,7 @@ configure_shell() {
     print_success "mvnd 环境变量已配置"
 }
 
-# === 验证安装 ===
+# 验证安装
 verify_installation() {
     print_info "验证安装..."
 
@@ -810,7 +806,7 @@ verify_installation() {
     return 0
 }
 
-# === 卸载mvnd ===
+# 卸载mvnd
 uninstall_mvnd() {
     print_info "卸载 mvnd..."
 
@@ -861,7 +857,7 @@ uninstall_mvnd() {
     print_info "请重启终端或执行: source $config_file"
 }
 
-# === 升级 mvnd（自动检测最新版本 + 安全升级）===
+# 升级 mvnd（自动检测最新版本 + 安全升级）
 # 1) 自动检测最新版本（get_latest_version，API 限流回退 URL 探测）
 # 2) 若当前已是最新，直接提示退出
 # 3) 否则下载新版、解压到临时目录、验证 mvnd 可用、通过才替换旧版并删除旧版；失败回滚
@@ -985,7 +981,7 @@ do_upgrade() {
     return 1
 }
 
-# === 主函数 ===
+# 主函数
 run_mvnd() {
     local binary
     binary=$(command -v mvnd 2>/dev/null || true)
@@ -1069,5 +1065,5 @@ main() {
     print_info "开始使用 mvnd 吧！"
 }
 
-# === 执行主函数 ===
+# 执行主函数
 main "$@"

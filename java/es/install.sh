@@ -1,8 +1,6 @@
 #!/bin/bash
 
-# ==========================================
 # Elasticsearch Unified Installation Script
-# ==========================================
 
 # 默认配置
 INSTALL_DIR="$HOME/elasticsearch"
@@ -279,9 +277,7 @@ install_k8s() {
     echo -e "${GREEN}K8s 部署指令已下发！${NC}"
 }
 
-# ==========================
 # 核心执行分发
-# ==========================
 case $MODE in
     host) install_host ;;
     docker|docker-compose) install_docker ;;

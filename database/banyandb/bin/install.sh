@@ -588,7 +588,7 @@ install_docker() {
 
 # 显示安装后信息
 show_post_install_info() {
-    log_info "==================== 安装完成 ===================="
+    log_info "安装完成"
     log_info "BanyanDB 已成功安装并启动"
     log_info ""
     log_info "服务信息:"
@@ -615,13 +615,11 @@ show_post_install_info() {
     log_info "日志目录: $INSTALL_DIR/logs"
     log_info ""
     log_info "更多使用方法请参考官方文档: https://github.com/banyandb/banyandb"
-    log_info "=================================================="
 }
 
 # 主函数
 main() {
     log_info "BanyanDB 一键安装脚本 v${SCRIPT_VERSION}"
-    log_info "======================================"
     
     # 设置默认安装方式为自动检测
     USE_DOCKER="auto"

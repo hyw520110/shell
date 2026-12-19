@@ -189,9 +189,7 @@ verify_installation() {
 
 # 主函数
 main() {
-    log "========================================="
     log "  Ganache 安装脚本"
-    log "========================================="
     
     parse_args "$@"
     
@@ -208,9 +206,7 @@ main() {
     verify_installation
     
     log ""
-    log_success "========================================="
     log_success "  Ganache 安装完成!"
-    log_success "========================================="
     log ""
     log "使用命令:"
     log "  ganache --help          # 查看帮助"

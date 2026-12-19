@@ -5,7 +5,7 @@
 
 set -e
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -14,7 +14,7 @@ readonly CYAN='\033[0;36m'
 readonly BOLD='\033[1m'
 readonly NC='\033[0m'
 
-# === 常量定义 ===
+# 常量定义
 readonly SENTINEL_VERSION="1.8.8"
 readonly SENTINEL_IMAGE="bladex/sentinel-dashboard"
 readonly DEFAULT_SENTINEL_PORT=8858
@@ -22,14 +22,14 @@ readonly DEFAULT_INSTALL_DIR="$HOME/sentinel"
 readonly DOCKER_COMPOSE_FILE="docker-compose.yml"
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads}"
 
-# === 全局变量 ===
+# 全局变量
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 SENTINEL_PORT="$DEFAULT_SENTINEL_PORT"
 DRY_RUN=false
 UNINSTALL_MODE=false
 USE_DOCKER=true
 
-# === 工具函数 ===
+# 工具函数
 print_info() {
     echo -e "${BLUE}[INFO]${NC} $*"
 }
@@ -87,7 +87,7 @@ download_file() {
     fi
 }
 
-# === 显示帮助信息 ===
+# 显示帮助信息
 show_usage() {
     cat << 'EOF'
 Sentinel Dashboard一键安装配置脚本
@@ -120,7 +120,7 @@ Sentinel是面向分布式服务架构的流量控制组件，主要以流量为
 EOF
 }
 
-# === 解析命令行参数 ===
+# 解析命令行参数
 parse_arguments() {
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -157,7 +157,7 @@ parse_arguments() {
     done
 }
 
-# === 检查Docker ===
+# 检查Docker
 check_docker() {
     if ! command -v docker &> /dev/null; then
         print_error "未检测到Docker"
@@ -168,7 +168,7 @@ check_docker() {
     print_info "检测到Docker: $(docker --version)"
 }
 
-# === 检查Docker Compose ===
+# 检查Docker Compose
 check_docker_compose() {
     if command -v docker-compose &> /dev/null; then
         print_info "检测到Docker Compose: $(docker-compose --version)"
@@ -183,7 +183,7 @@ check_docker_compose() {
     fi
 }
 
-# === 创建Docker Compose配置 ===
+# 创建Docker Compose配置
 create_docker_compose() {
     print_header "创建Docker Compose配置..."
     
@@ -221,7 +221,7 @@ EOF
     print_success "Docker Compose配置创建完成: $INSTALL_DIR/$DOCKER_COMPOSE_FILE"
 }
 
-# === 创建启动脚本 ===
+# 创建启动脚本
 create_launch_script() {
     local launch_script="$INSTALL_DIR/start.sh"
     
@@ -232,7 +232,7 @@ create_launch_script() {
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
-echo "=== Sentinel Dashboard启动脚本 ==="
+echo "Sentinel Dashboard启动脚本"
 echo ""
 
 # 检查Docker Compose配置文件
@@ -252,7 +252,7 @@ else
 fi
 
 echo ""
-echo "=== 启动完成 ==="
+echo "启动完成"
 echo "访问地址: http://localhost:$(grep -A 5 "ports:" "$SCRIPT_DIR/docker-compose.yml" | grep -oP '\d+(?=:8858)')"
 echo "默认账号: sentinel"
 echo "默认密码: sentinel"
@@ -265,7 +265,7 @@ EOF
     print_success "创建启动脚本: $launch_script"
 }
 
-# === 创建停止脚本 ===
+# 创建停止脚本
 create_stop_script() {
     local stop_script="$INSTALL_DIR/stop.sh"
     
@@ -276,7 +276,7 @@ create_stop_script() {
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
-echo "=== Sentinel Dashboard停止脚本 ==="
+echo "Sentinel Dashboard停止脚本"
 echo ""
 
 cd "$SCRIPT_DIR"
@@ -288,14 +288,14 @@ else
 fi
 
 echo ""
-echo "=== 停止完成 ==="
+echo "停止完成"
 EOF
     
     chmod +x "$stop_script"
     print_success "创建停止脚本: $stop_script"
 }
 
-# === 下载Sentinel Jar包（非Docker模式） ===
+# 下载Sentinel Jar包（非Docker模式）
 download_sentinel_jar() {
     print_header "下载Sentinel Jar包..."
     
@@ -322,7 +322,7 @@ download_sentinel_jar() {
     create_jar_launch_script "$jar_file"
 }
 
-# === 创建Jar包启动脚本 ===
+# 创建Jar包启动脚本
 create_jar_launch_script() {
     local jar_file="$1"
     local launch_script="$INSTALL_DIR/start.sh"
@@ -335,7 +335,7 @@ create_jar_launch_script() {
 JAR_FILE="${jar_file}"
 PORT=${SENTINEL_PORT}
 
-echo "=== Sentinel Dashboard启动脚本 ==="
+echo "Sentinel Dashboard启动脚本"
 echo "Jar包: \$JAR_FILE"
 echo "端口: \$PORT"
 echo ""
@@ -368,7 +368,7 @@ nohup java -Dserver.port=\$PORT \\
      -jar "\$JAR_FILE" > sentinel.log 2>&1 &
 
 echo ""
-echo "=== 启动完成 ==="
+echo "启动完成"
 echo "访问地址: http://localhost:\$PORT"
 echo "默认账号: sentinel"
 echo "默认密码: sentinel"
@@ -379,7 +379,7 @@ EOF
     print_success "创建启动脚本: $launch_script"
 }
 
-# === 安装Sentinel ===
+# 安装Sentinel
 install_sentinel() {
     print_info "准备安装 Sentinel Dashboard"
     print_info "版本: $SENTINEL_VERSION"
@@ -418,7 +418,7 @@ install_sentinel() {
     print_success "Sentinel安装完成"
 }
 
-# === 验证安装 ===
+# 验证安装
 verify_installation() {
     print_header "验证安装..."
     
@@ -450,7 +450,7 @@ verify_installation() {
     return 0
 }
 
-# === 卸载Sentinel ===
+# 卸载Sentinel
 uninstall_sentinel() {
     print_header "卸载Sentinel..."
     
@@ -482,7 +482,7 @@ uninstall_sentinel() {
     print_success "Sentinel卸载完成"
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     print_header "Sentinel Dashboard一键安装配置脚本"
     
@@ -508,5 +508,5 @@ main() {
     cd "$INSTALL_DIR" && ./start.sh
 }
 
-# === 执行主函数 ===
+# 执行主函数
 main "$@"

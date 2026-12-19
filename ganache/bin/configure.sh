@@ -352,9 +352,7 @@ show_current_config() {
 
 # 主函数
 main() {
-    log "========================================="
     log "  Ganache 配置脚本"
-    log "========================================="
     
     parse_args "$@"
     
@@ -387,9 +385,7 @@ main() {
     verify_config
     
     log ""
-    log_success "========================================="
     log_success "  Ganache 配置完成!"
-    log_success "========================================="
     log ""
     show_current_config
     log ""

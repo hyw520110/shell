@@ -1,6 +1,5 @@
 #!/bin/bash
 
-# =====================================================================
 # export_sql.sh - MySQL 数据库备份/导出脚本
 #
 # 功能：
@@ -16,7 +15,6 @@
 #   MYSQL_HOST / MYSQL_PORT / MYSQL_USER / MYSQL_PASSWORD
 #   MYSQL_ROOT_PASSWORD   - Docker 容器 root 密码
 #   EXPORT_DIR            - 导出目录（默认 /opt/mysql/export）
-# =====================================================================
 
 # 公共变量
 MYSQL_HOST="mysql-server"

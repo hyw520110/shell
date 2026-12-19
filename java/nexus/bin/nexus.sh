@@ -8,7 +8,7 @@ set -e
 set -u
 set -o pipefail
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -17,14 +17,14 @@ readonly CYAN='\033[0;36m'
 readonly BOLD='\033[1m'
 readonly NC='\033[0m'
 
-# === 常量定义 ===
+# 常量定义
 readonly NEXUS_VERSION="3.69.0-02"
 readonly NEXUS_IMAGE="sonatype/nexus3"
 readonly DEFAULT_INSTALL_DIR="$HOME/nexus"
 readonly DEFAULT_NEXUS_PORT="8081"
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads}"
 
-# === 全局变量 ===
+# 全局变量
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 NEXUS_PORT="$DEFAULT_NEXUS_PORT"
 ADMIN_PASSWORD=""  # 首次安装随机生成，保存至 $INSTALL_DIR/config/.admin_password
@@ -34,7 +34,7 @@ AUTO_START=false
 DRY_RUN=false
 UNINSTALL_MODE=false
 
-# === 工具函数 ===
+# 工具函数
 print_info() {
     echo -e "${BLUE}[INFO]${NC} $*"
 }
@@ -92,7 +92,7 @@ download_file() {
     fi
 }
 
-# === 自动特权提升 ===
+# 自动特权提升
 require_root() {
     if [[ $EUID -ne 0 ]]; then
         echo "需要root权限，正在提权..."
@@ -104,7 +104,7 @@ log() {
     echo "[$(date +'%Y-%m-%d %H:%M:%S')] $*"
 }
 
-# === 显示帮助信息 ===
+# 显示帮助信息
 show_usage() {
     cat << 'EOF'
 Nexus Repository 一键安装配置脚本
@@ -159,7 +159,7 @@ Nexus Repository 是强大的仓库管理器，支持：
 EOF
 }
 
-# === 解析命令行参数 ===
+# 解析命令行参数
 parse_arguments() {
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -208,7 +208,7 @@ parse_arguments() {
     done
 }
 
-# === 检查是否安装 Docker ===
+# 检查是否安装 Docker
 check_docker() {
     if command -v docker &> /dev/null; then
         if docker info &> /dev/null; then
@@ -218,7 +218,7 @@ check_docker() {
     return 1
 }
 
-# === 检查前置条件 ===
+# 检查前置条件
 check_prerequisites() {
     print_header "检查前置条件"
 
@@ -326,7 +326,7 @@ check_prerequisites() {
     fi
 }
 
-# === 创建安装目录 ===
+# 创建安装目录
 create_directories() {
     print_header "创建安装目录"
     
@@ -345,7 +345,7 @@ create_directories() {
     print_success "目录创建完成：$INSTALL_DIR"
 }
 
-# === Docker Compose 模式安装 ===
+# Docker Compose 模式安装
 docker_install() {
     print_header "Docker Compose 模式安装"
     
@@ -384,7 +384,7 @@ docker_install() {
     fi
 }
 
-# === 创建 docker-compose.yml ===
+# 创建 docker-compose.yml
 create_docker_compose() {
     print_header "创建 Docker Compose 配置文件"
     
@@ -427,7 +427,7 @@ EOF
     print_success "Docker Compose 文件创建完成"
 }
 
-# === 凭据管理 ===
+# 凭据管理
 # 优先命令行/环境变量传入值；其次从配置目录隐藏文件读取（重装复用）；
 # 均无则随机生成并写入隐藏文件（权限 600），保证首次安装即强随机凭据
 ensure_secret() {
@@ -450,7 +450,7 @@ ensure_secret() {
     printf -v "$varname" '%s' "$val"
 }
 
-# === 创建环境变量文件 ===
+# 创建环境变量文件
 create_env_file() {
     print_header "创建环境变量配置"
     
@@ -471,7 +471,7 @@ EOF
     print_success "环境变量配置创建完成"
 }
 
-# === 创建启动脚本 ===
+# 创建启动脚本
 create_startup_script() {
     print_header "创建启动脚本"
     
@@ -532,7 +532,7 @@ EOF
     print_success "启动脚本创建完成"
 }
 
-# === 创建停止脚本 ===
+# 创建停止脚本
 create_stop_script() {
     print_header "创建停止脚本"
     
@@ -571,7 +571,7 @@ EOF
     print_success "停止脚本创建完成"
 }
 
-# === 创建状态检查脚本 ===
+# 创建状态检查脚本
 create_status_script() {
     print_header "创建状态检查脚本"
     
@@ -590,7 +590,7 @@ INSTALL_DIR="\$(dirname "\$SCRIPT_DIR")"
 
 cd "\$INSTALL_DIR"
 
-echo "=== Nexus 服务状态 ==="
+echo "Nexus 服务状态"
 echo ""
 
 # 检查容器状态
@@ -601,20 +601,20 @@ else
 fi
 
 echo ""
-echo "=== Nexus 访问信息 ==="
+echo "Nexus 访问信息"
 echo "访问地址：http://localhost:${NEXUS_PORT}"
 echo "管理员账号：admin"
 echo ""
 
-echo "=== 资源使用 ==="
+echo "资源使用"
 docker stats --no-stream nexus 2>/dev/null || echo "stats 信息不可用"
 
 echo ""
-echo "=== 数据目录大小 ==="
+echo "数据目录大小"
 du -sh "\$INSTALL_DIR/data" 2>/dev/null || echo "无法获取数据目录大小"
 
 echo ""
-echo "=== 最近日志 ==="
+echo "最近日志"
 if command -v docker compose &> /dev/null; then
     docker compose logs --tail=20 nexus 2>/dev/null || echo "日志不可用"
 else
@@ -626,7 +626,7 @@ EOF
     print_success "状态检查脚本创建完成"
 }
 
-# === 创建备份脚本 ===
+# 创建备份脚本
 create_backup_script() {
     print_header "创建备份脚本"
     
@@ -649,7 +649,7 @@ TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 
 mkdir -p "$BACKUP_DIR"
 
-echo "=== Nexus 数据备份 ==="
+echo "Nexus 数据备份"
 echo "备份时间：$TIMESTAMP"
 echo ""
 
@@ -674,7 +674,7 @@ EOF
     print_success "备份脚本创建完成"
 }
 
-# === 启动 Docker 服务 ===
+# 启动 Docker 服务
 start_docker_service() {
     print_header "启动 Nexus 服务"
     
@@ -724,7 +724,7 @@ start_docker_service() {
     print_success "Nexus 服务已启动"
 }
 
-# === 配置 Docker 自启动 ===
+# 配置 Docker 自启动
 configure_docker_autostart() {
     print_header "配置 Docker 自启动服务"
     
@@ -774,7 +774,7 @@ EOF
     fi
 }
 
-# === 主机模式安装 ===
+# 主机模式安装
 host_install() {
     print_header "主机模式安装"
     
@@ -804,7 +804,7 @@ host_install() {
     fi
 }
 
-# === 下载 Nexus ===
+# 下载 Nexus
 download_nexus() {
     print_header "下载 Nexus Repository"
     
@@ -866,7 +866,7 @@ download_nexus() {
     print_success "Nexus 下载完成"
 }
 
-# === 配置 Nexus ===
+# 配置 Nexus
 configure_nexus() {
     print_header "配置 Nexus"
     
@@ -915,7 +915,7 @@ EOF
     print_success "Nexus 配置完成"
 }
 
-# === 创建主机模式脚本 ===
+# 创建主机模式脚本
 create_host_scripts() {
     print_header "创建管理脚本"
     
@@ -988,20 +988,20 @@ EOF
 NEXUS_HOME="$INSTALL_DIR/nexus"
 NEXUS_PORT=${NEXUS_PORT}
 
-echo "=== Nexus 服务状态 ==="
+echo "Nexus 服务状态"
 \$NEXUS_HOME/bin/nexus status
 
 echo ""
-echo "=== Nexus 访问信息 ==="
+echo "Nexus 访问信息"
 echo "访问地址：http://localhost:\$NEXUS_PORT"
 echo "管理员账号：admin"
 
 echo ""
-echo "=== 进程信息 ==="
+echo "进程信息"
 ps aux | grep -i nexus | grep -v grep
 
 echo ""
-echo "=== 数据目录大小 ==="
+echo "数据目录大小"
 du -sh "$INSTALL_DIR/data" 2>/dev/null || echo "无法获取数据目录大小"
 EOF
     
@@ -1021,7 +1021,7 @@ TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 
 mkdir -p "$BACKUP_DIR"
 
-echo "=== Nexus 数据备份 ==="
+echo "Nexus 数据备份"
 echo "备份时间：$TIMESTAMP"
 echo ""
 
@@ -1054,7 +1054,7 @@ EOF
     print_success "管理脚本创建完成"
 }
 
-# === 启动主机服务 ===
+# 启动主机服务
 start_host_service() {
     print_header "启动 Nexus 服务"
     
@@ -1100,7 +1100,7 @@ start_host_service() {
     print_success "Nexus 服务已启动"
 }
 
-# === 配置主机自启动 ===
+# 配置主机自启动
 configure_host_autostart() {
     print_header "配置主机自启动服务"
     
@@ -1154,7 +1154,7 @@ EOF
     fi
 }
 
-# === 卸载 Nexus ===
+# 卸载 Nexus
 uninstall_nexus() {
     print_header "卸载 Nexus"
     
@@ -1176,7 +1176,7 @@ uninstall_nexus() {
     print_success "Nexus 卸载完成"
 }
 
-# === 卸载 Docker 模式 ===
+# 卸载 Docker 模式
 uninstall_docker() {
     print_info "停止 Docker 容器..."
     cd "$INSTALL_DIR"
@@ -1212,7 +1212,7 @@ uninstall_docker() {
     fi
 }
 
-# === 卸载主机模式 ===
+# 卸载主机模式
 uninstall_host() {
     print_info "停止 Nexus 服务..."
     
@@ -1241,7 +1241,7 @@ uninstall_host() {
     fi
 }
 
-# === 显示安装后信息 ===
+# 显示安装后信息
 show_post_install_info() {
     print_header "安装完成"
     
@@ -1292,7 +1292,7 @@ EOF
     print_warning "首次登录后请立即修改管理员密码！"
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     print_header "Nexus Repository 安装脚本"
     

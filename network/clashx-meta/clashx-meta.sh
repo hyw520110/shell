@@ -866,7 +866,7 @@ print(json.dumps({
 ' && return 0
     fi
 
-    echo -e "${CYAN}========== ClashX Meta 版本体检 ==========${NC}"
+    echo -e "${CYAN}ClashX Meta 版本体检${NC}"
     log_detail "macOS 版本:   $(macos_full)"
 
     if [[ -n "$local_version" ]]; then
@@ -914,7 +914,6 @@ print(json.dumps({
     else
         log_info "客户端与内核均已就绪, 无需额外处理。"
     fi
-    echo -e "${CYAN}====================================${NC}"
 }
 
 # ---------------------------------------------------------------------------
@@ -962,7 +961,7 @@ show_port() {
     local plist_port yaml_port listen_check
     plist_port=$(defaults read "${BUNDLE_ID}" proxyPort 2>/dev/null || echo "")
 
-    echo -e "${CYAN}========== ClashX Meta 端口 ==========${NC}"
+    echo -e "${CYAN}ClashX Meta 端口${NC}"
     if [[ -z "$plist_port" ]]; then
         log_warn "偏好设置中无 proxyPort (从未改过, 默认 7890)"
         plist_port=7890
@@ -979,7 +978,6 @@ show_port() {
     else
         log_warn "实际监听: 未发现 ${plist_port} (App 可能未运行)"
     fi
-    echo -e "${CYAN}====================================${NC}"
 }
 
 set_port() {

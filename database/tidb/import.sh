@@ -4,21 +4,21 @@
 
 set -e
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
 readonly BLUE='\033[0;34m'
 readonly NC='\033[0m'
 
-# === 常量定义 ===
+# 常量定义
 readonly DEFAULT_INSTALL_DIR="/opt/tidb"
 readonly DEFAULT_HOST="127.0.0.1"
 readonly DEFAULT_PORT="4000"
 readonly DEFAULT_USER="root"
 readonly DEFAULT_PASSWORD=""
 
-# === 全局变量 ===
+# 全局变量
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 HOST="$DEFAULT_HOST"
 PORT="$DEFAULT_PORT"
@@ -28,7 +28,7 @@ DATABASE=""
 FILE=""
 DRY_RUN=false
 
-# === 工具函数 ===
+# 工具函数
 print_info() {
     echo -e "${BLUE}[INFO]${NC} $*"
 }
@@ -45,7 +45,7 @@ print_error() {
     echo -e "${RED}[ERROR]${NC} $*" >&2
 }
 
-# === 显示帮助信息 ===
+# 显示帮助信息
 show_usage() {
     cat << 'EOF'
 TiDB 导入脚本
@@ -77,7 +77,7 @@ TiDB 导入脚本
 EOF
 }
 
-# === 解析命令行参数 ===
+# 解析命令行参数
 parse_arguments() {
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -132,7 +132,7 @@ parse_arguments() {
     fi
 }
 
-# === 检查依赖 ===
+# 检查依赖
 check_dependencies() {
     if ! command_exists mysql; then
         print_error "未检测到 mysql，请先安装 MySQL 客户端"
@@ -147,7 +147,7 @@ check_dependencies() {
     print_success "依赖检查通过"
 }
 
-# === 检查连接 ===
+# 检查连接
 check_connection() {
     if [[ "$DRY_RUN" == true ]]; then
         print_info "[试运行] 将检查连接: $HOST:$PORT"
@@ -169,7 +169,7 @@ check_connection() {
     print_success "连接成功"
 }
 
-# === 检查备份文件 ===
+# 检查备份文件
 check_backup_file() {
     if [[ ! -f "$FILE" ]]; then
         print_error "备份文件不存在: $FILE"
@@ -195,7 +195,7 @@ check_backup_file() {
     print_info "导入到数据库: $DATABASE"
 }
 
-# === 导入备份文件 ===
+# 导入备份文件
 import_backup_file() {
     if [[ "$DRY_RUN" == true ]]; then
         print_info "[试运行] 将执行导入操作"
@@ -229,7 +229,7 @@ import_backup_file() {
     $mysql_cmd "$DATABASE" -e "SHOW TABLES;"
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     # 解析参数
     parse_arguments "$@"
@@ -251,5 +251,5 @@ main() {
     print_info "访问方式: mysql -h $HOST -P $PORT -u $USER -D $DATABASE"
 }
 
-# === 执行主函数 ===
+# 执行主函数
 main "$@"

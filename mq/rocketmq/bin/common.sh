@@ -1,7 +1,7 @@
 #!/bin/bash
 # common.sh - RocketMQ 脚本公共函数库
 
-# === 公共配置参数 ===
+# 公共配置参数
 # 路径保护：不创建目录，不安装依赖，兼容 macOS/Linux Bash。
 OPS_REPOSITORY_ROOT="${OPS_REPOSITORY_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd -P)}"
 ops_real_path() {
@@ -46,7 +46,7 @@ readonly DEFAULT_DOWNLOAD_URL="https://dist.apache.org/repos/dist/release/rocket
 readonly DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads}"
 readonly TEMP_EXTRACT_DIR="/tmp"
 
-# === 日志函数 ===
+# 日志函数
 log() {
     local level="$1"
     shift
@@ -68,7 +68,7 @@ log_error() {
     log "ERROR" "$@"
 }
 
-# === 工具函数 ===
+# 工具函数
 get_os() {
     uname -s | tr '[:upper:]' '[:lower:]'
 }
@@ -101,7 +101,7 @@ validate_ip() {
     fi
 }
 
-# === 进程管理函数 ===
+# 进程管理函数
 check_running_processes() {
     local namesrv_running broker_running
     namesrv_running=$(pgrep -f 'mqnamesrv|org\.apache\.rocketmq\.namesrv\.NamesrvStartup' || true)
@@ -122,7 +122,7 @@ check_running_processes() {
     fi
 }
 
-# === 配置管理函数 ===
+# 配置管理函数
 validate_config() {
     local config_file="$1"
     
@@ -173,7 +173,7 @@ remove_pid_file() {
     fi
 }
 
-# === 环境设置函数 ===
+# 环境设置函数
 setup_jdk_env() {
     local file="$1"
     local os="${2:-$(get_os)}"
@@ -212,7 +212,7 @@ setup_jdk_env() {
     fi
 }
 
-# === 服务健康检查函数 ===
+# 服务健康检查函数
 check_namesrv_health() {
     local namesrv_addr="$1"
     local timeout="${2:-10}"

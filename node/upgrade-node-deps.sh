@@ -4,14 +4,14 @@ WORKSPACE_PATH="${1:-$HOME/workspace}"
 LOG_FILE="$HOME/node-deps-upgrade.log"
 
 exec > >(tee -a "$LOG_FILE") 2>&1
-echo "[$(date +'%Y-%m-%d %H:%M:%S')] === 开始升级并统一 Node.js 依赖 ==="
+echo "[$(date +'%Y-%m-%d %H:%M:%S')]  开始升级并统一 Node.js 依赖"
 
 if ! command -v npx >/dev/null; then
     echo "错误: 未找到 npm/npx 命令，请确保已安装 Node.js"
     exit 1
 fi
 
-# === 排除目录配置 ===
+# 排除目录配置
 # 在这里添加你不希望被自动升级的第三方开源项目路径的关键词
 EXCLUDE_PATTERNS=(
     "spring-cloud-alibaba"
@@ -129,5 +129,5 @@ for proj in "${SELECTED_PROJECTS[@]}"; do
     done
 done
 
-echo "[$(date +'%Y-%m-%d %H:%M:%S')] === 升级完成 ==="
+echo "[$(date +'%Y-%m-%d %H:%M:%S')]  升级完成"
 echo "提示: 请使用 git diff 检查 package.json 的变动。"

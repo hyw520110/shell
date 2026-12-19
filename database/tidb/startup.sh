@@ -42,21 +42,21 @@ ops_external_dir() {
 }
 
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
 readonly BLUE='\033[0;34m'
 readonly NC='\033[0m'
 
-# === 常量定义 ===
+# 常量定义
 readonly DEFAULT_INSTALL_DIR="/opt/tidb"
 readonly DOCKER_COMPOSE_FILE="docker-compose.yml"
 
-# === 全局变量 ===
+# 全局变量
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 
-# === 工具函数 ===
+# 工具函数
 print_info() {
     echo -e "${BLUE}[INFO]${NC} $*"
 }
@@ -73,7 +73,7 @@ print_error() {
     echo -e "${RED}[ERROR]${NC} $*" >&2
 }
 
-# === 显示帮助信息 ===
+# 显示帮助信息
 show_usage() {
     cat << 'EOF'
 TiDB 启动脚本
@@ -92,7 +92,7 @@ TiDB 启动脚本
 EOF
 }
 
-# === 解析命令行参数 ===
+# 解析命令行参数
 parse_arguments() {
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -117,7 +117,7 @@ parse_arguments() {
     done
 }
 
-# === 检查是否已安装 ===
+# 检查是否已安装
 check_installed() {
     if [[ ! -d "$INSTALL_DIR" ]]; then
         print_error "TiDB 未安装，请先运行 install.sh"
@@ -125,7 +125,7 @@ check_installed() {
     fi
 }
 
-# === 检测模式 ===
+# 检测模式
 detect_mode() {
     if [[ -n "$MODE" ]]; then
         return 0
@@ -141,7 +141,7 @@ detect_mode() {
     fi
 }
 
-# === Docker 模式启动 ===
+# Docker 模式启动
 start_docker_mode() {
     print_info "启动 Docker 模式 TiDB..."
     
@@ -153,7 +153,7 @@ start_docker_mode() {
     print_info "查看日志: docker compose -f $INSTALL_DIR/$DOCKER_COMPOSE_FILE logs -f"
 }
 
-# === 主机模式启动 ===
+# 主机模式启动
 start_host_mode() {
     print_info "启动主机模式 TiDB..."
     
@@ -170,7 +170,7 @@ start_host_mode() {
     print_info "连接信息: mysql -h 127.0.0.1 -P 4000 -u root"
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     # 解析参数
     parse_arguments "$@"
@@ -193,5 +193,5 @@ main() {
     fi
 }
 
-# === 执行主函数 ===
+# 执行主函数
 main "$@"

@@ -5,7 +5,7 @@
 
 set -e
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -14,7 +14,7 @@ readonly CYAN='\033[0;36m'
 readonly BOLD='\033[1m'
 readonly NC='\033[0m'
 
-# === 常量定义 ===
+# 常量定义
 readonly DUBBO_ADMIN_VERSION="0.5.0"
 readonly DUBBO_ADMIN_IMAGE="apache/dubbo-admin"
 readonly DEFAULT_INSTALL_DIR="$HOME/dubbo-admin"
@@ -22,7 +22,7 @@ readonly DEFAULT_PORT="8080"
 readonly DEFAULT_REGISTRY="nacos://localhost:8848"
 readonly DOCKER_COMPOSE_FILE="docker-compose.yml"
 
-# === 全局变量 ===
+# 全局变量
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 PORT="$DEFAULT_PORT"
 REGISTRY_ADDRESS="$DEFAULT_REGISTRY"
@@ -31,7 +31,7 @@ UNINSTALL_MODE=false
 INSTALL_MODE="auto"   # auto|docker|host
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads}"
 
-# === 下载文件通用函数 ===
+# 下载文件通用函数
 download_file() {
     local url="$1"
     local output="$2"
@@ -78,7 +78,7 @@ normalize_install_dir() {
     fi
 }
 
-# === 工具函数 ===
+# 工具函数
 print_info() {
     echo -e "${BLUE}[INFO]${NC} $*"
 }
@@ -99,12 +99,12 @@ print_header() {
     echo -e "${CYAN}${BOLD}>>> $*${NC}"
 }
 
-# === 检查命令是否存在 ===
+# 检查命令是否存在
 command_exists() {
     command -v "$1" &>/dev/null
 }
 
-# === 显示帮助信息 ===
+# 显示帮助信息
 show_usage() {
     cat << 'EOF'
 Dubbo Admin 一键安装配置脚本
@@ -145,7 +145,7 @@ Dubbo Admin 一键安装配置脚本
 EOF
 }
 
-# === 解析命令行参数 ===
+# 解析命令行参数
 parse_arguments() {
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -186,12 +186,12 @@ parse_arguments() {
     done
 }
 
-# === Docker 检测 ===
+# Docker 检测
 docker_available() {
     command_exists docker && docker info &>/dev/null
 }
 
-# === 检查依赖 ===
+# 检查依赖
 check_dependencies() {
     if ! docker_available; then
         print_error "Docker 未安装或未运行"
@@ -208,7 +208,7 @@ check_dependencies() {
     print_success "依赖检查通过"
 }
 
-# === 主机模式安装 ===
+# 主机模式安装
 install_host_dubbo_admin() {
     print_header "主机模式安装 Dubbo Admin"
 
@@ -322,7 +322,7 @@ EOF
     # 创建状态检查脚本
     cat > "$INSTALL_DIR/bin/status.sh" << 'EOF'
 #!/bin/bash
-echo "=== Dubbo Admin 状态 ==="
+echo "Dubbo Admin 状态"
 if pgrep -f "dubbo-admin" > /dev/null 2>&1; then
     echo "Dubbo Admin: 运行中"
 else
@@ -342,7 +342,7 @@ EOF
     print_info "停止命令: $INSTALL_DIR/bin/stop.sh"
 }
 
-# === 检查端口是否被占用 ===
+# 检查端口是否被占用
 check_port() {
     if lsof -Pi :$PORT -sTCP:LISTEN -t >/dev/null 2>&1; then
         print_warning "端口 $PORT 已被占用"
@@ -354,7 +354,7 @@ check_port() {
     fi
 }
 
-# === 安装 Dubbo Admin ===
+# 安装 Dubbo Admin
 install_admin() {
     print_header "安装 Dubbo Admin"
     
@@ -414,7 +414,7 @@ EOF
     print_info "注册中心: ${REGISTRY_ADDRESS}"
 }
 
-# === 卸载 Dubbo Admin ===
+# 卸载 Dubbo Admin
 uninstall_admin() {
     print_header "卸载 Dubbo Admin"
     
@@ -449,7 +449,7 @@ uninstall_admin() {
     print_success "Dubbo Admin 卸载完成"
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     print_header "Dubbo Admin 一键安装配置脚本"
 
@@ -495,5 +495,5 @@ main() {
     fi
 }
 
-# === 执行主函数 ===
+# 执行主函数
 main "$@"

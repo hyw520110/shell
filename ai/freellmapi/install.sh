@@ -8,7 +8,7 @@
 
 set -euo pipefail
 
-# === 颜色 ===
+# 颜色
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -20,7 +20,7 @@ warn()  { echo -e "${YELLOW}[WARN]${NC} $*"; }
 ok()    { echo -e "${GREEN}[OK]${NC} $*"; }
 err()   { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 
-# === 配置 ===
+# 配置
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # 路径保护：不创建目录，不安装依赖，兼容 macOS/Linux Bash。
 OPS_REPOSITORY_ROOT="${OPS_REPOSITORY_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)}"
@@ -67,7 +67,7 @@ PORT="${PORT:-$DEFAULT_PORT}"
 REPO_URL="https://github.com/tashfeenahmed/freellmapi.git"
 REPO_BRANCH="main"
 
-# === 帮助 ===
+# 帮助
 show_help() {
     cat << 'EOF'
 FreeLLMAPI 安装脚本
@@ -103,7 +103,7 @@ FreeLLMAPI 安装脚本
 EOF
 }
 
-# === 参数解析 ===
+# 参数解析
 UNINSTALL_MODE=false
 
 while [[ $# -gt 0 ]]; do
@@ -133,7 +133,7 @@ while [[ $# -gt 0 ]]; do
 done
 INSTALL_DIR=$(ops_external_dir "$INSTALL_DIR")
 
-# === 前置检查 ===
+# 前置检查
 check_prerequisites() {
     local missing=()
 
@@ -169,7 +169,7 @@ check_prerequisites() {
     ok "前置依赖检查通过"
 }
 
-# === 卸载 ===
+# 卸载
 do_uninstall() {
     if [[ ! -d "$INSTALL_DIR" ]]; then
         warn "安装目录不存在: $INSTALL_DIR"
@@ -192,7 +192,7 @@ do_uninstall() {
     exit 0
 }
 
-# === 安装 ===
+# 安装
 do_install() {
     info "FreeLLMAPI 安装"
     echo ""
@@ -268,9 +268,7 @@ do_install() {
 
     # 输出使用说明
     echo ""
-    echo "=========================================="
     ok "FreeLLMAPI 安装完成!"
-    echo "=========================================="
     echo ""
     info "管理面板: http://localhost:$PORT"
     info "API 端点:  http://localhost:$PORT/v1/chat/completions"
@@ -293,7 +291,7 @@ do_install() {
     echo ""
 }
 
-# === 主逻辑 ===
+# 主逻辑
 check_prerequisites
 
 if [[ "$UNINSTALL_MODE" == "true" ]]; then

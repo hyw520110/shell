@@ -112,7 +112,7 @@ select_devices() {
             # 过滤掉系统内部卷和低容量卷
             if [[ "$line" =~ Preboot|Recovery|VM|Update|iSCPreboot|xarts|Hardware ]]; then continue; fi
             
-            local mnt=$(echo "$line" | awk '{$1=$2=$3=$4=$5=$6=$7=$8=""; sub(/^[ \t]+/, ""); print}')
+            local mnt=$(echo "$line" | awk '{$1$2$3$4$5$6$7$8""; sub(/^[ \t]+/, ""); print}')
             local space=$(get_free_space "$mnt")
             
             # 追踪物理磁盘
@@ -171,7 +171,7 @@ select_devices() {
         local current_dev
         local current_p_disk=""
         if [[ "$OS" == "macos" ]]; then
-            current_mnt=$(df . | tail -1 | awk '{$1=$2=$3=$4=$5=$6=$7=$8=""; sub(/^[ \t]+/, ""); print}')
+            current_mnt=$(df . | tail -1 | awk '{$1$2$3$4$5$6$7$8""; sub(/^[ \t]+/, ""); print}')
             current_dev=$(df . | tail -1 | awk '{print $1}')
             local p_store=$(diskutil info "$current_dev" 2>/dev/null | grep "APFS Physical Store" | awk '{print $NF}')
             [[ -z "$p_store" ]] && p_store=$(diskutil info "$current_dev" 2>/dev/null | grep "Part of Whole" | awk '{print $NF}')
@@ -272,9 +272,7 @@ run_test() {
 # ── 主流程 ────────────────────────────────────────────────────────────
 
 main() {
-    echo -e "${BOLD}=========================================="
     echo -e "      磁盘读写速度性能测试工具"
-    echo -e "==========================================${RESET}"
 
     select_devices
 
@@ -286,7 +284,7 @@ main() {
     done
 
     # ── 打印汇总报告 ──────────────────────────────────────────────────
-    echo -e "\n${BOLD}====================== 性能测试报告 ======================${NC}"
+    echo -e "\n${BOLD}性能测试报告${NC}"
     printf "${CYAN}%-12s | %-20s | %-10s | %-14s | %-14s${NC}\n" "设备" "挂载点" "测试容量" "平均写入" "平均读取"
     echo "--------------------------------------------------------------------------------"
     
@@ -327,7 +325,7 @@ main() {
         fi
     done
 
-    echo -e "\n${BOLD}====================== 专业工具推荐 ======================${NC}"
+    echo -e "\n${BOLD}专业工具推荐${NC}"
     if [[ "$OS" == "macos" ]]; then
         echo -e "${CYAN}macOS 用户建议搭配以下工具进行深度验证：${NC}"
         echo -e "  1. ${BOLD}Blackmagic Disk Speed Test${NC} (App Store 免费，行业标准视频工作流测试)"

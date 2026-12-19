@@ -48,7 +48,7 @@ has_tty() {
     [[ -t 0 ]]
 }
 
-# === Docker 检测 ===
+# Docker 检测
 check_docker_available() {
     if ! command -v docker &> /dev/null; then
         return 1
@@ -72,7 +72,7 @@ docker_install_available() {
     check_docker_available && check_docker_compose_available
 }
 
-# === 确定安装模式 ===
+# 确定安装模式
 determine_install_mode() {
     if [ "$INSTALL_MODE" != "auto" ]; then
         return 0
@@ -404,7 +404,7 @@ nacos_health_ready() {
     curl -fsS "http://127.0.0.1:${nacos_port}/nacos/v1/console/health/readiness" >/dev/null 2>&1
 }
 
-# === Docker Compose 配置生成 ===
+# Docker Compose 配置生成
 
 docker_compose_cmd() {
     if command -v docker-compose &> /dev/null; then
@@ -1496,7 +1496,7 @@ if [ "$INSTALL_MODE" != "docker" ]; then
         fi
     fi
 fi
-# === 启动 Nacos（非阻塞） ===
+# 启动 Nacos（非阻塞）
 
 wait_for_nacos_health() {
     local max_wait="${1:-60}"
@@ -1585,7 +1585,7 @@ start_nacos_docker() {
     return 1
 }
 
-# === 模式选择与启动 ===
+# 模式选择与启动
 
 # Docker 模式：安装配置后启动容器
 if [ "$INSTALL_MODE" = "docker" ]; then

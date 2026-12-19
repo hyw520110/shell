@@ -55,7 +55,7 @@ check_home() {
     fi
 }
 
-# ==================== 平台与代理 ====================
+# 平台与代理
 
 detect_platform() {
     case "$(uname -s 2>/dev/null || printf 'unknown')" in
@@ -104,7 +104,7 @@ with_proxy() {
     fi
 }
 
-# ==================== 安装状态识别 ====================
+# 安装状态识别
 
 mcode_path() {
     local p
@@ -149,7 +149,7 @@ remove_path() {
     fi
 }
 
-# ==================== 安装 / 更新 ====================
+# 安装 / 更新
 
 auth_hint() {
     info ""
@@ -369,7 +369,7 @@ ${APP_NAME}（MiniMax 官方开源终端编码 Agent，命令 mcode）跨平台�
 EOF
 }
 
-# ==================== 入口 ====================
+# 入口
 
 main() {
     local action="${1:-}" force=0 arg

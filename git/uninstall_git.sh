@@ -5,7 +5,7 @@
 
 set -e
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -14,16 +14,16 @@ readonly CYAN='\033[0;36m'
 readonly BOLD='\033[1m'
 readonly NC='\033[0m'
 
-# === 常量定义 ===
+# 常量定义
 readonly BACKUP_DIR="$HOME/.git_uninstall_backups"
 readonly CURRENT_DATE=$(date +%Y%m%d_%H%M%S)
 
-# === 全局变量 ===
+# 全局变量
 DRY_RUN=false
 BACKUP_ENABLED=true
 INTERACTIVE=true
 
-# === 工具函数 ===
+# 工具函数
 print_info() {
     echo -e "${BLUE}[INFO]${NC} $*"
 }
@@ -44,7 +44,7 @@ print_header() {
     echo -e "${CYAN}${BOLD}>>> $*${NC}"
 }
 
-# === 显示帮助信息 ===
+# 显示帮助信息
 show_usage() {
     cat << 'EOF'
 Git配置清除和卸载脚本
@@ -77,7 +77,7 @@ Git配置清除和卸载脚本
 EOF
 }
 
-# === 解析命令行参数 ===
+# 解析命令行参数
 parse_arguments() {
     local clear_all=false
     local clear_config=false
@@ -147,7 +147,7 @@ parse_arguments() {
     fi
 }
 
-# === 交互式菜单 ===
+# 交互式菜单
 interactive_menu() {
     print_header "Git配置清除和卸载"
 
@@ -193,12 +193,12 @@ interactive_menu() {
     esac
 }
 
-# === 显示当前配置 ===
+# 显示当前配置
 show_current_config() {
     print_header "当前Git配置"
 
     echo ""
-    echo "=== Git全局配置 ==="
+    echo "Git全局配置"
     if [ -f "$HOME/.gitconfig" ]; then
         echo "配置文件: $HOME/.gitconfig"
         echo "配置内容:"
@@ -208,12 +208,12 @@ show_current_config() {
     fi
 
     echo ""
-    echo "=== Git用户信息 ==="
+    echo "Git用户信息"
     echo "用户名: $(git config --global user.name 2>/dev/null || echo '未设置')"
     echo "邮箱: $(git config --global user.email 2>/dev/null || echo '未设置')"
 
     echo ""
-    echo "=== SSH配置 ==="
+    echo "SSH配置"
     if [ -f "$HOME/.ssh/config" ]; then
         echo "配置文件: $HOME/.ssh/config"
         echo "Git相关配置:"
@@ -223,7 +223,7 @@ show_current_config() {
     fi
 
     echo ""
-    echo "=== SSH密钥 ==="
+    echo "SSH密钥"
     if [ -d "$HOME/.ssh" ]; then
         echo "SSH目录: $HOME/.ssh"
         echo "SSH密钥文件:"
@@ -235,7 +235,7 @@ show_current_config() {
     fi
 
     echo ""
-    echo "=== Git凭证 ==="
+    echo "Git凭证"
     echo "凭证存储方式: $(git config --global credential.helper 2>/dev/null || echo '未设置')"
     if [[ "$(uname)" == "Darwin" ]]; then
         if command -v security &> /dev/null; then
@@ -246,7 +246,7 @@ show_current_config() {
     fi
 
     echo ""
-    echo "=== Git代理配置 ==="
+    echo "Git代理配置"
     local http_proxy=$(git config --global http.proxy 2>/dev/null)
     local https_proxy=$(git config --global https.proxy 2>/dev/null)
     echo "HTTP代理: ${http_proxy:-未设置}"
@@ -256,7 +256,7 @@ show_current_config() {
     read -p "按Enter键继续..."
 }
 
-# === 创建备份 ===
+# 创建备份
 create_backup() {
     if [ "$BACKUP_ENABLED" = false ]; then
         return 0
@@ -276,7 +276,7 @@ create_backup() {
     print_success "已备份 $backup_type 到 $backup_path"
 }
 
-# === 执行清除操作 ===
+# 执行清除操作
 execute_cleanup() {
     local clear_config=$1
     local clear_ssh=$2
@@ -314,7 +314,7 @@ execute_cleanup() {
     fi
 }
 
-# === 清除Git全局配置 ===
+# 清除Git全局配置
 clear_git_config() {
     print_header "清除Git全局配置"
 
@@ -347,7 +347,7 @@ clear_git_config() {
     print_success "Git全局配置已清除"
 }
 
-# === 清除SSH配置 ===
+# 清除SSH配置
 clear_ssh_config() {
     print_header "清除SSH配置"
 
@@ -387,7 +387,7 @@ clear_ssh_config() {
     print_success "SSH配置中的Git相关配置已清除"
 }
 
-# === 清除Git凭证 ===
+# 清除Git凭证
 clear_git_credentials() {
     print_header "清除Git凭证"
 
@@ -431,7 +431,7 @@ clear_git_credentials() {
     fi
 }
 
-# === 清除SSH密钥文件 ===
+# 清除SSH密钥文件
 clear_ssh_keys_files() {
     print_header "清除SSH密钥文件"
 
@@ -473,7 +473,7 @@ clear_ssh_keys_files() {
     print_info "备份位置: $BACKUP_DIR/ssh_keys_${CURRENT_DATE}"
 }
 
-# === 恢复配置 ===
+# 恢复配置
 restore_config() {
     print_header "恢复Git配置"
 
@@ -524,7 +524,7 @@ restore_config() {
     fi
 }
 
-# === 列出备份 ===
+# 列出备份
 list_backups() {
     print_header "Git配置备份列表"
 
@@ -558,7 +558,7 @@ list_backups() {
     fi
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     print_header "Git配置清除和卸载脚本"
 
@@ -566,5 +566,5 @@ main() {
     parse_arguments "$@"
 }
 
-# === 执行主函数 ===
+# 执行主函数
 main "$@"

@@ -519,9 +519,7 @@ EOF
     fi
     
     echo ""
-    echo "=========================================="
     echo "OpenResty 安装完成！"
-    echo "=========================================="
     echo "安装目录: $openresty_home"
     echo "配置文件: $openresty_home/conf/nginx.conf"
     echo "日志目录: $openresty_home/logs"
@@ -536,14 +534,11 @@ EOF
     echo ""
     echo "访问地址: http://localhost:8080"
     echo "监控地址: http://localhost:8080/nginx_status"
-    echo "=========================================="
 }
 
 # 主程序
 main() {
-    echo "=========================================="
     echo "OpenResty 一键安装、配置脚本"
-    echo "=========================================="
     echo ""
     
     # 检测操作系统

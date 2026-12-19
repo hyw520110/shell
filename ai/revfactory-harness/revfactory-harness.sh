@@ -61,9 +61,7 @@ install_harness() {
 
 show_info() {
     echo ""
-    log_info "========================================"
     log_info "RevFactory Harness 安装完成！"
-    log_info "========================================"
     echo ""
     log_info "安装位置:"
     log_info "  Skills:     ${HARNESS_SKILL_DIR}"
@@ -86,7 +84,6 @@ show_info() {
     log_info "  .claude/skills/    - Skills"
     echo ""
     log_info "文档:       https://github.com/revfactory/harness"
-    log_info "========================================"
     echo ""
 }
 

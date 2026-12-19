@@ -29,7 +29,7 @@ set -euo pipefail
 
 SCRIPT_NAME="$(basename "$0")"
 
-# === 颜色 ===
+# 颜色
 readonly RED=$'\033[0;31m'
 readonly GREEN=$'\033[0;32m'
 readonly YELLOW=$'\033[1;33m'
@@ -41,7 +41,7 @@ print_success() { echo -e "${GREEN}[SUCCESS]${NC} $*" >&2; }
 print_warn()    { echo -e "${YELLOW}[WARN]${NC} $*" >&2; }
 print_error()   { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 
-# === 默认配置 ===
+# 默认配置
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads}"
 KEEP_PACKAGE="${KEEP_PACKAGE:-0}"   # 1=保留安装包，默认装后删
 APP_NAME="Kiri"
@@ -56,7 +56,7 @@ DAEMON_PATTERN="/Applications/Kiri.app/Contents/MacOS/kiri daemon"
 # 国内镜像加速（Docker Hub 直连国内不可达）
 REGISTRY_MIRROR="${KIRI_REGISTRY_MIRROR:-docker.m.daocloud.io}"
 
-# === 路径安全校验（防 rm -rf 误删/越界） ===
+# 路径安全校验（防 rm -rf 误删/越界）
 # APP_PATH 必须精确在 /Applications 下
 validate_app_path() {
     [[ "$APP_PATH" == "/Applications/Kiri.app" ]] || {
@@ -79,7 +79,7 @@ validate_kiri_bin() {
     return 0
 }
 
-# === 环境变量 PATH 幂等更新 ===
+# 环境变量 PATH 幂等更新
 # 幂等追加 $INSTALL_DIR/bin 到 PATH（防重复：case 匹配已含则跳过，同 Kiri 官方 setup 写法）
 # 若 PATH 已含 kiri/bin 则跳过（不重复追加）；否则写入 ~/.zshrc
 ensure_path() {
@@ -113,7 +113,7 @@ hint_docker_path() {
     return 0
 }
 
-# === 工具函数 ===
+# 工具函数
 detect_os() {
     case "$(uname -s)" in
         Darwin*) echo "darwin" ;;
@@ -384,7 +384,7 @@ print_mirror_hint() {
     print_info "  或用 KIRI_REGISTRY_MIRROR 环境变量指定其他镜像源"
 }
 
-# === 最小化镜像列表（回车跳过） ===
+# 最小化镜像列表（回车跳过）
 MINIMAL_IMAGES=(
     "eclipse-temurin:21-jre|Java 21 JRE（推荐，~200MB，Jenkins 兼容）"
     "eclipse-temurin:17-jre|Java 17 JRE（~200MB，Jenkins 兼容）"
@@ -469,7 +469,7 @@ offer_minimal_images() {
     download_minimal_image "$idx"
 }
 
-# === 镜像管理 ===
+# 镜像管理
 action_images() {
     # 支持 ./kiri.sh images 3 直接下载指定编号
     if [[ -n "${1:-}" ]]; then
@@ -482,7 +482,7 @@ action_images() {
     offer_minimal_images
 }
 
-# === 动作 ===
+# 动作
 action_install() {
     check_os || return 1
     # 幂等：已装版本则跳过重复安装（get_latest_version 失败时用已装版本兜底）
@@ -592,7 +592,7 @@ action_update() {
     print_success "Kiri 已升级到 $latest"
 }
 
-# === 镜像/容器清理 ===
+# 镜像/容器清理
 # 解析可用 docker CLI（系统 PATH 或 Kiri 自带），找不到返回 1
 resolve_docker_bin() {
     if command -v docker >/dev/null 2>&1; then
@@ -787,9 +787,7 @@ action_status() {
     fi
 }
 
-# ============================================================
 # 内存测量与重启对比
-# ============================================================
 # 把 KB 数值格式化为人类可读（供 restart/mem 复用）
 format_kb() {
     local kb="${1:-0}"
@@ -1013,7 +1011,7 @@ action_mem() {
     return 0
 }
 
-# === 帮助 ===
+# 帮助
 show_help() {
     cat << EOF
 Kiri 管理脚本 — 轻量容器运行时（Docker Desktop 替代）
@@ -1055,7 +1053,7 @@ Kiri 管理脚本 — 轻量容器运行时（Docker Desktop 替代）
 EOF
 }
 
-# === 主流程 ===
+# 主流程
 ACTION=""
 KILL_VM=0
 CLEAN_YES=0

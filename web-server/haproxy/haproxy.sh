@@ -443,9 +443,7 @@ EOF
     fi
     
     echo ""
-    echo "=========================================="
     echo "HAProxy 安装完成！"
-    echo "=========================================="
     echo "安装目录: $haproxy_home"
     echo "配置文件: $haproxy_home/conf/haproxy.cfg"
     echo ""
@@ -457,14 +455,11 @@ EOF
     echo ""
     echo "访问地址: http://localhost:80"
     echo "监控地址: http://localhost:8404/stats (admin/admin)"
-    echo "=========================================="
 }
 
 # 主程序
 main() {
-    echo "=========================================="
     echo "HAProxy 一键安装、配置脚本"
-    echo "=========================================="
     echo ""
     
     # 检测操作系统

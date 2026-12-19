@@ -691,11 +691,8 @@ log_debug "使用的公钥文件: $pub_key_path"
 # --show-pub 模式：输出公钥内容供手动追加到目标服务器，不连接/不推送
 if [ "$SHOW_PUB" = true ]; then
     echo ""
-    echo "================================================"
     echo " 本机 SSH 公钥（追加到目标服务器 ~/.ssh/authorized_keys）"
-    echo "================================================"
     cat "$pub_key_path"
-    echo "================================================"
     echo "公钥类型: $KEY_TYPE"
     echo "公钥文件: $pub_key_path"
     echo ""

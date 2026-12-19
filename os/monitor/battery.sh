@@ -14,7 +14,7 @@
 #
 set -euo pipefail
 
-# === 颜色（仅 tty 时启用）===
+# 颜色（仅 tty 时启用）
 if [[ -t 1 ]]; then
     readonly RED=$'\033[0;31m'
     readonly GREEN=$'\033[0;32m'
@@ -30,7 +30,7 @@ success() { echo -e "${GREEN}[OK]${NC} $*" >&2; }
 warn()    { echo -e "${YELLOW}[WARN]${NC} $*" >&2; }
 error()   { echo -e "${RED}[ERR]${NC} $*" >&2; }
 
-# === 读取电池数据（单次 ioreg 调用，缓存供多字段用）===
+# 读取电池数据（单次 ioreg 调用，缓存供多字段用）
 _read_batt() {
     ioreg -rn AppleSmartBattery 2>/dev/null
 }
@@ -47,7 +47,7 @@ _extract_nested() {
     echo "$data" | grep -oE "\"$field\"=[0-9-]+" | head -1 | cut -d= -f2
 }
 
-# === 一次性查看电池信息 ===
+# 一次性查看电池信息
 battery_info_once() {
     local data
     data=$(_read_batt)
@@ -139,7 +139,7 @@ battery_info_once() {
     echo ""
 }
 
-# === 检测模式（持续采样）===
+# 检测模式（持续采样）
 battery_watch() {
     local interval="${WATCH_INTERVAL:-30}" count="${WATCH_COUNT:-0}" logfile="${WATCH_LOG:-}"
     # 解析可选参数
@@ -203,7 +203,7 @@ battery_watch() {
     success "检测完成（共 $((i-1)) 次采样）"
 }
 
-# === 帮助 ===
+# 帮助
 show_help() {
     cat << EOF
 用法: $(basename "$0") [选项]
@@ -227,7 +227,7 @@ macOS 电池信息查看与持续检测
 EOF
 }
 
-# === 主流程 ===
+# 主流程
 ACTION="once"
 WATCH_INTERVAL=30
 WATCH_COUNT=0

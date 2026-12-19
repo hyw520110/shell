@@ -48,7 +48,7 @@ log_info()  { echo -e "${BLUE}[INFO]${NC} $1"; }
 log_ok()    { echo -e "${GREEN}[OK]${NC} $1"; }
 log_warn()  { echo -e "${YELLOW}[WARN]${NC} $1"; }
 log_error() { echo -e "${RED}[ERROR]${NC} $1"; }
-log_step()  { echo -e "\n${GREEN}===== $1 =====${NC}"; }
+log_step()  { echo -e "\n${GREEN}$1${NC}"; }
 die()       { log_error "$*"; exit 1; }
 
 # ---------------------------------------------------------------- 名单与默认值

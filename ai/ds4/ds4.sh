@@ -2181,9 +2181,7 @@ list_models() {
     build_model_options
 
     echo ""
-    echo "========================================"
     echo "  DS4 模型"
-    echo "========================================"
 
     local current=""
     if [[ -L "$DEFAULT_MODEL_FILE" ]]; then
@@ -2199,7 +2197,6 @@ list_models() {
         echo "  请执行: $0 download q2-imatrix"
     fi
 
-    echo "========================================"
 }
 
 env_export_value() {
@@ -2347,9 +2344,7 @@ print_client_config_guide() {
     local context_length
     context_length=$(ds4_client_context_length "$api_base")
 
-    echo "========================================"
     echo "  DS4 客户端配置指南"
-    echo "========================================"
     echo ""
     echo "📍 服务地址: $api_base"
     echo "🔑 API Key:  $api_key (DS4 不需要，可填任意值)"
@@ -2470,9 +2465,7 @@ print_client_config_guide() {
         echo ""
     fi
 
-    echo "========================================"
     echo "  使用示例"
-    echo "========================================"
     echo ""
     echo "1. 测试 API 连接:"
     echo "   curl $api_base/models"
@@ -3142,9 +3135,7 @@ interactive_menu() {
 
     while true; do
         echo ""
-        echo "========================================"
         echo "  DS4 管理菜单"
-        echo "========================================"
         echo "  1) 状态"
         echo "  2) 已安装模型"
         echo "  3) 自动发现"
@@ -3157,7 +3148,6 @@ interactive_menu() {
         echo " 10) 诊断"
         echo " 11) 一键安装"
         echo "  0) 退出"
-        echo "========================================"
         local choice
         read -r -p "请选择 [0-11]: " choice
         case "$choice" in
@@ -3185,9 +3175,7 @@ interactive_menu() {
 default_workflow() {
     local local_ready=true mem_gb min_mem_gb
 
-    echo "========================================"
     echo "  DS4 默认流程"
-    echo "========================================"
 
     if [[ -x "$INSTALL_DIR/ds4" && -x "$INSTALL_DIR/ds4-server" ]]; then
         log_info "DS4 已安装，跳过安装。"

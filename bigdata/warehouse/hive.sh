@@ -18,7 +18,7 @@ HADOOP_VERSION="3.3.4"
 HIVE_INSTALL_DIR="/opt/hive"
 HIVE_URL="https://downloads.apache.org/hive/hive-${HIVE_VERSION}/apache-hive-${HIVE_VERSION}-bin.tar.gz"
 
-echo -e "${GREEN}=== Apache Hive 数据仓库工具 安装脚本 ===${NC}"
+echo -e "${GREEN}Apache Hive 数据仓库工具 安装脚本${NC}"
 
 # 检查Java环境
 if ! command -v java &> /dev/null; then
@@ -434,7 +434,7 @@ EOF
 rm -rf ${TEMP_DIR}
 
 # 显示安装信息
-echo -e "${GREEN}=== Apache Hive安装完成 ===${NC}"
+echo -e "${GREEN}Apache Hive安装完成${NC}"
 echo -e "安装目录: ${HIVE_INSTALL_DIR}/current"
 echo -e "配置文件: ${HIVE_CONF}"
 echo -e "日志目录: /tmp/hive"

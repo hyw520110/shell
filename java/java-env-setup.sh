@@ -8,9 +8,7 @@ set -e
 # 获取脚本所在目录
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
 
-# ============================================
 # 共享工具函数
-# ============================================
 
 # 下载目录
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads}"
@@ -530,9 +528,7 @@ require_root() {
     fi
 }
 
-# ============================================
 # 颜色定义
-# ============================================
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
@@ -1126,7 +1122,7 @@ show_app_selection() {
         printf "\033[J"
     fi
 
-    echo -e "${GREEN}=== ${env_name}软件选择 ===${NC}"
+    echo -e "${GREEN}${env_name}软件选择${NC}"
     echo ""
     lines_printed=$((lines_printed + 2))
 
@@ -1562,7 +1558,7 @@ install_apps() {
     # 获取脚本所在目录（java-env-setup.sh 所在的目录）
     local script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
 
-    echo -e "${GREEN}=== 开始安装软件 ===${NC}"
+    echo -e "${GREEN}开始安装软件${NC}"
     echo ""
 
     # JDK 版本询问（仅当 JDK 被选中时）
@@ -1709,7 +1705,7 @@ install_apps() {
     done
 
     # 显示安装结果
-    echo -e "${GREEN}=== 安装完成 ===${NC}"
+    echo -e "${GREEN}安装完成${NC}"
     echo ""
     echo "  成功: $success_count 个"
     echo "  失败: $fail_count 个"
@@ -1740,7 +1736,7 @@ uninstall_apps() {
     # 获取脚本所在目录（java-env-setup.sh 所在的目录）
     local script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
 
-    echo -e "${GREEN}=== 开始卸载软件 ===${NC}"
+    echo -e "${GREEN}开始卸载软件${NC}"
     echo ""
 
     for i in "${!apps[@]}"; do
@@ -1824,7 +1820,7 @@ uninstall_apps() {
     done
 
     # 显示卸载结果
-    echo -e "${GREEN}=== 卸载完成 ===${NC}"
+    echo -e "${GREEN}卸载完成${NC}"
     echo ""
     echo "  成功: $success_count 个"
     echo "  失败: $fail_count 个"
@@ -1923,7 +1919,7 @@ show_post_install_suggestions() {
         env_name="服务器"
     fi
 
-    echo -e "${YELLOW}=== ${env_name}环境配置建议 ===${NC}"
+    echo -e "${YELLOW}${env_name}环境配置建议${NC}"
     echo ""
 
     if [ "$ENV_TYPE" == "dev" ]; then
@@ -2112,9 +2108,9 @@ main() {
 
     # 显示确认信息
     if [ "$UNINSTALL_MODE" == "true" ]; then
-        echo -e "${YELLOW}=== 即将卸载以下软件 ===${NC}"
+        echo -e "${YELLOW}即将卸载以下软件${NC}"
     else
-        echo -e "${YELLOW}=== 即将安装以下软件 ===${NC}"
+        echo -e "${YELLOW}即将安装以下软件${NC}"
     fi
 
     # 按数组顺序显示（已按优先级定义）
@@ -2163,7 +2159,7 @@ main() {
         show_post_install_suggestions
     fi
 
-    echo -e "${GREEN}=== 操作完成！ ===${NC}"
+    echo -e "${GREEN}操作完成！${NC}"
 }
 
 # 执行主函数

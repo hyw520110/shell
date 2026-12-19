@@ -3,7 +3,7 @@
 # Gitea 卸载脚本
 # 支持 Docker、macOS Homebrew、Linux 主机模式
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -12,7 +12,7 @@ readonly CYAN='\033[0;36m'
 readonly BOLD='\033[1m'
 readonly NC='\033[0m'
 
-# === 日志函数 ===
+# 日志函数
 log() { echo "[$(date +'%Y-%m-%d %H:%M:%S')] $*"; }
 print_header() { echo -e "${CYAN}${BOLD}>>> $*${NC}"; }
 print_info() { echo -e "${BLUE}[INFO]${NC} $*"; }
@@ -20,15 +20,15 @@ print_success() { echo -e "${GREEN}[SUCCESS]${NC} $*"; }
 print_warn() { echo -e "${YELLOW}[WARN]${NC} $*"; }
 print_error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 
-# === 常量定义 ===
+# 常量定义
 # 同步安装脚本的默认路径
 readonly DEFAULT_INSTALL_DIR="$HOME/gitea"
 readonly GITEA_BREW_DIR="/opt/homebrew/var/gitea"
 
-# === 帮助逻辑与变量 ===
+# 帮助逻辑与变量
 FORCE_YES="${GITEA_UNINSTALL_YES:-false}"
 
-# === 检测 Gitea 安装路径 ===
+# 检测 Gitea 安装路径
 # 动态寻找可能的安装目录
 find_gitea_dir() {
     local paths=("$DEFAULT_INSTALL_DIR" "/data/gitea" "/usr/local/gitea" "$HOME/gitea")
@@ -42,7 +42,7 @@ find_gitea_dir() {
 }
 readonly GITEA_INSTALL_DIR=$(find_gitea_dir)
 
-# === 显示帮助 ===
+# 显示帮助
 show_help() {
     cat << EOF
 Gitea 卸载脚本
@@ -65,7 +65,7 @@ Gitea 卸载脚本
 EOF
 }
 
-# === 检测操作系统 ===
+# 检测操作系统
 detect_os() {
     if [[ "$OSTYPE" == "darwin"* ]]; then
         echo "macos"
@@ -78,7 +78,7 @@ detect_os() {
     fi
 }
 
-# === 检测 Gitea 安装模式 ===
+# 检测 Gitea 安装模式
 detect_install_mode() {
     local modes=()
     
@@ -107,7 +107,7 @@ detect_install_mode() {
     echo "${modes[@]}"
 }
 
-# === 卸载 Docker 模式 ===
+# 卸载 Docker 模式
 uninstall_docker() {
     print_info "开始卸载 Docker 模式 Gitea..."
     
@@ -142,7 +142,7 @@ uninstall_docker() {
     print_success "Docker 模式 Gitea 已卸载"
 }
 
-# === 卸载 macOS Homebrew 模式 ===
+# 卸载 macOS Homebrew 模式
 uninstall_brew() {
     print_info "开始卸载 macOS Homebrew 模式 Gitea..."
     
@@ -203,7 +203,7 @@ uninstall_brew() {
     print_success "Homebrew 模式 Gitea 已卸载"
 }
 
-# === 卸载 Linux systemd 模式 ===
+# 卸载 Linux systemd 模式
 uninstall_systemd() {
     print_info "开始卸载 Linux systemd 模式 Gitea..."
     
@@ -273,7 +273,7 @@ uninstall_systemd() {
     print_success "systemd 模式 Gitea 已卸载"
 }
 
-# === 卸载 Linux 手动安装 ===
+# 卸载 Linux 手动安装
 uninstall_linux() {
     print_info "开始卸载 Linux 手动安装 Gitea..."
     
@@ -318,7 +318,7 @@ uninstall_linux() {
     print_success "Linux 手动安装 Gitea 已卸载"
 }
 
-# === 交互模式卸载 ===
+# 交互模式卸载
 uninstall_interactive() {
     print_header "Gitea 卸载"
     
@@ -379,7 +379,6 @@ uninstall_interactive() {
             # 全部卸载
             for mode in "${modes[@]}"; do
                 echo ""
-                echo "========================================"
                 case "$mode" in
                     docker) uninstall_docker ;;
                     brew) uninstall_brew ;;
@@ -403,7 +402,7 @@ uninstall_interactive() {
     fi
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     local keep_data=false
     local uninstall_all=true

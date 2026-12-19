@@ -8,7 +8,7 @@ set -e
 set -u
 set -o pipefail
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -17,26 +17,26 @@ readonly CYAN='\033[0;36m'
 readonly BOLD='\033[1m'
 readonly NC='\033[0m'
 
-# === 常量定义 ===
+# 常量定义
 readonly HELM_VERSION="${HELM_VERSION:-3.17.0}"
 readonly DEFAULT_HELM_DIR="$HOME/helm"
 readonly DEFAULT_DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads}"
 
-# === 全局变量 ===
+# 全局变量
 INSTALL_DIR="$DEFAULT_HELM_DIR"
 DOWNLOAD_DIR="$DEFAULT_DOWNLOAD_DIR"
 UNINSTALL_MODE=false
 DRY_RUN=false
 SKIP_VERIFY=false
 
-# === 工具函数 ===
+# 工具函数
 print_info() { echo -e "${BLUE}[INFO]${NC} $*"; }
 print_success() { echo -e "${GREEN}[SUCCESS]${NC} $*"; }
 print_warning() { echo -e "${YELLOW}[WARNING]${NC} $*"; }
 print_error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 print_header() { echo -e "${CYAN}${BOLD}>>> $*${NC}"; }
 
-# === 显示帮助 ===
+# 显示帮助
 show_usage() {
     cat << 'EOF'
 Helm 一键安装配置脚本
@@ -86,7 +86,7 @@ Helm 是 Kubernetes 包管理器，类似 apt/yum，用于管理 K8s 应用的�
 EOF
 }
 
-# === 解析参数 ===
+# 解析参数
 parse_arguments() {
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -127,7 +127,7 @@ parse_arguments() {
     done
 }
 
-# === 检测系统 ===
+# 检测系统
 detect_system() {
     local os=""
     local arch=""
@@ -150,7 +150,7 @@ detect_system() {
     echo "${os}-${arch}"
 }
 
-# === 检查 Kubernetes ===
+# 检查 Kubernetes
 check_kubernetes() {
     if command -v kubectl &> /dev/null; then
         if kubectl version --client &> /dev/null; then
@@ -164,7 +164,7 @@ check_kubernetes() {
     return 1
 }
 
-# === 下载文件（带权限修复）===
+# 下载文件（带权限修复）
 download_file() {
     local url="$1"
     local output="$2"
@@ -198,7 +198,7 @@ download_file() {
     fi
 }
 
-# === 安装 Helm ===
+# 安装 Helm
 install_helm() {
     print_header "安装 Helm ${HELM_VERSION}"
 
@@ -302,7 +302,7 @@ install_helm() {
     print_success "Helm 安装完成: $INSTALL_DIR/bin/helm"
 }
 
-# === 配置环境变量 ===
+# 配置环境变量
 setup_environment() {
     print_header "配置环境变量"
 
@@ -335,7 +335,7 @@ setup_environment() {
     export PATH="$INSTALL_DIR/bin:$PATH"
 }
 
-# === 配置自动补全 ===
+# 配置自动补全
 setup_completion() {
     print_header "配置命令自动补全"
 
@@ -381,7 +381,7 @@ setup_completion() {
     fi
 }
 
-# === 添加常用仓库 ===
+# 添加常用仓库
 add_common_repos() {
     print_header "添加常用 Helm 仓库"
 
@@ -405,7 +405,7 @@ add_common_repos() {
     print_success "常用仓库添加完成"
 }
 
-# === 卸载 Helm ===
+# 卸载 Helm
 uninstall_helm() {
     print_header "卸载 Helm"
 
@@ -441,7 +441,7 @@ uninstall_helm() {
     print_success "Helm 卸载完成"
 }
 
-# === 显示安装信息 ===
+# 显示安装信息
 show_post_install_info() {
     print_header "安装完成"
 
@@ -474,7 +474,7 @@ show_post_install_info() {
     echo -e "${CYAN}更多信息: https://helm.sh/docs/${NC}"
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     print_header "Helm 安装脚本"
 

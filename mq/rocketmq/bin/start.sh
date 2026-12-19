@@ -7,11 +7,11 @@
 
 set -euo pipefail
 
-# === 引入公共函数库 ===
+# 引入公共函数库
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common.sh"
 
-# === 全局变量 ===
+# 全局变量
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 CONF_DIR=""
 IP=""
@@ -22,7 +22,7 @@ NAMESRV_IP=""
 AUTO_YES=0
 BROKER_CONF=""
 
-# === 模式映射 ===
+# 模式映射
 declare -a MODE_NAMES=("" "2m-noslave" "2m-2s-async" "2m-2s-sync")
 declare -a MODE_DESC=(
     ""
@@ -31,7 +31,7 @@ declare -a MODE_DESC=(
     "2m-2s-sync (双主双从同步)"
 )
 
-# === 帮助信息 ===
+# 帮助信息
 show_help() {
     cat << EOF
 RocketMQ 启动脚本
@@ -75,7 +75,7 @@ RocketMQ 启动脚本
 EOF
 }
 
-# === 命令行参数解析 ===
+# 命令行参数解析
 parse_arguments() {
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -124,7 +124,7 @@ parse_arguments() {
     done
 }
 
-# === 交互式补全 ===
+# 交互式补全
 prompt_mode() {
     [[ -n "$MODE" ]] && return 0
 
@@ -173,9 +173,7 @@ confirm_start() {
     [[ "$AUTO_YES" -eq 1 ]] && return 0
 
     echo
-    echo "========================================"
     echo " 配置摘要"
-    echo "========================================"
     echo " 安装目录: $INSTALL_DIR"
     echo " 部署模式: $(mode_display_name)"
     if [[ "$MODE" != "standalone" ]]; then
@@ -183,7 +181,6 @@ confirm_start() {
     fi
     echo " NameServer: $IP:9876${NAMESRV_IP:+;$NAMESRV_IP:9876}"
     echo " 操作系统: $OS"
-    echo "========================================"
     printf "确认启动？[Y/n]: "
     read -r answer
     case "$answer" in
@@ -200,7 +197,7 @@ mode_display_name() {
     esac
 }
 
-# === 配置修改函数 ===
+# 配置修改函数
 modify_config_value() {
     local key="$1"
     local value="$2"
@@ -213,7 +210,7 @@ modify_config_value() {
     rm -f "${conf_file}.bak" 2>/dev/null || true
 }
 
-# === 单机模式启动 ===
+# 单机模式启动
 start_standalone() {
     local bin_dir="$INSTALL_DIR/bin"
     local log_dir="$INSTALL_DIR/logs"
@@ -281,7 +278,7 @@ start_standalone() {
     echo "  日志目录: $log_dir"
 }
 
-# === NameServer 启动 ===
+# NameServer 启动
 start_namesrv() {
     local bin_dir="$INSTALL_DIR/bin"
     local namesrv_port="${1:-9876}"
@@ -309,7 +306,7 @@ start_namesrv() {
     fi
 }
 
-# === Broker 启动 ===
+# Broker 启动
 start_broker() {
     local broker_conf="$1"
     local auto_create_topic="${2:-true}"
@@ -344,7 +341,7 @@ start_broker() {
     fi
 }
 
-# === 2m-noslave 模式 ===
+# 2m-noslave 模式
 start_2m_noslave_mode() {
     local conf_subdir="2m-noslave"
     local conf_dir="$INSTALL_DIR/conf/$conf_subdir"
@@ -376,7 +373,7 @@ start_2m_noslave_mode() {
     start_broker "$broker_b_conf"
 }
 
-# === 主从模式 (2/3) ===
+# 主从模式 (2/3)
 start_m_s_mode() {
     local mode="$1"
     local conf_subdir=""
@@ -424,7 +421,7 @@ start_m_s_mode() {
     start_broker "$slave_conf"
 }
 
-# === 健康检查 ===
+# 健康检查
 health_check() {
     log_info "健康检查..."
     local namesrv_addr="$IP:9876"
@@ -449,7 +446,7 @@ health_check() {
     esac
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     parse_arguments "$@"
     INSTALL_DIR=$(ops_external_dir "$INSTALL_DIR")

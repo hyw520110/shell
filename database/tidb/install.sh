@@ -43,7 +43,7 @@ ops_external_dir() {
 }
 
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -52,7 +52,7 @@ readonly CYAN='\033[0;36m'
 readonly BOLD='\033[1m'
 readonly NC='\033[0m'
 
-# === 常量定义 ===
+# 常量定义
 readonly TIDB_VERSION="v7.5.0"
 readonly TIKV_VERSION="v7.5.0"
 readonly PD_VERSION="v7.5.0"
@@ -62,7 +62,7 @@ readonly PD_PORT=2379
 readonly TIDB_PORT=4000
 readonly TIKV_PORT=20160
 
-# === 全局变量 ===
+# 全局变量
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 DATA_DIR="$DEFAULT_DATA_DIR"
 MODE="auto"  # auto, docker, host
@@ -70,7 +70,7 @@ DRY_RUN=false
 UNINSTALL_MODE=false
 ENABLE_SERVICE=false
 
-# === 工具函数 ===
+# 工具函数
 print_info() {
     echo -e "${BLUE}[INFO]${NC} $*"
 }
@@ -91,12 +91,12 @@ print_header() {
     echo -e "${CYAN}${BOLD}>>> $*${NC}"
 }
 
-# === 检查命令是否存在 ===
+# 检查命令是否存在
 command_exists() {
     command -v "$1" &>/dev/null
 }
 
-# === 检测操作系统 ===
+# 检测操作系统
 detect_os() {
     case "$(uname -s)" in
         Linux*)     echo "linux";;
@@ -105,7 +105,7 @@ detect_os() {
     esac
 }
 
-# === 检测系统架构 ===
+# 检测系统架构
 detect_architecture() {
     case "$(uname -m)" in
         x86_64)     echo "amd64";;
@@ -114,7 +114,7 @@ detect_architecture() {
     esac
 }
 
-# === 显示帮助信息 ===
+# 显示帮助信息
 show_usage() {
     cat << 'EOF'
 TiDB 一键安装配置脚本
@@ -154,7 +154,7 @@ TiDB 一键安装配置脚本
 EOF
 }
 
-# === 解析命令行参数 ===
+# 解析命令行参数
 parse_arguments() {
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -195,7 +195,7 @@ parse_arguments() {
     done
 }
 
-# === 检查依赖 ===
+# 检查依赖
 check_dependencies() {
     local os_type=$(detect_os)
     
@@ -246,7 +246,7 @@ check_dependencies() {
     fi
 }
 
-# === Docker 模式安装 ===
+# Docker 模式安装
 install_docker_mode() {
     print_header "Docker 模式安装 TiDB"
     
@@ -338,7 +338,7 @@ EOF
     print_info "连接信息: mysql -h 127.0.0.1 -P ${TIDB_PORT} -u root"
 }
 
-# === 主机模式安装 ===
+# 主机模式安装
 install_host_mode() {
     print_header "主机模式安装 TiDB"
     
@@ -507,7 +507,7 @@ EOF
     print_info "连接信息: mysql -h 127.0.0.1 -P 4000 -u root"
 }
 
-# === 卸载 TiDB ===
+# 卸载 TiDB
 uninstall_tidb() {
     print_header "卸载 TiDB"
     
@@ -556,7 +556,7 @@ echo
     print_success "TiDB 卸载完成"
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     print_header "TiDB 一键安装配置脚本"
     
@@ -606,5 +606,5 @@ main() {
     print_info "连接信息: mysql -h 127.0.0.1 -P 4000 -u root"
 }
 
-# === 执行主函数 ===
+# 执行主函数
 main "$@"

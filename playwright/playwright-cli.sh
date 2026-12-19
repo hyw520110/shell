@@ -6,7 +6,7 @@
 
 set -e
 
-# ==================== 配置 ====================
+# 配置
 SCRIPT_NAME=$(basename "$0")
 PLAYWRIGHT_CLI_VERSION="latest"
 INSTALL_BROWSERS=true
@@ -30,7 +30,7 @@ BLUE='\033[0;34m'
 CYAN='\033[0;36m'
 NC='\033[0m' # No Color
 
-# ==================== 帮助信息 ====================
+# 帮助信息
 USAGE="用法: ./$SCRIPT_NAME [选项]"
 HELP_TEXT="
 $USAGE
@@ -61,7 +61,7 @@ PLAYWRIGHT_MIRRORS=(
     "tencent|https://mirrors.cloud.tencent.com/playwright|腾讯镜像"
 )
 
-# ==================== 日志函数 ====================
+# 日志函数
 echo_info() {
     echo -e "${CYAN}[INFO]${NC} $1"
 }
@@ -79,10 +79,10 @@ echo_warn() {
 }
 
 echo_step() {
-    echo -e "${BLUE}==>${NC} $1"
+    echo -e "${BLUE}>${NC}$1"
 }
 
-# ==================== 解析命令行参数 ====================
+# 解析命令行参数
 ALL_BROWSERS=false
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -128,7 +128,7 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-# ==================== 检测系统 ====================
+# 检测系统
 detect_os() {
     if [[ "$OSTYPE" == "darwin"* ]]; then
         OS="macos"
@@ -142,7 +142,7 @@ detect_os() {
     fi
 }
 
-# ==================== 检查 Node.js ====================
+# 检查 Node.js
 check_nodejs() {
     echo_step "检查 Node.js 环境..."
     
@@ -165,7 +165,7 @@ check_nodejs() {
     echo_success "Node.js 版本: v$NODE_VERSION"
 }
 
-# ==================== 设置 npm 镜像源 ====================
+# 设置 npm 镜像源
 setup_npm_registry() {
     echo_step "设置 npm 镜像源..."
     
@@ -180,7 +180,7 @@ setup_npm_registry() {
     fi
 }
 
-# ==================== 设置代理 ====================
+# 设置代理
 setup_proxy() {
     if [[ "$USE_PROXY" == true ]]; then
         echo_step "配置代理..."
@@ -196,7 +196,7 @@ setup_proxy() {
     fi
 }
 
-# ==================== 安装 Playwright CLI ====================
+# 安装 Playwright CLI
 install_playwright_cli() {
     echo_step "安装 @playwright/cli@$PLAYWRIGHT_CLI_VERSION..."
     
@@ -228,7 +228,7 @@ install_playwright_cli() {
     fi
 }
 
-# ==================== 安装 Skills ====================
+# 安装 Skills
 install_skills() {
     if [[ "$INSTALL_SKILLS" == true ]]; then
         echo_step "安装 Playwright Skills..."
@@ -241,7 +241,7 @@ install_skills() {
     fi
 }
 
-# ==================== 检测最快镜像源 ====================
+# 检测最快镜像源
 detect_fastest_mirror() {
     echo_info "检测最快的 Playwright 镜像源..."
     
@@ -292,7 +292,7 @@ detect_fastest_mirror() {
     fi
 }
 
-# ==================== 安装浏览器 ====================
+# 安装浏览器
 install_browsers() {
     if [[ "$INSTALL_BROWSERS" == true ]]; then
         echo_step "安装浏览器依赖..."
@@ -349,10 +349,9 @@ install_browsers() {
     fi
 }
 
-# ==================== 配置环境变量提示 ====================
+# 配置环境变量提示
 show_config_hint() {
     echo ""
-    echo_info "=========================================="
     echo_info "安装完成！常用命令:"
     echo_info ""
     echo_info "  playwright-cli --help              查看帮助"
@@ -363,10 +362,9 @@ show_config_hint() {
     echo_info "  playwright-cli show                打开可视化仪表板"
     echo_info ""
     echo_info "配置文件位置: ~/.playwright-cli/"
-    echo_info "=========================================="
 }
 
-# ==================== 主函数 ====================
+# 主函数
 main() {
     echo_info "开始安装 Playwright CLI..."
     echo ""

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# =============================================================================
 # update-proxy-nodes.sh - mihomo(Clash) 系客户端的免费节点订阅刷新脚本
 # -----------------------------------------------------------------------------
 # - 不绑客户端：内核是 mihomo 就能用（ClashX Meta / Clash Verge Rev / 独立 mihomo），
@@ -26,7 +25,6 @@
 #   ./update-proxy-nodes.sh --inject              # 注入主配置的托管区块
 #   ./update-proxy-nodes.sh --install-schedule    # 每 6 小时自动刷新
 #   ./update-proxy-nodes.sh --schedule-status     # 看定时任务装没装、下次何时跑
-# =============================================================================
 
 set -euo pipefail
 

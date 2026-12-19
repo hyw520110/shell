@@ -4,7 +4,7 @@
 # 整合 AI 客户端（CLI / app / 自主智能体）、网关、MCP 与 Skills
 # 兼容 Bash 3.2+ (macOS/Linux)
 
-# ==================== 1. 基础加载 ====================
+# 1. 基础加载
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export AI_HUB_SCRIPT_DIR="$SCRIPT_DIR"
 source "${SCRIPT_DIR}/lib/loader.sh"
@@ -38,7 +38,7 @@ SCENARIO_DESCS=()
 SCENARIO_INCLUDE_OPTIONAL=()
 SCENARIO_INCLUDE_EXPERIMENTAL=()
 
-# ==================== 2. 初始化逻辑 ====================
+# 2. 初始化逻辑
 
 init_config() {
     local v2_dir="${SCRIPT_DIR:-.}/conf"
@@ -201,7 +201,7 @@ _init_config_v2() {
     fi
 }
 
-# ==================== 3. 工具管理核心 ====================
+# 3. 工具管理核心
 
 operate_tool() {
     local index=$1; local op=$2; local skip_ext="${3:-false}"
@@ -561,7 +561,7 @@ is_destructive_command() {
     return 1
 }
 
-# ==================== 命令执行策略（单一来源） ====================
+# 命令执行策略（单一来源）
 # 这道校验的职责是「别把说明文字 / 注释 / 半截脚本当命令执行」，不是安全边界：
 # conf/ 里任何条目天然有能力执行命令，评审 conf 的 diff 才是真防线，
 # 所以这里不再维护一份永远漏掉新 CLI 的动词白名单，改判命令词的形态。
@@ -900,7 +900,7 @@ pause_before_menu() {
     read -r -p "按回车返回菜单..." _ || true
 }
 
-# ==================== 4. 菜单与交互 ====================
+# 4. 菜单与交互
 
 is_id_in_words() {
     local needle="$1"
@@ -976,7 +976,7 @@ _npm_has_pkg() {
     [[ "$_NPM_GLOBAL_LIST_CACHE" == *"${pkg}@"* ]]
 }
 
-# ==================== npm 版本检测（安装/更新前提示当前与最新版本） ====================
+# npm 版本检测（安装/更新前提示当前与最新版本）
 
 # 从 npm install 命令里提取包 spec（兼容 @scope/name[@ver]、name[@ver]、单双引号与附加参数）
 # 注意用 npm[3]? 而非 npm(3)?：分组会占用 \1 组号，导致回引到空串
@@ -1258,7 +1258,7 @@ select_tool_interactive() {
     done
 }
 
-# ==================== 变体工具组辅助函数 ====================
+# 变体工具组辅助函数
 
 # 解析工具所属组的全部成员索引（空格分隔）
 # 用法: _resolve_group_members <tool_index>
@@ -1424,7 +1424,7 @@ _show_group_variant_uninstall() {
     return 0
 }
 
-# ==================== 5. 辅助与修复逻辑 ====================
+# 5. 辅助与修复逻辑
 
 _fix_app_cli_path() {
     local id=$1; local name=$2
@@ -2091,7 +2091,7 @@ batch_apply_standard_configs() {
     batch_apply_selected_configs "推荐场景配置" "${selected_mcps[@]}" -- "${selected_skills[@]}"
 }
 
-# ==================== 基于标签的动态配置 ====================
+# 基于标签的动态配置
 
 canonical_tag() {
     local tag="$1"
@@ -3023,7 +3023,7 @@ batch_apply_custom_configs() {
     batch_apply_selected_configs "自定义配置" "${selected_mcps[@]}" -- "${selected_skills[@]}"
 }
 
-# ==================== 6. 配置管理 ====================
+# 6. 配置管理
 
 show_tool_config() {
     local idx=$1
@@ -3057,7 +3057,7 @@ reset_tool_config() {
     fi
 }
 
-# ==================== 7. 其他功能 ====================
+# 7. 其他功能
 
 create_default_config() {
     local config_file="$1"
@@ -4890,7 +4890,6 @@ show_help() {
         init_config
     fi
     echo -e "${BOLD}AI 工具中枢 (AI Hub) - 极致优化版${NC}"
-    echo "=========================================="
     echo ""
     echo -e "${YELLOW}用法:${NC}"
     echo "  交互模式:"
@@ -5205,7 +5204,7 @@ non_interactive_batch() {
     batch_apply_selected_configs "非交互式标签精细配置" "${selected_mcps[@]}" -- "${selected_skills[@]}"
 }
 
-# ==================== 8. 主流程 ====================
+# 8. 主流程
 
 main() {
     case " $* " in

@@ -256,7 +256,7 @@ INSTALL_DIR="${HOME}/.local/share/ai-hub/rtk-mcp"
 BINARY="${INSTALL_DIR}/target/release/rtk-mcp"
 load_cargo_env
 
-# === 检查 cargo 是否可用 ===
+# 检查 cargo 是否可用
 check_cargo() {
     local ver
     if command -v cargo &>/dev/null && ver=$(cargo --version 2>&1); then
@@ -268,7 +268,7 @@ check_cargo() {
     fi
 }
 
-# === 检查 Rust 工具链 ===
+# 检查 Rust 工具链
 check_rust() {
     local ver compiler="${RUSTC:-rustc}"
     if command -v "$compiler" &>/dev/null && ver=$("$compiler" --version 2>&1); then
@@ -280,7 +280,7 @@ check_rust() {
     fi
 }
 
-# === 安装 Rust (rustup) ===
+# 安装 Rust (rustup)
 install_rust() {
     info "正在安装 Rust 工具链..."
 
@@ -344,7 +344,7 @@ install_rust() {
     fi
 }
 
-# === 检查 git ===
+# 检查 git
 check_git() {
     if command -v git &>/dev/null; then
         ok "git 已安装: $(git --version 2>/dev/null | head -1)"
@@ -357,7 +357,7 @@ check_git() {
     fi
 }
 
-# === 克隆或更新仓库 ===
+# 克隆或更新仓库
 clone_or_update() {
     if [[ -d "${INSTALL_DIR}/.git" ]]; then
         local changes
@@ -380,7 +380,7 @@ clone_or_update() {
     ok "仓库准备完成: $INSTALL_DIR"
 }
 
-# === 构建空间预检（MiB；可通过 RTK_MCP_MIN_FREE_MB 调整）===
+# 构建空间预检（MiB；可通过 RTK_MCP_MIN_FREE_MB 调整）
 check_build_space() {
     local minimum="${RTK_MCP_MIN_FREE_MB:-2048}" location available
     [[ "$minimum" =~ ^[1-9][0-9]{0,5}$ ]] || {
@@ -398,7 +398,7 @@ check_build_space() {
     done
 }
 
-# === 构建项目 ===
+# 构建项目
 build_rtk_mcp() {
     check_cargo || return 1
     check_rust || return 1
@@ -448,7 +448,7 @@ build_rtk_mcp() {
     fi
 }
 
-# === 检查 RTK (可选依赖) ===
+# 检查 RTK (可选依赖)
 check_rtk() {
     if command -v rtk &>/dev/null; then
         ok "RTK 已安装: $(rtk --version 2>/dev/null || echo '已安装')"
@@ -458,12 +458,10 @@ check_rtk() {
     fi
 }
 
-# === 完整安装流程 ===
+# 完整安装流程
 install() {
-    echo "========================================"
     echo "  rtk-mcp 安装"
     echo "  仓库: $REPO_URL"
-    echo "========================================"
     echo ""
 
     # 1. 检查 git
@@ -502,7 +500,7 @@ install() {
     check_rtk
 }
 
-# === 卸载 ===
+# 卸载
 uninstall() {
     info "卸载 rtk-mcp..."
 
@@ -516,9 +514,9 @@ uninstall() {
     ok "卸载完成"
 }
 
-# === 状态检查 ===
+# 状态检查
 check_status() {
-    echo -e "${CYAN}=== rtk-mcp 状态检查 ===${NC}"
+    echo -e "${CYAN}rtk-mcp 状态检查${NC}"
     echo ""
 
     # Rust 环境

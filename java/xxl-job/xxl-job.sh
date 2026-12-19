@@ -5,7 +5,7 @@
 
 set -e
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -14,7 +14,7 @@ readonly CYAN='\033[0;36m'
 readonly BOLD='\033[1m'
 readonly NC='\033[0m'
 
-# === 常量定义 ===
+# 常量定义
 readonly XXL_JOB_VERSION="2.4.0"
 readonly XXL_JOB_IMAGE="xuxueli/xxl-job-admin"
 readonly DEFAULT_XXL_JOB_PORT=18080
@@ -28,7 +28,7 @@ readonly DEFAULT_MYSQL_PASSWORD=""
 readonly DEFAULT_DOWNLOAD_DIR="$HOME/Downloads"
 readonly DEFAULT_HEALTH_TIMEOUT=60
 
-# === 全局变量 ===
+# 全局变量
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 XXL_JOB_PORT="$DEFAULT_XXL_JOB_PORT"
 MYSQL_HOST="${XXL_JOB_MYSQL_HOST:-$DEFAULT_MYSQL_HOST}"
@@ -46,7 +46,7 @@ DRY_RUN=false
 UNINSTALL_MODE=false
 USE_DOCKER=auto
 
-# === 工具函数 ===
+# 工具函数
 print_info() {
     echo -e "${BLUE}[INFO]${NC} $*"
 }
@@ -67,7 +67,7 @@ print_header() {
     echo -e "${CYAN}${BOLD}>>> $*${NC}"
 }
 
-# === 检查命令是否存在 ===
+# 检查命令是否存在
 command_exists() {
     command -v "$1" &>/dev/null
 }
@@ -210,7 +210,7 @@ test_mysql_connection() {
     check_tcp_port "$MYSQL_HOST" "$MYSQL_PORT"
 }
 
-# === 显示帮助信息 ===
+# 显示帮助信息
 show_usage() {
     cat << 'EOF'
 XXL-JOB一键安装配置脚本
@@ -266,7 +266,7 @@ XXL-JOB一键安装配置脚本
 EOF
 }
 
-# === 解析命令行参数 ===
+# 解析命令行参数
 parse_arguments() {
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -340,7 +340,7 @@ parse_arguments() {
     done
 }
 
-# === 检查依赖 ===
+# 检查依赖
 check_dependencies() {
     if [[ "$USE_DOCKER" == auto ]]; then
         if command_exists docker && docker info &>/dev/null && { docker compose version &>/dev/null || command_exists docker-compose; }; then
@@ -391,7 +391,7 @@ has_tty() {
     [[ -t 0 ]]
 }
 
-# === 检查 MySQL 连接 ===
+# 检查 MySQL 连接
 check_mysql_connection() {
     if [[ "$DRY_RUN" == true ]]; then
         print_info "[试运行] 将检查 MySQL 连接: $MYSQL_HOST:$MYSQL_PORT"
@@ -442,7 +442,7 @@ check_mysql_connection() {
     print_success "MySQL 连接成功"
 }
 
-# === 创建数据库 ===
+# 创建数据库
 create_database() {
     if [[ "$DRY_RUN" == true ]]; then
         print_info "[试运行] 将创建数据库: $MYSQL_DATABASE"
@@ -471,7 +471,7 @@ create_database() {
     fi
 }
 
-# === 初始化数据库 ===
+# 初始化数据库
 init_database() {
     if [[ "$DRY_RUN" == true ]]; then
         print_info "[试运行] 将初始化数据库表结构"
@@ -508,7 +508,7 @@ init_database() {
     print_success "数据库初始化成功"
 }
 
-# === 创建目录结构 ===
+# 创建目录结构
 create_directories() {
     if [[ "$DRY_RUN" == true ]]; then
         print_info "[试运行] 将创建目录: $INSTALL_DIR"
@@ -519,7 +519,7 @@ create_directories() {
     print_success "目录创建完成: $INSTALL_DIR"
 }
 
-# === 生成 docker-compose.yml ===
+# 生成 docker-compose.yml
 generate_docker_compose() {
     local compose_file="$INSTALL_DIR/$DOCKER_COMPOSE_FILE"
     local access_token_param=""
@@ -563,7 +563,7 @@ EOF
     print_success "docker-compose.yml 生成成功"
 }
 
-# === 启动 XXL-JOB ===
+# 启动 XXL-JOB
 start_xxl_job() {
     if [[ "$DRY_RUN" == true ]]; then
         print_info "[试运行] 将启动 XXL-JOB"
@@ -730,7 +730,7 @@ wait_xxl_job_health() {
     return 1
 }
 
-# === 停止 XXL-JOB ===
+# 停止 XXL-JOB
 stop_xxl_job() {
     if [[ "$DRY_RUN" == true ]]; then
         print_info "[试运行] 将停止 XXL-JOB"
@@ -743,7 +743,7 @@ stop_xxl_job() {
     print_success "XXL-JOB 已停止"
 }
 
-# === 卸载 XXL-JOB ===
+# 卸载 XXL-JOB
 uninstall_xxl_job() {
     if [[ "$DRY_RUN" == true ]]; then
         print_info "[试运行] 将卸载 XXL-JOB"
@@ -777,7 +777,7 @@ uninstall_xxl_job() {
     print_success "XXL-JOB 卸载完成"
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     print_header "XXL-JOB一键安装配置脚本"
     
@@ -833,5 +833,5 @@ main() {
     fi
 }
 
-# === 执行主函数 ===
+# 执行主函数
 main "$@"

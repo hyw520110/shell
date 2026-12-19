@@ -290,7 +290,7 @@ EOF
     echo "Grafana 安装完成，默认账号密码: admin / admin"
 }
 
-# === Docker 模式安装 ===
+# Docker 模式安装
 install_grafana_docker() {
     echo "使用 Docker 模式安装 Grafana..."
     mkdir -p "$INSTALL_DIR"
@@ -352,7 +352,7 @@ EOF
     echo "启动: $INSTALL_DIR/start.sh"
 }
 
-# === 卸载 ===
+# 卸载
 uninstall_grafana() {
     echo "卸载 Grafana..."
 
@@ -394,7 +394,7 @@ uninstall_grafana() {
     echo "Grafana 卸载完成"
 }
 
-# === 主入口 ===
+# 主入口
 main() {
     parse_args "$@"
 

@@ -23,7 +23,7 @@
 
 set -euo pipefail
 
-# ============================ 常量 ============================
+# 常量
 
 # 各组件候选 App 名称（含历史命名）。
 QODER_APP_NAMES_GLOBAL=("Qoder.app")
@@ -68,7 +68,7 @@ MOUNTED=0
 STAGING_APP=""
 DOWNLOADED_ARCHIVE=""
 
-# ============================ 日志 / 工具 ============================
+# 日志 / 工具
 
 log()  { printf '[qoder] %s\n' "$*"; }
 warn() { printf '[qoder] warning: %s\n' "$*" >&2; }
@@ -192,7 +192,7 @@ usage() {
 EOF
 }
 
-# ============================ 归一化 ============================
+# 归一化
 
 normalize_component() {
     case "${1:-work}" in
@@ -241,7 +241,7 @@ variant_label() {
     esac
 }
 
-# ============================ 下载源 ============================
+# 下载源
 
 dmg_url() {
     local r="$1" arch
@@ -337,7 +337,7 @@ resolve_source() {
     esac
 }
 
-# ============================ App 查找 / 安全 ============================
+# App 查找 / 安全
 
 app_name_candidates() {
     local p="$1" r="$2"
@@ -475,7 +475,7 @@ verify_app_kind() {
     die "安装包版本不匹配：期望 $p-$r，实际 ${kind:-unknown}（$path）"
 }
 
-# ============================ 归档校验 / 下载 ============================
+# 归档校验 / 下载
 
 verify_archive() {
     local path="$1" kind="$2" size
@@ -534,7 +534,7 @@ quit_app_if_running() {
     fi
 }
 
-# ============================ 清理 ============================
+# 清理
 
 cleanup() {
     if [[ "${MOUNTED:-0}" -eq 1 && -n "${MOUNT_DIR:-}" ]]; then
@@ -552,7 +552,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# ============================ 原子安装 App ============================
+# 原子安装 App
 
 install_app_bundle() {
     local src_app="$1" target_dir="$2" p="$3" r="$4" dest staging old
@@ -594,7 +594,7 @@ extract_qoder_app_from_zip() {
     find_app_in_dir "$dest_dir" app "$r"
 }
 
-# ============================ 安装：Qoder 桌面版 ============================
+# 安装：Qoder 桌面版
 
 install_qoder_app() {
     local r="$1" force="${2:-0}" existing target_dir artifact version url sha archive_path
@@ -638,7 +638,7 @@ install_qoder_app() {
     print_app_status app "$r" || true
 }
 
-# ============================ 安装：QoderWork ============================
+# 安装：QoderWork
 
 install_qoderwork() {
     local r="$1" force="${2:-0}" existing target_dir url archive_path mounted_app
@@ -683,7 +683,7 @@ install_qoderwork() {
     print_app_status work "$r" || true
 }
 
-# ============================ 安装 / 卸载：CLI ============================
+# 安装 / 卸载：CLI
 
 cli_first_bin() {
     local r="$1" b
@@ -757,7 +757,7 @@ uninstall_qoder_cli() {
     log "Qoder CLI $(region_label "$r")已卸载"
 }
 
-# ============================ 状态输出 ============================
+# 状态输出
 
 print_app_status() {
     local p="$1" r="$2" path ver bundle any=0
@@ -821,7 +821,7 @@ status_all() {
     return 0
 }
 
-# ============================ 卸载 / 启动 ============================
+# 卸载 / 启动
 
 uninstall_unit() {
     local unit="$1" r="$2" path found=0
@@ -876,7 +876,7 @@ start_any() {
     die "未安装任何 Qoder 组件"
 }
 
-# ============================ 分发 ============================
+# 分发
 
 install_units() {
     local component="$1" r="$2" force="$3" unit
@@ -952,7 +952,7 @@ print_selected_urls() {
     done < <(component_units "$component")
 }
 
-# ============================ 参数解析 ============================
+# 参数解析
 
 while (($#)); do
     case "$1" in

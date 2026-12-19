@@ -4,7 +4,7 @@
 
 set -euo pipefail
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -16,19 +16,19 @@ log_warn() { echo -e "${YELLOW}[WARN]${NC} $*"; }
 log_error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 log_ok() { echo -e "${GREEN}[OK]${NC} $*"; }
 
-# === 常量 ===
+# 常量
 PG_VERSION="15"
 DEFAULT_INSTALL_DIR="$HOME/postgresql"
 DEFAULT_PORT=5432
 
-# === 全局变量 ===
+# 全局变量
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 PORT="$DEFAULT_PORT"
 INSTALL_MODE="auto"   # auto|docker|host
 UNINSTALL_MODE=false
 DRY_RUN=false
 
-# === 帮助 ===
+# 帮助
 show_usage() {
     cat <<EOF
 PostgreSQL 安装脚本
@@ -50,7 +50,7 @@ PostgreSQL 安装脚本
 EOF
 }
 
-# === 参数解析 ===
+# 参数解析
 parse_args() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -71,7 +71,7 @@ parse_args() {
     done
 }
 
-# === 检测系统 ===
+# 检测系统
 detect_os() {
     case "$(uname -s)" in
         Darwin*) echo "macos" ;;
@@ -82,12 +82,12 @@ detect_os() {
 
 OS_TYPE=$(detect_os)
 
-# === Docker 检测 ===
+# Docker 检测
 docker_available() {
     command -v docker &>/dev/null && docker info &>/dev/null
 }
 
-# === 添加 PostgreSQL 官方仓库（PGDG）===
+# 添加 PostgreSQL 官方仓库（PGDG）
 # 发行版默认源通常没有指定的 postgresql-15 与 pgvector，需先添加官方仓库
 setup_pgdg_repo() {
     if command -v apt &>/dev/null; then
@@ -124,7 +124,7 @@ setup_pgdg_repo() {
     fi
 }
 
-# === Docker 模式安装 ===
+# Docker 模式安装
 install_docker() {
     log_info "使用 Docker 模式安装 PostgreSQL"
 
@@ -194,7 +194,7 @@ EOF
     log_info "启动: $INSTALL_DIR/start.sh"
 }
 
-# === 主机模式安装 ===
+# 主机模式安装
 install_host() {
     log_info "使用主机模式安装 PostgreSQL"
 
@@ -245,7 +245,7 @@ install_host() {
     log_ok "PostgreSQL 主机模式安装完成"
 }
 
-# === 卸载 ===
+# 卸载
 uninstall_postgresql() {
     log_info "卸载 PostgreSQL..."
 
@@ -291,7 +291,7 @@ uninstall_postgresql() {
     log_ok "PostgreSQL 卸载完成"
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     parse_args "$@"
 

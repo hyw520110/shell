@@ -18,7 +18,7 @@ SPARK_HADOOP_VERSION="3"
 SPARK_INSTALL_DIR="/opt/spark"
 SPARK_URL="https://downloads.apache.org/spark/spark-${SPARK_VERSION}/spark-${SPARK_VERSION}-bin-hadoop${SPARK_HADOOP_VERSION}.tgz"
 
-echo -e "${GREEN}=== Apache Spark 大数据计算引擎 安装脚本 ===${NC}"
+echo -e "${GREEN}Apache Spark 大数据计算引擎 安装脚本${NC}"
 
 # 检查Java环境
 if ! command -v java &> /dev/null; then
@@ -309,7 +309,7 @@ EOF
 rm -rf ${TEMP_DIR}
 
 # 显示安装信息
-echo -e "${GREEN}=== Apache Spark安装完成 ===${NC}"
+echo -e "${GREEN}Apache Spark安装完成${NC}"
 echo -e "安装目录: ${SPARK_INSTALL_DIR}/current"
 echo -e "配置文件: ${SPARK_CONF}"
 echo -e "日志目录: /tmp/spark-logs"

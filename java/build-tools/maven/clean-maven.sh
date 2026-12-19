@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# === 基础配置 ===
+# 基础配置
 REPO_PATH="$HOME/.m2/repository"
 LOG_FILE="$HOME/maven-repo-cleanup.log"
 # 首个位置参数是工作目录，但如果它是选项参数则忽略（避免 --dry-run 等被误当作目录）
@@ -23,13 +23,13 @@ QUICK_MODE=false
 # 只清理明确超期未用的版本与纯垃圾文件, 供磁盘清理等无人值守场景默认使用。
 SAFE_MODE=false
 
-# === 环境检查 ===
+# 环境检查
 if ! command -v bc > /dev/null 2>&1; then
     echo "错误: 需要安装 'bc' 工具来进行大小计算" >&2
     exit 1
 fi
 
-# === 日志系统 ===
+# 日志系统
 mkdir -p "$(dirname "$LOG_FILE")"
 exec > >(tee -a "$LOG_FILE") 2>&1
 
@@ -67,7 +67,7 @@ format_size() {
 }
 
 main() {
-    # === 0. 解析命令行参数 ===
+    # 0. 解析命令行参数
     local run_upgrade=false
     local workspace="$WORKSPACE_PATH"
     for arg in "$@"; do
@@ -88,7 +88,7 @@ main() {
         log "!!! 预览模式 (--dry-run): 只统计不删除 !!!"
     fi
 
-    # === 0. 可选前置步骤：依赖升级 ===
+    # 0. 可选前置步骤：依赖升级
     if [ "$run_upgrade" = false ] && [ "$SKIP_UPGRADE_PROMPT" != true ] && [ -t 0 ]; then
         read -p "是否需要在清理前扫描并统一升级各个项目的次版本依赖 (将修改 pom.xml)？ [y/N]: " choice
         case "$choice" in 
@@ -107,7 +107,7 @@ main() {
         fi
     fi
 
-    log "=== 开始极致清理 Maven 仓库 ==="
+    log "开始极致清理 Maven 仓库"
     if [ "$QUICK_MODE" = true ]; then
         log "轻量快速模式 (--quick): 跳过逐 pom 的 mvn dependency:tree 扫描, 仅静态解析直接依赖"
     fi
@@ -124,7 +124,7 @@ main() {
     local dependencies_file="$tmp_dir/dependencies.txt"
     touch "$dependencies_file"
 
-    # === 1. 收集 POM 文件 ===
+    # 1. 收集 POM 文件
     POM_FILES=()
     if [ -d "$WORKSPACE_PATH" ]; then
         log "开始扫描工作目录: $WORKSPACE_PATH"
@@ -139,7 +139,7 @@ main() {
     # 注意: 不再过滤子模块——聚合 pom 本身往往没有 dependencies，
     # 若跳过子模块会漏掉真正的活跃依赖，导致误删多模块项目的依赖
 
-    # === 3. 并发解析活跃依赖 ===
+    # 3. 并发解析活跃依赖
     if [ "$QUICK_MODE" = true ]; then
         log "快速模式: 跳过 mvn dependency:tree 离线扫描, 直接静态解析 pom.xml 依赖..."
         local count=0
@@ -243,7 +243,7 @@ main() {
         log "警告: 有 $pom_fail_count 个 pom 离线解析失败（其依赖未被保护）"
     fi
 
-    # === 4. 专项清理：清理过期 SNAPSHOT 版本目录 ===
+    # 4. 专项清理：清理过期 SNAPSHOT 版本目录
     log "清理超过 $SNAPSHOT_RETENTION_DAYS 天未修改的 SNAPSHOT 目录..."
     local snap_deleted=0
     while IFS= read -r snap_dir; do
@@ -259,7 +259,7 @@ main() {
     done < <(find "$REPO_PATH" -type d -name "*-SNAPSHOT" 2>/dev/null)
     log "已整目录删除 $snap_deleted 个过期 SNAPSHOT"
 
-    # === 5. 整目录清理：删除不活跃的老旧 Release 依赖 ===
+    # 5. 整目录清理：删除不活跃的老旧 Release 依赖
     # 说明: 用 mtime 而非 atime（relatime/noatime 挂载下 atime 不可靠）；
     #       按目录末两段 (artifactId:version) 做活跃匹配，同时覆盖 jar/pom/test-jar 等类型；
     #       用 awk 一次匹配全部候选，避免逐目录 fork grep 导致性能问题
@@ -294,7 +294,7 @@ main() {
     done < "$to_delete_file"
     log "已整目录删除 $release_deleted 个过期 Release 版本"
 
-    # === 6. 垃圾碎片清理 ===
+    # 6. 垃圾碎片清理
     log "清理垃圾文件与空目录..."
     local trash_deleted=0
     if [ "$DRY_RUN" = false ]; then
@@ -314,12 +314,11 @@ main() {
     fi
     log "删除了 $empty_dir_count 个空目录"
 
-    # === 记录最终状态 ===
+    # 记录最终状态
     final_size=$(get_dir_size "$REPO_PATH")
     final_size=${final_size:-0}
     saved_size=$(( initial_size - final_size ))
     
-    log "=========================================="
     log "清理前仓库大小: $(format_size "$initial_size")"
     log "清理后仓库大小: $(format_size "$final_size")"
     if (( saved_size > 0 )); then
@@ -329,7 +328,7 @@ main() {
     fi
     
     rm -rf "$tmp_dir"
-    log "=== 极致清理完成 ==="
+    log "极致清理完成"
 }
 
 main "$@"

@@ -336,13 +336,13 @@ git_diff_text() {
     log_info "左侧：$LEFT  |  右侧：$RIGHT"
     echo ""
 
-    echo -e "${CYAN}=== 差异统计 ===${NC}"
+    echo -e "${CYAN}差异统计${NC}"
     if ! git diff --stat "$LEFT" "$RIGHT" -- ${FILE_FILTER:+"$FILE_FILTER"}; then
         log_warn "获取差异统计失败"
     fi
 
     echo ""
-    echo -e "${CYAN}=== 详细差异 ===${NC}"
+    echo -e "${CYAN}详细差异${NC}"
     local diff_output
     if ! diff_output=$(git diff --color=always "$LEFT" "$RIGHT" -- ${FILE_FILTER:+"$FILE_FILTER"} 2>&1); then
         log_warn "获取详细差异失败"
@@ -358,7 +358,7 @@ git_diff_text() {
     fi
 
     echo ""
-    echo -e "${CYAN}=== 变更文件列表 ===${NC}"
+    echo -e "${CYAN}变更文件列表${NC}"
     if ! git diff --name-only "$LEFT" "$RIGHT" -- ${FILE_FILTER:+"$FILE_FILTER"}; then
         log_warn "获取文件列表失败"
     fi
@@ -398,7 +398,7 @@ dir_diff_text() {
     local diff_opts="-ruN"
     [ "$CONTEXT_LINES" -gt 0 ] && diff_opts="$diff_opts -$CONTEXT_LINES"
 
-    echo -e "${CYAN}=== 目录差异 ===${NC}"
+    echo -e "${CYAN}目录差异${NC}"
 
     cache_diff_results
 
@@ -487,7 +487,7 @@ dir_diff_text() {
 
         if [ "$VERBOSE" -eq 1 ] && [ "${#detailed_files[@]}" -gt 0 ]; then
             echo ""
-            echo -e "${CYAN}=== 详细差异内容 ===${NC}"
+            echo -e "${CYAN}详细差异内容${NC}"
 
             local show_count=0
             for file_path in "${detailed_files[@]}"; do
@@ -515,7 +515,7 @@ dir_diff_text() {
         fi
 
         echo ""
-        echo -e "${CYAN}=== 文件列表对比 ===${NC}"
+        echo -e "${CYAN}文件列表对比${NC}"
 
         if [ "${#only_left_files[@]}" -gt 0 ]; then
             echo -e "\n${GREEN}左侧独有文件:${NC}"
@@ -585,7 +585,7 @@ file_diff_text() {
     log_info "右侧：$RIGHT"
     echo ""
 
-    echo -e "${CYAN}=== 文件统计 ===${NC}"
+    echo -e "${CYAN}文件统计${NC}"
     local left_size right_size
     left_size=$(stat -f%z "$LEFT" 2>/dev/null || stat -c%s "$LEFT" 2>/dev/null || echo "未知")
     right_size=$(stat -f%z "$RIGHT" 2>/dev/null || stat -c%s "$RIGHT" 2>/dev/null || echo "未知")
@@ -593,7 +593,7 @@ file_diff_text() {
     echo "  右侧大小：$right_size 字节"
     echo ""
 
-    echo -e "${CYAN}=== 详细差异 ===${NC}"
+    echo -e "${CYAN}详细差异${NC}"
     local diff_output
     local diff_exit_code=0
 

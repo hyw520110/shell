@@ -6,13 +6,13 @@
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# === 日志 ===
+# 日志
 log_info()   { echo "[INFO]  $*" >&2; }
 log_warn()   { echo "[WARN]  $*" >&2; }
 log_error()  { echo "[ERROR]  $*" >&2; }
 log_ok()     { echo "[OK]    $*" >&2; }
 
-# === adl 检测 ===
+# adl 检测
 find_adl() {
     if command -v adl >/dev/null 2>&1 && adl --help >/dev/null 2>&1; then
         echo "adl"; return 0
@@ -23,7 +23,7 @@ find_adl() {
     return 1
 }
 
-# === 下载（adl 优先，回退 curl）===
+# 下载（adl 优先，回退 curl）
 download_file() {
     local url="$1" target_dir="$2" filename="$3"
     mkdir -p "$target_dir"
@@ -38,7 +38,7 @@ download_file() {
     curl -fL --retry 3 --connect-timeout 15 --max-time 1200 -o "$target_dir/$filename" "$url"
 }
 
-# === 挂载 DMG ===
+# 挂载 DMG
 mount_dmg() {
     local dmg_path="$1"
     local mount_output
@@ -47,7 +47,7 @@ mount_dmg() {
     printf '%s\n' "$mount_output" | grep -o "/Volumes/.*" | tail -1
 }
 
-# === 安全复制 .app 到 /Applications ===
+# 安全复制 .app 到 /Applications
 install_app_from_path() {
     local src_app="$1" app_name="$2"
     [[ -n "$app_name" ]] || { log_error "应用名为空，拒绝安装"; return 1; }
@@ -63,7 +63,7 @@ install_app_from_path() {
     return 0
 }
 
-# === 从 DMG 安装 ===
+# 从 DMG 安装
 install_from_dmg() {
     local dmg_path="$1" app_glob="$2"
     [[ -f "$dmg_path" ]] || { log_error "DMG 不存在: $dmg_path"; return 1; }
@@ -85,7 +85,7 @@ install_from_dmg() {
     hdiutil detach "$vol" -force -quiet 2>/dev/null || true
 }
 
-# === 主安装入口 ===
+# 主安装入口
 install_app() {
     local name="$1" url="$2" pkg_type="$3" app_glob="${4:-*.app}"
     local download_dir="${DOWNLOAD_DIR:-$HOME/Downloads}"
@@ -117,13 +117,13 @@ install_app() {
     return 0
 }
 
-# === AnyDesk 配置 ===
+# AnyDesk 配置
 APP_NAME="AnyDesk"
 APP_GLOB="AnyDesk.app"
 TARGET="/Applications/AnyDesk.app"
 URL="https://download.anydesk.com/anydesk.dmg"
 
-# === 安全卸载 ===
+# 安全卸载
 safe_rm_app() {
     local target="$1"
     [[ -n "$target" ]] || { log_error "目标路径为空，拒绝删除"; return 1; }
@@ -132,7 +132,7 @@ safe_rm_app() {
     rm -rf "$target" 2>/dev/null || sudo rm -rf "$target" 2>/dev/null || { log_error "删除失败: $target"; return 1; }
 }
 
-# === 命令分发 ===
+# 命令分发
 case "${1:-}" in
     --status)
         if [[ -d "$TARGET" ]]; then

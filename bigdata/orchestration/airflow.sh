@@ -19,7 +19,7 @@ AIRFLOW_HOME="/opt/airflow"
 AIRFLOW_USER="airflow"
 AIRFLOW_UID="50000"
 
-echo -e "${GREEN}=== Apache Airflow 工作流调度平台 安装脚本 ===${NC}"
+echo -e "${GREEN}Apache Airflow 工作流调度平台 安装脚本${NC}"
 
 # 检查Python环境
 if ! command -v python3 &> /dev/null; then
@@ -436,7 +436,7 @@ services:
 EOF
 
 # 显示安装信息
-echo -e "${GREEN}=== Apache Airflow安装完成 ===${NC}"
+echo -e "${GREEN}Apache Airflow安装完成${NC}"
 echo -e "安装目录: ${AIRFLOW_HOME}"
 echo -e "配置文件: ${AIRFLOW_HOME}/airflow.cfg"
 echo -e "DAG目录: ${AIRFLOW_HOME}/dags"

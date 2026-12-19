@@ -8,9 +8,7 @@ set -e
 # 获取脚本所在目录
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
 
-# ============================================
 # 共享工具函数
-# ============================================
 
 # 下载目录
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads}"
@@ -61,11 +59,9 @@ require_root() {
     fi
 }
 
-# ============================================
 # 安装配置
-# ============================================
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -74,13 +70,13 @@ readonly CYAN='\033[0;36m'
 readonly BOLD='\033[1m'
 readonly NC='\033[0m'
 
-# === 常量定义 ===
+# 常量定义
 readonly ARTHAS_BOOT_URL="https://arthas.aliyun.com/arthas-boot.jar"
 readonly ARTHAS_VERSION="3.7.2"
 readonly DEFAULT_INSTALL_DIR="$HOME/arthas"
 readonly OFFICIAL_REPO="https://github.com/alibaba/arthas"
 
-# === 全局变量 ===
+# 全局变量
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 DRY_RUN=false
 UNINSTALL_MODE=false
@@ -99,7 +95,7 @@ normalize_install_dir() {
     fi
 }
 
-# === 工具函数 ===
+# 工具函数
 print_info() {
     echo -e "${BLUE}[INFO]${NC} $*"
 }
@@ -120,7 +116,7 @@ print_header() {
     echo -e "${CYAN}${BOLD}>>> $*${NC}"
 }
 
-# === 检查Arthas是否已安装 ===
+# 检查Arthas是否已安装
 check_arthas_installed() {
     local quiet_mode=false
     if [[ "$1" == "--quiet" ]]; then
@@ -158,7 +154,7 @@ check_arthas_installed() {
     return 1
 }
 
-# === 显示帮助信息 ===
+# 显示帮助信息
 show_usage() {
     cat << 'EOF'
 Arthas一键安装配置脚本
@@ -200,7 +196,7 @@ Arthas是阿里巴巴开源的Java诊断工具，支持在线诊断，无需重�
 EOF
 }
 
-# === 获取shell配置文件 ===
+# 获取shell配置文件
 get_shell_config_file() {
     local shell_name
     shell_name="$(basename "$SHELL")"
@@ -230,7 +226,7 @@ get_shell_config_file() {
     esac
 }
 
-# === 解析命令行参数 ===
+# 解析命令行参数
 parse_arguments() {
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -276,7 +272,7 @@ parse_arguments() {
     done
 }
 
-# === 检查Java环境 ===
+# 检查Java环境
 check_java() {
     if ! command -v java &> /dev/null; then
         print_error "未检测到Java环境"
@@ -296,7 +292,7 @@ check_java() {
     print_info "检测到Java版本: $(java -version 2>&1 | head -1)"
 }
 
-# === 检查依赖 ===
+# 检查依赖
 check_dependencies() {
     local missing_deps=()
 
@@ -319,7 +315,7 @@ check_dependencies() {
     fi
 }
 
-# === 获取本机IP地址 ===
+# 获取本机IP地址
 get_local_ip() {
     # 尝试多种方法获取本机IP
     local ip=""
@@ -342,7 +338,7 @@ get_local_ip() {
     echo "$ip"
 }
 
-# === 下载Arthas ===
+# 下载Arthas
 download_arthas() {
     local output_file="$1"
     local filename="$(basename "$output_file")"
@@ -370,7 +366,7 @@ download_arthas() {
     print_success "下载完成: $filename"
 }
 
-# === 安装Arthas ===
+# 安装Arthas
 install_arthas() {
     print_info "准备安装 Arthas"
     print_info "安装目录: $INSTALL_DIR"
@@ -397,7 +393,7 @@ install_arthas() {
     print_success "Arthas安装完成"
 }
 
-# === 创建启动脚本 ===
+# 创建启动脚本
 create_launch_script() {
     local launch_script="$INSTALL_DIR/as.sh"
 
@@ -416,7 +412,7 @@ if [ ! -f "$ARTHAS_BOOT_JAR" ]; then
 fi
 
 # 显示Java进程列表
-echo "=== Java进程列表 ==="
+echo "Java进程列表"
 jps -l
 
 # 询问目标进程
@@ -447,7 +443,7 @@ EOF
     print_success "创建启动脚本: $launch_script"
 }
 
-# === 配置shell环境 ===
+# 配置shell环境
 configure_shell() {
     if [ "$SKIP_SHELL_CONFIG" = true ]; then
         print_info "跳过shell配置"
@@ -501,7 +497,7 @@ EOF
     print_success "Arthas环境变量已配置"
 }
 
-# === 验证安装 ===
+# 验证安装
 verify_installation() {
     print_header "验证安装..."
 
@@ -531,7 +527,7 @@ verify_installation() {
     return 0
 }
 
-# === 卸载Arthas ===
+# 卸载Arthas
 uninstall_arthas() {
     print_header "卸载Arthas..."
 
@@ -567,7 +563,7 @@ uninstall_arthas() {
     print_info "请重启终端或执行: source $config_file"
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     # 解析参数（可以在标题输出前退出）
     parse_arguments "$@"
@@ -608,5 +604,5 @@ main() {
     print_info "开始使用Arthas进行Java应用诊断吧!"
 }
 
-# === 执行主函数 ===
+# 执行主函数
 main "$@"

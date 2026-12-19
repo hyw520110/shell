@@ -13,7 +13,7 @@
 
 set -euo pipefail
 
-# === 颜色定义 ===
+# 颜色定义
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
@@ -22,14 +22,14 @@ readonly CYAN='\033[0;36m'
 readonly BOLD='\033[1m'
 readonly NC='\033[0m'
 
-# === 日志函数 ===
+# 日志函数
 log_info() { echo -e "${BLUE}[INFO]${NC} $*"; }
 log_success() { echo -e "${GREEN}[SUCCESS]${NC} $*"; }
 log_warn() { echo -e "${YELLOW}[WARN]${NC} $*"; }
 log_error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 log_header() { echo -e "${CYAN}${BOLD}>>> $*${NC}"; }
 
-# === 检测系统 ===
+# 检测系统
 detect_os() {
     case "$(uname -s)" in
         Darwin*) echo "macos" ;;
@@ -38,7 +38,7 @@ detect_os() {
     esac
 }
 
-# === 检测架构 ===
+# 检测架构
 detect_arch() {
     case "$(uname -m)" in
         x86_64) echo "amd64" ;;
@@ -47,7 +47,7 @@ detect_arch() {
     esac
 }
 
-# === 检查当前 Docker 安装状态 ===
+# 检查当前 Docker 安装状态
 check_docker_status() {
     local status="none"
     
@@ -66,7 +66,7 @@ check_docker_status() {
     echo "$status"
 }
 
-# === 检查 Docker 是否运行 ===
+# 检查 Docker 是否运行
 is_docker_running() {
     if docker info &> /dev/null; then
         return 0
@@ -74,7 +74,7 @@ is_docker_running() {
     return 1
 }
 
-# === 安装 Homebrew ===
+# 安装 Homebrew
 install_homebrew() {
     if command -v brew &> /dev/null; then
         log_info "Homebrew 已安装"
@@ -102,7 +102,7 @@ install_homebrew() {
     log_success "Homebrew 安装完成"
 }
 
-# === 安装 Colima ===
+# 安装 Colima
 install_colima() {
     log_header "安装 Colima"
     
@@ -143,7 +143,7 @@ install_colima() {
     log_success "Colima 安装完成"
 }
 
-# === 安装 Docker Desktop ===
+# 安装 Docker Desktop
 install_docker_desktop() {
     log_header "安装 Docker Desktop"
     
@@ -231,7 +231,7 @@ install_docker_desktop() {
     log_success "Docker Desktop 安装完成"
 }
 
-# === 卸载 Docker ===
+# 卸载 Docker
 uninstall_docker() {
     log_header "卸载 Docker"
     
@@ -296,7 +296,7 @@ uninstall_docker() {
     log_success "Docker 卸载完成"
 }
 
-# === 显示状态 ===
+# 显示状态
 show_status() {
     log_header "Docker 状态"
     
@@ -326,7 +326,7 @@ show_status() {
     fi
 }
 
-# === 交互式安装 ===
+# 交互式安装
 interactive_install() {
     local os=$(detect_os)
     
@@ -369,7 +369,7 @@ interactive_install() {
     fi
 }
 
-# === 显示帮助 ===
+# 显示帮助
 show_help() {
     cat << 'EOF'
 Docker 管理脚本 - 安装/卸载/状态管理
@@ -397,7 +397,7 @@ Docker 管理脚本 - 安装/卸载/状态管理
 EOF
 }
 
-# === 主函数 ===
+# 主函数
 main() {
     case "${1:-}" in
         --desktop)

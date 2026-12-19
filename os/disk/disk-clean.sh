@@ -144,9 +144,7 @@ check_permissions() {
 
 check_permissions
 
-# ============================================
 # 单次提权机制 - 避免多次输入 sudo 密码
-# ============================================
 
 # 是否已完成一次管理员授权
 SUDO_READY=0
@@ -189,9 +187,7 @@ ensure_sudo() {
     ( while kill -0 $$ 2>/dev/null; do sudo -n true 2>/dev/null; sleep 60; done ) &
 }
 
-# ============================================
 # 大小缓存机制 - 提升扫描性能
-# ============================================
 
 # 缓存有效时间（秒）
 CACHE_TTL=30
@@ -361,9 +357,7 @@ scan_find_kb() {
         awk '$1 ~ /^[0-9]+$/ {sum+=$1} END {printf "%.0f\n", sum+0}'
 }
 
-# ============================================
 # 辅助函数 - 减少代码重复
-# ============================================
 
 # 统一的确认函数
 confirm_action() {
@@ -411,9 +405,7 @@ confirm_internal() {
     [[ "$response" =~ ^[Yy]$ ]]
 }
 
-# ============================================
 # 进度条函数
-# ============================================
 
 # 显示进度条
 # 参数: current(当前进度) total(总数) width(宽度,默认50)
@@ -477,9 +469,7 @@ cleanup_with_progress() {
     return $failed
 }
 
-# ============================================
 # 跨平台超时执行函数
-# ============================================
 
 # @description 带超时执行命令（macOS 无 timeout 命令，用后台进程+kill 替代）
 # @param timeout_sec 超时秒数；<=0 表示不设超时，前台直接执行（无 Terminated 噪音）
@@ -533,9 +523,7 @@ run_with_timeout() {
     return 124
 }
 
-# ============================================
 # 通用清理模板函数 - 减少重复代码
-# ============================================
 
 # @description 通用的目录清理函数模板
 # @param dir 目标目录
@@ -687,19 +675,15 @@ log_action() {
 init_log() {
     [[ "$LOG_ENABLED" -eq 1 ]] || return 0
     {
-        echo "========================================"
         echo "磁盘清理工具启动 - $(date)"
         echo "系统: $OS_TYPE"
-        echo "========================================"
     } >> "$LOG_FILE" 2>/dev/null || {
         LOG_ENABLED=0
         echo "  - 日志文件不可写，已关闭日志记录: $LOG_FILE" >&2
     }
 }
 
-# ============================================
 # 安全清理函数
-# ============================================
 
 # 核心清理函数 - 使用辅助函数减少重复
 # @param dir 目标目录
@@ -1784,13 +1768,11 @@ cleanup_git_repos() {
     echo -e "  ${GREEN}✓${NC} 已清理 $git_count 个 Git 仓库"
 }
 
-# ============================================
 # Python 版本管理 (检测多版本 → 升级项目引用 → 删除旧版本)
 #   目标版本: 环境变量 PYTHON_TARGET_VERSION (默认 3.12)
 #   工作区:   环境变量 PYTHON_WORKSPACE_ROOT (默认 $HOME/workspace)
 #   仅删除"无项目引用"的旧版本; 删除前逐项确认 (不受 BATCH_MODE 影响)
 #   CommandLineTools 系统级 Python (3.8/3.9) 不属于管理范围
-# ============================================
 
 # 辅助: 检测所有非目标 Python 版本, 结果写入全局数组 PY_OLD_VERSIONS (格式: 类型|版本|路径)
 python_detect_old_versions() {
@@ -2339,9 +2321,7 @@ cleanup_docker() {
     fi
 }
 
-# ============================================
 # 可配置清理目标 (新增目录/文件只需在 CLEAN_RULES 追加一行)
-# ============================================
 # 字段(用 | 分隔): 名称|路径|类型|递归|确认|保留天数|说明
 #   类型: dir  = 清理目录内容(保留目录本身)
 #         path = 删除整个目录/路径
@@ -2369,9 +2349,7 @@ declare -a CLEAN_RULES=(
     # "整个缓存目录|$HOME/.foo/cache|path|1|1|30|目录内 30 天无更新时整体删除"
 )
 
-# ============================================
 # 卸载残留清理规则 (按标准 macOS 位置通用匹配, 无需硬编码具体路径)
-# ============================================
 # 格式: 名称::路径名匹配(ERE)::BundleID 匹配(ERE)::说明
 #   - 使用 :: 分隔，正则中可安全使用 |
 #   - 路径名匹配作用于各标准残留位置下的条目名 (自动去掉 .plist/.savedState 后缀)
@@ -2400,9 +2378,7 @@ APP_RESIDUE_ROOTS=(
     "$HOME"
 )
 
-# ============================================
 # 办公 / 协作软件缓存规则
-# ============================================
 # Electron 类办公/协作软件根目录 (存在才处理), 只清运行时缓存
 OFFICE_ELECTRON_ROOTS=(
     "$HOME/Library/Application Support/Xmind/Electron v3"
@@ -2412,9 +2388,7 @@ OFFICE_ELECTRON_ROOTS=(
 
 OFFICE_ELECTRON_SUBS=("Cache" "CachedData" "Code Cache" "GPUCache" "DawnGraphiteCache" "DawnWebGPUCache" "GrShaderCache" "GraphiteDawnCache" "ShaderCache" "Crashpad" "logs" "Logs")
 
-# ============================================
 # 即时通讯 / 协作软件缓存规则
-# ============================================
 # 沙盒容器缓存: bundle-id::名称 (只清 Data/Library/Caches 与 ~/Library/Caches/<id>)
 IM_CONTAINER_APPS=(
     "com.tencent.xinWeChat::微信"
@@ -2446,9 +2420,7 @@ OFFICE_CACHE_RULES=(
 # 用户数据保护: 命中这些路径一律不删 (聊天记录/文档/图片视频等)
 PROTECTED_DATA_PATTERNS=("/Data/Documents" "/Documents/" "/Desktop/" "/Downloads/" "/Pictures/" "/Movies/" "/data/backup" "/kccsdkbak")
 
-# ============================================
 # 菜单系统 - 支持多选和默认选中
-# ============================================
 
 # 定义菜单项数组（编号 名称 默认选中 适用系统 执行函数）
 # 适用系统: both/macos/linux
@@ -2460,7 +2432,7 @@ declare -a MENU_ITEMS=(
 # macOS 专用菜单项
 if [[ "$OS_TYPE" == "macOS" ]]; then
     MENU_ITEMS=(
-        # ========== 一、安全缓存区 (纯缓存/临时文件, 默认全选) ==========
+        # 一、安全缓存区 (纯缓存/临时文件, 默认全选)
         "1|清理 IDE 缓存 (JetBrains/VS Code/Cursor/TRAE/Sublime)|true|macos|cleanup_ide_caches"
         "2|清理应用缓存与容器 (Caches/Containers)|true|macos|cleanup_all_app_caches_macos"
         "3|清理日志、诊断与审计 (应用/系统日志 + diag/audit)|true|macos|cleanup_logs_diagnostics_audit"
@@ -2472,24 +2444,24 @@ if [[ "$OS_TYPE" == "macOS" ]]; then
         "9|清理壁纸缓存|true|macos|cleanup_wallpaper_cache"
         "10|清理浏览器缓存 (Chrome/Edge/Safari/Firefox/Brave/Arc)|true|macos|cleanup_browsers"
         "11|按配置清理扩展目录/文件 (CLEAN_RULES)|true|macos|cleanup_custom_rules"
-        # ========== 二、应用专项 ==========
+        # 二、应用专项
         "12|清理办公软件缓存 (WPS/Xmind/Office/Notion/Obsidian)|true|macos|cleanup_office_apps"
         "13|清理即时通讯软件缓存 (微信/QQ/钉钉/飞书/企业微信等)|true|macos|cleanup_im_apps"
         "14|清理 Xcode 缓存与组件 (衍生数据/模拟器 + CommandLineTools)|false|macos|cleanup_xcode_all"
-        # ========== 三、维护与高风险 ==========
+        # 三、维护与高风险
         "15|清理 Git 仓库垃圾 (gc/prune)|true|both|cleanup_git_repos"
         "16|清理下载目录及浏览历史|false|both|cleanup_downloads_history"
         "17|清理空目录|true|both|cleanup_empty_dirs"
         "18|清理音乐创作软件资源库 (GarageBand/Logic)|false|macos|cleanup_garageband_logic"
-        # ========== 四、分析工具 (不删除, 仅扫描) ==========
+        # 四、分析工具 (不删除, 仅扫描)
         "19|扫描大文件 (>100MB)|false|both|scan_large_files"
         "20|检测重复文件|false|both|detect_duplicate_files"
-        # ========== 五、版本管理 ==========
+        # 五、版本管理
         "22|管理 Python 版本 (升级项目引用 + 删除旧版本)|false|macos|cleanup_python_versions"
         "23|清理指定 Jenkins 任务历史与闲置生成目录|false|both|cleanup_jenkins"
         "24|清废纸篓与大型开发缓存 (Trash/Playwright/Ollama/Rustup)|true|both|cleanup_trash_dev_caches"
         "25|清理失效启动器图标及残留数据 (Launchpad)|true|macos|cleanup_launchpad_entries"
-        # ========== 组合操作 ==========
+        # 组合操作
         "21|清理所有 (执行所有清理项目)|false|both|cleanup_all_macos"
         "0|退出|false|both|exit_script"
     )
@@ -2620,9 +2592,7 @@ parse_selection() {
     done
 }
 
-# ============================================
 # 菜单项执行函数
-# ============================================
 
 # 1. 清理用户缓存
 cleanup_user_cache_menu() {
@@ -3413,12 +3383,10 @@ cleanup_containers_cache() {
     log_action "SUCCESS" "清理应用容器缓存: 删除 $deleted 项"
 }
 
-# ============================================
 # 17. 清理重复/失效的启动器入口 (.desktop)
 # - 用户级: ~/.local/share/applications 中与系统同名同内容(重复)或 Exec/TryExec 失效的副本
 # - 系统级: /usr/share/applications 中失效的软链(目标不存在或 Exec 失效)，需提权
 # - 排除: NoDisplay/Hidden/daemon-keybinding-*(系统快捷键守护生成)
-# ============================================
 
 # 输出候选: 每行 "scope<TAB>path<TAB>reason" (scope=user|system)
 desktop_entry_candidates() {
@@ -3548,7 +3516,6 @@ cleanup_desktop_entries() {
     log_action "SUCCESS" "清理重复/失效启动器入口: 删除 $removed 项"
 }
 
-# ============================================
 # 18. 清理过期 Maven 失败下载标记，保留全部制品和仓库来源元数据。
 # 可调: MAVEN_REPO、MAVEN_CLEAN_MIN_DAYS(默认 60)
 # 输出: kind<TAB>path<TAB>size_kb<TAB>reason
@@ -3686,7 +3653,7 @@ cleanup_mail_quicklook() {
     fi
 }
 
-# ==================== 新增组合清理逻辑 ====================
+# 新增组合清理逻辑
 
 cleanup_all_app_caches_macos() {
     cleanup_user_cache_menu
@@ -4362,10 +4329,8 @@ cleanup_chrome_appdata_cache() {
     fi
 }
 
-# =======================================================
 # 浏览器缓存 (Chrome/Edge/Brave/Arc/Vivaldi/Chromium/Opera/Safari/Firefox)
 # 只清理缓存与临时副本, 不触碰历史记录/书签/Cookie/登录态
-# =======================================================
 CHROMIUM_ROOT_CACHE_SUBS=("component_crx_cache" "extensions_crx_cache" "optimization_guide_model_store" "screen_ai" "WasmTtsEngine" "ShaderCache" "GrShaderCache" "GraphiteDawnCache" "DawnGraphiteCache" "DawnWebGPUCache")
 CHROMIUM_PROFILE_CACHE_SUBS=("Cache" "Code Cache" "GPUCache" "Media Cache" "Service Worker/CacheStorage" "Service Worker/ScriptCache" "DawnGraphiteCache" "DawnWebGPUCache" "GrShaderCache" "ShaderCache")
 
@@ -4506,9 +4471,7 @@ cleanup_browsers() {
     cleanup_chrome_code_sign_clones
 }
 
-# =======================================================
 # 办公 / 协作软件缓存 (规则见 OFFICE_* 配置)
-# =======================================================
 
 # 路径是否属于受保护的用户数据 (聊天记录/文档/图片视频/备份)
 is_protected_data_path() {
@@ -5000,7 +4963,7 @@ cleanup_orphan_appdata() {
         found=1
     done
 
-    # ============ 扫描阶段（仅测大小，不弹 TUI、不删） ============
+    # 扫描阶段（仅测大小，不弹 TUI、不删）
     if [[ "${DISK_CLEAN_SCAN_ONLY:-}" == "1" ]]; then
         if [[ $found -eq 0 ]]; then
             SCAN_RESULT_SIZES[0]="0KB"
@@ -5015,7 +4978,7 @@ cleanup_orphan_appdata() {
         return 0
     fi
 
-    # ============ 非交互执行：默认不清理（跳过） ============
+    # 非交互执行：默认不清理（跳过）
     if ! custom_rule_is_interactive; then
         echo -e "  ${YELLOW}-${NC} 非交互模式：已卸载应用数据默认不清理（如需清理请交互运行 disk-clean.sh 后选择）"
         return 0
@@ -5035,11 +4998,9 @@ cleanup_orphan_appdata() {
         echo -e "      路径: $app_dir"
     done
 
-    # ======================================================
     # 已卸载应用数据清理：交互式勾选列表 (默认全选)
     # 已在函数开头按 custom_rule_is_interactive 把关，此处必为交互模式
     # 用户要求：默认不清理，且已卸载可能只是临时卸载会再安装
-    # ======================================================
     # 用交互式 TUI 菜单展示候选，方向键↑↓移动、空格勾选/取消、回车执行
     # 复用脚本内置 interactive_tui_menu (scan_result 模式)，默认全选
     SCAN_RESULT_NAMES=()
@@ -5092,9 +5053,7 @@ cleanup_orphan_appdata() {
     echo -e "  ${GREEN}已卸载应用数据清理完成（勾选 ${chosen}/${total_cands} 项），预计释放: ${YELLOW}$(format_size_kb "$total_freed")${NC}"
 }
 
-# =======================================================
 # 按规则清理卸载残留 (APP_RESIDUE_RULES, 见文件顶部)
-# =======================================================
 
 # 获取当前已安装应用的 BundleID 列表
 installed_app_bundle_ids() {
@@ -5616,7 +5575,6 @@ cleanup_audit_logs() {
     fi
 }
 
-# =======================================================
 
 # 清理 Hermes AI 助手缓存与 git 历史 (~/.hermes/cache + hermes-agent/.git)
 cleanup_hermes_cache() {
@@ -5883,9 +5841,7 @@ cleanup_uv_tool_data() {
     fi
 }
 
-# ============================================
 # 配置化清理引擎 (CLEAN_RULES 在文件顶部定义)
-# ============================================
 
 # 当前是否交互执行 (CLI/cron/管道场景不弹确认)
 custom_rule_is_interactive() {
@@ -6233,10 +6189,8 @@ cleanup_pnpm_store_full() {
     custom_rule_by_name "pnpm store"
 }
 
-# =======================================================
 # 菜单组合项: 把同类清理合并为一个入口, 减少菜单项数量
 # 单项函数仍然保留, 组合项只做编排, 便于按需拆分/复用
-# =======================================================
 cleanup_ide_caches() {
     cleanup_electron_app_caches
     cleanup_vscode_extension_cache
@@ -6337,9 +6291,7 @@ cleanup_orphans_backups() {
     cleanup_app_residue
 }
 
-# =======================================================
 # 扩展缓存: IDE / 构建工具 / AI 客户端
-# =======================================================
 
 # JetBrains 系 IDE (IDEA/PyCharm/WebStorm/GoLand/CLion/Android Studio)
 # 只清理索引/缓存/日志/临时目录, 不触碰配置、插件与项目文件
@@ -6666,7 +6618,6 @@ composite_scan_size() {
     fi
 }
 
-# =======================================================
 
 # 12. macOS: 清理所有 / Linux: (同 10)
 cleanup_all_macos() {
@@ -6779,7 +6730,6 @@ exit_script() {
 }
 
 # 扫描功能 - 获取所有可清理项目的大小
-# ============================================
 
 # 使用普通数组存储扫描结果（兼容 macOS 旧版 bash）
 # 索引对应菜单编号，值对应大小
@@ -7710,9 +7660,7 @@ scan_all_items() {
     echo -e "${GREEN}扫描完成!${NC}\n"
 }
 
-# ============================================
 # 并行扫描功能 - 提升扫描速度
-# ============================================
 
 # 并行扫描项目（使用后台进程）
 scan_items_parallel() {
@@ -7821,9 +7769,7 @@ scan_item_and_get_size() {
     esac
 }
 
-# ============================================
 # 智能排序功能 - 优先显示大文件
-# ============================================
 
 # 按大小排序扫描结果（从大到小）
 sort_scan_results_by_size() {
@@ -7996,9 +7942,7 @@ toggle_selection() {
     SELECTED_ITEMS=(${new_selection[@]})
 }
 
-# ============================================
 # TUI 交互式菜单系统
-# ============================================
 
 # 扫描选中的项目 (并行加速)
 scan_selected_workers() (
@@ -8338,7 +8282,7 @@ run_non_interactive() {
     [[ "$fail_count" -eq 0 ]] && return 0 || return 1
 }
 
-# ===== cron 定时任务管理 =====
+# cron 定时任务管理
 CRON_SCHEDULE_DEFAULT="0 3 * * 0"   # 默认: 每周日 03:00
 CRON_MODE_DEFAULT="safe"            # 默认: --safe 模式 (最保守)
 
@@ -8433,7 +8377,7 @@ remove_cron() {
     fi
 }
 
-# ===== CLI 参数解析 =====
+# CLI 参数解析
 CLI_MODE=""        # auto | safe | all | <编号列表> | "" (交互)
 CLI_QUIET=0
 ACTION=""          # "" | install-cron | remove-cron | list-cron | list-menu | help
@@ -8582,7 +8526,6 @@ fi
 # 初始化日志（函数已定义后调用）
 init_log
 
-# ============================================
 
 # 交互式 TUI 菜单
 interactive_tui_menu() {
@@ -8777,9 +8720,7 @@ interactive_tui_menu() {
     return 0
 }
 
-# ============================================
 # 主循环
-# ============================================
 while true; do
     # 初始化推荐选择
     if [[ ${#SELECTED_ITEMS[@]} -eq 0 ]]; then

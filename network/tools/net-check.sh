@@ -203,7 +203,7 @@ pattern=$(printf "|%s" "${TARGET_HOSTS[@]}")
 pattern=${pattern:1} # 移除第一个'|'
 
 # 显示配置信息
-echo "==================== 网络连接监控 ===================="
+echo "网络连接监控"
 echo "目标主机: [${TARGET_HOSTS[*]}]"
 echo "日志文件: $LOG_FILE"
 echo "检查间隔: ${CHECK_INTERVAL}秒"
@@ -215,7 +215,6 @@ else
 fi
 
 echo "操作系统: $OS_TYPE"
-echo "===================================================="
 echo ""
 
 # 后台模式处理（默认，非一次性模式）

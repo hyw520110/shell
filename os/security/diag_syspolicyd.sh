@@ -17,10 +17,8 @@ mkdir -p "$OUT_DIR"
 SPID=$(pgrep -x syspolicyd | head -1)
 
 {
-  echo "=============================================================="
   echo "  syspolicyd 诊断快照  label=$LABEL"
   echo "  时间: $(date '+%Y-%m-%d %H:%M:%S %Z')"
-  echo "=============================================================="
 
   echo
   echo "### 1. 系统负载 (loadavg 1/5/15) + CPU 核心数"

@@ -172,7 +172,7 @@ main_menu() {
         clear
         echo -e "${GREEN}#################### SpringBoot服务管理器 v2.0 ####################${NC}"
         echo -e "${WHITE}当前时间: $(date '+%Y-%m-%d %H:%M:%S') | 配置文件: $CONFIG_FILE${NC}"
-        echo -e "${CYAN}============================ 服务列表 ============================${NC}"
+        echo -e "${CYAN}服务列表${NC}"
         printf "%s\n" "%-4s %-25s %s" "序号" "服务名称" "状态"
         echo "------------------------------------------------------------------"
         if [ ${#SERVICE_NAMES[@]} -eq 0 ]; then
@@ -184,7 +184,6 @@ main_menu() {
                 printf "%s\n" "%-4s %-25s %s" "$((i+1))" "$name" "$status"
             done
         fi
-        echo -e "${CYAN}==================================================================${NC}"
         echo
         echo "操作选项: 1-${#SERVICE_NAMES[@]}) 管理服务 | b) 批量操作 | s) 系统信息 | r) 重载配置 | q) 退出"
         read -p "请输入选择: " main_choice

@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# === Maven 依赖升级复用脚本 ===
+# Maven 依赖升级复用脚本
 # 作用：自动扫描并升级所有 pom.xml 中的依赖到最新的【次版本号】(Minor versions)，而不升级主版本号(避免破坏性更新)
 
 WORKSPACE_PATH="${1:-$HOME/workspace}"
@@ -8,10 +8,10 @@ LOG_FILE="$HOME/maven-deps-upgrade.log"
 
 exec > >(tee -a "$LOG_FILE") 2>&1
 
-echo "[$(date +'%Y-%m-%d %H:%M:%S')] === 开始升级并统一 Maven 依赖 ==="
+echo "[$(date +'%Y-%m-%d %H:%M:%S')]  开始升级并统一 Maven 依赖"
 
 # 查找所有顶层 pom.xml（简单过滤）
-# === 排除目录配置 ===
+# 排除目录配置
 # 在这里添加你不希望被自动升级的第三方开源项目路径的关键词
 EXCLUDE_PATTERNS=(
     "spring-cloud-alibaba"
@@ -121,6 +121,6 @@ for proj in "${SELECTED_PROJECTS[@]}"; do
     done
 done
 
-echo "[$(date +'%Y-%m-%d %H:%M:%S')] === 升级完成 ==="
+echo "[$(date +'%Y-%m-%d %H:%M:%S')]  升级完成"
 echo "提示: 请使用 git diff 检查所有被修改的 pom.xml 文件。如果没有问题，可进行提交。"
 echo "然后再运行 clean-maven.sh，即可彻底删除被淘汰的旧版本小依赖，实现复用和瘦身。"

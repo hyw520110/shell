@@ -286,9 +286,7 @@ check_aws_instance() {
     fi
 
     if [ -n "$instance_type" ] && [[ "$instance_type" == *.* ]]; then
-        echo -e "${BLUE}==========================================================${NC}"
         echo -e "${CYAN}☁️  云服务器环境检测 (AWS)${NC}"
-        echo -e "${BLUE}==========================================================${NC}"
         echo -e "实例类型: ${GREEN}${instance_type}${NC}"
         
         if [[ "$instance_type" == t* ]]; then
@@ -306,7 +304,6 @@ check_aws_instance() {
         else
             echo -e "${GREEN}✅ 检测到其他系列实例 (${instance_type})。${NC}"
         fi
-        echo -e "${BLUE}==========================================================${NC}"
     fi
 }
 
@@ -344,9 +341,7 @@ _print_threshold_check() {
 
 # 主机优化状态检查
 check_host_tuning() {
-    echo -e "${BLUE}==========================================================${NC}"
     echo -e "${BLUE}                主机网络优化状态检查${NC}"
-    echo -e "${BLUE}==========================================================${NC}"
 
     if ! is_linux; then
         echo -e "${RED}仅支持 Linux 主机${NC}"
@@ -462,9 +457,7 @@ apply_host_tuning() {
     [[ "$1" == "--silent" ]] && silent=true
 
     if [ "$silent" = false ]; then
-        echo -e "${BLUE}==========================================================${NC}"
         echo -e "${BLUE}              开启 BBR 与文件句柄优化${NC}"
-        echo -e "${BLUE}==========================================================${NC}"
     fi
 
     if ! is_linux; then return 1; fi
@@ -668,9 +661,7 @@ restart_proxies_after_tuning() {
 }
 
 rollback_host_tuning() {
-    echo -e "${BLUE}==========================================================${NC}"
     echo -e "${BLUE}                回滚主机优化配置${NC}"
-    echo -e "${BLUE}==========================================================${NC}"
 
     rm -f "$TUNING_SYSCTL_CONF" "$TUNING_MODULES_CONF" "$TUNING_LIMITS_CONF" "$TUNING_SYSTEMD_SYSTEM_CONF" "$TUNING_SYSTEMD_USER_CONF" "$TUNING_PROFILE_CONF"
     sysctl --system >/dev/null 2>&1 || true
@@ -687,9 +678,7 @@ rollback_host_tuning() {
 # 覆盖：BBR/拥塞控制、文件句柄、TCP 缓冲、连接追踪、MTU、ECN、DNS、
 #       代理节点延迟/带宽、面板监听端口等
 diagnose_network() {
-    echo -e "${BLUE}==========================================================${NC}"
     echo -e "${BLUE}         🛰️  代理服务器网络一站式诊断${NC}"
-    echo -e "${BLUE}==========================================================${NC}"
     echo -e "${GRAY}本诊断覆盖 8 大类常见问题，运行约 30 秒，会尝试访问公网。${NC}"
     echo ""
 
@@ -819,9 +808,7 @@ diagnose_network() {
     fi
 
     echo ""
-    echo -e "${BLUE}==========================================================${NC}"
     echo -e "${BLUE}   『测速快但上网慢』常见原因与修复建议${NC}"
-    echo -e "${BLUE}==========================================================${NC}"
     echo -e "  1) TCP 拥塞控制非 BBR —— 解决: ${GREEN}$0 --tune-host${NC}（会切换到 BBR+fq）"
     echo -e "  2) tcp_window_scaling / tcp_sack 未启用 —— 解决: 同上"
     echo -e "  3) TCP 缓冲过小（rmem_max < 4MB）—— 解决: 同上"
@@ -832,14 +819,10 @@ diagnose_network() {
     echo -e "  8) conntrack 耗尽 —— 解决: 调大 net.netfilter.nf_conntrack_max"
 }
 
-# =====================================================================
 # 扩展功能1: Clash.Meta 订阅一键生成
 # 读取 3x-ui SQLite 数据库中的入站节点，生成生产级 Clash 配置
-# =====================================================================
 generate_clash_config() {
-    echo -e "${BLUE}==========================================================${NC}"
     echo -e "${BLUE}         🚀  Clash.Meta 订阅配置生成器${NC}"
-    echo -e "${BLUE}==========================================================${NC}"
     echo ""
 
     local db_file="/etc/x-ui/x-ui.db"
@@ -974,13 +957,11 @@ FROM inbounds WHERE enable = 1 ORDER BY id;"
     local yaml_content=""
     # 1) 头信息
     cat > "$out_file" <<EOF
-# ============================================================
 # Clash.Meta 生产级配置 — 由 proxy_server.sh 生成
 # 服务器: ${server_public_ip}
 # 生成时间: $(date '+%Y-%m-%d %H:%M:%S')
 # 使用方法: 将此文件放入 Clash.Meta / mihomo / Clash Verge Rev 的 config 目录
 # 推荐客户端: https://github.com/MetaCubeX/mihomo
-# ============================================================
 
 mixed-port: 7890
 allow-lan: false
@@ -1209,10 +1190,8 @@ EOF
     fi
 }
 
-# =====================================================================
 # 扩展功能2: MTR 路径分析
 # 探测客户端到服务器之间的每一跳延迟和丢包
-# =====================================================================
 mtr_to() {
     local target="$1"
     local mtr_port="${2:-443}"
@@ -1222,9 +1201,7 @@ mtr_to() {
     fi
     [[ -z "$target" ]] && { error "未指定目标"; return 1; }
 
-    echo -e "${BLUE}==========================================================${NC}"
     echo -e "${BLUE}         📍  MTR 路径分析 (目标: ${target}:${mtr_port})${NC}"
-    echo -e "${BLUE}==========================================================${NC}"
     echo ""
 
     # 安装 mtr
@@ -1267,9 +1244,7 @@ mtr_to() {
     echo ""
 
     # 解读关键指标
-    echo -e "${BLUE}==========================================================${NC}"
     echo -e "${BLUE}         📊  路径分析摘要${NC}"
-    echo -e "${BLUE}==========================================================${NC}"
 
     local total_loss
     total_loss=$(echo "$report" | awk '/^[0-9]/ {last=$0} END {gsub(/%/, "", last); print last}' | awk '{print $3}')
@@ -1291,14 +1266,10 @@ mtr_to() {
     return 0
 }
 
-# =====================================================================
 # 扩展功能3: 全平台客户端推荐
 # 针对 3x-ui / Marzban / Hiddify 提供 macOS / Linux / Windows / iOS / Android 推荐
-# =====================================================================
 show_client_recommendations() {
-    echo -e "${BLUE}==========================================================${NC}"
     echo -e "${BLUE}       📱  全平台代理客户端推荐 (针对 3x-ui / Marzban / Hiddify)${NC}"
-    echo -e "${BLUE}==========================================================${NC}"
     echo ""
 
     echo -e "${CYAN}【3x-ui / Marzban — 通用订阅（Clash / V2ray / Shadowsocks 协议）】${NC}"
@@ -1355,9 +1326,7 @@ show_client_recommendations() {
     echo -e "    — 与面板无缝集成，扫描二维码即可导入"
     echo ""
 
-    echo -e "${BLUE}==========================================================${NC}"
     echo -e "${BLUE}   💡  通用建议（按使用场景排序）${NC}"
-    echo -e "${BLUE}==========================================================${NC}"
     echo -e "  🌐 浏览网页 / 视频 —— Clash Verge Rev / mihomo-party"
     echo -e "  📥 下载大文件 —— 同上 + 确保开启 TCP 并发 (tcp-concurrent: true) 已默认开启"
     echo -e "  📱 手机移动使用 —— Hiddify Next (全平台通用) 或 Shadowrocket"
@@ -1413,13 +1382,11 @@ verify_service_access() {
     fi
 
     # AWS/云服务商提示
-    echo -e "${BLUE}==========================================================${NC}"
     echo -e "${YELLOW}🔔 云服务器安全组配置提醒:${NC}"
     echo -e "   检测到您可能在云环境运行，请务必在控制台开放以下端口:"
     echo -e "   - 协议: ${GREEN}TCP${NC}"
     echo -e "   - 端口: ${GREEN}${port}${NC}"
     echo -e "   - 来源: ${GREEN}0.0.0.0/0 (或您的 IP)${NC}"
-    echo -e "${BLUE}==========================================================${NC}"
     return 0
 }
 
@@ -1531,9 +1498,7 @@ ensure_docker_container_running() {
 # 输出新手配置指南
 show_post_install_guide() {
     local panel=$1
-    echo -e "${BLUE}==========================================================${NC}"
     echo -e "${GREEN}🌟 【新手配置指南】 - ${panel}${NC}"
-    echo -e "${BLUE}==========================================================${NC}"
     
     if [[ "$panel" == *"3x-ui"* ]]; then
         echo -e "${CYAN}1. 登录面板:${NC}"
@@ -1604,7 +1569,6 @@ show_post_install_guide() {
         echo -e "${CYAN}2. 配置与分发:${NC}"
         echo -e "   - 在 'Users' 界面创建新用户，面板将自动生成精美的订阅链接网页供用户使用。"
     fi
-    echo -e "${BLUE}==========================================================${NC}"
 }
 
 print_success_info() {
@@ -1774,9 +1738,7 @@ auto_config_3xui_reality() {
     local xray_bin=""
     local key_output private_key public_key client_uuid short_id public_ip
 
-    echo -e "${BLUE}==========================================================${NC}"
     echo -e "${BLUE}        自动配置 3x-ui VLESS + TCP + Reality 入站${NC}"
-    echo -e "${BLUE}==========================================================${NC}"
 
     if [ ! -f "$BIN_FILE" ] || [ ! -f "$db_file" ]; then
         echo -e "${RED}❌ 未检测到系统版 3x-ui 或数据库，请先运行 --install-3xui${NC}"
@@ -2705,9 +2667,7 @@ install_marzban() {
 
 # 状态与维护
 check_status() {
-    echo -e "${BLUE}==========================================================${NC}"
     echo -e "${BLUE}                   面板运行状态检查${NC}"
-    echo -e "${BLUE}==========================================================${NC}"
     local has_panel=false
     local instances=$(docker ps -a --format '{{.Names}}' | grep "^3x-ui" | sort)
     for inst in $instances; do

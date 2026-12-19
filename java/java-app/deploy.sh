@@ -1255,15 +1255,15 @@ main() {
     else prepare_packages || return $?
         verify_package_checksums || return 1
         if [ "$LOCAL_DEPLOY_REQUESTED" = true ] || [ -z "$REMOTES_STR" ]; then
-            log_info "=== 本机(localhost)部署开始 ==="
+            log_info "本机(localhost)部署开始"
             if ! execute_deployment_plan "$ORDERED_SERVICE_LIST"; then
                 overall_status=1
                 [ "$FAIL_FAST" = true ] && exit 1
             fi
-            log_info "=== 本机(localhost)部署完成 ==="
+            log_info "本机(localhost)部署完成"
         fi
         if [ -n "$REMOTES_STR" ]; then
-            log_info "=== 远程分发目标: ${REMOTES_STR} ==="
+            log_info "远程分发目标:${REMOTES_STR}"
             IFS=',' read -r -a rs <<< "$REMOTES_STR"
             for r in "${rs[@]}"; do
                 if ! distribute_to_remote "$r"; then

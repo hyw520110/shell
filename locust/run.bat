@@ -2,10 +2,8 @@
 chcp 65001 >nul
 title Locust 分布式压测启动器
 
-:: ==============================================
 :: Locust 压测启动器 - 支持 WSL2/Docker
 :: 用法：双击运行 或 命令行传递参数
-:: ==============================================
 
 setlocal enabledelayedexpansion
 
@@ -22,9 +20,7 @@ if "%~1"=="--help" goto :show_help
 :: 检查 WSL 是否安装
 wsl --version >nul 2>&1
 if %errorlevel% neq 0 (
-    echo ==============================================
     echo [错误] WSL 未安装！
-    echo ==============================================
     echo.
     echo 请先安装 WSL2 (管理员 PowerShell):
     echo   wsl --install -d Ubuntu
@@ -50,9 +46,7 @@ echo.
 goto :run_wsl
 
 :setup_wsl
-echo ==============================================
 echo Locust 压测 - WSL2 环境设置
-echo ==============================================
 echo.
 echo [信息] 正在 WSL 中执行环境设置...
 echo.
@@ -61,18 +55,14 @@ wsl bash -c "cd %SCRIPT_DIR:~0,-1% && bash setup_wsl.sh"
 
 if %errorlevel% neq 0 (
     echo.
-    echo ==============================================
     echo [错误] WSL 设置失败！
-    echo ==============================================
     echo.
     pause
     exit /b 1
 )
 
 echo.
-echo ==============================================
 echo 设置完成！
-echo ==============================================
 echo.
 echo 运行压测:
 echo   run.bat -H http://target.com -u 100
@@ -81,9 +71,7 @@ pause
 exit /b 0
 
 :create_shortcut
-echo ==============================================
 echo 创建桌面快捷方式
-echo ==============================================
 echo.
 
 set SHORTCUT_PATH=%USERPROFILE%\Desktop\Locust 压测.lnk
@@ -138,9 +126,7 @@ wsl bash -c "cd %SCRIPT_DIR:~0,-1% && BASE_REPORT_DIR=/mnt/c/Users/%USERNAME%/lo
 goto :end
 
 :show_help
-echo ==============================================
 echo Locust 分布式压测启动器
-echo ==============================================
 echo.
 echo 用法:
 echo   双击运行：run.bat -H http://target.com -u 100
@@ -177,9 +163,7 @@ exit /b 0
 :end
 if %errorlevel% neq 0 (
     echo.
-    echo ==============================================
     echo [错误] 压测执行失败，错误码：%errorlevel%
-    echo ==============================================
     echo.
     pause
 )

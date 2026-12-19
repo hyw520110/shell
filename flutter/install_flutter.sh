@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# === 配置区 ===
+# 配置区
 # 定义颜色代码
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -16,7 +16,7 @@ FLUTTER_BRANCH="stable"
 PUB_HOSTED_URL="https://pub.flutter-io.cn"
 FLUTTER_STORAGE_BASE_URL="https://storage.flutter-io.cn/flutter_infra_release"
 
-# === 函数定义 ===
+# 函数定义
 # 打印带步骤的标题
 print_step() {
     local step=$1
@@ -176,8 +176,8 @@ show_help() {
     echo "flutter help                 # 查看帮助信息"
 }
 
-# === 主流程 ===
-echo -e "${GREEN}=== 开始Flutter安装配置 ===${NC}"
+# 主流程
+echo -e "${GREEN}开始Flutter安装配置${NC}"
 
 # 安装系统依赖
 install_system_deps
@@ -194,6 +194,6 @@ run_flutter_doctor
 # 显示帮助信息
 show_help
 
-echo -e "${GREEN}=== Flutter安装配置完成 ===${NC}"
+echo -e "${GREEN}Flutter安装配置完成${NC}"
 echo -e "请执行以下命令使配置生效:"
 echo -e "source ~/.bashrc 或 source ~/.zshrc (根据你的shell选择)"
