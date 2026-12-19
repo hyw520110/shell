@@ -10,7 +10,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 log_info()   { echo "[INFO]  $*" >&2; }
 log_warn()   { echo "[WARN]  $*" >&2; }
 log_error()  { echo "[ERROR]  $*" >&2; }
-log_ok()     { echo "[OK]    $*" >&2; }
+log_ok()     { echo "[INFO]    $*" >&2; }
 
 # adl 检测
 find_adl() {

@@ -30,7 +30,7 @@ RED='\033[0;31m';  GREEN='\033[0;32m'; YELLOW='\033[1;33m'
 BLUE='\033[0;34m'; CYAN='\033[1;36m'; BOLD='\033[1m'; NC='\033[0m'
 
 info()    { printf '%b\n' "${BLUE}[INFO]${NC}  $1" >&2; }
-ok()      { printf '%b\n' "${GREEN}[OK]${NC}  $1" >&2; }
+ok()      { printf '%b\n' "${GREEN}[INFO]${NC}  $1" >&2; }
 warn()    { printf '%b\n' "${YELLOW}[WARN]${NC}  $1" >&2; }
 error()   { printf '%b\n' "${RED}[ERROR]${NC}  $1" >&2; }
 

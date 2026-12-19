@@ -313,7 +313,7 @@ do_install_deb() {
   rm -f "$pkg"
 
   if command -v zcode >/dev/null 2>&1 || dpkg -s zcode 2>/dev/null | grep -q 'Status: install ok installed'; then
-    _log "[OK]  ZCode 安装完成！版本 v$(installed_version)"
+    _log "[INFO]  ZCode 安装完成！版本 v$(installed_version)"
     _log "   命令: $(command -v zcode 2>/dev/null || echo zcode)"
     _log '首次启动: 1) 注册/登录智谱账号  2) 配置 AI 供应商 (BigModel/Z.ai/自定义 API Key)  3) 选择模型'
     return 0
@@ -392,7 +392,7 @@ do_install() {
 
   installed=$(ls -d $APP_GLOB 2>/dev/null | head -1)
   if [[ -n "$installed" ]]; then
-    _log "[OK]  ZCode 安装完成！版本 v$(installed_version)"
+    _log "[INFO]  ZCode 安装完成！版本 v$(installed_version)"
     _log "应用路径: ${installed}"
     _log '首次启动: 1) 注册/登录智谱账号  2) 配置 AI 供应商 (BigModel/Z.ai/自定义 API Key)  3) 选择模型'
     _log '第三方 API: 设置 → 模型设置 → 添加供应商 → 填入 token173 等 API 地址和 Key'
@@ -441,13 +441,13 @@ cmd_status() {
   app=$(installed_path)
   ver=$(installed_version)
   if [[ -n "$app" ]]; then
-    _log "[OK]  已安装 v${ver}"
+    _log "[INFO]  已安装 v${ver}"
     _log "   路径: ${app}"
   else
     _log "[失败] 未安装"
   fi
   if [[ -d "$ZC_CFG_DIR" ]]; then
-    _log "[OK]  配置目录: ${ZC_CFG_DIR} (已初始化)"
+    _log "[INFO]  配置目录: ${ZC_CFG_DIR} (已初始化)"
   else
     _log "[WARN]  配置目录未初始化 (首次启动后创建)"
   fi
@@ -478,7 +478,7 @@ cmd_config() {
       read -r _reset || return 0
       [[ "$_reset" == "y" ]] || { _log '已取消'; return 0; }
       rm -rf "$ZC_CFG_DIR" "$ZC_CFG_DIR2" 2>/dev/null || true
-      _log '[OK]  ZCode 配置已重置 (重启 ZCode 后生效)'
+      _log '[INFO]  ZCode 配置已重置 (重启 ZCode 后生效)'
       ;;
     *)
       _log "用法: $0 config view|edit|reset"
@@ -502,7 +502,7 @@ cmd_uninstall() {
     if [[ "$_ans" == "y" ]]; then
       rm -rf "$ZC_CFG_DIR" "$ZC_CFG_DIR2" 2>/dev/null || true
     fi
-    _log '[OK]  ZCode 已卸载'
+    _log '[INFO]  ZCode 已卸载'
     return 0
   fi
   apps=$(ls -d $APP_GLOB 2>/dev/null || true)
@@ -517,7 +517,7 @@ cmd_uninstall() {
   if [[ "$_ans" == "y" ]]; then
     rm -rf "$ZC_CFG_DIR" "$ZC_CFG_DIR2" 2>/dev/null || true
   fi
-  _log '[OK]  ZCode 已卸载'
+  _log '[INFO]  ZCode 已卸载'
 }
 
 # ─── 入口 ───────────────────────────────────────────────────────────────

@@ -2712,27 +2712,27 @@ doctor() {
     echo "DS4 Doctor:"
     if [[ "${DS4_SERVER_ONLY:-0}" == "1" ]]; then
         if [[ -x "$INSTALL_DIR/ds4" && -x "$INSTALL_DIR/ds4-server" ]]; then
-            echo "  [OK]  DS4 可执行文件已安装"
+            echo "  [INFO]  DS4 可执行文件已安装"
         else
             echo "  [ERROR]  DS4 未安装或未编译完整: $INSTALL_DIR"
             ok=false
         fi
         if [[ "$model_type" != "none" ]]; then
-            echo "  [OK]  默认模型: $model_type"
+            echo "  [INFO]  默认模型: $model_type"
         else
             echo "  [ERROR]  默认模型未就绪，请执行: $0 download q2-imatrix"
             ok=false
         fi
         if [[ -n "$server_pid" ]]; then
-            echo "  [OK]  ds4-server 进程: $server_pid"
+            echo "  [INFO]  ds4-server 进程: $server_pid"
         else
             echo "  [WARN]  ds4-server 未运行，可执行: $0 server-bg"
         fi
         if ds4_api_ready; then
-            echo "  [OK]  本机 API 可用: $api_base"
+            echo "  [INFO]  本机 API 可用: $api_base"
             if [[ -n "${DS4_SERVER_LAN_API_BASE:-}" ]]; then
                 if [[ "${DS4_SERVER_LAN_API_READY:-0}" == "1" ]]; then
-                    echo "  [OK]  局域网 API 可用: ${DS4_SERVER_LAN_API_BASE}"
+                    echo "  [INFO]  局域网 API 可用: ${DS4_SERVER_LAN_API_BASE}"
                 else
                     echo "  [WARN]  局域网 API 不可用: ${DS4_SERVER_LAN_API_BASE}"
                 fi
@@ -2748,12 +2748,12 @@ doctor() {
 
     if [[ "${DS4_DOCTOR_CLIENT_MINIMAL:-0}" == "1" ]]; then
         if probe_ds4_api_discovery "$client_api_base"; then
-            echo "  [OK]  API 可用: $client_api_base"
+            echo "  [INFO]  API 可用: $client_api_base"
         else
             echo "  [WARN]  API 暂不可用: $client_api_base"
         fi
         if [[ -f "$HOME/.ds4-env" ]]; then
-            echo "  [OK]  环境变量文件: $HOME/.ds4-env"
+            echo "  [INFO]  环境变量文件: $HOME/.ds4-env"
         else
             echo "  [WARN]  未发现 ~/.ds4-env，可执行: $0 configure-clients"
         fi
@@ -2761,7 +2761,7 @@ doctor() {
     fi
 
     if [[ -x "$INSTALL_DIR/ds4" && -x "$INSTALL_DIR/ds4-server" ]]; then
-        echo "  [OK]  DS4 可执行文件已安装"
+        echo "  [INFO]  DS4 可执行文件已安装"
     elif [[ "${DS4_CLIENT_ONLY:-0}" == "1" ]]; then
         echo "  [INFO]  客户端模式：跳过本机 DS4 可执行文件检查"
     else
@@ -2770,7 +2770,7 @@ doctor() {
     fi
 
     if [[ "$model_type" != "none" ]]; then
-        echo "  [OK]  默认模型: $model_type"
+        echo "  [INFO]  默认模型: $model_type"
     elif [[ "${DS4_CLIENT_ONLY:-0}" == "1" ]]; then
         echo "  [INFO]  客户端模式：跳过本机默认模型检查"
     else
@@ -2779,7 +2779,7 @@ doctor() {
     fi
 
     if [[ -n "$server_pid" ]]; then
-        echo "  [OK]  ds4-server 进程: $server_pid"
+        echo "  [INFO]  ds4-server 进程: $server_pid"
     elif [[ "${DS4_CLIENT_ONLY:-0}" == "1" ]]; then
         echo "  [INFO]  客户端模式：本机 ds4-server 未运行"
     else
@@ -2788,18 +2788,18 @@ doctor() {
 
     if probe_ds4_api_discovery "$client_api_base"; then
         if ds4_is_loopback_api_base "$client_api_base"; then
-            echo "  [OK]  API 可用: $client_api_base"
+            echo "  [INFO]  API 可用: $client_api_base"
         else
-            echo "  [OK]  局域网 API 可用: $client_api_base"
+            echo "  [INFO]  局域网 API 可用: $client_api_base"
         fi
     elif ds4_api_ready; then
-        echo "  [OK]  API 可用: $api_base"
+        echo "  [INFO]  API 可用: $api_base"
     else
         echo "  [WARN]  API 暂不可用，推荐地址: ${client_api_base}；候选端口: $(ds4_candidate_ports | tr '\n' ',' | sed 's/,$//')"
     fi
 
     if [[ -f "$HOME/.ds4-env" ]]; then
-        echo "  [OK]  通用环境变量文件: $HOME/.ds4-env"
+        echo "  [INFO]  通用环境变量文件: $HOME/.ds4-env"
     else
         echo "  [WARN]  未发现 ~/.ds4-env，可执行: $0 configure-clients"
     fi
@@ -2808,7 +2808,7 @@ doctor() {
         local ow_base
         ow_base=$(env_export_value "$HOME/open-webui/.open-webui.env" OPENAI_API_BASE_URLS || true)
         if [[ "$ow_base" == "$client_api_base" ]]; then
-            echo "  [OK]  Open WebUI DS4 地址: $ow_base"
+            echo "  [INFO]  Open WebUI DS4 地址: $ow_base"
         else
             echo "  [WARN]  Open WebUI 地址不一致: ${ow_base:-未配置}，建议执行: $0 configure-clients"
         fi

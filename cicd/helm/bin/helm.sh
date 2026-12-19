@@ -31,7 +31,7 @@ SKIP_VERIFY=false
 
 # 工具函数
 print_info() { echo -e "${BLUE}[INFO]${NC} $*"; }
-print_success() { echo -e "${GREEN}[SUCCESS]${NC} $*"; }
+print_success() { echo -e "${GREEN}[INFO]${NC} $*"; }
 print_warning() { echo -e "${YELLOW}[WARNING]${NC} $*"; }
 print_error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 print_header() { echo -e "${CYAN}${BOLD}>>> $*${NC}"; }

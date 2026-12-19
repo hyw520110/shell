@@ -23,7 +23,7 @@ AUTOCVE_COMPOSE_URL="${AUTOCVE_COMPOSE_URL:-https://raw.githubusercontent.com/la
 
 die() { printf '[autocve][ERROR]  %s\n' "$*" >&2; exit 1; }
 log() { printf '[autocve] %s\n' "$*"; }
-ok() { printf '[autocve][OK]  %s\n' "$*"; }
+ok() { printf '[autocve][INFO]  %s\n' "$*"; }
 warn() { printf '[autocve][WARN]  %s\n' "$*" >&2; }
 has() { command -v "$1" >/dev/null 2>&1; }
 

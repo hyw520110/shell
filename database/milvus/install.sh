@@ -50,7 +50,7 @@ readonly BLUE=$'\033[0;34m'
 readonly NC=$'\033[0m'
 
 print_info()  { echo -e "${BLUE}[INFO]${NC} $*" >&2; }
-print_success() { echo -e "${GREEN}[OK]${NC} $*" >&2; }
+print_success() { echo -e "${GREEN}[INFO]${NC} $*" >&2; }
 print_warn()  { echo -e "${YELLOW}[WARN]${NC} $*" >&2; }
 print_error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 

@@ -15,7 +15,7 @@ readonly NC='\033[0m'
 
 info()  { echo -e "${CYAN}[INFO]${NC} $*"; }
 warn()  { echo -e "${YELLOW}[WARN]${NC} $*"; }
-ok()    { echo -e "${GREEN}[OK]${NC} $*"; }
+ok()    { echo -e "${GREEN}[INFO]${NC} $*"; }
 
 # 检测系统 Chrome（跨平台）
 detect_system_chrome() {

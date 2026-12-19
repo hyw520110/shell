@@ -15,7 +15,7 @@ readonly NC='\033[0m'
 log_info() { echo -e "${BLUE}[INFO]${NC} $*"; }
 log_warn() { echo -e "${YELLOW}[WARN]${NC} $*"; }
 log_error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
-log_ok() { echo -e "${GREEN}[OK]${NC} $*"; }
+log_ok() { echo -e "${GREEN}[INFO]${NC} $*"; }
 
 # 常量
 MONGODB_VERSION="7.0.0"

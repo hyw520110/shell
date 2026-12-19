@@ -389,7 +389,7 @@ build_tool_menu_options() {
             local g_status_icon="${YELLOW}[WARN]  ${NC}"
             local g_extra="未安装"
             if [[ $_g_installed -gt 0 ]]; then
-                g_status_icon="${GREEN}[OK]  ${NC}"
+                g_status_icon="${GREEN}[INFO]  ${NC}"
                 if [[ $_g_installed -lt $_g_count ]]; then
                     g_extra="${_g_installed}/${_g_count}已安装"
                 else
@@ -408,7 +408,7 @@ build_tool_menu_options() {
                     if declare -F get_tool_display_status >/dev/null 2>&1; then
                         status_text=$(get_tool_display_status "$i")
                     fi
-                    display_text="${GREEN}[OK]  ${badge}${BT_name}${NC} - ${status_text}"; add=true
+                    display_text="${GREEN}[INFO]  ${badge}${BT_name}${NC} - ${status_text}"; add=true
                 fi
             else
                 if [[ "$filter" != "installed" ]]; then

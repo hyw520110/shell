@@ -16,7 +16,7 @@ NC='\033[0m'
 log_info() { echo -e "${GREEN}[INFO]${NC} $1"; }
 log_warn() { echo -e "${YELLOW}[WARN]${NC} $1"; }
 log_error() { echo -e "${RED}[ERROR]${NC} $1"; }
-log_success() { echo -e "${GREEN}${BOLD}[SUCCESS]${NC} $1"; }
+log_success() { echo -e "${GREEN}${BOLD}[INFO]${NC} $1"; }
 
 # 显示帮助
 show_help() {

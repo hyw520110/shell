@@ -18,7 +18,7 @@ readonly NC='\033[0m'
 log() { echo "[$(date +'%Y-%m-%d %H:%M:%S')] $*"; }
 print_header() { echo -e "${CYAN}${BOLD}>>> $*${NC}"; }
 print_info() { echo -e "${BLUE}[INFO]${NC} $*"; }
-print_success() { echo -e "${GREEN}[SUCCESS]${NC} $*"; }
+print_success() { echo -e "${GREEN}[INFO]${NC} $*"; }
 print_warn() { echo -e "${YELLOW}[WARN]${NC} $*"; }
 print_error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 

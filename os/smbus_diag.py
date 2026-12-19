@@ -38,7 +38,7 @@ def check_smbus_controller():
         print("  [FAIL] AppleECSMBusController 未找到")
         return False
     
-    print("  [OK] AppleECSMBusController 已注册")
+    print("  [INFO] AppleECSMBusController 已注册")
     
     # 检查关键属性
     checks = {
@@ -51,20 +51,20 @@ def check_smbus_controller():
             # 提取值
             for line in output.split('\n'):
                 if prop in line:
-                    print(f"  [OK] {desc}: {line.strip()}")
+                    print(f"  [INFO] {desc}: {line.strip()}")
                     break
         else:
             print(f"  [WARN] {desc}: 属性不存在")
     
     # 检查子设备
     if 'AppleSmartBatteryManager' in output:
-        print("  [OK] AppleSmartBatteryManager 已匹配")
+        print("  [INFO] AppleSmartBatteryManager 已匹配")
     else:
         print("  [FAIL] AppleSmartBatteryManager 未匹配")
         return False
     
     if 'AppleSmartBattery' in output:
-        print("  [OK] AppleSmartBattery 已注册")
+        print("  [INFO] AppleSmartBattery 已注册")
     else:
         print("  [FAIL] AppleSmartBattery 未注册")
         return False
@@ -85,7 +85,7 @@ def check_smbus_device():
     # 检查 AppleSMBusDevice 是否注册
     smb_device = ioreg('AppleSMBusDevice')
     if smb_device.strip():
-        print("  [OK] AppleSMBusDevice 已注册 - SMBus 上有设备应答")
+        print("  [INFO] AppleSMBusDevice 已注册 - SMBus 上有设备应答")
     else:
         print("  [FAIL] AppleSMBusDevice 未注册 - SMBus 总线上无设备应答")
         print("         → SMC 无法与电池 BMS 芯片通信")
@@ -93,7 +93,7 @@ def check_smbus_device():
     # 检查 ACPI 电池设备 (PNP0C0A)
     acpi_battery = ioreg_all('PNP0C0A')
     if acpi_battery:
-        print("  [OK] ACPI 电池设备 (PNP0C0A) 存在")
+        print("  [INFO] ACPI 电池设备 (PNP0C0A) 存在")
     else:
         print("  [FAIL] ACPI 电池设备 (PNP0C0A) 不存在")
         print("         → ACPI 表中没有电池设备声明")
@@ -101,7 +101,7 @@ def check_smbus_device():
     # 检查 ACPI000C (ACPI 电池容器)
     acpi000c = ioreg_all('ACPI000C')
     if acpi000c:
-        print("  [OK] ACPI000C 电池容器存在")
+        print("  [INFO] ACPI000C 电池容器存在")
     else:
         print("  [FAIL] ACPI000C 电池容器不存在")
     
@@ -201,7 +201,7 @@ def check_ac_adapter():
             break
     
     if 'registered, matched, active' in header:
-        print("  [OK] AppleACPIACAdapter 已注册/已匹配")
+        print("  [INFO] AppleACPIACAdapter 已注册/已匹配")
     else:
         print("  [WARN] AppleACPIACAdapter 未注册/未匹配")
         print("         → ACPI0003 (AC 适配器) 设备驱动未加载")
@@ -246,7 +246,7 @@ def check_smbios_battery():
     # 检查 _BIF (Battery Information) ACPI 表
     bif_lines = [l for l in lines if '_BIF' in l or '_BST' in l]
     if bif_lines:
-        print("  [OK] ACPI _BIF/_BST 表存在")
+        print("  [INFO] ACPI _BIF/_BST 表存在")
         for line in bif_lines[:5]:
             print(f"  {line.strip()}")
     else:
@@ -318,7 +318,7 @@ def check_smc_battery_keys():
                  if re.search(r'\bB0[A-Z]{1,3}\b', l)]
     
     if batt_keys:
-        print(f"  [OK] SMC 侧存在 {len(batt_keys)} 个电池键:")
+        print(f"  [INFO] SMC 侧存在 {len(batt_keys)} 个电池键:")
         for l in batt_keys[:15]:
             print(f"    {l}")
     else:
@@ -337,7 +337,7 @@ def check_acpi_smbus_device():
     result = subprocess.run(['ioreg', '-l'], capture_output=True, text=True, timeout=30)
     smb0 = [l for l in result.stdout.split('\n') if 'SMB0' in l]
     if smb0:
-        print("  [OK] ACPI SMBus 设备 (SMB0) 已声明:")
+        print("  [INFO] ACPI SMBus 设备 (SMB0) 已声明:")
         for l in smb0[:5]:
             print(f"    {l.strip()[:120]}")
     else:
@@ -416,11 +416,11 @@ def diagnose():
     print("SMBus 通信链路:")
     print("  SMC (2.28f7) → AppleECSMBusController → SMBus 总线 → 电池 BMS 芯片")
     print()
-    print("  [OK]  SMC 正常运行 (smc-version=2.28f7)")
-    print("  [OK]  SMBus 控制器已注册 (_SBS=1)")
-    print("  [OK]  AppleSmartBatteryManager 已匹配")
-    print("  [OK]  AppleSmartBattery 已注册，驱动每 30~60s 轮询")
-    print("  [OK]  电池物理供电正常 (碰掉电源线未关机)")
+    print("  [INFO]  SMC 正常运行 (smc-version=2.28f7)")
+    print("  [INFO]  SMBus 控制器已注册 (_SBS=1)")
+    print("  [INFO]  AppleSmartBatteryManager 已匹配")
+    print("  [INFO]  AppleSmartBattery 已注册，驱动每 30~60s 轮询")
+    print("  [INFO]  电池物理供电正常 (碰掉电源线未关机)")
     print()
     print("  [FAIL] SMBus 总线上无设备应答 (AppleSMBusDevice=0)")
     print("  [FAIL] 所有电池数值为 0 (SMC 读不到 BMS)")

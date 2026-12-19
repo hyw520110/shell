@@ -54,7 +54,7 @@ info() {
 }
 
 success() {
-    printf '%b[OK]%b %s\n' "$GREEN" "$NC" "$1"
+    printf '%b[INFO]%b %s\n' "$GREEN" "$NC" "$1"
 }
 
 warn() {

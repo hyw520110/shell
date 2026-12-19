@@ -18,7 +18,7 @@ info()  { printf "${GREEN}[INFO]${NC} %s\n" "$*"; }
 warn()  { printf "${YELLOW}[WARN]${NC} %s\n" "$*"; }
 error() { printf "${RED}[ERROR]${NC} %s\n" "$*" >&2; }
 step()  { printf "${BLUE}[STEP]${NC} %s\n" "$*"; }
-success(){ printf "${GREEN}[OK]${NC} %s\n" "$*"; }
+success(){ printf "${GREEN}[INFO]${NC} %s\n" "$*"; }
 
 # 版本和下载链接
 VERSION="29.0.3"

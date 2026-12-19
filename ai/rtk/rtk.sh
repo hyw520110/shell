@@ -249,7 +249,7 @@ NC=$'\033[0m'
 info()  { echo -e "${BLUE}[INFO]${NC} $*"; }
 warn()  { echo -e "${YELLOW}[WARN]${NC} $*"; }
 error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
-ok()    { echo -e "${GREEN}[OK]${NC} $*"; }
+ok()    { echo -e "${GREEN}[INFO]${NC} $*"; }
 
 REPO_URL="https://github.com/ousamabenyounes/rtk-mcp"
 INSTALL_DIR="${HOME}/.local/share/ai-hub/rtk-mcp"

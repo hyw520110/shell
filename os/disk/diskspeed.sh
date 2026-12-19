@@ -20,7 +20,7 @@ DISK_RESULTS=()
 info()    { echo -e "${BLUE}[INFO]${NC} $*"; }
 warn()    { echo -e "${YELLOW}[WARN]${NC} $*"; }
 error()   { echo -e "${RED}[ERROR]${NC} $*" >&2; }
-success() { echo -e "${GREEN}[OK]${NC} $*"; }
+success() { echo -e "${GREEN}[INFO]${NC} $*"; }
 
 detect_os() {
     case "$(uname -s)" in

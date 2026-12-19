@@ -34,7 +34,7 @@ SPEEDTEST_SERVER_ID=""
 info()    { printf '%b\n' "${BLUE}[INFO]${NC}  $*" >&2; }
 warn()    { printf '%b\n' "${YELLOW}[WARN]${NC}  $*" >&2; }
 error()   { printf '%b\n' "${RED}[ERROR]${NC}  $*" >&2; }
-success() { printf '%b\n' "${GREEN}[OK]${NC}  $*" >&2; }
+success() { printf '%b\n' "${GREEN}[INFO]${NC}  $*" >&2; }
 
 # 展开路径中的 ~ 与首尾引号（避免 ~/foo.pem 被判定为不存在）
 # 注意: bash 中 ${var#~/} 里的 ~ 会展开成 $HOME，须用 "${var#\"~/\"}" 或 ${var:2}

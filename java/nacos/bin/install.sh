@@ -538,7 +538,7 @@ install_docker_nacos() {
     mkdir -p "$install_dir/mysql-init"
     create_docker_launch_script "$install_dir"
     create_docker_stop_script "$install_dir"
-    echo "[SUCCESS] Docker Compose 配置已创建: $install_dir/$DOCKER_COMPOSE_FILE"
+    echo "[INFO] Docker Compose 配置已创建: $install_dir/$DOCKER_COMPOSE_FILE"
 }
 
 # 远程拷贝 (集群功能)
@@ -1508,7 +1508,7 @@ wait_for_nacos_health() {
     echo "[INFO]  健康检查: $health_url"
     while [ "$waited" -lt "$max_wait" ]; do
         if nacos_health_ready "$port"; then
-            echo "[SUCCESS] Nacos 启动成功"
+            echo "[INFO] Nacos 启动成功"
             return 0
         fi
         # 也检查进程是否还在
@@ -1570,7 +1570,7 @@ start_nacos_docker() {
     while [ "$waited" -lt "$max_wait" ]; do
         if docker ps --format '{{.Names}}' | grep -q "nacos-standalone"; then
             if docker logs nacos-standalone 2>&1 | grep -q "Nacos started successfully"; then
-                echo "[SUCCESS] Nacos Docker 容器启动成功"
+                echo "[INFO] Nacos Docker 容器启动成功"
                 echo "[INFO]  Nacos 3.x 控制台: http://${ip}:8080/"
                 echo "[INFO]  Nacos 2.x/1.x 控制台: http://${ip}:${port}/nacos"
                 return 0
@@ -1604,7 +1604,7 @@ if [ "$INSTALL_MODE" = "docker" ]; then
         echo "[INFO]  Docker 配置已创建，手动启动: cd $INSTALL_DIR && ./start.sh"
     fi
 
-    echo "[SUCCESS] Nacos Docker 安装完成"
+    echo "[INFO] Nacos Docker 安装完成"
     exit 0
 fi
 

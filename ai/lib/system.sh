@@ -295,7 +295,7 @@ check_dependencies() {
                     sudo apt-get update || true
                 fi
                 if "${install_cmd[@]}"; then
-                    echo -e "${GREEN}[OK]  依赖安装成功${NC}"
+                    echo -e "${GREEN}[INFO]  依赖安装成功${NC}"
                 else
                     echo -e "${RED}[失败] 依赖安装失败${NC}"
                 fi

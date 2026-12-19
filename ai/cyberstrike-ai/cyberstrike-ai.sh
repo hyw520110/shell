@@ -28,7 +28,7 @@ MARKER="$CYBERSTRIKE_ROOT/.managed-by-shell"
 
 die() { printf '[cyberstrike-ai][ERROR]  %s\n' "$*" >&2; exit 1; }
 log() { printf '[cyberstrike-ai] %s\n' "$*"; }
-ok() { printf '[cyberstrike-ai][OK]  %s\n' "$*"; }
+ok() { printf '[cyberstrike-ai][INFO]  %s\n' "$*"; }
 warn() { printf '[cyberstrike-ai][WARN]  %s\n' "$*" >&2; }
 has() { command -v "$1" >/dev/null 2>&1; }
 

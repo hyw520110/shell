@@ -19,7 +19,7 @@ log() {
 }
 
 log_success() {
-    echo -e "${GREEN}[SUCCESS]${NC} $(date +'%Y-%m-%d %H:%M:%S') $*"
+    echo -e "${GREEN}[INFO]${NC} $(date +'%Y-%m-%d %H:%M:%S') $*"
 }
 
 log_warn() {

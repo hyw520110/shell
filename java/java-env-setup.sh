@@ -106,7 +106,7 @@ ensure_envs_available() {
     prepend_common_tool_paths
 
     if command -v envs >/dev/null 2>&1; then
-        echo -e "${GREEN}[OK]  envs 已可用: $(command -v envs)${NC}"
+        echo -e "${GREEN}[INFO]  envs 已可用: $(command -v envs)${NC}"
         envs init >/dev/null 2>&1 || true
         return 0
     fi
@@ -121,7 +121,7 @@ ensure_envs_available() {
     if "$repo_envs" install >/dev/null 2>&1; then
         prepend_common_tool_paths
         if command -v envs >/dev/null 2>&1; then
-            echo -e "${GREEN}[OK]  envs 已安装并可用: $(command -v envs)${NC}"
+            echo -e "${GREEN}[INFO]  envs 已安装并可用: $(command -v envs)${NC}"
             envs init >/dev/null 2>&1 || true
             return 0
         fi
@@ -148,7 +148,7 @@ ensure_adl_available() {
         echo -e "${BLUE}[INFO]  aria2 未安装，执行 adl --install 启用多线程下载...${NC}"
         if "$repo_adl" --install >/dev/null 2>&1; then
             if command -v aria2c >/dev/null 2>&1; then
-                echo -e "${GREEN}[OK]  aria2 已安装: $(command -v aria2c)${NC}"
+                echo -e "${GREEN}[INFO]  aria2 已安装: $(command -v aria2c)${NC}"
             fi
         else
             echo -e "${YELLOW}[WARN]  aria2 安装失败，adl 将回退到 curl/wget${NC}"
@@ -156,7 +156,7 @@ ensure_adl_available() {
     }
 
     if find_adl >/dev/null 2>&1; then
-        echo -e "${GREEN}[OK]  adl 已可用: $(command -v adl)${NC}"
+        echo -e "${GREEN}[INFO]  adl 已可用: $(command -v adl)${NC}"
         install_aria2_if_missing
         return 0
     fi
@@ -170,7 +170,7 @@ ensure_adl_available() {
     if "$repo_adl" --install >/dev/null 2>&1; then
         prepend_common_tool_paths
         if find_adl >/dev/null 2>&1; then
-            echo -e "${GREEN}[OK]  adl 已配置并可用: $(command -v adl)${NC}"
+            echo -e "${GREEN}[INFO]  adl 已配置并可用: $(command -v adl)${NC}"
             install_aria2_if_missing
             return 0
         fi
@@ -188,7 +188,7 @@ ensure_ip_tool_available() {
     local target_link="$user_bin/ip.sh"
 
     if command -v ip.sh >/dev/null 2>&1; then
-        echo -e "${GREEN}[OK]  ip.sh 已可用: $(command -v ip.sh)${NC}"
+        echo -e "${GREEN}[INFO]  ip.sh 已可用: $(command -v ip.sh)${NC}"
         ip.sh >/dev/null 2>&1 || true
         return 0
     fi
@@ -208,7 +208,7 @@ ensure_ip_tool_available() {
     fi
 
     if command -v ip.sh >/dev/null 2>&1; then
-        echo -e "${GREEN}[OK]  ip.sh 已配置并可用: $(command -v ip.sh)${NC}"
+        echo -e "${GREEN}[INFO]  ip.sh 已配置并可用: $(command -v ip.sh)${NC}"
         ip.sh >/dev/null 2>&1 || true
         return 0
     fi
@@ -1128,8 +1128,7 @@ show_app_selection() {
 
     # 显示表头
     printf "%1s%2s  %-4s  %-20s  %s\n" "" "#" "选择" "软件" "状态"
-    printf "%1s%-2s  %-4s  %-20s  %s\n" "" "==" "====" "====" "===="
-    lines_printed=$((lines_printed + 2))
+    lines_printed=$((lines_printed + 1))
 
     # 按数组顺序显示（已按优先级定义）
     for i in "${!apps[@]}"; do
@@ -1493,7 +1492,7 @@ select_apps() {
         return 0
     fi
 
-    result="$(java_menu_select "${env_name}软件选择" true false "$preselected" "${APP_MENU_OPTIONS[@]}")"
+    result="$(java_menu_select "${env_name}软件选择" true true "$preselected" "${APP_MENU_OPTIONS[@]}")"
     if [ "$result" == "EXIT" ] || [ -z "$result" ]; then
         return 1
     fi
@@ -1864,7 +1863,7 @@ cleanup_env_vars_after_uninstall() {
         cleanup_path_var_refs "$rc_file"
     fi
 
-    echo -e "${GREEN}[OK]  环境变量清理完成${NC}"
+    echo -e "${GREEN}[INFO]  环境变量清理完成${NC}"
 }
 
 # 清理 PATH 行中失效的 $XXX_HOME 引用和已不存在的目录
@@ -1985,10 +1984,11 @@ main() {
         echo -e "${YELLOW}请选择环境类型:${NC}"
         echo "  1) Java开发环境"
         echo "  2) Java服务器环境"
+        echo "  q) 退出"
         echo ""
 
         while true; do
-            read -p "请输入选择 (1-2): " env_choice
+            read -p "请输入选择 (1-2/q): " env_choice
             case $env_choice in
                 1)
                     ENV_TYPE="dev"
@@ -1997,6 +1997,10 @@ main() {
                 2)
                     ENV_TYPE="server"
                     break
+                    ;;
+                q|Q)
+                    echo -e "${YELLOW}已退出${NC}"
+                    exit 0
                     ;;
                 *)
                     echo -e "${RED}无效选择，请重新输入${NC}"

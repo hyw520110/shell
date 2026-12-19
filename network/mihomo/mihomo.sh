@@ -26,7 +26,7 @@ BLUE='\033[0;34m'; CYAN='\033[0;36m'; NC='\033[0m'
 
 VERBOSE=0
 info()    { printf '%b\n' "${BLUE}[INFO]${NC}  $*" >&2; }
-ok()      { printf '%b\n' "${GREEN}[OK]${NC}  $*" >&2; }
+ok()      { printf '%b\n' "${GREEN}[INFO]${NC}  $*" >&2; }
 success() { ok "$@"; }
 warn()    { printf '%b\n' "${YELLOW}[WARN]${NC}  $*" >&2; }
 error()   { printf '%b\n' "${RED}[ERROR]${NC}  $*" >&2; }

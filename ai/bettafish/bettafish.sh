@@ -27,7 +27,7 @@ RESET='\033[0m'
 info() { printf "${CYAN}[INFO]${RESET} %s\n" "$*" >&2; }
 warn() { printf "${YELLOW}[WARN]${RESET} %s\n" "$*" >&2; }
 error() { printf "${RED}[ERROR]${RESET} %s\n" "$*" >&2; }
-success() { printf "${GREEN}[OK]${RESET} %s\n" "$*" >&2; }
+success() { printf "${GREEN}[INFO]${RESET} %s\n" "$*" >&2; }
 
 ensure_runtime_dir() {
     mkdir -p "$RUNTIME_DIR"

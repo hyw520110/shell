@@ -71,6 +71,6 @@ echo -e "${CYAN}[5/5] 重新启动 Gitea 服务...${NC}"
 $SERVICE_CMD start gitea
 
 echo ""
-echo -e "${GREEN}[SUCCESS] 迁移完成！${NC}"
+echo -e "${GREEN}[INFO] 迁移完成！${NC}"
 echo "您的 Gitea 数据现已完全存储在 $NEW_PATH 中。"
 echo "原数据已备份为 ${OLD_PATH}_backup_$(date +%Y%m%d)，确认系统运行正常后，您可以手动将其删除以释放 Mac 内部磁盘空间。"

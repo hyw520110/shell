@@ -105,5 +105,5 @@ else
     else error '未检测到受支持的 gitlab-ce 包，保留现有文件'; exit 1; fi
     if "$PURGE"; then rm -rf -- /etc/gitlab /var/opt/gitlab /var/log/gitlab /opt/gitlab; fi
 fi
-if "$PURGE"; then printf '[OK]  卸载完成，已删除当前实例数据。\n'
-else printf '[OK]  卸载完成，配置和数据已保留。\n'; fi
+if "$PURGE"; then printf '[INFO]  卸载完成，已删除当前实例数据。\n'
+else printf '[INFO]  卸载完成，配置和数据已保留。\n'; fi

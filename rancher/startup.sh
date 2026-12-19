@@ -28,7 +28,7 @@ print_info() {
 }
 
 print_success() {
-    echo -e "${GREEN}[SUCCESS]${NC} $*"
+    echo -e "${GREEN}[INFO]${NC} $*"
 }
 
 print_warning() {

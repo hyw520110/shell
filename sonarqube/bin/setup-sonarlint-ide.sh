@@ -15,7 +15,7 @@ INSTALL_EXTENSIONS=true
 CONFIGURE_SETTINGS=true
 
 log_info() { printf '%b[INFO]%b %s\n' "$BLUE" "$NC" "$*"; }
-log_ok() { printf '%b[OK]%b %s\n' "$GREEN" "$NC" "$*"; }
+log_ok() { printf '%b[INFO]%b %s\n' "$GREEN" "$NC" "$*"; }
 log_warn() { printf '%b[WARN]%b %s\n' "$YELLOW" "$NC" "$*"; }
 log_error() { printf '%b[ERROR]%b %s\n' "$RED" "$NC" "$*" >&2; }
 

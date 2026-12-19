@@ -143,5 +143,5 @@ if "$ZIP"; then
     else printf '[WARN]  未安装 zip，已生成 JSON/HTML。\n' >&2; fi
 fi
 READY=true
-printf '[OK]  报表目录: %s\n' "$REPORT"
+printf '[INFO]  报表目录: %s\n' "$REPORT"
 jq -r '"项目: \(.projects)，分支: \(.branches)，无分支项目: \(.empty_projects)"' "$REPORT/summary.json"

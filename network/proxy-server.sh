@@ -68,7 +68,7 @@ CYAN=$'\033[0;36m'
 NC=$'\033[0m'
 VERBOSE=0
 info()    { printf '%b\n' "${BLUE}[INFO]${NC}  $*" >&2; }
-ok()      { printf '%b\n' "${GREEN}[OK]${NC}  $*" >&2; }
+ok()      { printf '%b\n' "${GREEN}[INFO]${NC}  $*" >&2; }
 success() { ok "$@"; }
 warn()    { printf '%b\n' "${YELLOW}[WARN]${NC}  $*" >&2; }
 error()   { printf '%b\n' "${RED}[ERROR]${NC}  $*" >&2; }
@@ -1001,20 +1001,20 @@ show_status() {
     # 可用性检测
     info "可用性检测:"
     if probe_proxy "$FRONT_PORT"; then
-        echo -e "  ${GREEN}[OK]${NC}  7890 → 可用"
+        echo -e "  ${GREEN}[INFO]${NC}  7890 → 可用"
     else
         echo -e "  ${RED}[ERROR]${NC}  7890 → 不可用"
     fi
     if [[ "$vr_port" =~ ^[0-9]+$ ]]; then
         if probe_proxy "$vr_port"; then
-            echo -e "  ${GREEN}[OK]${NC}  ${vr_port} (Verge) → 可用"
+            echo -e "  ${GREEN}[INFO]${NC}  ${vr_port} (Verge) → 可用"
         else
             echo -e "  ${YELLOW}[WARN]${NC}  ${vr_port} (Verge) → 不可用"
         fi
     fi
     if [[ "$mh_port" =~ ^[0-9]+$ ]]; then
         if probe_proxy "$mh_port"; then
-            echo -e "  ${GREEN}[OK]${NC}  ${mh_port} (mihomo) → 可用"
+            echo -e "  ${GREEN}[INFO]${NC}  ${mh_port} (mihomo) → 可用"
         else
             echo -e "  ${YELLOW}[WARN]${NC}  ${mh_port} (mihomo) → 不可用"
         fi

@@ -19,7 +19,7 @@ info()    { printf "${GREEN}[INFO]${NC} %s\n" "$*"; }
 warn()    { printf "${YELLOW}[WARN]${NC} %s\n" "$*"; }
 error()   { printf "${RED}[ERROR]${NC} %s\n" "$*" >&2; }
 step()    { printf "${BLUE}[STEP]${NC} %s\n" "$*"; }
-success() { printf "${GREEN}[OK]${NC} %s\n" "$*"; }
+success() { printf "${GREEN}[INFO]${NC} %s\n" "$*"; }
 
 # macOS 稳定版下载地址（通用，官方始终提供最新版）
 CHROME_MAC_DMG_URL="https://dl.google.com/chrome/mac/stable/GGRO/googlechrome.dmg"

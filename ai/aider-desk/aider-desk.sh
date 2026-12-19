@@ -15,7 +15,7 @@ DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads}"
 log_info() { echo -e "${BLUE}[INFO]${NC} $*" >&2; }
 log_warn() { echo -e "${YELLOW}[WARN]${NC} $*" >&2; }
 log_error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
-log_ok() { echo -e "${GREEN}[OK]${NC} $*" >&2; }
+log_ok() { echo -e "${GREEN}[INFO]${NC} $*" >&2; }
 
 format_size() {
     local bytes="${1:-0}"

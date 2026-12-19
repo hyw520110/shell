@@ -49,7 +49,7 @@ readonly NC='\033[0m'
 info()  { echo -e "${BLUE}[INFO]${NC} $*"; }
 warn()  { echo -e "${YELLOW}[WARN]${NC} $*"; }
 error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
-ok()    { echo -e "${GREEN}[OK]${NC} $*"; }
+ok()    { echo -e "${GREEN}[INFO]${NC} $*"; }
 
 confirm_action() {
     local msg="$1"

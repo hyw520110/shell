@@ -45,5 +45,5 @@ services:
     command: --worker
 EOF
 
-echo -e "\033[0;32m[SUCCESS] Docker Compose 文件已就绪。\033[0m"
+echo -e "\033[0;32m[INFO] Docker Compose 文件已就绪。\033[0m"
 echo "部署命令: docker-compose up --build -d --scale worker=$WORKERS"

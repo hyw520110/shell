@@ -17,7 +17,7 @@ NC='\033[0m'
 info()  { echo -e "${BLUE}[INFO]${NC} $*"; }
 warn()  { echo -e "${YELLOW}[WARN]${NC} $*"; }
 error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
-success(){ echo -e "${GREEN}[OK]${NC} $*"; }
+success(){ echo -e "${GREEN}[INFO]${NC} $*"; }
 
 # 安装方式
 INSTALL_METHOD=""

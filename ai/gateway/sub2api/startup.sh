@@ -18,7 +18,7 @@ GH_PROXY_URL="${GH_PROXY_URL:-}"
 info()    { echo -e "${CYAN}[INFO]${RESET} $*" >&2; }
 warn()    { echo -e "${YELLOW}[WARN]${RESET} $*" >&2; }
 error()   { echo -e "${RED}[ERROR]${RESET} $*" >&2; }
-success() { echo -e "${GREEN}[SUCCESS]${RESET} $*" >&2; }
+success() { echo -e "${GREEN}[INFO]${RESET} $*" >&2; }
 
 # ── 环境检测 ──────────────────────────────────────────────────────────
 

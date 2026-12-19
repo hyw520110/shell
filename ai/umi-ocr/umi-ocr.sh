@@ -29,7 +29,7 @@ else
     echo "   4. 在全局设置中开启 HTTP API 服务 (默认端口 1224)"
 fi
 
-echo "[OK]  环境检测完成，MCP 包装器已就绪。"
+echo "[INFO]  环境检测完成，MCP 包装器已就绪。"
 exit 0
 
 )
@@ -40,7 +40,7 @@ UMI_OCR_URL="${UMI_OCR_URL:-http://localhost:1224}"
 UMI_OCR_START_CMD="${UMI_OCR_START_CMD:-}"
 
 info() { echo "[INFO]  $*"; }
-ok() { echo "[OK]  $*"; }
+ok() { echo "[INFO]  $*"; }
 warn() { echo "[WARN]  $*"; }
 
 umi_ocr_ready() {

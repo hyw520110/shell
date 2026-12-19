@@ -47,7 +47,7 @@ print_header() {
 }
 
 print_success() {
-    echo -e "${GREEN}[OK]${NC} $1"
+    echo -e "${GREEN}[INFO]${NC} $1"
 }
 
 # 兼容性函数

@@ -26,7 +26,7 @@ else
 fi
 
 info()    { echo -e "${CYAN}[INFO]${NC} $*" >&2; }
-success() { echo -e "${GREEN}[OK]${NC} $*" >&2; }
+success() { echo -e "${GREEN}[INFO]${NC} $*" >&2; }
 warn()    { echo -e "${YELLOW}[WARN]${NC} $*" >&2; }
 error()   { echo -e "${RED}[ERR]${NC} $*" >&2; }
 

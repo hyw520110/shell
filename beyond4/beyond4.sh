@@ -18,7 +18,7 @@ info()  { printf "${GREEN}[INFO]${NC} %s\n" "$*"; }
 warn()  { printf "${YELLOW}[WARN]${NC} %s\n" "$*"; }
 error() { printf "${RED}[ERROR]${NC} %s\n" "$*" >&2; }
 step()  { printf "${BLUE}[STEP]${NC} %s\n" "$*"; }
-success(){ printf "${GREEN}[OK]${NC} %s\n" "$*"; }
+success(){ printf "${GREEN}[INFO]${NC} %s\n" "$*"; }
 
 # 破解密钥 (写入 BC4Key.txt, BEGINLICENSEKEY 格式)
 CRACKED_KEY='w4G-in5u3SH75RoB3VZIX8htiZgw4ELilwvPcHAIQWfwfXv5n0IHDp5hv 1BM3+H1XygMtiE0-JBgacjE9tz33sIh542EmsGs1yg638UxVfmWqNL'

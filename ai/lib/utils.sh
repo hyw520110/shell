@@ -126,7 +126,7 @@ success_log() {
 }
 
 success_msg() {
-    echo -e "${GREEN}[OK]  $*${NC}"
+    echo -e "${GREEN}[INFO]  $*${NC}"
 }
 
 # 错误日志函数

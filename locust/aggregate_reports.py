@@ -231,7 +231,7 @@ def aggregate_all_sessions(base_dir, incremental=True):
         save_cache(new_cache)
         print(f"  📦 缓存已更新，共 {len(new_cache)} 个会话")
     
-    print(f"[SUCCESS] 综合报告已生成：{output_path}")
+    print(f"[INFO] 综合报告已生成：{output_path}")
     return output_path
 
 

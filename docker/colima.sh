@@ -43,7 +43,7 @@ YES=false
 
 # 工具函数
 print_info()  { echo -e "${BLUE}[INFO]${NC} $*"; }
-print_success() { echo -e "${GREEN}[SUCCESS]${NC} $*"; }
+print_success() { echo -e "${GREEN}[INFO]${NC} $*"; }
 print_warn()  { echo -e "${YELLOW}[WARN]${NC} $*"; }
 print_error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 print_header() { echo -e "${CYAN}${BOLD}>>> $*${NC}"; }

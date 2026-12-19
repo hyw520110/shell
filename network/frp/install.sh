@@ -1022,7 +1022,7 @@ EOF2
 
     cat <<EOF
 
-================ FRP 服务端安装完成 ================
+FRP 服务端安装完成
 安装目录: ${INSTALL_DIR}
 配置文件: ${config_file}
 服务控制:
@@ -1051,7 +1051,6 @@ ${service_control}
   localIP = "127.0.0.1"
   localPort = 22
   remotePort = 6000
-====================================================
 
 EOF
 }
@@ -1071,7 +1070,7 @@ print_client_install_summary() {
 
     cat <<EOF
 
-================ FRP 客户端安装完成 ================
+FRP 客户端安装完成
 安装目录: ${INSTALL_DIR}
 配置文件: ${config_file}
 服务控制:
@@ -1103,7 +1102,6 @@ print_client_install_summary() {
 说明:
   frpc 主动连接 frps，客户端机器通常不需要开放入站防火墙端口。
   macOS 自启动通过 LaunchAgent 实现 (开机自动运行 + 崩溃自动重启)。
-====================================================
 
 EOF
 }

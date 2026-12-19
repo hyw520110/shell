@@ -61,7 +61,7 @@ print_info() {
 }
 
 print_success() {
-    echo -e "${GREEN}[OK]${NC} $1"
+    echo -e "${GREEN}[INFO]${NC} $1"
 }
 
 print_warning() {
@@ -830,9 +830,7 @@ show_post_install_info() {
 
     cat << EOF
 
-=======================================================
-              MinIO 安装完成
-=======================================================
+MinIO 安装完成
 安装目录: $install_dir
 数据目录: $data_dir
 配置目录: $DEFAULT_CONFIG_DIR
@@ -861,7 +859,6 @@ show_post_install_info() {
 使用 MinIO 客户端 (mc):
     mc alias set myminio http://127.0.0.1:9000 $ACCESS_KEY $SECRET_KEY
     $install_dir/mc alias set myminio http://127.0.0.1:9000 $ACCESS_KEY $SECRET_KEY
-=======================================================
 EOF
 }
 
@@ -974,9 +971,7 @@ parse_arguments() {
 show_start_info() {
     cat << EOF
 
-=======================================================
-              MinIO 启动说明
-=======================================================
+MinIO 启动说明
 MinIO 服务器已启动，请使用以下信息访问：
 
 访问控制台:
@@ -987,7 +982,6 @@ MinIO 服务器已启动，请使用以下信息访问：
 登录凭据:
     用户名: $ACCESS_KEY
     密码: $SECRET_KEY
-=======================================================
 EOF
 }
 

@@ -28,7 +28,7 @@ CYAN='\033[0;36m'
 NC='\033[0m'
 
 info()  { printf '%b\n' "${CYAN}[INFO]${NC}  $1" >&2; }
-ok()    { printf '%b\n' "${GREEN}[OK]${NC}  $1" >&2; }
+ok()    { printf '%b\n' "${GREEN}[INFO]${NC}  $1" >&2; }
 warn()  { printf '%b\n' "${YELLOW}[WARN]${NC}  $1" >&2; }
 fail()  { printf '%b\n' "${RED}[ERROR]${NC}  $1" >&2; }
 
@@ -85,7 +85,7 @@ m = re.search(r'^\s*"MaxCapacity" = ([0-9]+)', bat, re.M)
 maxcap = m.group(1) if m else '?'
 
 if serial and serial != '0':
-    print('[OK]  电池已识别: 序列号 %s | 设计容量 %smAh / 实际 %smAh | 循环 %s 次 | 电量 %s%%'
+    print('[INFO]  电池已识别: 序列号 %s | 设计容量 %smAh / 实际 %smAh | 循环 %s 次 | 电量 %s%%'
           % (serial, design, maxcap, cycles, soc))
     print('[INFO]  电池侧正常 —— 问题不在电池。')
 else:
@@ -311,7 +311,7 @@ except ImportError:
 bus = smbus.SMBus(0)
 try:
     data = bus.read_byte_data(0x0b, 0x20)
-    print(f"[OK]  地址 0x0B 有应答! ManufacturerName: {data}")
+    print(f"[INFO]  地址 0x0B 有应答! ManufacturerName: {data}")
 except Exception as e:
     print(f"[ERROR]  地址 0x0B 无应答: {e}")
 PYEOF
