@@ -6575,17 +6575,17 @@ cleanup_ai_clients() {
     if [[ -t 0 ]]; then
         local trae_tools="$HOME/Library/Application Support/TRAE SOLO CN/ModularData/ai-agent/vm/tools"
         if [[ -d "$trae_tools" ]]; then
-            if confirm_action "同时清理 TRAE AI Agent 沙箱工具链 (需重新下载)" "$(get_dir_size "$trae_tools")"; then
+            if confirm_action_always "同时清理 TRAE AI Agent 沙箱工具链 (需重新下载)" "$(get_dir_size "$trae_tools")"; then
                 cleanup_trae_agent_sandbox
             fi
         fi
         if [[ -d "$HOME/.local/share/uv/tools" ]]; then
-            if confirm_action "同时清理 uv tool 工具 (保留 Python 解释器与项目 .venv)" "$(get_dir_size "$HOME/.local/share/uv/tools")"; then
+            if confirm_action_always "同时清理 uv tool 工具 (保留 Python 解释器与项目 .venv)" "$(get_dir_size "$HOME/.local/share/uv/tools")"; then
                 cleanup_uv_tool_data
             fi
         fi
         if [[ -d "$HOME/.codex/sessions" ]]; then
-            if confirm_action "同时删除 30 天前的 Codex 会话历史" "$(get_dir_size "$HOME/.codex/sessions")"; then
+            if confirm_action_always "同时删除 30 天前的 Codex 会话历史" "$(get_dir_size "$HOME/.codex/sessions")"; then
                 cleanup_codex_sessions
             fi
         fi
@@ -6593,7 +6593,7 @@ cleanup_ai_clients() {
             local aihub_kb
             aihub_kb=$(ai_hub_node_modules_kb)
             if [[ "$aihub_kb" =~ ^[0-9]+$ ]] && [[ "$aihub_kb" -gt 0 ]]; then
-                if confirm_action "同时清理 ai-hub 本地工具依赖 node_modules (重新 ai-hub 安装可恢复)" "$(format_size_kb "$aihub_kb")"; then
+                if confirm_action_always "同时清理 ai-hub 本地工具依赖 node_modules (重新 ai-hub 安装可恢复)" "$(format_size_kb "$aihub_kb")"; then
                     cleanup_ai_hub_node_modules
                 fi
             fi
@@ -6601,7 +6601,7 @@ cleanup_ai_clients() {
         local ar_kb
         ar_kb=$(agent_runtime_dep_kb)
         if [[ "$ar_kb" =~ ^[0-9]+$ ]] && [[ "$ar_kb" -gt 0 ]]; then
-            if confirm_action "同时清理 Agent 运行时依赖 (hermes/codex/opencode, 重装可恢复)" "$(format_size_kb "$ar_kb")"; then
+            if confirm_action_always "同时清理 Agent 运行时依赖 (hermes/codex/opencode, 重装可恢复)" "$(format_size_kb "$ar_kb")"; then
                 cleanup_agent_runtime_deps
             fi
         fi
@@ -6613,7 +6613,7 @@ cleanup_ai_clients() {
                 [[ "$hsize" =~ ^[0-9]+$ ]] && hk=$((hk + hsize))
             done < <(find "$HOME/.hermes/tools" -maxdepth 1 -mindepth 1 -type d -not -name '.*' -print0 2>/dev/null)
             if [[ "$hk" =~ ^[0-9]+$ && "$hk" -gt 0 ]]; then
-                if confirm_action "同时清理 Hermes pm 工具缓存 (chromium/uv/python 等, 需 hermes pm 重新下载)" "$(format_size_kb "$hk")"; then
+                if confirm_action_always "同时清理 Hermes pm 工具缓存 (chromium/uv/python 等, 需 hermes pm 重新下载)" "$(format_size_kb "$hk")"; then
                     cleanup_hermes_tools
                 fi
             fi
@@ -6623,7 +6623,7 @@ cleanup_ai_clients() {
             local ihk
             ihk=$(du -sk "$HOME/.hermes/installs" 2>/dev/null | cut -f1)
             if [[ "$ihk" =~ ^[0-9]+$ && "$ihk" -gt 0 ]]; then
-                if confirm_action "同时清理 Hermes 安装事务残留 (~/.hermes/installs)" "$(format_size_kb "$ihk")"; then
+                if confirm_action_always "同时清理 Hermes 安装事务残留 (~/.hermes/installs)" "$(format_size_kb "$ihk")"; then
                     if rm -rf "${HOME:?}/.hermes/installs/"* 2>/dev/null; then
                         echo -e "  ${GREEN}✓${NC} 已清理 ~/.hermes/installs"
                     else
@@ -6639,7 +6639,7 @@ cleanup_ai_clients() {
             local hakb
             hakb=$(du -sk "$HOME/.hermes/hermes-agent" 2>/dev/null | cut -f1)
             if [[ "$hakb" =~ ^[0-9]+$ && "$hakb" -gt 0 ]]; then
-                if confirm_action "同时删除 Hermes 安装目录 (源码+venv, 重装恢复; hermes 将不可用直至重装)" "$(format_size_kb "$hakb")"; then
+                if confirm_action_always "同时删除 Hermes 安装目录 (源码+venv, 重装恢复; hermes 将不可用直至重装)" "$(format_size_kb "$hakb")"; then
                     if pgrep -f "hermes-agent" >/dev/null 2>&1; then
                         echo -e "  ${YELLOW}⏭${NC} Hermes 正在运行，跳过安装目录删除"
                     elif rm -rf "${HOME:?}/.hermes/hermes-agent" 2>/dev/null; then
