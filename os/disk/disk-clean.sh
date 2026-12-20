@@ -5576,17 +5576,21 @@ cleanup_audit_logs() {
 }
 
 
-# 清理 Hermes AI 助手缓存与 git 历史 (~/.hermes/cache + hermes-agent/.git)
+# 清理 Hermes 数据: 缓存/git 历史/pm 暂存残留/移走备份/过期配置备份/大日志截断
+# 全部为可重建产物; 用户配置 (config.yaml/auth.json/skills/gateway) 不在清理范围
 cleanup_hermes_cache() {
     echo -e "\n${YELLOW}正在清理 Hermes 缓存与 git 历史...${NC}"
-    local targets=(
+    local cleaned=0 t size
+    local -a targets=(
         "$HOME/.hermes/cache"
         "$HOME/.hermes/hermes-agent/.git"
+        # pm 工具暂存残留: 中断/失败安装留下的 staging/fetch/锁, 健康安装会自动清理
+        "$HOME/.hermes/tools/.staging-"* "$HOME/.hermes/tools/fetch-"* "$HOME/.hermes/tools/.install.lock"
+        # update 失败时移走的旧安装目录 (wrapper 成功路径已自动清理, 失败保留的可清)
+        "$HOME/.hermes/hermes-agent.bak."*
     )
-    local cleaned=0 t
     for t in "${targets[@]}"; do
         [[ -e "$t" ]] || continue
-        local size
         size=$(get_dir_size "$t")
         if [[ $BATCH_MODE -eq 0 ]]; then
             if ! confirm_action "清理 Hermes 数据: ${t#$HOME/}" "$size"; then
@@ -5603,9 +5607,70 @@ cleanup_hermes_cache() {
             log_action "ERROR" "清理 Hermes 数据失败: $t"
         fi
     done
+
+    # 机器生成的配置备份 (30 天前); 人工命名的 .bak* 一律保留
+    local b btime
+    for b in "$HOME/.hermes/config.yaml.backup."*; do
+        [[ -f "$b" ]] || continue
+        btime=$(stat_mtime "$b")
+        [[ "$btime" =~ ^[0-9]+$ ]] || continue
+        if (( $(get_timestamp) - btime > 2592000 )); then
+            size=$(du -sh "$b" 2>/dev/null | cut -f1)
+            if [[ $BATCH_MODE -eq 0 ]]; then
+                if ! confirm_action "清理 Hermes 过期配置备份: ${b#$HOME/}" "$size"; then
+                    continue
+                fi
+            fi
+            if rm -f "$b" 2>/dev/null; then
+                echo -e "  ${GREEN}✓${NC} 已清理 ${b#$HOME/} ($size)"
+                ((cleaned++))
+            fi
+        fi
+    done
+
+    # 大日志截断 (>10M, 保留文件与 inode, hermes 继续写入无感知)
+    local f
+    while IFS= read -r f; do
+        [[ -n "$f" ]] || continue
+        size=$(du -sh "$f" 2>/dev/null | cut -f1)
+        if [[ $BATCH_MODE -eq 0 ]]; then
+            if ! confirm_action "截断 Hermes 大日志: ${f#$HOME/}" "$size"; then
+                continue
+            fi
+        fi
+        if : > "$f" 2>/dev/null; then
+            echo -e "  ${GREEN}✓${NC} 已截断 ${f#$HOME/} ($size → 0)"
+            ((cleaned++))
+        fi
+    done < <(find "$HOME/.hermes/logs" -maxdepth 1 -type f -name '*.log' -size +10M 2>/dev/null)
+
     if [[ $cleaned -eq 0 ]]; then
-        echo -e "  - 未检测到可清理的 Hermes 缓存/git 历史"
+        echo -e "  - 未检测到可清理的 Hermes 缓存/git 历史/暂存残留"
     fi
+}
+
+# 清理 Hermes pm 工具缓存 (版本化工具目录, hermes pm install 可重新下载)
+# 仅交互确认路径调用; hermes 进程运行时整体跳过, 避免破坏活动会话
+cleanup_hermes_tools() {
+    if pgrep -f "hermes-agent" >/dev/null 2>&1; then
+        echo -e "  ${YELLOW}⏭${NC} Hermes 正在运行，跳过 pm 工具缓存清理"
+        return 0
+    fi
+    echo -e "\n${YELLOW}正在清理 Hermes pm 工具缓存...${NC}"
+    local cleaned=0 kb d
+    while IFS= read -r -d '' d; do
+        kb=$(du -sk "$d" 2>/dev/null | cut -f1)
+        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
+        [[ "$kb" -eq 0 ]] && continue
+        if rm -rf "${d:?}" 2>/dev/null; then
+            ((cleaned++))
+            echo -e "  ${GREEN}✓${NC} 已清理 ${d/#$HOME/~} ($(format_size_kb "$kb"))"
+        else
+            echo -e "  ${RED}✗${NC} 清理失败: ${d/#$HOME/~}"
+        fi
+    done < <(find "$HOME/.hermes/tools" -maxdepth 1 -mindepth 1 -type d -not -name '.*' -print0 2>/dev/null)
+    (( cleaned == 0 )) && echo -e "  - 无可清理的 pm 工具缓存"
+    return 0
 }
 
 # 清理系统临时目录残留 (/private/var/folders 中 7 天前的临时文件, 需 sudo)
@@ -6538,6 +6603,33 @@ cleanup_ai_clients() {
         if [[ "$ar_kb" =~ ^[0-9]+$ ]] && [[ "$ar_kb" -gt 0 ]]; then
             if confirm_action "同时清理 Agent 运行时依赖 (hermes/codex/opencode, 重装可恢复)" "$(format_size_kb "$ar_kb")"; then
                 cleanup_agent_runtime_deps
+            fi
+        fi
+        # Hermes pm 工具缓存 (chromium/uv/python 等版本化目录, hermes pm 可重新下载)
+        if [[ -d "$HOME/.hermes/tools" ]]; then
+            local hk=0 hdir hsize
+            while IFS= read -r -d '' hdir; do
+                hsize=$(du -sk "$hdir" 2>/dev/null | cut -f1)
+                [[ "$hsize" =~ ^[0-9]+$ ]] && hk=$((hk + hsize))
+            done < <(find "$HOME/.hermes/tools" -maxdepth 1 -mindepth 1 -type d -not -name '.*' -print0 2>/dev/null)
+            if [[ "$hk" =~ ^[0-9]+$ && "$hk" -gt 0 ]]; then
+                if confirm_action "同时清理 Hermes pm 工具缓存 (chromium/uv/python 等, 需 hermes pm 重新下载)" "$(format_size_kb "$hk")"; then
+                    cleanup_hermes_tools
+                fi
+            fi
+        fi
+        # Hermes 安装事务残留 (~/.hermes/installs, 安装历史记录)
+        if [[ -d "$HOME/.hermes/installs" ]]; then
+            local ihk
+            ihk=$(du -sk "$HOME/.hermes/installs" 2>/dev/null | cut -f1)
+            if [[ "$ihk" =~ ^[0-9]+$ && "$ihk" -gt 0 ]]; then
+                if confirm_action "同时清理 Hermes 安装事务残留 (~/.hermes/installs)" "$(format_size_kb "$ihk")"; then
+                    if rm -rf "${HOME:?}/.hermes/installs/"* 2>/dev/null; then
+                        echo -e "  ${GREEN}✓${NC} 已清理 ~/.hermes/installs"
+                    else
+                        echo -e "  ${RED}✗${NC} 清理 installs 失败"
+                    fi
+                fi
             fi
         fi
     fi
