@@ -1,276 +1,337 @@
 #!/usr/bin/env bash
-# Appium 环境通用管理脚本：一键安装、更新、卸载、校验、迁移。
-# 从 javaAppTest/bin/run-appium.sh 的扩展维护逻辑提取并通用化：
-#   - 不依赖任何项目目录（APPIUM_HOME 默认 ~/.appium）
-#   - 不启动服务（服务启动属于各项目的启动脚本职责）
+# Appium 环境通用管理脚本（纯 bash + jq 实现）：一键安装、更新、卸载、校验、迁移。
 # 用法:
-#   bash appium.sh check          # 校验 Appium CLI 与扩展（成功静默）
+#   bash appium.sh check          # 校验 Appium CLI 与扩展（成功输出一行摘要）
 #   bash appium.sh install       # 安装缺失扩展；旧依赖自动迁移
 #   bash appium.sh update [--allow-major]   # 更新扩展，默认不跨主版本
-#   bash appium.sh uninstall [--yes]        # 卸载扩展；--yes 连带卸载全局 appium
+#   bash appium.sh uninstall [--yes]        # 卸载扩展（自动备份）；--yes 连带卸载全局 appium
 #   bash appium.sh migrate         # 迁移旧 APPIUM_HOME 依赖到当前 appium 版本
 # 可选环境变量:
-#   APPIUM_HOME                 扩展目录（默认 ~/.appium）
-#   APPIUM_UIAUTOMATOR2_VERSION  精确锁定 uiautomator2 驱动版本
-#   APPIUM_IMAGES_PLUGIN_VERSION 精确锁定 images 插件版本
-#   APPIUM_USE_IMAGES_PLUGIN    true 时安装 images 插件
-#   APPIUM_COMMAND               指定 appium CLI 路径（默认 which appium）
+#   APPIUM_HOME                   扩展目录（默认 ~/.appium）
+#   APPIUM_COMMAND                指定 appium CLI 路径（默认 which appium）
+#   APPIUM_UIAUTOMATOR2_VERSION   精确锁定 uiautomator2 驱动版本
+#   APPIUM_IMAGES_PLUGIN_VERSION  精确锁定 images 插件版本
+#   APPIUM_USE_IMAGES_PLUGIN=true 时安装 images 插件
 set -o pipefail
 
-case "${1:-}" in
-    -h|--help)
-        sed -n '2,12p' "$0" | sed 's/^# \?//'
-        exit 0
-        ;;
-esac
+die() { echo "Appium 环境维护失败: $*" >&2; exit 1; }
+log() { echo "[appium.sh] $*"; }
 
-manage_appium_extensions() {
-    APPIUM_COMMAND="${APPIUM_CMD_PATH:-${APPIUM_COMMAND:-}}" node - "$@" <<'APPIUM_EXTENSION_NODE'
-'use strict';
+APPIUM_HOME="${APPIUM_HOME:-$HOME/.appium}"
+APPIUM_CLI="${APPIUM_COMMAND:-}"
 
-// 通用 Appium 扩展维护：正常 check 不改依赖；install/migrate/update/uninstall 显式执行。
-// 迁移与失败恢复逻辑源自 javaAppTest/bin/run-appium.sh（真机验证过的实现）。
-const fs = require('node:fs');
-const path = require('node:path');
-const os = require('node:os');
-const {createRequire} = require('node:module');
-const {execFileSync} = require('node:child_process');
-
-function main() {
-  let action = process.argv[2] || 'check';
-  const flags = process.argv.slice(3);
-  const validActions = ['check', 'prepare', 'install', 'migrate', 'update', 'uninstall'];
-  const validFlags = ['--allow-major', '--dry-run', '--yes'];
-  if (!validActions.includes(action) ||
-      flags.length > 1 || flags.some(x => !validFlags.includes(x)) ||
-      (flags.includes('--allow-major') && action !== 'update') ||
-      (flags.includes('--dry-run') && !['prepare', 'migrate'].includes(action)) ||
-      (flags.includes('--yes') && action !== 'uninstall')) {
-    throw new Error(`Invalid arguments. Usage: bash appium.sh ${validActions.join('|')} [${validFlags.join('|')}]`);
-  }
-  const home = path.resolve(process.env.APPIUM_HOME || path.join(os.homedir(), '.appium'));
-  if (home === path.parse(home).root || home === os.homedir()) throw new Error('Unsafe APPIUM_HOME.');
-  if (fs.existsSync(home) && fs.lstatSync(home).isSymbolicLink()) throw new Error('Maintenance home must not be a symlink.');
-  process.env.APPIUM_HOME = home;
-  const cli = process.env.APPIUM_COMMAND || execFileSync('which', ['appium'], {encoding: 'utf8'}).trim();
-  let appiumRoot = path.dirname(fs.realpathSync(cli));
-  while (true) {
-    const file = path.join(appiumRoot, 'package.json');
-    if (fs.existsSync(file) && JSON.parse(fs.readFileSync(file, 'utf8')).name === 'appium') break;
-    const parent = path.dirname(appiumRoot);
-    if (parent === appiumRoot) throw new Error('Cannot locate the selected Appium package.');
-    appiumRoot = parent;
-  }
-  const appium = JSON.parse(fs.readFileSync(path.join(appiumRoot, 'package.json'), 'utf8'));
-  const semver = createRequire(path.join(appiumRoot, 'package.json'))('semver');
-  if (appium.engines?.node && !semver.satisfies(process.version, appium.engines.node)) {
-    throw new Error(`Appium ${appium.version} requires Node ${appium.engines.node}; current ${process.version}.`);
-  }
-  const specs = [{kind: 'driver', name: 'uiautomator2',
-    wanted: process.env.APPIUM_UIAUTOMATOR2_VERSION || ''}];
-  if (process.env.APPIUM_USE_IMAGES_PLUGIN === 'true') specs.push({kind: 'plugin', name: 'images',
-    wanted: process.env.APPIUM_IMAGES_PLUGIN_VERSION || ''});
-  for (const spec of specs) {
-    if (spec.wanted && !semver.valid(spec.wanted)) throw new Error(`${spec.name}: version pin must be an exact semver.`);
-  }
-  const invoke = args => execFileSync(cli, args, {stdio: 'inherit', env: process.env, timeout: 600000});
-  const uninstallGlobal = action === 'uninstall' && flags.includes('--yes');
-  const inventory = new Map();
-  function installed(kind, refresh = false) {
-    if (refresh || !inventory.has(kind)) inventory.set(kind, JSON.parse(execFileSync(cli,
-      [kind, 'list', '--installed', '--json'], {encoding: 'utf8', timeout: 130000, env: process.env})));
-    return inventory.get(kind);
-  }
-  function validate(spec, entry) {
-    if (!entry) throw new Error(`Missing ${spec.kind} ${spec.name}. Run: bash appium.sh install (APPIUM_HOME=${home})`);
-    const folder = entry.installPath || path.join(home, 'node_modules', entry.pkgName ||
-      (spec.kind === 'driver' ? 'appium-uiautomator2-driver' : '@appium/images-plugin'));
-    const pkg = JSON.parse(fs.readFileSync(path.join(folder, 'package.json'), 'utf8'));
-    if (entry.version !== pkg.version) throw new Error(`${spec.name}: manifest/package version mismatch.`);
-    if (spec.wanted && pkg.version !== spec.wanted) throw new Error(`${spec.name}: installed ${pkg.version}, expected ${spec.wanted}. Use explicit maintenance.`);
-    const peer = pkg.peerDependencies?.appium;
-    if (!peer || !semver.satisfies(appium.version, peer)) throw new Error(`${spec.name}@${pkg.version} is incompatible with Appium ${appium.version} (requires ${peer || 'unknown'}).`);
-    if (pkg.engines?.node && !semver.satisfies(process.version, pkg.engines.node)) throw new Error(`${spec.name}: Node ${process.version} does not satisfy ${pkg.engines.node}.`);
-    return pkg.version;
-  }
-  if (process.env.APPIUM_EXPECTED_VERSION && appium.version !== process.env.APPIUM_EXPECTED_VERSION) {
-    throw new Error(`Expected Appium ${process.env.APPIUM_EXPECTED_VERSION}, selected ${appium.version}.`);
-  }
-  if (action === 'check' && process.env.APPIUM_SERVER_PID) {
-    const pid = process.env.APPIUM_SERVER_PID;
-    if (!/^\d+$/.test(pid)) throw new Error('Invalid Appium server PID.');
-    const environment = execFileSync('ps', ['eww', '-p', pid, '-o', 'command='], {encoding: 'utf8'});
-    const runningHome = environment.match(/(?:^|\s)APPIUM_HOME=(.*?)(?=\s+[A-Za-z_][A-Za-z_0-9]*=|$)/)?.[1] || path.join(os.homedir(), '.appium');
-    if (path.resolve(runningHome.trim()) !== home) {
-      throw new Error(`Running Appium pid ${pid} uses a different APPIUM_HOME. Restart it with ${home} after confirming the phone is idle; no process was stopped.`);
-    }
-  }
-  if (action === 'check') {
-    for (const spec of specs) validate(spec, installed(spec.kind)[spec.name]);
-    console.log(`Appium ${appium.version}, Node ${process.version}, extensions OK: ${specs.map(s => s.name).join(', ')} (home=${home})`);
-    return;
-  }
-  const lock = `${home}.maintenance.lock`;
-  const locked = !flags.includes('--dry-run');
-  if (locked) {
-    fs.mkdirSync(path.dirname(home), {recursive: true, mode: 0o700});
-    fs.mkdirSync(lock, {mode: 0o700}); // Fail closed: never steal another maintenance lock.
-  }
-  try {
-    const homeManifest = path.join(home, 'package.json');
-    const homePkg = fs.existsSync(homeManifest) ? JSON.parse(fs.readFileSync(homeManifest, 'utf8')) : {};
-    const declaredAppium = homePkg.dependencies?.appium || homePkg.devDependencies?.appium;
-    const oldHome = declaredAppium && !semver.satisfies(appium.version, declaredAppium);
-    if (oldHome && !['prepare', 'migrate'].includes(action) && action !== 'uninstall') {
-      throw new Error(`APPIUM_HOME declares Appium ${declaredAppium}, selected CLI is ${appium.version}. Run bash appium.sh prepare to migrate its old dependencies; nothing was changed.`);
-    }
-    if (['prepare', 'migrate'].includes(action)) {
-      // Preserve all registered extensions, including currently disabled plugins.
-      for (const kind of ['driver', 'plugin']) {
-        for (const [name, entry] of Object.entries(installed(kind))) {
-          if (!specs.some(s => s.kind === kind && s.name === name)) specs.push({kind, name, wanted: '', pkgName: entry.pkgName});
-        }
-      }
-    }
-    const before = specs.map(spec => ({spec, entry: installed(spec.kind)[spec.name]}));
-    if (action === 'prepare') {
-      let incompatible = Boolean(oldHome);
-      for (const {spec, entry} of before) {
-        if (entry) { try { validate(spec, entry); } catch { incompatible = true; } }
-      }
-      action = incompatible ? 'migrate' : 'install';
-    }
-    if (action === 'migrate') {
-      const known = new Set(['appium', 'uiautomator2', 'appium-uiautomator2-driver', '@appium/images-plugin',
-        ...before.map(x => x.entry?.pkgName).filter(Boolean)]);
-      const unknown = Object.keys({...homePkg.dependencies, ...homePkg.devDependencies}).filter(n => !known.has(n));
-      if (unknown.length) throw new Error(`Unregistered dependencies in APPIUM_HOME: ${unknown.join(', ')}. Refusing to discard them; review manually.`);
-      if (before.some(x => x.entry?.installType && x.entry.installType !== 'npm')) {
-        throw new Error('Non-npm extension found; preserve its local/git source with manual migration.');
-      }
-    }
-    if (flags.includes('--dry-run')) {
-      const plan = action === 'install' && before.every(x => x.entry) ? 'reuse' : action;
-      console.log(`Plan: ${plan}; Appium=${appium.version}; APPIUM_HOME=${home}`);
-      console.log(`Extensions: ${specs.map(s => `${s.kind}:${s.name}${s.wanted ? '@'+s.wanted : ''}`).join(', ')}`);
-      console.log('No changes made. Migration preserves registered extensions and backs up the entire home.');
-      return;
-    }
-    if (action === 'uninstall') {
-      // Check all local Appium servers; never stop a process here.
-      const processes = execFileSync('ps', ['-axo', 'pid=,command='], {encoding: 'utf8'});
-      for (const line of processes.split('\n')) {
-        if (!/\bappium(?:\.js)?\s+(?:server\b|--)/.test(line)) continue;
-        const pid = line.trim().split(/\s+/)[0];
-        if (!/^\d+$/.test(pid)) throw new Error('Cannot identify Appium process.');
-        const environment = execFileSync('ps', ['eww', '-p', pid, '-o', 'command='], {encoding: 'utf8'});
-        const selectedHome = environment.match(/(?:^|\s)APPIUM_HOME=(.*?)(?=\s+[A-Za-z_][A-Za-z_0-9]*=|$)/)?.[1] || path.join(os.homedir(), '.appium');
-        if (path.resolve(selectedHome.trim()) === home) throw new Error(`Appium pid ${pid} uses this APPIUM_HOME. Stop it before uninstall; no process was stopped.`);
-      }
-      fs.mkdirSync(home, {recursive: true, mode: 0o700});
-      const backupRoot = `${home}.backups`;
-      if (fs.existsSync(backupRoot) && fs.lstatSync(backupRoot).isSymbolicLink()) throw new Error('Unsafe backup directory.');
-      fs.mkdirSync(backupRoot, {recursive: true, mode: 0o700});
-      const backup = fs.mkdtempSync(path.join(backupRoot, 'uninstall-'));
-      fs.chmodSync(backup, 0o700);
-      const snapshot = path.join(backup, 'home');
-      fs.cpSync(home, snapshot, {recursive: true, preserveTimestamps: true, mode: fs.constants.COPYFILE_FICLONE});
-      console.log(`Appium extension backup: ${backup}`);
-      for (const {spec, entry} of before) {
-        if (entry) {
-          invoke([spec.kind, 'uninstall', spec.name]);
-          console.log(`Uninstalled ${spec.kind} ${spec.name}@${entry.version}`);
-        }
-      }
-      if (uninstallGlobal) {
-        execFileSync('npm', ['uninstall', '-g', 'appium'], {stdio: 'inherit', env: process.env});
-        console.log('Uninstalled global appium package.');
-      } else {
-        console.log('Global appium package kept; pass --yes to uninstall it together.');
-      }
-      console.log(`Uninstall complete. Restore from backup: mv "${snapshot}" "${home}"`);
-      return;
-    }
-    // `install` never silently replaces an existing extension or crosses versions.
-    for (const {spec, entry} of before) if (action === 'install' && entry) validate(spec, entry);
-    if (action === 'install' && before.every(x => x.entry)) {
-      console.log(`Extensions already compatible; no installation or migration needed. Appium=${appium.version}; APPIUM_HOME=${home}`);
-      return;
-    }
-    // Check all local Appium servers, not just one port; never stop a process here.
-    const processes = execFileSync('ps', ['-axo', 'pid=,command='], {encoding: 'utf8'});
-    for (const line of processes.split('\n')) {
-      if (!/\bappium(?:\.js)?\s+(?:server\b|--)/.test(line)) continue;
-      const pid = line.trim().split(/\s+/)[0];
-      if (!/^\d+$/.test(pid)) throw new Error('Cannot identify Appium process.');
-      const environment = execFileSync('ps', ['eww', '-p', pid, '-o', 'command='], {encoding: 'utf8'});
-      const selectedHome = environment.match(/(?:^|\s)APPIUM_HOME=(.*?)(?=\s+[A-Za-z_][A-Za-z_0-9]*=|$)/)?.[1] || path.join(os.homedir(), '.appium');
-      if (path.resolve(selectedHome.trim()) === home) throw new Error(`Appium pid ${pid} uses this APPIUM_HOME. Stop it before maintenance; no process was stopped.`);
-    }
-    fs.mkdirSync(home, {recursive: true, mode: 0o700});
-    const space = fs.statfsSync(home);
-    if (Number(space.bavail) * Number(space.bsize) < 512 * 1024 ** 2) throw new Error('Less than 512 MiB free; maintenance cancelled.');
-    const backupRoot = `${home}.backups`;
-    if (fs.existsSync(backupRoot) && fs.lstatSync(backupRoot).isSymbolicLink()) throw new Error('Unsafe backup directory.');
-    fs.mkdirSync(backupRoot, {recursive: true, mode: 0o700});
-    const backup = fs.mkdtempSync(path.join(backupRoot, 'extensions-'));
-    fs.chmodSync(backup, 0o700);
-    const snapshot = path.join(backup, 'home');
-    fs.cpSync(home, snapshot, {recursive: true, preserveTimestamps: true, mode: fs.constants.COPYFILE_FICLONE});
-    console.log(`Appium extension backup: ${backup}`);
-    try {
-      if (action === 'migrate') {
-        // Keep custom files (e.g. chromedriver/) in place. Only rebuild npm-managed files.
-        const legacy = path.join(backup, 'legacy');
-        fs.mkdirSync(legacy, {mode: 0o700});
-        for (const name of ['node_modules', 'package.json', 'package-lock.json', 'npm-shrinkwrap.json']) {
-          if (fs.existsSync(path.join(home, name))) fs.renameSync(path.join(home, name), path.join(legacy, name));
-        }
-        console.log(`Migrating extension dependencies to Appium ${appium.version}; registered plugins remain installed but are not enabled automatically.`);
-      }
-      for (const {spec, entry} of before) {
-        if (!entry || action === 'migrate') {
-          const external = entry?.pkgName && !['uiautomator2', 'images'].includes(spec.name);
-          invoke([spec.kind, 'install', ...(external ? ['--source=npm'] : []),
-            (external ? entry.pkgName : spec.name) + (spec.wanted ? `@${spec.wanted}` : '')]);
-        } else if (action === 'update') invoke([spec.kind, 'update', spec.name, ...flags.filter(f => f === '--allow-major').map(() => '--unsafe')]);
-        validate(spec, installed(spec.kind, true)[spec.name]);
-      }
-      console.log(`Extensions verified for Appium ${appium.version}, Node ${process.version}, APPIUM_HOME=${home}`);
-    } catch (error) {
-      // Same-filesystem rename preserves the failed installation for diagnosis and
-      // restores the complete prior dependency tree, not only extensions.yaml.
-      fs.renameSync(home, path.join(backup, 'failed-home'));
-      fs.renameSync(snapshot, home);
-      console.error(`Extension maintenance failed; previous home restored. Backup retained: ${backup}`);
-      throw error;
-    }
-  } finally {
-    if (locked) fs.rmdirSync(lock);
-  }
-}
-
-try { main(); } catch (error) {
-  console.error(`Appium extension check/maintenance failed: ${error.message}`);
-  process.exitCode = 1;
-}
-APPIUM_EXTENSION_NODE
-}
-
-if [ "${1:-}" = check ] && command -v node >/dev/null 2>&1 && command -v appium >/dev/null 2>&1; then
-    manage_appium_extensions "$@"
-    exit $?
+SPEC_KIND="driver"; SPEC_NAME="uiautomator2"; SPEC_WANTED="${APPIUM_UIAUTOMATOR2_VERSION:-}"
+SPEC_PLUGIN_NAME=""; SPEC_PLUGIN_WANTED=""
+if [ "${APPIUM_USE_IMAGES_PLUGIN:-false}" = "true" ]; then
+    SPEC_PLUGIN_NAME="images"; SPEC_PLUGIN_WANTED="${APPIUM_IMAGES_PLUGIN_VERSION:-}"
 fi
 
-# Node/Appium 缺失时给出可执行安装指引，不自动改全局环境（安装需显式 install）。
-if ! command -v node >/dev/null 2>&1; then
-    echo "错误: 未找到 Node.js；请先安装 Node（推荐 fnm 或 nvm 管理 Node 24+）。" >&2
-    exit 1
-fi
-if ! command -v appium >/dev/null 2>&1; then
-    echo "错误: 未找到 Appium CLI；请先执行: npm install -g appium" >&2
-    exit 1
-fi
+command -v jq >/dev/null 2>&1 || die "未找到 jq；请先安装（brew install jq 或对应包管理器）"
 
-manage_appium_extensions "$@"
-exit $?
+locate_appium_root() {
+    local cli real dir
+    cli="${APPIUM_CLI:-$(command -v appium || true)}"
+    [ -n "$cli" ] && [ -x "$cli" ] || die "未找到 Appium CLI；请先执行: npm install -g appium"
+    APPIUM_CLI="$cli"
+    real="$(readlink -f "$cli" 2>/dev/null || printf '%s' "$cli")"
+    dir="$(dirname "$real")"
+    while [ "$dir" != "/" ]; do
+        if [ -f "$dir/package.json" ] && jq -e '.name == "appium"' "$dir/package.json" >/dev/null 2>&1; then
+            APP_ROOT="$dir"
+            APP_VERSION="$(jq -r '.version' "$dir/package.json")"
+            return 0
+        fi
+        dir="$(dirname "$dir")"
+    done
+    die "无法定位 appium 包目录（CLI: $cli）"
+}
+
+installed_json() {
+    "$APPIUM_CLI" "$1" list --installed --json 2>/dev/null | jq -c '.' 2>/dev/null || echo '{}'
+}
+
+spec_folder() {
+    # 优先 installPath；缺失时按 pkgName 或 kind 默认名推导 node_modules 路径
+    local kind="$1" entry="$2" folder pkg_name
+    folder="$(printf '%s' "$entry" | jq -r '(.installPath // empty)')"
+    if [ -z "$folder" ]; then
+        pkg_name="$(printf '%s' "$entry" | jq -r '(.pkgName // empty)')"
+        if [ -z "$pkg_name" ]; then
+            pkg_name="appium-uiautomator2-driver"
+            [ "$kind" = "plugin" ] && pkg_name="@appium/images-plugin"
+        fi
+        folder="$APPIUM_HOME/node_modules/$pkg_name"
+    fi
+    printf '%s' "$folder"
+}
+
+validate_spec() {
+    local kind="$1" name="$2" entry="$3"
+    [ -n "$entry" ] || die "缺少 $kind $name；运行: bash appium.sh install (APPIUM_HOME=$APPIUM_HOME)"
+    local folder pkg installed_version pkg_version peer peer_major app_major
+    folder="$(spec_folder "$kind" "$entry")"
+    [ -f "$folder/package.json" ] || die "$kind $name 的 package.json 不存在: $folder/package.json"
+    installed_version="$(printf '%s' "$entry" | jq -r '.version')"
+    pkg_version="$(jq -r '.version' "$folder/package.json")"
+    [ "$installed_version" = "$pkg_version" ] || die "$name: manifest/package 版本不一致 ($installed_version vs $pkg_version)"
+    local wanted="$4"
+    if [ -n "$wanted" ] && [ "$pkg_version" != "$wanted" ]; then
+        die "$name: 已安装 $pkg_version，期望 $wanted；用显式维护命令对齐"
+    fi
+    # peer 依赖粗校验：主版本一致即视为兼容（appium install 失败时会详细报错）
+    peer="$(jq -r '.peerDependencies.appium // empty' "$folder/package.json")"
+    if [ -n "$peer" ]; then
+        peer_major="$(printf '%s' "$peer" | sed -E 's/^[^0-9]*([0-9]+).*/\1/')"
+        app_major="$(printf '%s' "$APP_VERSION" | sed -E 's/^([0-9]+).*/\1/')"
+        [ "$peer_major" = "$app_major" ] || die "$name@$pkg_version 与 Appium $APP_VERSION 不兼容 (peer 要求 $peer)"
+    fi
+    printf '%s' "$pkg_version"
+}
+
+validate_running_home() {
+    # 指定 PID 时校验其 APPIUM_HOME 与当前一致，避免维护/复用错环境
+    [ -z "${APPIUM_SERVER_PID:-}" ] && return 0
+    local pid env_home
+    [[ "$APPIUM_SERVER_PID" =~ ^[0-9]+$ ]] || die "无效的 Appium server PID: $APPIUM_SERVER_PID"
+    env_home="$(ps eww -p "$APPIUM_SERVER_PID" -o command= 2>/dev/null \
+        | grep -oE '(^|[[:space:]])APPIUM_HOME=[^[:space:]]*' | head -1 | cut -d= -f2)"
+    [ -n "$env_home" ] || env_home="$HOME/.appium"
+    [ "$env_home" = "$APPIUM_HOME" ] || die "运行中的 Appium pid $APPIUM_SERVER_PID 使用其他 APPIUM_HOME ($env_home)；确认手机空闲后用 $APPIUM_HOME 重启，未停止任何进程"
+}
+
+check_running_servers() {
+    # 检查所有 Appium 服务进程，拒绝触碰使用本 APPIUM_HOME 的服务
+    local line pid env_home
+    while IFS= read -r line; do
+        grep -qE '\bappium(\.js)?[[:space:]]+(server\b|--)' <<<"$line" || continue
+        pid="$(awk '{print $1}' <<<"$line")"
+        [[ "$pid" =~ ^[0-9]+$ ]] || die "无法识别 Appium 进程"
+        env_home="$(ps eww -p "$pid" -o command= 2>/dev/null \
+            | grep -oE '(^|[[:space:]])APPIUM_HOME=[^[:space:]]*' | head -1 | cut -d= -f2)"
+        [ -n "$env_home" ] || env_home="$HOME/.appium"
+        [ "$env_home" = "$APPIUM_HOME" ] || die "Appium pid $pid 使用本 APPIUM_HOME；维护前先停止它，未停止任何进程"
+    done < <(ps -axo pid=,command= 2>/dev/null)
+}
+
+backup_home() {
+    local backup backup_root="${APPIUM_HOME}.backups"
+    [ -L "$backup_root" ] && die "备份目录不能是符号链接"
+    mkdir -p "$backup_root" || die "无法创建备份目录: $backup_root"
+    backup="$(mktemp -d "$backup_root/extensions-XXXXXX")" || die "无法创建备份暂存目录"
+    chmod 700 "$backup"
+    cp -Rp "$APPIUM_HOME" "$backup/home" 2>/dev/null || true
+    printf '%s' "$backup"
+}
+
+# 卸载除主规格外的全部已注册扩展（uninstall 场景）
+uninstall_extra_extensions() {
+    local drivers="$1" plugins="$2" kind json name version
+    for kind in driver plugin; do
+        [ "$kind" = driver ] && json="$drivers" || json="$plugins"
+        while IFS= read -r entry; do
+            name="$(printf '%s' "$entry" | jq -r '.key')"
+            [ "$name" = "$SPEC_NAME" ] && continue
+            [ -n "$SPEC_PLUGIN_NAME" ] && [ "$name" = "$SPEC_PLUGIN_NAME" ] && continue
+            version="$(printf '%s' "$entry" | jq -r '.value.version')"
+            if "$APPIUM_CLI" "$kind" uninstall "$name"; then
+                log "已卸载 $kind $name@$version"
+            else
+                log "警告: $kind $name 卸载失败，继续"
+            fi
+        done < <(printf '%s' "$json" | jq -c 'to_entries[]' 2>/dev/null)
+    done
+}
+
+main() {
+    local action="${1:-}"
+    case "$action" in
+        check) ;;
+        prepare|install|migrate|update|uninstall) ;;
+        -h|--help)
+            sed -n '2,12p' "$0" | sed 's/^# \?//'
+            exit 0
+            ;;
+        *) die "无效参数。用法: bash appium.sh check|prepare|install|migrate|update|uninstall [--allow-major|--dry-run|--yes]" ;;
+    esac
+    shift $(( $# > 0 ? 1 : 0 ))
+    local flags=("$@")
+    local allow_major=0 dry_run=0 yes=0 f
+    for f in "${flags[@]}"; do
+        case "$f" in
+            --allow-major) [ "$action" = update ] && allow_major=1 || die "--allow-major 仅用于 update" ;;
+            --dry-run) [ "$action" = prepare ] || [ "$action" = migrate ] && dry_run=1 || die "--dry-run 仅用于 prepare/migrate" ;;
+            --yes) [ "$action" = uninstall ] && yes=1 || die "--yes 仅用于 uninstall" ;;
+            *) die "未知参数: $f" ;;
+        esac
+    done
+
+    [ "$APPIUM_HOME" != "/" ] && [ "$APPIUM_HOME" != "$HOME" ] || die "不安全的 APPIUM_HOME: $APPIUM_HOME"
+    [ -L "$APPIUM_HOME" ] && die "维护目录不能是符号链接"
+    locate_appium_root
+    log "Appium $APP_VERSION (CLI: $APPIUM_CLI)，Node $(node -v 2>/dev/null || echo unavailable)，APPIUM_HOME=$APPIUM_HOME"
+
+    local drivers plugins
+    drivers="$(installed_json driver)"
+    plugins="$(installed_json plugin)"
+
+    local entry wanted
+    entry="$(printf '%s' "$drivers" | jq -c --arg name "$SPEC_NAME" '.[$name] // empty')"
+    if [ -n "$entry" ]; then
+        validate_spec driver "$SPEC_NAME" "$entry" "$SPEC_WANTED" >/dev/null \
+            || die "uiautomator2 校验失败（版本或兼容性）"
+    fi
+    if [ -n "$SPEC_PLUGIN_NAME" ]; then
+        entry="$(printf '%s' "$plugins" | jq -c --arg name "$SPEC_PLUGIN_NAME" '.[$name] // empty')"
+        if [ -n "$entry" ]; then
+            validate_spec plugin "$SPEC_PLUGIN_NAME" "$entry" "$SPEC_PLUGIN_WANTED" >/dev/null \
+                || die "images 插件校验失败（版本或兼容性）"
+        fi
+    fi
+
+    if [ "$action" = check ]; then
+        validate_running_home
+        local have=()
+        [ -n "$(printf '%s' "$drivers" | jq -c --arg n "$SPEC_NAME" '.[$n] // empty')" ] && have+=("uiautomator2")
+        [ -n "$SPEC_PLUGIN_NAME" ] && [ -n "$(printf '%s' "$plugins" | jq -c --arg n "$SPEC_PLUGIN_NAME" '.[$n] // empty')" ] && have+=("images")
+        log "扩展校验通过: ${have[*]:-无} (home=$APPIUM_HOME)"
+        return 0
+    fi
+
+    # 维护锁：失败关闭，绝不抢别人的锁
+    local lock="${APPIUM_HOME}.maintenance.lock"
+    if [ "$dry_run" = 0 ]; then
+        mkdir -p "$(dirname "$APPIUM_HOME")" 2>/dev/null || die "无法创建 APPIUM_HOME 父目录"
+        mkdir "$lock" 2>/dev/null || die "维护锁被占用（$lock）；确认无其他维护进程后重试"
+    fi
+
+    local home_manifest home_pkg declared_appium old_home
+    home_manifest="$APPIUM_HOME/package.json"
+    if [ -f "$home_manifest" ]; then
+        home_pkg="$(jq -c '.' "$home_manifest")"
+        declared_appium="$(printf '%s' "$home_pkg" | jq -r '(.dependencies.appium // .devDependencies.appium // empty)')"
+    else
+        home_pkg="{}"; declared_appium=""
+    fi
+    old_home=0
+    if [ -n "$declared_appium" ]; then
+        local declared_major app_major
+        declared_major="$(printf '%s' "$declared_appium" | sed -E 's/^[^0-9]*([0-9]+).*/\1/')"
+        app_major="$(printf '%s' "$APP_VERSION" | sed -E 's/^([0-9]+).*/\1/')"
+        [ "$declared_major" != "$app_major" ] && old_home=1
+    fi
+    if [ "$old_home" = 1 ] && [ "$action" != prepare ] && [ "$action" != migrate ] && [ "$action" != uninstall ]; then
+        die "APPIUM_HOME 声明 Appium $declared_appium，CLI 为 $APP_VERSION；先运行 bash appium.sh prepare 迁移旧依赖，未做任何修改"
+    fi
+
+    local resolved="$action"
+    if [ "$action" = prepare ]; then
+        resolved=install
+        if [ "$old_home" = 1 ]; then
+            resolved=migrate
+        elif [ -n "$entry" ]; then
+            if ! validate_spec driver "$SPEC_NAME" "$entry" "$SPEC_WANTED" >/dev/null 2>&1; then resolved=migrate; fi
+        fi
+    fi
+
+    if [ "$dry_run" = 1 ]; then
+        log "计划: $resolved；Appium=$APP_VERSION；APPIUM_HOME=$APPIUM_HOME"
+        log "扩展: ${SPEC_KIND}:${SPEC_NAME}${SPEC_WANTED:+@$SPEC_WANTED}${SPEC_PLUGIN_NAME:+,plugin:${SPEC_PLUGIN_NAME}${SPEC_PLUGIN_WANTED:+@$SPEC_PLUGIN_WANTED}}"
+        log "未做任何修改。迁移保留已注册扩展并整目录备份。"
+        return 0
+    fi
+
+    if [ "$action" = uninstall ]; then
+        check_running_servers
+        local backup
+        backup="$(backup_home)"
+        log "Appium 扩展备份: $backup"
+        if [ -n "$entry" ]; then
+            "$APPIUM_CLI" driver uninstall "$SPEC_NAME" || { rm -rf "$APPIUM_HOME"; mv "$backup/home" "$APPIUM_HOME"; die "uiautomator2 卸载失败，已恢复"; }
+            log "已卸载 driver uiautomator2"
+        fi
+        if [ -n "$SPEC_PLUGIN_NAME" ]; then
+            local plugin_entry
+            plugin_entry="$(printf '%s' "$plugins" | jq -c --arg name "$SPEC_PLUGIN_NAME" '.[$name] // empty')"
+            if [ -n "$plugin_entry" ]; then
+                "$APPIUM_CLI" plugin uninstall "$SPEC_PLUGIN_NAME" || { rm -rf "$APPIUM_HOME"; mv "$backup/home" "$APPIUM_HOME"; die "images 卸载失败，已恢复"; }
+                log "已卸载 plugin images"
+            fi
+        fi
+        # 迁移注册的其他扩展（prepare 期收集的全部注册项）
+        uninstall_extra_extensions "$drivers" "$plugins"
+        if [ "$yes" = 1 ]; then
+            npm uninstall -g appium && log "已卸载全局 appium 包"
+        else
+            log "全局 appium 包保留；加 --yes 可一并卸载"
+        fi
+        log "卸载完成。恢复备份: mv \"$backup/home\" \"$APPIUM_HOME\""
+        return 0
+    fi
+
+    # install/migrate/update 前校验无运行中服务触碰本 home
+    check_running_servers
+
+    if [ "$resolved" = install ] && [ -n "$entry" ]; then
+        log "扩展已兼容，无需安装或迁移 (Appium=$APP_VERSION, APPIUM_HOME=$APPIUM_HOME)"
+        return 0
+    fi
+
+    local backup failed=0
+    backup="$(backup_home)"
+    log "Appium 扩展备份: $backup"
+    if [ "$resolved" = migrate ]; then
+        local unknown
+        unknown="$(printf '%s' "$home_pkg" | jq -r '[ (.dependencies // {}), (.devDependencies // {}) ] | add | keys[] | select(. as $n | ["appium","uiautomator2","appium-uiautomator2-driver","@appium/images-plugin"] | index($n) == null)' 2>/dev/null)"
+        [ -n "$unknown" ] && die "APPIUM_HOME 含未注册依赖: $unknown；拒绝丢弃，请人工核对"
+        # 保留自定义文件（如 chromedriver/），仅重建 npm 管理文件
+        local legacy="$backup/legacy"
+        mkdir "$legacy"
+        local f_name
+        for f_name in node_modules package.json package-lock.json npm-shrinkwrap.json; do
+            [ -e "$APPIUM_HOME/$f_name" ] && mv "$APPIUM_HOME/$f_name" "$legacy/$f_name"
+        done
+        log "迁移扩展依赖到 Appium $APP_VERSION；已注册插件保留安装但不自动启用"
+    fi
+
+    local ok=1
+    if [ "$resolved" = install ] || [ "$resolved" = migrate ]; then
+        if [ -z "$entry" ] || [ "$resolved" = migrate ]; then
+            "$APPIUM_CLI" driver install "$SPEC_NAME${SPEC_WANTED:+@$SPEC_WANTED}" || ok=0
+        fi
+        if [ $ok -eq 1 ]; then
+            entry="$(installed_json driver | jq -c --arg name "$SPEC_NAME" '.[$name] // empty')"
+            validate_spec driver "$SPEC_NAME" "$entry" "$SPEC_WANTED" >/dev/null || ok=0
+        fi
+        if [ $ok -eq 1 ] && [ -n "$SPEC_PLUGIN_NAME" ]; then
+            local plugin_entry
+            plugin_entry="$(installed_json plugin | jq -c --arg name "$SPEC_PLUGIN_NAME" '.[$name] // empty')"
+            if [ -z "$plugin_entry" ] || [ "$resolved" = migrate ]; then
+                "$APPIUM_CLI" plugin install "${SPEC_PLUGIN_NAME}${SPEC_PLUGIN_WANTED:+@$SPEC_PLUGIN_WANTED}" || ok=0
+            fi
+            if [ $ok -eq 1 ]; then
+                plugin_entry="$(installed_json plugin | jq -c --arg name "$SPEC_PLUGIN_NAME" '.[$name] // empty')"
+                validate_spec plugin "$SPEC_PLUGIN_NAME" "$plugin_entry" "$SPEC_PLUGIN_WANTED" >/dev/null || ok=0
+            fi
+        fi
+    elif [ "$action" = update ]; then
+        if [ -n "$entry" ]; then
+            "$APPIUM_CLI" driver update "$SPEC_NAME" ${allow_major:+--unsafe} || ok=0
+        fi
+        if [ $ok -eq 1 ]; then
+            entry="$(installed_json driver | jq -c --arg name "$SPEC_NAME" '.[$name] // empty')"
+            validate_spec driver "$SPEC_NAME" "$entry" "$SPEC_WANTED" >/dev/null || ok=0
+        fi
+    fi
+
+    if [ $ok -eq 1 ]; then
+        log "扩展校验通过 (Appium=$APP_VERSION, Node=$(node -v 2>/dev/null || echo unavailable), APPIUM_HOME=$APPIUM_HOME)"
+    else
+        # 同文件系统 rename 保留失败现场供诊断，并恢复完整旧依赖树
+        mv "$APPIUM_HOME" "$backup/failed-home" 2>/dev/null
+        mv "$backup/home" "$APPIUM_HOME" 2>/dev/null
+        log "维护失败，旧 home 已恢复。备份保留: $backup"
+        exit 1
+    fi
+}
+
+main "$@"
