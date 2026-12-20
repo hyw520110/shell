@@ -202,14 +202,25 @@ cmd_update() {
     mkdir -p "$LOG_DIR" 2>/dev/null || true
     LOG="$LOG_DIR/hermes-update-$(date +%Y%m%d-%H%M%S).log"
 
-    if command -v hermes >/dev/null 2>&1; then
-        info "执行 hermes update ..."
-        hermes update 2>&1 | tee "$LOG"
-        local rc=${PIPESTATUS[0]}
-        [[ $rc -eq 0 ]] || show_failure "$rc"
-        install_mcp
+    local repo="$HERMES_HOME/hermes-agent"
+    if [[ -d "$repo/.git" ]]; then
+        if command -v hermes >/dev/null 2>&1; then
+            info "执行 hermes update ..."
+            hermes update 2>&1 | tee "$LOG"
+            local rc=${PIPESTATUS[0]}
+            [[ $rc -eq 0 ]] || show_failure "$rc"
+            install_mcp
+        else
+            warn "未检测到 hermes 命令，转为执行安装"
+            cmd_install
+        fi
     else
-        warn "未检测到 hermes 命令，转为执行安装"
+        # 安装目录不是 git 仓库（.git 丢失，如被清理工具误删）时
+        # hermes update 会报 "Not a git repository"。官方安装脚本的
+        # 设计即「重跑安装 = 更新到同一状态」，回退走安装流程：
+        # 恢复 git 检出并更新到最新。
+        warn "安装目录 $repo 不是 git 仓库（.git 缺失），hermes update 不可用"
+        info "改用官方安装脚本重装（等价于更新到最新状态）..."
         cmd_install
     fi
 }
