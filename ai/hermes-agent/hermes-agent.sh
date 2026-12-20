@@ -119,6 +119,12 @@ show_failure() {
     if [[ -n "$LOG" && -s "$LOG" ]]; then
         printf '最近日志:\n' >&2
         tail -n 20 "$LOG" >&2
+        # node 二进制与系统 libc++ 不兼容（dyld 符号缺失）时的可操作提示：
+        # hermes 新版固定 node 26+，要求 macOS 13+，旧系统装不上。
+        if grep -q 'staged entry failed verification' "$LOG" 2>/dev/null && grep -q 'dyld' "$LOG" 2>/dev/null; then
+            printf '\n提示: node 二进制与当前 macOS 版本不兼容（hermes 新版固定 node 26+，要求 macOS 13+）。\n' >&2
+            printf '      升级 macOS 或等待上游旧系统构建；旧版安装目录可先恢复保证可用。\n' >&2
+        fi
         printf '完整日志: %s\n' "$LOG" >&2
     fi
     if [[ -t 0 && "${AI_HUB_NON_INTERACTIVE:-0}" != "1" && "${AI_HUB_NO_PAUSE:-0}" != "1" ]]; then
