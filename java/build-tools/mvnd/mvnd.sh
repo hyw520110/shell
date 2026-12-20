@@ -913,7 +913,7 @@ do_upgrade() {
     local staging="$INSTALL_DIR.mvnd-upgrade-staging"
 
     if [[ "$DRY_RUN" == true ]]; then
-        print_info "[试运行] 将下载 $filename 并解压到 $staging，验证通过后替换 $INSTALL_DIR"
+        print_info "[试运行] 将下载 $filename 并解压到 ${staging}，验证通过后替换 $INSTALL_DIR"
         return 0
     fi
 

@@ -181,7 +181,7 @@ run_official_installer() {
             powershell.exe -NoProfile -ExecutionPolicy Bypass \
                 -Command "irm '${INSTALL_PS1_URL}' | iex" || rc=$?
         fi
-        [[ $rc -eq 0 ]] || die "官方 PowerShell 安装器执行失败（退出码 $rc）"
+        [[ $rc -eq 0 ]] || die "官方 PowerShell 安装器执行失败（退出码 ${rc}）"
         return 0
     fi
 
@@ -208,7 +208,7 @@ run_official_installer() {
         MCODE_INSTALL_DIR="$INSTALL_DIR" MCODE_DOWNLOAD_MIRROR="${MCODE_DOWNLOAD_MIRROR:-}" \
             bash "$tmpdir/install.sh" || rc=$?
     fi
-    [[ $rc -eq 0 ]] || die "官方安装脚本执行失败（退出码 $rc）"
+    [[ $rc -eq 0 ]] || die "官方安装脚本执行失败（退出码 ${rc}）"
 
     rm -rf -- "$tmpdir" && tmpdir=""
     return 0

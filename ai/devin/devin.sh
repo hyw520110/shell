@@ -343,7 +343,7 @@ install_linux_apt() {
 install_linux_dnf() {
     local pkg_mgr="dnf"
     command -v dnf >/dev/null 2>&1 || pkg_mgr="yum"
-    log_info "通过官方 rpm 仓库安装 devin-desktop（$pkg_mgr）"
+    log_info "通过官方 rpm 仓库安装 devin-desktop（${pkg_mgr}）"
     sudo rpm --import "$RPM_KEY_URL"
     sudo tee /etc/yum.repos.d/windsurf.repo >/dev/null <<EOF
 [windsurf]
@@ -362,7 +362,7 @@ EOF
 install_linux_tar() {
     local tar_path bin=""
     tar_path="$(fetch_package tar)" || return 1
-    log_info "解压安装到 $PREFIX（官方提示：tar 包不会自动更新）"
+    log_info "解压安装到 ${PREFIX}（官方提示：tar 包不会自动更新）"
     mkdir -p "$PREFIX" "$HOME/.local/bin"
     if ! tar -xzf "$tar_path" -C "$PREFIX" 2>/dev/null; then
         log_error "解压失败: $tar_path"
@@ -410,7 +410,7 @@ install_linux() {
             install_linux_dnf
             ;;
         tar) install_linux_tar ;;
-        *)   log_error "未知安装方式: $method（可用 auto|apt|dnf|tar）"; return 1 ;;
+        *)   log_error "未知安装方式: ${method}（可用 auto|apt|dnf|tar）"; return 1 ;;
     esac
 }
 
@@ -425,7 +425,7 @@ install_windows() {
     else
         win_path="$exe_path"
     fi
-    log_info "启动 Windows 安装器（$installer_kind）: $win_path"
+    log_info "启动 Windows 安装器（${installer_kind}）: $win_path"
     if command -v powershell >/dev/null 2>&1; then
         powershell -NoProfile -Command "Start-Process -FilePath '$win_path' -Wait" || {
             log_warn "自动调用安装器失败，请手动双击: $win_path"; }
@@ -433,7 +433,7 @@ install_windows() {
         log_warn "未找到 powershell，请手动双击安装: $win_path"
     fi
     # Windows 安装器可能被杀软/权限拦截，保留安装包便于手动重试
-    log_info "安装包保留在: $exe_path（KEEP_PACKAGE=1 可显式保留）"
+    log_info "安装包保留在: ${exe_path}（KEEP_PACKAGE=1 可显式保留）"
 }
 
 do_install() {

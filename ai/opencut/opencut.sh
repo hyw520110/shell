@@ -211,7 +211,7 @@ uninstall_app() {
     esac
     rm -rf -- "$INSTALL_DIR"
     rm -f "$MODE_FILE"
-    success "OpenCut 源码已卸载；运行时日志保留在 $RUNTIME_DIR。"
+    success "OpenCut 源码已卸载；运行时日志保留在 ${RUNTIME_DIR}。"
 }
 
 usage() {

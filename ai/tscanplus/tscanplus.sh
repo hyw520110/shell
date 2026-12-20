@@ -210,7 +210,7 @@ cmd_install() {
     client) install_client ;;
     mcp) install_mcp ;;
     all) install_client; install_mcp ;;
-    *) die "未知安装目标：$what（可选 client、mcp、all）" ;;
+    *) die "未知安装目标：${what}（可选 client、mcp、all）" ;;
   esac
 }
 
@@ -257,7 +257,7 @@ run_scan() {
   mkdir -p "$(dirname "$output")"
   local modules="url,js"
   [[ "$include_dir" == "1" ]] && modules="url,js,dir"
-  log "低影响扫描：模块=$modules，报告=$output"
+  log "低影响扫描：模块=${modules}，报告=$output"
   if [[ "$input_kind" == "url" ]]; then
     "$TSCAN_CLIENT_BIN" -m "$modules" -u "$input" -wt 8 -ds 10 -nocolor -o "$output"
   else
@@ -317,7 +317,7 @@ main() {
     mcp) cmd_mcp "$@" ;;
     uninstall) cmd_uninstall "$@" ;;
     -h|--help|help) show_help ;;
-    *) die "未知命令：$cmd；运行 $0 --help 查看帮助" ;;
+    *) die "未知命令：${cmd}；运行 $0 --help 查看帮助" ;;
   esac
 }
 

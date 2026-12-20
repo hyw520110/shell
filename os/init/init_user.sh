@@ -161,7 +161,7 @@ configure_sudo_macos() {
 
     log_message "正在配置 sudo 权限..."
     if [ -f "$sudo_file" ] && grep -qFx -- "$sudo_rule" "$sudo_file" 2>/dev/null; then
-        log_message "Sudo 规则已存在于 $sudo_file，跳过。"
+        log_message "Sudo 规则已存在于 ${sudo_file}，跳过。"
     else
         log_message "正在向 $sudo_file 中添加 Sudo 规则..."
         echo "$sudo_rule" | sudo tee "$sudo_file" >/dev/null
@@ -211,7 +211,7 @@ configure_sudo_linux() {
 
     log_message "正在配置 sudo 权限..."
     if [ -f "$sudo_file" ] && grep -qFx -- "$sudo_rule" "$sudo_file" 2>/dev/null; then
-        log_message "Sudo 规则已存在于 $sudo_file，跳过。"
+        log_message "Sudo 规则已存在于 ${sudo_file}，跳过。"
     else
         log_message "正在向 $sudo_file 中添加 Sudo 规则..."
         echo "$sudo_rule" > "$sudo_file"

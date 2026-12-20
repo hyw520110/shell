@@ -222,7 +222,7 @@ function check_connection() {
             echo -e "${C_GREEN}端口 $host:$port 可达，继续执行...${C_NC}"
             break
         else
-            echo -e "${C_RED}错误: 无法连接到 Nacos 服务器端口 $host:$port。${C_NC}"
+            echo -e "${C_RED}错误: 无法连接到 Nacos 服务器端口 $host:${port}。${C_NC}"
             read -p "请输入新的 Nacos 地址 (例如: 127.0.0.1:8848) 或按 Ctrl+C 退出: " new_server
             if [ -n "$new_server" ]; then
                 if [[ "$new_server" =~ ^[^:]+:[0-9]+$ ]]; then

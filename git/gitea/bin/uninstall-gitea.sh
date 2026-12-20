@@ -260,7 +260,7 @@ uninstall_systemd() {
                     rm -rf "$dir_path"
                     print_success "$dir_path 已删除"
                 else
-                    print_warn "保留 $dir_path，重新安装时将使用旧数据"
+                    print_warn "保留 ${dir_path}，重新安装时将使用旧数据"
                 fi
             else
                 echo "目录为空或只有配置文件，将被自动清理"

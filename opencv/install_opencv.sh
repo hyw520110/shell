@@ -101,7 +101,7 @@ run_cmd() {
     wait $pid
     local status=$?
     if [ $status -ne 0 ]; then
-        printf "\r❌ 命令执行失败（退出码: $status）\n"
+        printf "\r❌ 命令执行失败（退出码: ${status}）\n"
         # 失败时打印日志
         cat "$tmp_log"
     fi

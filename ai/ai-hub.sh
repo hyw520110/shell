@@ -266,7 +266,7 @@ operate_tool() {
                     run_cmd="${run_cmd//"$nvd_spec"/"$nvd_name@$nvd_latest"}"
                     info_log "-> 配置钉住 ${nvd_spec#"$nvd_name"@}，已提升到 npm 最新版 $nvd_latest"
                 elif [[ "$op" == "install" && "$nvd_spec" != "$nvd_name" && "$nvd_spec" != "$nvd_name@latest" && "$nvd_spec" != "$nvd_name@$nvd_latest" ]]; then
-                    info_log "提示: 配置钉住 ${nvd_spec#"$nvd_name"@}，npm 最新为 $nvd_latest（更新操作会自动升级到最新版）"
+                    info_log "提示: 配置钉住 ${nvd_spec#"$nvd_name"@}，npm 最新为 ${nvd_latest}（更新操作会自动升级到最新版）"
                 fi
             else
                 debug_log "版本检测跳过: 无法获取 $nvd_name 的最新版本（网络/registry 不可用）"
@@ -3988,10 +3988,10 @@ render_skill_markdown() {
     local tags_fallback
     tags_fallback=$(jq -r '(.tags // [])[:4] | join("、")' "$file" 2>/dev/null)
     if [[ -z "$recommended" || "$recommended" == *待补充* ]]; then
-        recommended="任务属于「$scat」分类，并且确实需要${tags_fallback:+$tags_fallback相关}能力时。"
+        recommended="任务属于「${scat}」分类，并且确实需要${tags_fallback:+${tags_fallback}相关}能力时。"
     fi
     if [[ -z "$unsuitable" || "$unsuitable" == *待补充* ]]; then
-        unsuitable="任务不属于「$scat」分类、不需要${tags_fallback:+$tags_fallback相关}能力，或存在更直接的本地工具时。"
+        unsuitable="任务不属于「${scat}」分类、不需要${tags_fallback:+${tags_fallback}相关}能力，或存在更直接的本地工具时。"
     fi
 
     if [[ "$kind" == "hermes" ]]; then

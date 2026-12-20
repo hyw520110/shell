@@ -2,7 +2,7 @@
 set -euo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/common.sh"
 sonar_context "$@"
-if [[ "$DRY_RUN" == 1 ]]; then echo "启动 SonarQube，安装目录: $BASE_DIR；强制重启: $FORCE"; exit 0; fi
+if [[ "$DRY_RUN" == 1 ]]; then echo "启动 SonarQube，安装目录: ${BASE_DIR}；强制重启: $FORCE"; exit 0; fi
 if [[ -f "$BASE_DIR/docker-compose.yml" ]]; then
     for dir in data extensions logs conf; do
         ops_external_dir "$BASE_DIR/$dir" >/dev/null

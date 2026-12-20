@@ -505,7 +505,7 @@ do_install() {
             info "解压: ~/Downloads/ventoy-${LATEST_TAG}/"
             info "启动: sudo VentoyWeb.sh（Web UI 端口 24680）"
         else
-            info "系统: $os（未知，不支持）"
+            info "系统: ${os}（未知，不支持）"
         fi
         return 0
     fi
@@ -641,7 +641,7 @@ case "$MODE" in
         if [[ -n "$DATA_PART" ]]; then
             iso_count=$(find "$DATA_PART" -maxdepth 1 -name '*.iso' -type f 2>/dev/null | wc -l | tr -d ' ')
             iso_size=$(du -sh "$DATA_PART" 2>/dev/null | awk '{print $1}')
-            info "ISO 文件: $iso_count 个（约 $iso_size）"
+            info "ISO 文件: $iso_count 个（约 ${iso_size}）"
         fi
 
         info ""
@@ -681,7 +681,7 @@ case "$MODE" in
         read_ventoy_version || exit 1
         get_latest_version || exit 1
         if [[ "$CURRENT_VERSION" == "$LATEST_TAG" ]]; then
-            ok "已是最新版本 $LATEST_TAG，无需升级"
+            ok "已是最新版本 ${LATEST_TAG}，无需升级"
             exit 0
         fi
         do_upgrade "$MODE" "${2:-}"

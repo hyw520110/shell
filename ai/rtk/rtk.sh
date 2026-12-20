@@ -443,7 +443,7 @@ build_rtk_mcp() {
         echo "  二进制大小: $size"
         rm -f "$build_log"
     else
-        error "构建完成但未找到可执行文件: $BINARY；日志: $build_log"
+        error "构建完成但未找到可执行文件: ${BINARY}；日志: $build_log"
         return 1
     fi
 }

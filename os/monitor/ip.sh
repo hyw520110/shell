@@ -277,7 +277,7 @@ main() {
             fi
 
             if [[ "$main_ip" =~ ^(127\.|169\.254\.) ]]; then
-                echo "检测到无效地址（$main_ip），跳过" >&2
+                echo "检测到无效地址（${main_ip}），跳过" >&2
                 exit 1
             fi
 

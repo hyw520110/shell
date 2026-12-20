@@ -440,7 +440,7 @@ if [ "$package_manager" = "auto" ]; then
   fi
 fi
 if ! command -v "$package_manager" >/dev/null 2>&1; then
-  log_error "未找到包管理器: $package_manager；脚本不会自动全局安装"
+  log_error "未找到包管理器: ${package_manager}；脚本不会自动全局安装"
   exit 1
 fi
 

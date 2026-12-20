@@ -402,7 +402,7 @@ install_dependencies() {
                 elif command -v dnf &> /dev/null; then
                     sudo dnf install -y "$dep"
                 else
-                    echo_error "无法自动安装 $dep，请手动安装"
+                    echo_error "无法自动安装 ${dep}，请手动安装"
                     exit 1
                 fi
             else
@@ -476,7 +476,7 @@ download_from_mirrors() {
         return 0
     fi
     
-    echo_info "尝试下载 $filename，共 ${#mirrors[@]} 个镜像源..."
+    echo_info "尝试下载 ${filename}，共 ${#mirrors[@]} 个镜像源..."
     
     for i in "${!mirrors[@]}"; do
         local mirror="${mirrors[$i]}"
@@ -592,7 +592,7 @@ install_fnm() {
     # 如果本地 Downloads 目录有 fnm-macos.zip，尝试从中推断版本或直接使用
     local user_download_dir="$HOME/Downloads"
     if [ -f "$user_download_dir/$fnm_filename" ]; then
-        echo_info "检测到本地已存在 $fnm_filename，将跳过版本检测并优先使用本地文件"
+        echo_info "检测到本地已存在 ${fnm_filename}，将跳过版本检测并优先使用本地文件"
     else
         for api_url in "${version_api_urls[@]}"; do
             local fetched_version
@@ -819,7 +819,7 @@ install_node() {
         fi
         
         # 提示用户是否安装指定版本
-        if user_confirm "是否安装 Node.js v$NODE_VERSION？"; then
+        if user_confirm "是否安装 Node.js v${NODE_VERSION}？"; then
             echo_info "开始安装 Node.js v$NODE_VERSION..."
             if nvm install "$NODE_VERSION"; then
                 echo_info "Node.js v$NODE_VERSION 安装完成"
@@ -886,7 +886,7 @@ switch_registry() {
     # 判断是否需要切换
     if [ "$current_registry" != "$target_registry" ]; then
         echo_info "当前使用的是 $current_registry"
-        if user_confirm "是否切换 npm 镜像源为 $target_registry？"; then
+        if user_confirm "是否切换 npm 镜像源为 ${target_registry}？"; then
             echo_info "正在切换为 $target_registry..."
             if npm config set registry "$target_registry"; then
                 echo_info "切换完成！当前镜像源: $(npm config get registry)"
@@ -955,7 +955,7 @@ uninstall_node_version() {
                 echo_error "未找到可用的 nvm，无法卸载 Node.js v$version"
                 return 1
             fi
-            if ! user_confirm "是否通过 nvm 卸载 Node.js v$version？"; then
+            if ! user_confirm "是否通过 nvm 卸载 Node.js v${version}？"; then
                 echo_info "已取消卸载"
                 return 0
             fi
@@ -971,7 +971,7 @@ uninstall_node_version() {
                 echo_error "未找到可用的 fnm，无法卸载 Node.js v$version"
                 return 1
             fi
-            if ! user_confirm "是否通过 fnm 卸载 Node.js v$version？"; then
+            if ! user_confirm "是否通过 fnm 卸载 Node.js v${version}？"; then
                 echo_info "已取消卸载"
                 return 0
             fi
@@ -1016,7 +1016,7 @@ uninstall_manager() {
     esac
 
     echo_warn "此操作将删除 $manager 及其管理的所有 Node.js 版本"
-    if ! user_confirm "确认继续卸载 $manager？"; then
+    if ! user_confirm "确认继续卸载 ${manager}？"; then
         echo_info "已取消卸载"
         return 0
     fi

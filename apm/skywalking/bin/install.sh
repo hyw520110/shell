@@ -1047,7 +1047,7 @@ check_privileges() {
     if [ ! -d "$parent_dir" ]; then
         # 检查能否创建父目录
         if ! mkdir -p "$parent_dir" 2>/dev/null; then
-            log_warn "无法创建目录 $parent_dir，需要提权"
+            log_warn "无法创建目录 ${parent_dir}，需要提权"
             return 1
         fi
         # 创建成功后删除，避免留下空目录
@@ -1310,7 +1310,7 @@ reuse_existing_ui_port() {
     if [ -n "$existing_port" ]; then
         UI_SERVER_PORT="$existing_port"
         WEB_PORT="$existing_port"
-        log_info "复用已有 SkyWalking UI 配置（端口: $UI_SERVER_PORT）"
+        log_info "复用已有 SkyWalking UI 配置（端口: ${UI_SERVER_PORT}）"
     fi
 }
 
@@ -2819,7 +2819,7 @@ configure_skywalking_agent() {
             
             # 输出JVM参数
             jvm_param="-javaagent:$target_agent_dir/skywalking-agent.jar -Dskywalking.agent.service_name=$app_name -Dskywalking.collector.backend_service=localhost:11800"
-            echo "📌 JVM 参数（$app_name）:"
+            echo "📌 JVM 参数（${app_name}）:"
             echo "$jvm_param"
           done
         fi
@@ -2939,10 +2939,10 @@ function start_sw () {
         if owner_info=$(get_port_owner "$oap_check_port"); then
             local owner_pid="${owner_info%%$'\t'*}"
             if is_current_skywalking_server_process "$owner_pid"; then
-                log_warn "OAP 端口已被当前 SkyWalking 实例占用（端口: $oap_check_port），将停止旧实例后重新启动"
+                log_warn "OAP 端口已被当前 SkyWalking 实例占用（端口: ${oap_check_port}），将停止旧实例后重新启动"
                 stop_existing_skywalking_server
             else
-                log_error "OAP 端口已被其他进程占用（端口: $oap_check_port），无法启动"
+                log_error "OAP 端口已被其他进程占用（端口: ${oap_check_port}），无法启动"
                 exit 1
             fi
         fi
@@ -3117,7 +3117,7 @@ stop_existing_skywalking_server() {
     local pid_list
     printf -v pid_list '%s, ' "${pids[@]}"
     pid_list="${pid_list%, }"
-    log_warn "检测到正在运行的 SkyWalking 服务（PID: $pid_list），将先停止旧进程，再重新启动"
+    log_warn "检测到正在运行的 SkyWalking 服务（PID: ${pid_list}），将先停止旧进程，再重新启动"
     for pid in "${pids[@]}"; do
         kill -15 "$pid" 2>/dev/null || true
     done
@@ -3157,7 +3157,7 @@ set_ui_port() {
     local port="$1"
     UI_SERVER_PORT="$port"
     WEB_PORT="$port"
-    log_info "SkyWalking UI 端口已设置（端口: $UI_SERVER_PORT）"
+    log_info "SkyWalking UI 端口已设置（端口: ${UI_SERVER_PORT}）"
 }
 
 choose_available_ui_port() {
@@ -3172,11 +3172,11 @@ choose_available_ui_port() {
     if has_tty; then
         local new_port=""
         while true; do
-            read -r -p "请输入新的UI端口 (默认自动使用 $default_port，直接回车确认): " new_port
+            read -r -p "请输入新的UI端口 (默认自动使用 ${default_port}，直接回车确认): " new_port
             new_port="${new_port:-$default_port}"
 
             if ! [[ "$new_port" =~ ^[0-9]+$ ]] || [ "$new_port" -lt 1024 ] || [ "$new_port" -gt 65535 ]; then
-                log_warn "无效的端口号: $new_port，请输入 1024-65535"
+                log_warn "无效的端口号: ${new_port}，请输入 1024-65535"
                 continue
             fi
 
@@ -3194,7 +3194,7 @@ choose_available_ui_port() {
         done
     fi
 
-    log_warn "默认 SkyWalking UI 端口已被占用（端口: $UI_SERVER_PORT），自动改用端口: $default_port"
+    log_warn "默认 SkyWalking UI 端口已被占用（端口: ${UI_SERVER_PORT}），自动改用端口: $default_port"
     set_ui_port "$default_port"
 }
 
@@ -3205,7 +3205,7 @@ handle_occupied_port() {
     local process_name="${owner_info#*$'\t'}"
 
     if is_skywalking_process "$pid" "$process_name"; then
-        log_warn "端口已被 SkyWalking 进程占用（端口: $port，PID: $pid）"
+        log_warn "端口已被 SkyWalking 进程占用（端口: ${port}，PID: ${pid}）"
         if has_tty; then
             read -p "是否停止现有SkyWalking进程并重新安装? (y/N): " -n 1 -r
             echo
@@ -3265,13 +3265,13 @@ check_port_availability() {
         local pid="${owner_info%%$'\t'*}"
         local process_name="${owner_info#*$'\t'}"
         if is_current_skywalking_server_process "$pid"; then
-            log_warn "SkyWalking UI 端口已被当前实例占用（端口: $UI_SERVER_PORT），将停止旧实例并复用该端口"
+            log_warn "SkyWalking UI 端口已被当前实例占用（端口: ${UI_SERVER_PORT}），将停止旧实例并复用该端口"
             stop_existing_skywalking_server
             return 0
         fi
 
         if [ "$WEB_PORT_EXPLICIT" = true ]; then
-            log_error "指定的 SkyWalking UI 端口已被占用（端口: $UI_SERVER_PORT，PID: $pid，进程: $process_name），请更换 --web-port"
+            log_error "指定的 SkyWalking UI 端口已被占用（端口: ${UI_SERVER_PORT}，PID: ${pid}，进程: ${process_name}），请更换 --web-port"
             exit 1
         fi
 

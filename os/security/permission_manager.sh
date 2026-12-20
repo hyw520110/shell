@@ -178,7 +178,7 @@ interpret_permissions() {
         "p") echo "p管道" ;;
         "s") echo "s套接字" ;;
         "-") echo "-文件" ;;
-        *) echo "$file_type其他" ;;
+        *) echo "${file_type}其他" ;;
     esac
     
     # 显示各部分权限

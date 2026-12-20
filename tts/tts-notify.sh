@@ -312,7 +312,7 @@ install_shared_link() {
             return 0
         }
     elif [ -e "$link" ] && [ "${TTS_FORCE:-false}" != "true" ]; then
-        printf '%s\n' "[TTS] 未覆盖已有文件：$link（设置 TTS_FORCE=true 后重试）" >&2
+        printf '%s\n' "[TTS] 未覆盖已有文件：${link}（设置 TTS_FORCE=true 后重试）" >&2
         return 1
     fi
     if [ -e "$link" ] || [ -L "$link" ]; then rm -f "$link" || return 1; fi
@@ -1201,7 +1201,7 @@ main() {
             if [ -x "$espeak_script" ]; then
                 "$espeak_script" "$@"
             else
-                printf '%s\n' "未找到 espeak.sh（应位于 $espeak_script）" >&2
+                printf '%s\n' "未找到 espeak.sh（应位于 ${espeak_script}）" >&2
                 return 1
             fi
             ;;

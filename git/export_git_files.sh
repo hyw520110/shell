@@ -80,10 +80,10 @@ for number in $selected_numbers; do
                 a|A )
                     # 覆盖文件
                     git show "${commit_hash}:${selected_file}" > "$target_file"
-                    echo "文件 $selected_file 已覆盖至 $target_file。"
+                    echo "文件 $selected_file 已覆盖至 ${target_file}。"
                     ;;
                 n|N )
-                    echo "已跳过文件 $selected_file。"
+                    echo "已跳过文件 ${selected_file}。"
                     ;;
                 q|Q )
                     echo "用户选择退出。"
@@ -93,12 +93,12 @@ for number in $selected_numbers; do
         else
             # 获取并保存文件内容
             git show "${commit_hash}:${selected_file}" > "$target_file"
-            echo "文件 $selected_file 已下载至 $target_file。"
+            echo "文件 $selected_file 已下载至 ${target_file}。"
         fi
     else
-        echo "无效编号：$number。请输入范围内的有效编号。"
+        echo "无效编号：${number}。请输入范围内的有效编号。"
     fi
 done
 
 # 输出完成信息
-echo "版本号 $commit_hash 下目录 $source_dir 中的文件已导出至 $target_dir/$repo_basename/$source_dir。"
+echo "版本号 $commit_hash 下目录 $source_dir 中的文件已导出至 $target_dir/$repo_basename/${source_dir}。"

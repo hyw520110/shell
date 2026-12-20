@@ -226,7 +226,7 @@ PYURL
     else
         local installed_count
         installed_count=$(echo "$installed_plugins" | grep -c . || true)
-        log_info "当前检出的插件数量: $installed_count（目录存在不代表已启用或加载）"
+        log_info "当前检出的插件数量: ${installed_count}（目录存在不代表已启用或加载）"
     fi
 
     # 2. 分类检查

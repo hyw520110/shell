@@ -144,7 +144,7 @@ run_official_installer() {
         fi
         info "执行官方 PowerShell 安装脚本"
         with_proxy powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$win_path" || rc=$?
-        [[ $rc -eq 0 ]] || die "官方 PowerShell 安装脚本执行失败（退出码 $rc）"
+        [[ $rc -eq 0 ]] || die "官方 PowerShell 安装脚本执行失败（退出码 ${rc}）"
     else
         script_path="$tmpdir/install.sh"
         info "下载官方安装脚本: ${INSTALL_SH_URL}"
@@ -155,7 +155,7 @@ run_official_installer() {
         info "执行官方安装脚本（用户态安装到 ${PREFIX}）"
         with_proxy env HOME="$HOME" ATOMCODE_PREFIX="$PREFIX" ATOMCODE_HOME="$DATA_DIR" \
             ATOMCODE_VERSION="${ATOMCODE_VERSION:-}" sh "$script_path" || rc=$?
-        [[ $rc -eq 0 ]] || die "官方安装脚本执行失败（退出码 $rc）"
+        [[ $rc -eq 0 ]] || die "官方安装脚本执行失败（退出码 ${rc}）"
     fi
 
     rm -rf -- "$tmpdir" && tmpdir=""

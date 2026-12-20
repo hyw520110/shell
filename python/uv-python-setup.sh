@@ -187,7 +187,7 @@ fix_path() {
     fi
 
     # 确保 uv 的 PATH 在最前面
-    log_warn "请手动编辑 $shell_rc，确保以下行在最前面:"
+    log_warn "请手动编辑 ${shell_rc}，确保以下行在最前面:"
     echo 'export PATH="$HOME/.local/bin:$PATH"'
     echo ""
     log_info "编辑完成后，运行: source $shell_rc"

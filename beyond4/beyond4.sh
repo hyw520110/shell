@@ -387,7 +387,7 @@ uninstall_bcompare() {
                     warn "如意玲珑卸载命令执行失败"
                 fi
             else
-                info "找到如意玲珑包路径: $ll_apps（可用 ll-cli uninstall com.scootersoftware.bcompare 卸载）"
+                info "找到如意玲珑包路径: ${ll_apps}（可用 ll-cli uninstall com.scootersoftware.bcompare 卸载）"
             fi
         fi
     fi

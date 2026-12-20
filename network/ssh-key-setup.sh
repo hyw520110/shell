@@ -318,7 +318,7 @@ add_to_ssh_config() {
         ' "$SSH_CONFIG_FILE" > "$tmp"; then
             cp "$SSH_CONFIG_FILE" "$backup"
             mv "$tmp" "$SSH_CONFIG_FILE"
-            log_info "已更新主机 $host 的 SSH 配置：用户 $user，端口 $port"
+            log_info "已更新主机 $host 的 SSH 配置：用户 ${user}，端口 $port"
             log_debug "原 SSH 配置备份: $backup"
         else
             rm -f "$tmp"
@@ -500,7 +500,7 @@ get_key_type() {
             KEY_TYPE="$key_type_input"
             ;;
         *) 
-            log_error "不支持的密钥类型: $key_type_input，使用默认值 $KEY_TYPE"
+            log_error "不支持的密钥类型: ${key_type_input}，使用默认值 $KEY_TYPE"
             KEY_TYPE="$KEY_TYPE"
             ;;
     esac

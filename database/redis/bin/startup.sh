@@ -150,7 +150,7 @@ start_systemd_services() {
     
     local svcs="$1"
     local desc="$2"
-    echo "$desc：$svcs，正在启动..."
+    echo "${desc}：${svcs}，正在启动..."
     for svc in $svcs; do
         sudo systemctl start $svc
         sudo systemctl status $svc --no-pager
@@ -327,9 +327,9 @@ if [ ${#svc_confs[@]} -gt 0 ]; then
         [ $? -eq 0 ] && exit 0
     elif [ "$mode" = "both" ]; then
         if [ "$num" -gt 1 ]; then
-            start_systemd_services "${svcs[*]}" "检测到单机和集群 systemd 服务，num=$num，选择启动集群服务"
+            start_systemd_services "${svcs[*]}" "检测到单机和集群 systemd 服务，num=${num}，选择启动集群服务"
         else
-            start_systemd_services "${svcs[*]}" "检测到单机和集群 systemd 服务，num=$num，选择启动单机服务"
+            start_systemd_services "${svcs[*]}" "检测到单机和集群 systemd 服务，num=${num}，选择启动单机服务"
         fi
         [ $? -eq 0 ] && exit 0
     fi
@@ -346,10 +346,10 @@ elif [ "$mode" = "cluster" ]; then
     start_cluster_nodes "${local_confs[@]}"
 elif [ "$mode" = "both" ]; then
     if [ "$num" -gt 1 ]; then
-        echo "检测到单机和集群配置，num=$num，选择集群模式。"
+        echo "检测到单机和集群配置，num=${num}，选择集群模式。"
         start_cluster_nodes "${local_confs[@]}"
     else
-        echo "检测到单机和集群配置，num=$num，选择单机模式。"
+        echo "检测到单机和集群配置，num=${num}，选择单机模式。"
         startup "${local_confs[0]}"
     fi
 else

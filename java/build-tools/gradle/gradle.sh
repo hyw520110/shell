@@ -459,7 +459,7 @@ configure_shell() {
     # envs 脚本（与本脚本同仓库: <repo>/os/envs；gradle.sh 位于 java/build-tools/gradle/）
     local envs_script="$SCRIPT_DIR/../../../os/envs"
     if [ ! -f "$envs_script" ]; then
-        warn "未找到 $envs_script，回退手动写入配置块"
+        warn "未找到 ${envs_script}，回退手动写入配置块"
         cat >> "$config_file" <<EOF
 
 # Gradle环境配置

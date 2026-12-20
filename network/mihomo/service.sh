@@ -544,7 +544,7 @@ cmd_select() {
   echo ""
   read -r -p "请选择节点编号 (1-${total}): " choice
   if ! [[ "$choice" =~ ^[0-9]+$ ]] || [ "$choice" -lt 1 ] || [ "$choice" -gt "$total" ]; then
-    error "无效选择: $choice（有效范围 1-${total}）"
+    error "无效选择: ${choice}（有效范围 1-${total}）"
     exit 1
   fi
 

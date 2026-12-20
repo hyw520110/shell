@@ -22,19 +22,19 @@ check_and_install() {
         log_info "正在安装$package..."
         yum install -y "$package" || { log_error "无法安装$package"; exit 1; }
     else
-        log_info "$package已安装。"
+        log_info "${package}已安装。"
     fi
 }
 
 configure_service() {
     local service=$1
     if ! systemctl is-enabled "$service" &> /dev/null; then
-        log_info "配置$service服务..."
+        log_info "配置${service}服务..."
         check_and_install "$service"
         systemctl start "$service"
         systemctl enable "$service"
     else
-        log_info "$service服务已经启动并设置开机自启。"
+        log_info "${service}服务已经启动并设置开机自启。"
     fi
 }
 
@@ -112,10 +112,10 @@ EOF
 disable_unnecessary_services() {
     for service in bluetooth cups avahi-daemon; do
         if systemctl is-enabled "$service" &> /dev/null; then
-            log_info "禁用$service服务..."
+            log_info "禁用${service}服务..."
             systemctl disable --now "$service"
         else
-            log_info "$service服务未启用。"
+            log_info "${service}服务未启用。"
         fi
     done
 }

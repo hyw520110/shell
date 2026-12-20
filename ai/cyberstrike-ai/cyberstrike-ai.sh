@@ -134,7 +134,7 @@ clone_or_validate_source() {
   ensure_root_safe
   if [ ! -d "$CYBERSTRIKE_ROOT/.git" ]; then
     [ ! -e "$CYBERSTRIKE_ROOT" ] || [ -z "$(find "$CYBERSTRIKE_ROOT" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ] || die "安装目录非空且不是 Git 工作树：$CYBERSTRIKE_ROOT"
-    log "克隆 CyberStrikeAI：$CYBERSTRIKE_REPOSITORY（ref=$CYBERSTRIKE_REF）"
+    log "克隆 CyberStrikeAI：${CYBERSTRIKE_REPOSITORY}（ref=${CYBERSTRIKE_REF}）"
     rmdir "$CYBERSTRIKE_ROOT" 2>/dev/null || true
     git clone --depth 1 --branch "$CYBERSTRIKE_REF" "$CYBERSTRIKE_REPOSITORY" "$CYBERSTRIKE_ROOT"
   fi
@@ -245,7 +245,7 @@ cmd_stop() {
     sleep 1
   done
   if pid_running "$pid"; then
-    warn "进程未在 10 秒内退出，请手工检查 PID $pid；未强制 kill -9。"
+    warn "进程未在 10 秒内退出，请手工检查 PID ${pid}；未强制 kill -9。"
     return 1
   fi
   rm -f "$CYBERSTRIKE_PID_FILE"
@@ -292,7 +292,7 @@ main() {
     status) cmd_status "$@" ;;
     uninstall) cmd_uninstall "$@" ;;
     help|-h|--help) show_help ;;
-    *) die "未知命令：$command；运行 $0 --help 查看帮助" ;;
+    *) die "未知命令：${command}；运行 $0 --help 查看帮助" ;;
   esac
 }
 

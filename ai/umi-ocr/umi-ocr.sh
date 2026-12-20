@@ -77,7 +77,7 @@ main() {
       )
       for app in "${app_paths[@]}"; do
         if [[ -d "$app" ]]; then
-          info "发现 macOS 应用: $app，尝试启动..."
+          info "发现 macOS 应用: ${app}，尝试启动..."
           open "$app"
           if wait_ready "${UMI_OCR_WAIT_SECONDS:-20}"; then
             ok "Umi-OCR HTTP 服务通过应用启动成功"

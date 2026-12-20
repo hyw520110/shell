@@ -86,7 +86,7 @@ with_proxy() {
 remove_path() {
     local path="$1" desc="$2"
     if [[ -z "$path" ]]; then
-        warn "跳过 $desc：路径为空"
+        warn "跳过 ${desc}：路径为空"
         return 0
     fi
     case "$path" in
@@ -304,7 +304,7 @@ run_logged() {
         dispatch "$action" "$target" 2>&1 | tee "$LOG"
         rc=${PIPESTATUS[0]}
     else
-        warn "日志目录不可写（$LOG_DIR），本次不记录日志"
+        warn "日志目录不可写（${LOG_DIR}），本次不记录日志"
         dispatch "$action" "$target"
         rc=$?
     fi
@@ -318,7 +318,7 @@ target="${2:-cli}"
 
 case "$target" in
     cli|app) ;;
-    *) die "未知目标: $target（可选 cli 或 app）" ;;
+    *) die "未知目标: ${target}（可选 cli 或 app）" ;;
 esac
 
 case "$action" in

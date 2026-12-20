@@ -68,7 +68,7 @@ if "$DRY_RUN"; then
 fi
 if ! "$FORCE"; then
     [[ -t 0 ]] || { error '非交互卸载需要 --force；删除数据仍需 --purge'; exit 2; }
-    read -r -p "卸载 GitLab（删除数据: $PURGE）? [y/N]: " answer
+    read -r -p "卸载 GitLab（删除数据: ${PURGE}）? [y/N]: " answer
     [[ "$answer" =~ ^[Yy]$ ]] || exit 0
 fi
 if [[ "$MODE" == docker ]]; then

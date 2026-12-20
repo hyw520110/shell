@@ -210,7 +210,7 @@ install_app_bundle() {
     fi
 
     if ! mv "$staging" "$dest"; then
-        log_error "无法安装到 $dest，正在回滚"
+        log_error "无法安装到 ${dest}，正在回滚"
         [ -e "$backup" ] && mv "$backup" "$dest"
         rm -rf "$staging"
         return 1

@@ -18,8 +18,8 @@ FORCE_KILL=false
 print_usage() {
     echo "用法: $0 [选项]"
     echo "选项:"
-    echo "  -d, --dir PATH     指定安装目录（默认Linux: $DEFAULT_INSTALL_DIR, MacOS: $DEFAULT_INSTALL_DIR）"
-    echo "  --log-level LEVEL  设置日志级别 (DEBUG, INFO, WARN, ERROR)（默认: $DEFAULT_LOG_LEVEL）"
+    echo "  -d, --dir PATH     指定安装目录（默认Linux: $DEFAULT_INSTALL_DIR, MacOS: ${DEFAULT_INSTALL_DIR}）"
+    echo "  --log-level LEVEL  设置日志级别 (DEBUG, INFO, WARN, ERROR)（默认: ${DEFAULT_LOG_LEVEL}）"
     echo "  -f, --force        强制结束相关进程（跳过脚本优雅停止）"
     echo "  -h, --help         显示此帮助信息"
     echo ""
@@ -90,7 +90,7 @@ stop_mq() {
         if [[ -f "$pid_file" ]]; then
             PID=$(tr -d '\r\n' < "$pid_file" 2>/dev/null)
             if [[ -n "$PID" ]] && kill -0 "$PID" 2>/dev/null; then
-                echo "检测到$mq_display_name运行 (PID: $PID)，正在停止"
+                echo "检测到${mq_display_name}运行 (PID: $PID)，正在停止"
                 "$mq_script" stop >/dev/null 2>&1 || sudo -n "$mq_script" stop >/dev/null 2>&1 || true
                 sleep 5
             else

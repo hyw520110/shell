@@ -3719,14 +3719,14 @@ cleanup_dot_cache_dev() {
                 if [[ -n "$(find "$d" -mindepth 1 ! -user "$USER" -print -quit 2>/dev/null || true)" ]]; then
                     if sudo -n find "$d" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null; then
                         echo -e "  ${GREEN}✓${NC} 已清理 ~/.cache/$sub ($size, sudo 权限)"
-                    elif [[ -t 0 && -t 1 ]] && confirm_action "用 sudo 清理 ~/.cache/$sub（将提示输入密码）"; then
+                    elif [[ -t 0 && -t 1 ]] && confirm_action "用 sudo 清理 ~/.cache/${sub}（将提示输入密码）"; then
                         if sudo find "$d" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null; then
                             echo -e "  ${GREEN}✓${NC} 已清理 ~/.cache/$sub ($size, sudo 授权)"
                         else
                             echo -e "  ${RED}✗${NC} sudo 清理 ~/.cache/$sub 失败（密码错误或文件仍被占用）"
                         fi
                     else
-                        echo -e "  ${YELLOW}-${NC} ~/.cache/$sub 含 root 所有的文件，已跳过（可手动: sudo rm -rf ~/.cache/$sub）"
+                        echo -e "  ${YELLOW}-${NC} ~/.cache/$sub 含 root 所有的文件，已跳过（可手动: sudo rm -rf ~/.cache/${sub}）"
                     fi
                     ((cleaned++))
                     continue
@@ -5667,7 +5667,7 @@ cleanup_codex_sessions() {
     local count size
     count=$(find "$sess" -mindepth 2 -maxdepth 2 -type d -mtime +30 2>/dev/null | wc -l | tr -d ' ')
     size=$(get_dir_size "$sess")
-    echo -e "  - 会话目录: $size，30天前的会话数: $count"
+    echo -e "  - 会话目录: ${size}，30天前的会话数: $count"
     if [[ "$count" -eq 0 ]]; then
         echo -e "  ${YELLOW}-${NC} 无 30 天前的会话，已跳过"
         return 0

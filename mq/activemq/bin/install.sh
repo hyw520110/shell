@@ -31,9 +31,9 @@ EXTRACT_DIR=""  # 实际解压目录
 print_usage() {
     echo "用法: $0 [选项]"
     echo "选项:"
-    echo "  -d, --dir PATH     指定安装目录（默认Linux: $DEFAULT_INSTALL_DIR, MacOS: $DEFAULT_INSTALL_DIR）"
+    echo "  -d, --dir PATH     指定安装目录（默认Linux: $DEFAULT_INSTALL_DIR, MacOS: ${DEFAULT_INSTALL_DIR}）"
     echo "  -D, --download-dir PATH  指定下载目录（默认: $HOME/Downloads）"
-    echo "  -v, --version VER  指定MQ版本（默认: Artemis $DEFAULT_ARTEMIS_VERSION, Classic $DEFAULT_CLASSIC_VERSION）"
+    echo "  -v, --version VER  指定MQ版本（默认: Artemis $DEFAULT_ARTEMIS_VERSION, Classic ${DEFAULT_CLASSIC_VERSION}）"
     echo "  --artemis          安装ActiveMQ Artemis（默认）"
     echo "  --classic          安装ActiveMQ Classic"
     echo "  -f, --force        强制重新安装（不会删除持久化数据）/强制停止服务/在卸载时强制删除数据"
@@ -41,7 +41,7 @@ print_usage() {
     echo "  --remove-data      与-u一起使用时，删除数据目录"
     echo "  --disable-external-access  禁止Web控制台外部访问（默认允许外部访问）"
     echo "  --generate-random-password  生成并修改随机密码（默认使用admin/admin）"
-    echo "  --log-level LEVEL  设置日志级别 (DEBUG, INFO, WARN, ERROR)（默认: $DEFAULT_LOG_LEVEL）"
+    echo "  --log-level LEVEL  设置日志级别 (DEBUG, INFO, WARN, ERROR)（默认: ${DEFAULT_LOG_LEVEL}）"
     echo "  -h, --help         显示此帮助信息"
     echo ""
     echo "示例:"
@@ -226,7 +226,7 @@ uninstall_mq() {
     # 移除systemd服务（如果存在）
     remove_systemd_service
     
-    log_info "$MQ_NAME卸载完成"
+    log_info "${MQ_NAME}卸载完成"
 }
 
 # 从shell配置文件中移除环境变量
@@ -314,11 +314,11 @@ check_installed() {
         elif [[ "$installed_type" == "classic" && "$current_request_type" == "classic" ]]; then
             log_info "检测到ActiveMQ Classic已安装在: $INSTALL_DIR"
         elif [[ "$installed_type" == "artemis" && "$current_request_type" == "classic" ]]; then
-            log_info "检测到ActiveMQ Artemis已安装在: $INSTALL_DIR，但您请求安装Classic版本"
+            log_info "检测到ActiveMQ Artemis已安装在: ${INSTALL_DIR}，但您请求安装Classic版本"
         elif [[ "$installed_type" == "classic" && "$current_request_type" == "artemis" ]]; then
-            log_info "检测到ActiveMQ Classic已安装在: $INSTALL_DIR，但您请求安装Artemis版本"
+            log_info "检测到ActiveMQ Classic已安装在: ${INSTALL_DIR}，但您请求安装Artemis版本"
         else
-            log_info "检测到$display_name已安装在: $INSTALL_DIR"
+            log_info "检测到${display_name}已安装在: $INSTALL_DIR"
         fi
         
         if [[ "$FORCE_REINSTALL" == true ]]; then
@@ -350,7 +350,7 @@ check_installed() {
             elif [[ "$installed_type" == "classic" ]]; then
                 read -p "ActiveMQ Classic已在 $INSTALL_DIR 安装，是否继续安装Classic? [y/N] " -n 1 -r
             else
-                read -p "$display_name已在 $INSTALL_DIR 安装，是否继续安装? [y/N] " -n 1 -r
+                read -p "${display_name}已在 $INSTALL_DIR 安装，是否继续安装? [y/N] " -n 1 -r
             fi
             echo
             if [[ ! $REPLY =~ ^[Yy]$ ]]; then
@@ -410,7 +410,7 @@ download_mq() {
     
     # 检查是否已下载安装包
     if [[ -f "$DOWNLOAD_DIR/$MQ_FILE_NAME" ]]; then
-        log_info "检测到已存在的安装包: $DOWNLOAD_DIR/$MQ_FILE_NAME，验证完整性..."
+        log_info "检测到已存在的安装包: $DOWNLOAD_DIR/${MQ_FILE_NAME}，验证完整性..."
         
         # 检查文件大小和有效性
         local FILE_SIZE=$(stat -f%z "$DOWNLOAD_DIR/$MQ_FILE_NAME" 2>/dev/null || stat -c%s "$DOWNLOAD_DIR/$MQ_FILE_NAME" 2>/dev/null)
@@ -432,7 +432,7 @@ download_mq() {
         fi
     fi
     
-    log_info "开始下载$MQ_DISPLAY_NAME版本 ${version}..."
+    log_info "开始下载${MQ_DISPLAY_NAME}版本 ${version}..."
     log_info "下载目录: $DOWNLOAD_DIR"
     
     # 尝试从多个源下载
@@ -558,7 +558,7 @@ download_mq() {
         return 1
     fi
     
-    log_info "$MQ_DISPLAY_NAME下载完成，文件位置: $DOWNLOAD_DIR/$MQ_FILE_NAME"
+    log_info "${MQ_DISPLAY_NAME}下载完成，文件位置: $DOWNLOAD_DIR/$MQ_FILE_NAME"
     
     return 0
 }
@@ -575,7 +575,7 @@ install_mq() {
     
     # 创建解压目录
     if ! execute_command "mkdir -p $EXTRACT_DIR"; then
-        log_error "无法创建解压目录: $EXTRACT_DIR，尝试使用临时目录"
+        log_error "无法创建解压目录: ${EXTRACT_DIR}，尝试使用临时目录"
         EXTRACT_DIR=$(mktemp -d)
         if [[ -z "$EXTRACT_DIR" ]] || [[ ! -d "$EXTRACT_DIR" ]]; then
             log_error "无法创建临时解压目录"
@@ -587,7 +587,7 @@ install_mq() {
     # 创建一个唯一的子目录用于本次解压，避免冲突
     local TEMP_EXTRACT_DIR=$(mktemp -d -p "$EXTRACT_DIR")
     if [[ -z "$TEMP_EXTRACT_DIR" ]] || [[ ! -d "$TEMP_EXTRACT_DIR" ]]; then
-        log_error "无法在$EXTRACT_DIR中创建临时解压子目录"
+        log_error "无法在${EXTRACT_DIR}中创建临时解压子目录"
         return 1
     fi
     log_debug "使用临时解压子目录: $TEMP_EXTRACT_DIR"
@@ -919,7 +919,7 @@ install_mq() {
     # 返回原始工作目录
     cd "$original_dir" || true
     
-    log_info "$MQ_DISPLAY_NAME安装完成，安装目录: $INSTALL_DIR"
+    log_info "${MQ_DISPLAY_NAME}安装完成，安装目录: $INSTALL_DIR"
     return 0
 }
 
@@ -947,7 +947,7 @@ configure_mq() {
     
     # 检查是否有写入权限
     if [[ ! -w "$SHELL_CONFIG" ]]; then
-        log_warn "没有写入权限到 $SHELL_CONFIG，跳过环境变量配置"
+        log_warn "没有写入权限到 ${SHELL_CONFIG}，跳过环境变量配置"
     else
         # 检查是否已存在相关配置，避免重复添加
         if is_artemis; then
@@ -1021,7 +1021,7 @@ EOF
     # 为Linux创建systemd服务
     create_systemd_service
     
-    log_info "$MQ_DISPLAY_NAME配置完成"
+    log_info "${MQ_DISPLAY_NAME}配置完成"
 }
 
 # 生成随机密码
@@ -1063,7 +1063,7 @@ disable_authentication() {
 
 # 配置安全认证和权限管理（可选开启）
 configure_security() {
-    log_info "配置$MQ_DISPLAY_NAME安全认证..."
+    log_info "配置${MQ_DISPLAY_NAME}安全认证..."
     
     # 对于Artemis，跳过Classic的配置文件检查
     if [[ "$MQ_TYPE" == "artemis" ]]; then
@@ -1073,7 +1073,7 @@ configure_security() {
     
     # 检查配置目录是否存在
     if [[ ! -d "$MQ_CONF_PATH" ]]; then
-        log_warn "配置目录不存在: $MQ_CONF_PATH，跳过安全认证配置"
+        log_warn "配置目录不存在: ${MQ_CONF_PATH}，跳过安全认证配置"
         return 0
     fi
     
@@ -1139,7 +1139,7 @@ configure_security() {
     # 配置Jetty以允许外部访问Web控制台
     configure_web_console
     
-    log_info "$MQ_DISPLAY_NAME安全认证配置完成"
+    log_info "${MQ_DISPLAY_NAME}安全认证配置完成"
 }
 
 # 配置Jetty认证
@@ -1203,7 +1203,7 @@ configure_web_console() {
     
     # 检查配置目录是否存在
     if [[ ! -d "$MQ_CONF_PATH" ]]; then
-        log_warn "配置目录不存在: $MQ_CONF_PATH，创建目录"
+        log_warn "配置目录不存在: ${MQ_CONF_PATH}，创建目录"
         mkdir -p "$MQ_CONF_PATH" 2>/dev/null || true
     fi
     
@@ -1271,7 +1271,7 @@ configure_web_console() {
     
     # 确保端口在jetty配置中已启用
     if ! grep -q "$JETTY_PORT" "$MQ_CONF_PATH/jetty.xml"; then
-        log_warn "警告: 未在jetty.xml中找到$JETTY_PORT端口配置，请检查Web控制台是否正常工作"
+        log_warn "警告: 未在jetty.xml中找到${JETTY_PORT}端口配置，请检查Web控制台是否正常工作"
     fi
 }
 
@@ -1281,7 +1281,7 @@ configure_ports() {
     
     # 检查配置目录是否存在
     if [[ ! -d "$MQ_CONF_PATH" ]]; then
-        log_warn "配置目录不存在: $MQ_CONF_PATH，跳过端口配置"
+        log_warn "配置目录不存在: ${MQ_CONF_PATH}，跳过端口配置"
         return 0
     fi
     
@@ -1303,7 +1303,7 @@ configure_ports() {
     
     # 配置Broker端口
     if [[ -n "$BROKER_PORT" && "$BROKER_PORT" != "$DEFAULT_BROKER_PORT" ]]; then
-        log_info "将Broker端口从$DEFAULT_BROKER_PORT修改为$BROKER_PORT"
+        log_info "将Broker端口从${DEFAULT_BROKER_PORT}修改为$BROKER_PORT"
         # 查找并替换Broker端口配置
         sed -i.bak "s|tcp://0.0.0.0:$DEFAULT_BROKER_PORT|tcp://0.0.0.0:$BROKER_PORT|g" "$activemq_conf_file" 2>/dev/null || true
         sed -i.bak "s|:$DEFAULT_BROKER_PORT|:$BROKER_PORT|g" "$activemq_conf_file" 2>/dev/null || true
@@ -1311,14 +1311,14 @@ configure_ports() {
     
     # 配置Jetty端口
     if [[ -n "$JETTY_PORT" && "$JETTY_PORT" != "$DEFAULT_JETTY_PORT" ]]; then
-        log_info "将Jetty端口从$DEFAULT_JETTY_PORT修改为$JETTY_PORT"
+        log_info "将Jetty端口从${DEFAULT_JETTY_PORT}修改为$JETTY_PORT"
         # 查找并替换Jetty端口配置
         sed -i.bak "s|$DEFAULT_JETTY_PORT|$JETTY_PORT|g" "$MQ_CONF_PATH/jetty.xml" 2>/dev/null || true
     fi
     
     # 配置AMQP端口
     if [[ -n "$AMQP_PORT" && "$AMQP_PORT" != "$DEFAULT_AMQP_PORT" ]]; then
-        log_info "将AMQP端口从$DEFAULT_AMQP_PORT修改为$AMQP_PORT"
+        log_info "将AMQP端口从${DEFAULT_AMQP_PORT}修改为$AMQP_PORT"
         # 查找并替换AMQP端口配置
         sed -i.bak "s|amqp://0.0.0.0:$DEFAULT_AMQP_PORT|amqp://0.0.0.0:$AMQP_PORT|g" "$activemq_conf_file" 2>/dev/null || true
         sed -i.bak "s|:$DEFAULT_AMQP_PORT|:$AMQP_PORT|g" "$activemq_conf_file" 2>/dev/null || true
@@ -1326,7 +1326,7 @@ configure_ports() {
     
     # 配置STOMP端口
     if [[ -n "$STOMP_PORT" && "$STOMP_PORT" != "$DEFAULT_STOMP_PORT" ]]; then
-        log_info "将STOMP端口从$DEFAULT_STOMP_PORT修改为$STOMP_PORT"
+        log_info "将STOMP端口从${DEFAULT_STOMP_PORT}修改为$STOMP_PORT"
         # 查找并替换STOMP端口配置
         sed -i.bak "s|stomp://0.0.0.0:$DEFAULT_STOMP_PORT|stomp://0.0.0.0:$STOMP_PORT|g" "$activemq_conf_file" 2>/dev/null || true
         sed -i.bak "s|:$DEFAULT_STOMP_PORT|:$STOMP_PORT|g" "$activemq_conf_file" 2>/dev/null || true
@@ -1334,7 +1334,7 @@ configure_ports() {
     
     # 配置MQTT端口
     if [[ -n "$MQTT_PORT" && "$MQTT_PORT" != "$DEFAULT_MQTT_PORT" ]]; then
-        log_info "将MQTT端口从$DEFAULT_MQTT_PORT修改为$MQTT_PORT"
+        log_info "将MQTT端口从${DEFAULT_MQTT_PORT}修改为$MQTT_PORT"
         # 查找并替换MQTT端口配置
         sed -i.bak "s|mqtt://0.0.0.0:$DEFAULT_MQTT_PORT|mqtt://0.0.0.0:$MQTT_PORT|g" "$activemq_conf_file" 2>/dev/null || true
         sed -i.bak "s|:$DEFAULT_MQTT_PORT|:$MQTT_PORT|g" "$activemq_conf_file" 2>/dev/null || true
@@ -1342,7 +1342,7 @@ configure_ports() {
     
     # 配置WebSocket端口
     if [[ -n "$WS_PORT" && "$WS_PORT" != "$DEFAULT_WS_PORT" ]]; then
-        log_info "将WebSocket端口从$DEFAULT_WS_PORT修改为$WS_PORT"
+        log_info "将WebSocket端口从${DEFAULT_WS_PORT}修改为$WS_PORT"
         # 查找并替换WebSocket端口配置
         sed -i.bak "s|ws://0.0.0.0:$DEFAULT_WS_PORT|ws://0.0.0.0:$WS_PORT|g" "$activemq_conf_file" 2>/dev/null || true
         sed -i.bak "s|:$DEFAULT_WS_PORT|:$WS_PORT|g" "$activemq_conf_file" 2>/dev/null || true
@@ -1356,7 +1356,7 @@ show_network_troubleshooting_info() {
     log_info ""
     log_info "网络连接故障排除:"
     log_info "如果Web管理界面无法从外部访问，请检查以下几点:"
-    log_info "1. 防火墙设置 - 确保$JETTY_PORT端口已开放"
+    log_info "1. 防火墙设置 - 确保${JETTY_PORT}端口已开放"
     log_info "   - 对于iptables: sudo iptables -A INPUT -p tcp --dport $JETTY_PORT -j ACCEPT"
     log_info "   - 对于firewalld: sudo firewall-cmd --add-port=$JETTY_PORT/tcp --permanent && sudo firewall-cmd --reload"
     log_info "2. 检查 $MQ_CONF_PATH/jetty.xml 文件中的绑定配置"
@@ -1382,7 +1382,7 @@ configure_persistence() {
     
     # 检查配置文件是否存在
     if [[ ! -d "$MQ_CONF_PATH" ]]; then
-        log_warn "配置目录不存在: $MQ_CONF_PATH，跳过持久化配置"
+        log_warn "配置目录不存在: ${MQ_CONF_PATH}，跳过持久化配置"
         return 0
     fi
     
@@ -1453,7 +1453,7 @@ configure_firewall() {
 
 # 启动MQ服务
 start_mq() {
-    log_info "启动$MQ_DISPLAY_NAME服务..."
+    log_info "启动${MQ_DISPLAY_NAME}服务..."
     
     # 修复安装目录权限
     log_debug "修复安装目录权限..."
@@ -1563,7 +1563,7 @@ EOF
     # 等待一小段时间让PID文件创建完成
     sleep 3
     
-    log_info "$MQ_DISPLAY_NAME服务已启动"
+    log_info "${MQ_DISPLAY_NAME}服务已启动"
 }
 
 # 重启ActiveMQ服务
@@ -1799,7 +1799,7 @@ main() {
         local detected_type="artemis"
         local detected_name=$(get_mq_display_name "$detected_type")
         if [[ "$MQ_TYPE" != "$detected_type" ]]; then
-            log_info "检测到已安装的$detected_name，将使用此版本进行安装"
+            log_info "检测到已安装的${detected_name}，将使用此版本进行安装"
         fi
         MQ_TYPE="$detected_type"
     elif [[ -x "$INSTALL_DIR/bin/activemq" ]]; then
@@ -1807,7 +1807,7 @@ main() {
         local detected_type="classic"
         local detected_name=$(get_mq_display_name "$detected_type")
         if [[ "$MQ_TYPE" != "$detected_type" ]]; then
-            log_info "检测到已安装的$detected_name，将使用此版本进行安装"
+            log_info "检测到已安装的${detected_name}，将使用此版本进行安装"
         fi
         MQ_TYPE="$detected_type"
     # 如果安装目录中没有可执行文件，使用默认类型或命令行参数指定的类型
@@ -1849,7 +1849,7 @@ main() {
     verify_installation
     cleanup
     
-    log_info "$MQ_DISPLAY_NAME安装配置完成！"
+    log_info "${MQ_DISPLAY_NAME}安装配置完成！"
 
     
     log_info "访问 http://localhost:$JETTY_PORT 或 http://$(hostname -I | awk '{print $1}'):$JETTY_PORT 查看管理界面"

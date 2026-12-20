@@ -231,7 +231,7 @@ check_dns() {
     local domain=$1
     debug "检查域名解析: $domain"
     if ! nslookup $domain &> /dev/null; then
-        warn "无法解析域名 $domain，建议检查DNS配置"
+        warn "无法解析域名 ${domain}，建议检查DNS配置"
         return 1
     fi
     return 0
@@ -1357,7 +1357,7 @@ find_brew_mysql_package() {
             info "找到精确匹配的包: $brew_mysql_package"
             return 0
         else
-            warn "未找到精确匹配的包: $exact_package，将在大版本 $major 下查找最新版本"
+            warn "未找到精确匹配的包: ${exact_package}，将在大版本 $major 下查找最新版本"
         fi
     fi
     
@@ -1713,7 +1713,7 @@ setup_env_path() {
       sed -i $SED_INPLACE_OPT "s|export PATH=.*$marker|export PATH=\"\$PATH:$mysql_bin\" $marker|" "$shell_rc"
       info "更新环境变量配置: $shell_rc"
     else
-      warn "无法更新 $shell_rc，请手动修改 PATH"
+      warn "无法更新 ${shell_rc}，请手动修改 PATH"
     fi
   else
     # 添加新的配置
@@ -1976,7 +1976,7 @@ generate_mysql_cnf_by_version() {
             echo "# ----- MySQL $mysql_version 特有配置 -----"
             cat "$version_cnf"
         else
-            warn "版本特有配置不存在: $version_cnf，使用基础配置"
+            warn "版本特有配置不存在: ${version_cnf}，使用基础配置"
         fi
         
     } > "$output_file"

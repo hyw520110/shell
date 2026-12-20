@@ -223,7 +223,7 @@ is_installed() {
 
 confirm_installed_action() {
     local current="$1" choice=""
-    log_warn "检测到 TeamViewer 已安装${current:+（当前版本: $current）}" >&2
+    log_warn "检测到 TeamViewer 已安装${current:+（当前版本: ${current}）}" >&2
     if [[ "$YES" -eq 1 || ! -t 0 ]]; then
         printf '%s\n' "update"
         return 0

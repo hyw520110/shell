@@ -532,7 +532,7 @@ reset_admin_password() {
     local python_bin generated=false
 
     [[ -f "$db" ]] || {
-        log_error "未找到 Open WebUI 数据库: $db。请先完成一次启动，或检查 OPENWEBUI_DATA_DIR。"
+        log_error "未找到 Open WebUI 数据库: ${db}。请先完成一次启动，或检查 OPENWEBUI_DATA_DIR。"
         return 1
     }
 

@@ -689,7 +689,7 @@ deploy_service() (
         if ! "${dir}/bin/stop.sh" --app-name "$name" --base-dir "$dir" >/dev/null 2>&1; then
             log_warn "停止超时，正在强制停止..."
             if ! "${dir}/bin/stop.sh" --app-name "$name" --base-dir "$dir" -f >/dev/null 2>&1; then
-                log_error "无法停止 $name，拒绝替换正在使用的服务目录"
+                log_error "无法停止 ${name}，拒绝替换正在使用的服务目录"
                 return 1
             fi
         fi
@@ -1063,7 +1063,7 @@ distribute_to_remote() {
     cmd+="&& chmod +x \"\$HOME/$r_tmp/deploy.sh\" && \"\$HOME/$r_tmp/deploy.sh\" --remote-execution"
 
     # 执行远程部署命令，增加调试信息
-    log_debug "执行远程发布: $remote（参数已安全引用）"
+    log_debug "执行远程发布: ${remote}（参数已安全引用）"
     if ! run_ssh "$remote" "$cmd"; then
         log_error "远程执行部署脚本失败: $remote"
         return 1

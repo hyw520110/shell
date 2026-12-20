@@ -527,7 +527,7 @@ check_dependencies() {
                     if brew install "$dep" 2>/dev/null; then
                         log_info "$dep 安装成功"
                     else
-                        error_exit "无法安装必要依赖: $dep，请手动安装后重试"
+                        error_exit "无法安装必要依赖: ${dep}，请手动安装后重试"
                     fi
                 else
                     error_exit "macOS 上需要 Homebrew 来安装依赖，请先安装 Homebrew: /bin/bash -c \"\$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\""
@@ -535,7 +535,7 @@ check_dependencies() {
             elif run_as_root yum install -y "$dep" 2>/dev/null || run_as_root apt-get install -y "$dep" 2>/dev/null; then
                 log_info "$dep 安装成功"
             else
-                error_exit "无法安装必要依赖: $dep，请手动安装后重试"
+                error_exit "无法安装必要依赖: ${dep}，请手动安装后重试"
             fi
         done
     fi
@@ -878,7 +878,7 @@ validate_server_connection() {
 
     # 验证端口范围
     if ! [[ $port =~ ^[0-9]+$ ]] || [ $port -lt 1 ] || [ $port -gt 65535 ]; then
-        log_error "无效的端口号: $port（必须在 1-65535 之间）"
+        log_error "无效的端口号: ${port}（必须在 1-65535 之间）"
         return 1
     fi
 
@@ -1282,7 +1282,7 @@ generate_default_client_config() {
 
     # 验证端口范围
     if ! [[ $SERVER_PORT =~ ^[0-9]+$ ]] || [ "$SERVER_PORT" -lt 1 ] || [ "$SERVER_PORT" -gt 65535 ]; then
-        error_exit "无效的端口号: $SERVER_PORT（必须在 1-65535 之间）"
+        error_exit "无效的端口号: ${SERVER_PORT}（必须在 1-65535 之间）"
     fi
 
     # 检测服务端连接

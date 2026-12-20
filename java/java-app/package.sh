@@ -1900,7 +1900,7 @@ setup_build_environment() {
                     log_debug "使用 Gradle (--builder): $BUILD_COMMAND"
                     ;;
                 mvnd|mvn)
-                    die "Gradle 项目不支持 --builder=$BUILDER_CHOICE，请使用 --builder=gradle 或省略"
+                    die "Gradle 项目不支持 --builder=${BUILDER_CHOICE}，请使用 --builder=gradle 或省略"
                     ;;
             esac
         elif [ -x "$PROJECT_ROOT_DIR/gradlew" ]; then

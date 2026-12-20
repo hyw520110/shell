@@ -265,7 +265,7 @@ check_java_version() {
 	version=${1:-17}
     # 检查Java是否安装
     if ! command -v java &> /dev/null; then
-        echo "错误：Java未安装，请先安装Java $version。"
+        echo "错误：Java未安装，请先安装Java ${version}。"
         return 1
     fi
     # 获取Java版本信息（处理不同平台的输出）
@@ -1067,7 +1067,7 @@ ensure_nacos_token() {
     if [[ -z "$val" ]]; then
         val="$(random_base64_secret)"
         ( umask 077; printf '%s\n' "$val" > "$file" )
-        echo "已生成随机 Nacos 认证 Token，保存至: $file（请妥善保管）"
+        echo "已生成随机 Nacos 认证 Token，保存至: ${file}（请妥善保管）"
     elif [[ ! -f "$file" ]]; then
         ( umask 077; printf '%s\n' "$val" > "$file" )
     fi

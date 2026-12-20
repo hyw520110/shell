@@ -105,7 +105,7 @@ fi
 for dep in mysql mysqldump; do command -v "$dep" >/dev/null || { echo "缺少命令: $dep" >&2; exit 1; }; done
 if [[ "$COMPRESS" == 1 ]]; then command -v gzip >/dev/null || { echo '缺少 gzip' >&2; exit 1; }; fi
 if [[ -z "$PASSWORD_PROVIDED" && -t 0 ]]; then
-    read -r -s -p "请输入 TiDB/MySQL 密码(用户 $DB_USER，可留空): " PASSWORD || { printf '\n' >&2; exit 1; }
+    read -r -s -p "请输入 TiDB/MySQL 密码(用户 ${DB_USER}，可留空): " PASSWORD || { printf '\n' >&2; exit 1; }
     printf '\n' >&2
 fi
 mysql_args=(-h "$HOST" -P "$PORT" -u "$DB_USER")

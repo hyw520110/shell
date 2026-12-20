@@ -469,10 +469,10 @@ verify_app_kind() {
         return 0
     fi
     if [[ "$SKIP_VERIFY" == "1" ]]; then
-        warn "bundle 校验未通过（期望 $p-$r，实际 ${kind:-unknown}），已按 QODER_SKIP_VERIFY=1 继续"
+        warn "bundle 校验未通过（期望 $p-${r}，实际 ${kind:-unknown}），已按 QODER_SKIP_VERIFY=1 继续"
         return 0
     fi
-    die "安装包版本不匹配：期望 $p-$r，实际 ${kind:-unknown}（$path）"
+    die "安装包版本不匹配：期望 $p-${r}，实际 ${kind:-unknown}（${path}）"
 }
 
 # 归档校验 / 下载
@@ -499,7 +499,7 @@ verify_sha256() {
     [[ -n "$expected" && "$SKIP_VERIFY" != "1" ]] || return 0
     actual=$(shasum -a 256 "$path" | awk '{print $1}')
     if [[ "$actual" != "$expected" ]]; then
-        die "SHA256 校验失败: $path（期望 $expected，实际 $actual）"
+        die "SHA256 校验失败: ${path}（期望 ${expected}，实际 ${actual}）"
     fi
     log "SHA256 校验通过"
 }
@@ -704,7 +704,7 @@ install_qoder_cli() {
     bin=$(cli_first_bin "$r" || true)
 
     if [[ -n "$bin" && "$force" != "1" ]] && (( DRY_RUN == 0 )); then
-        log "Qoder CLI $(region_label "$r")已安装: $bin（$("$bin" --version 2>/dev/null || echo '?')）"
+        log "Qoder CLI $(region_label "$r")已安装: ${bin}（$("$bin" --version 2>/dev/null || echo '?')）"
         return 0
     fi
 
@@ -750,7 +750,7 @@ uninstall_qoder_cli() {
                 log "已删除残留入口: $path"
                 ;;
             *)
-                warn "命令仍存在: $path（非 npm 安装，请手动确认）"
+                warn "命令仍存在: ${path}（非 npm 安装，请手动确认）"
                 ;;
         esac
     done < <(cli_bins "$r")

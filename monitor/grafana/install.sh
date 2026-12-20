@@ -22,7 +22,7 @@ Grafana一键安装配置脚本
     -v, --version               检测Grafana是否已安装
     -d, --dir DIR               安装父目录或实际安装目录 (默认: ~/grafana)
     --download-dir DIR          下载目录 (默认: ~/Downloads，可用 DOWNLOAD_DIR 覆盖)
-    --version-num VERSION       Grafana 版本 (默认: $GRAFANA_VERSION，也可用 GRAFANA_VERSION 覆盖)
+    --version-num VERSION       Grafana 版本 (默认: ${GRAFANA_VERSION}，也可用 GRAFANA_VERSION 覆盖)
     -m, --mode MODE             安装模式: docker|host (默认: host)
     --uninstall                 卸载 Grafana
 EOF

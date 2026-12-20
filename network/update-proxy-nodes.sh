@@ -200,7 +200,7 @@ mihomo(Clash) 系客户端的免费节点订阅刷新脚本（ClashX Meta / Clas
   --test-url URL        测活地址，需返回 2xx/3xx。默认: 配置里的 test-url，再回退 $HEALTH_URL
   --timeout MS          单节点超时（毫秒）。默认: $TEST_TIMEOUT
   --concurrency N       并发数。默认: $CONCURRENCY
-  --probe-due-only      只测到期/新/观察节点，稳定节点和退避中的死节点跳过（默认: $PROBE_DUE_ONLY）
+  --probe-due-only      只测到期/新/观察节点，稳定节点和退避中的死节点跳过（默认: ${PROBE_DUE_ONLY}）
   --probe-all           每轮全量测活（关闭分层调度）
   --probe-stable-hours N 稳定节点连续通过后多久复测一次。默认: $PROBE_STABLE_EVERY_HOURS
   --probe-dead-backoff-hours N 死节点退避复测初始间隔，之后指数增长。默认: $PROBE_DEAD_BACKOFF_HOURS

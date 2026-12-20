@@ -165,7 +165,7 @@ run_official_installer() {
         fi
         info "执行官方 PowerShell 安装脚本"
         with_proxy powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$win_path" || rc=$?
-        [[ $rc -eq 0 ]] || die "官方 PowerShell 安装脚本执行失败（退出码 $rc）"
+        [[ $rc -eq 0 ]] || die "官方 PowerShell 安装脚本执行失败（退出码 ${rc}）"
     else
         script_path="$tmpdir/install.sh"
         info "下载官方安装脚本: ${INSTALL_SH_URL}"
@@ -175,7 +175,7 @@ run_official_installer() {
         grep -q 'codearts' "$script_path" || die "下载内容不像 CodeArts 官方安装脚本"
         info "执行官方安装脚本（版本清单: ${VERSION_JSON_URL}）"
         with_proxy env HOME="$HOME" bash "$script_path" || rc=$?
-        [[ $rc -eq 0 ]] || die "官方安装脚本执行失败（退出码 $rc）"
+        [[ $rc -eq 0 ]] || die "官方安装脚本执行失败（退出码 ${rc}）"
     fi
 
     rm -rf -- "$tmpdir" && tmpdir=""

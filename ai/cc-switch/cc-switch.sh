@@ -132,7 +132,7 @@ open_cc_switch() {
             local app
             app="$(cc_switch_app_path || true)"
             [[ -n "$app" ]] || {
-                log_error "未检测到 $APP_NAME，请先执行 install。"
+                log_error "未检测到 ${APP_NAME}，请先执行 install。"
                 exit 1
             }
             open "$app"

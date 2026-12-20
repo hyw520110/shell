@@ -282,7 +282,7 @@ prompt_proxy() {
   [[ "$input" != http://* && "$input" != https://* && "$input" != socks5://* ]] && input="http://${input}"
   # 格式校验: 协议://主机:端口
   if ! echo "$input" | grep -qE '^(https?|socks5)://[^:/[:space:]]+:[0-9]{1,5}$'; then
-    warn "代理格式不正确: $input（应为 http://IP:端口）"
+    warn "代理格式不正确: ${input}（应为 http://IP:端口）"
     return 1
   fi
   PROXY_URL="$input"
@@ -647,7 +647,7 @@ install_mihomo() {
   if ! mv -f "$tmp_bin" "$bin_path" 2>/dev/null; then
     # mv 被占用时兜底：提示用户按错误里的方案处理
     rm -f "$tmp_bin"
-    error "替换二进制失败: $bin_path（可能被其它进程占用）"
+    error "替换二进制失败: ${bin_path}（可能被其它进程占用）"
     error "如端口 7890 被 root 级 systemd mihomo 占用，请先执行: sudo systemctl disable --now mihomo"
     return 1
   fi

@@ -310,7 +310,7 @@ if [ -z "$USER_VERSION" ]; then
     # Validate version
     test_url=$(get_download_url "$USER_VERSION")
     if [ -z "$test_url" ]; then
-        log "警告: 不支持的版本 $USER_VERSION，使用默认版本 $DEFAULT_VERSION"
+        log "警告: 不支持的版本 ${USER_VERSION}，使用默认版本 $DEFAULT_VERSION"
         USER_VERSION="$DEFAULT_VERSION"
     fi
 

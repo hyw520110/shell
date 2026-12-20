@@ -267,7 +267,7 @@ uninstall_vscode() {
             log_info "删除 CLI 符号链接: $cli"
             rm -f -- "$cli" 2>/dev/null || true
         else
-            log_info "CLI 链接 $cli 指向 $target（非本 app），跳过"
+            log_info "CLI 链接 $cli 指向 ${target}（非本 app），跳过"
         fi
     fi
 
@@ -275,7 +275,7 @@ uninstall_vscode() {
     if [ -d "$app" ]; then
         log_info "删除应用: $app"
         rm -rf -- "$app" 2>/dev/null || {
-            log_warn "无法删除 $app，尝试 sudo"
+            log_warn "无法删除 ${app}，尝试 sudo"
             sudo rm -rf -- "$app" 2>/dev/null || log_error "删除失败: $app"
         }
     fi

@@ -166,7 +166,7 @@ for line in "${images[@]}"; do
 
     # 检查文件是否已经存在
     if [ -f "$tar_filename" ]; then
-        echo "镜像 $image 已经保存为 $tar_filename，跳过保存"
+        echo "镜像 $image 已经保存为 ${tar_filename}，跳过保存"
     else
         # 保存镜像到tar文件
         docker save -o "$tar_filename" "$image"

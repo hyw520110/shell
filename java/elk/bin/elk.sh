@@ -416,7 +416,7 @@ ensure_secret() {
         [[ -n "$val" ]] || val="$(openssl rand -hex 12)"
         mkdir -p "$(dirname "$file")" 2>/dev/null || true
         ( umask 077; printf '%s\n' "$val" > "$file" )
-        print_info "已生成随机${desc}，保存至: $file（请妥善保管）"
+        print_info "已生成随机${desc}，保存至: ${file}（请妥善保管）"
     elif [[ ! -f "$file" ]]; then
         mkdir -p "$(dirname "$file")" 2>/dev/null || true
         ( umask 077; printf '%s\n' "$val" > "$file" )

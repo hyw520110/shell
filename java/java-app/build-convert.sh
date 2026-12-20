@@ -315,7 +315,7 @@ maven2gradle() {
     local project_name="$artifact"
     if [ -n "$parent_artifact" ] && [ "$artifact" = "$parent_artifact" ]; then
         project_name="$(basename "$PROJECT_DIR")"
-        WARNINGS+=("根 pom artifactId 与 parent 相同（$artifact），settings.gradle 的 rootProject.name 已改为目录名 '$project_name'；如需其他名称请手动调整")
+        WARNINGS+=("根 pom artifactId 与 parent 相同（${artifact}），settings.gradle 的 rootProject.name 已改为目录名 '$project_name'；如需其他名称请手动调整")
     fi
     local settings_content=""
     if pom_has_plugin "$root_pom" spring-boot-maven-plugin || grep -q "spring-boot" "$root_pom" 2>/dev/null; then

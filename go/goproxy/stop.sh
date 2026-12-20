@@ -14,7 +14,7 @@ stop_proxy() {
     else
         for pid in $pids; do
             kill -SIGTERM "$pid" || true
-            echo "已发送终止信号给进程 $pid。"
+            echo "已发送终止信号给进程 ${pid}。"
         done
 
         # 确认进程是否已停止
@@ -24,7 +24,7 @@ stop_proxy() {
             pids=$(pgrep -x "proxy")
             for pid in $pids; do
                 kill -SIGKILL "$pid" || true
-                echo "已强制停止进程 $pid。"
+                echo "已强制停止进程 ${pid}。"
             done
         fi
 

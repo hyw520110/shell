@@ -162,7 +162,7 @@ cmd_install() {
   printf '%s\n' "$AUTOCVE_VERSION" > "$AUTOCVE_MARKER"
   chmod 600 "$AUTOCVE_MARKER"
   ok "AutoCVE 已准备完成，但未启动容器。"
-  log "启动前请检查 $AUTOCVE_ENV_FILE，并使用：$(basename "$0") start --ack-authorized"
+  log "启动前请检查 ${AUTOCVE_ENV_FILE}，并使用：$(basename "$0") start --ack-authorized"
   log "上游 Compose 包含 Docker socket 挂载，请仅在隔离且已授权的环境启用 Agent/CVE 任务。"
 }
 
@@ -182,7 +182,7 @@ cmd_update() {
   download_compose; write_env_file; validate_compose
   printf '%s\n' "$AUTOCVE_VERSION" > "$AUTOCVE_MARKER"
   chmod 600 "$AUTOCVE_MARKER"
-  ok "Compose 已更新为 $AUTOCVE_VERSION；容器未自动重启。"
+  ok "Compose 已更新为 ${AUTOCVE_VERSION}；容器未自动重启。"
 }
 
 cmd_start() {
@@ -260,7 +260,7 @@ main() {
     uninstall) cmd_uninstall "$@" ;;
     purge) cmd_purge "$@" ;;
     help|-h|--help) show_help ;;
-    *) die "未知命令：$command；运行 $0 --help 查看帮助" ;;
+    *) die "未知命令：${command}；运行 $0 --help 查看帮助" ;;
   esac
 }
 

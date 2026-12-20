@@ -102,7 +102,7 @@ setup_proxy() {
             *) np="${np:+$np,}api.github.com" ;;
         esac
         export NO_PROXY="$np" no_proxy="$np"
-        info "使用代理: $proxy（api.github.com 直连，避开共享 IP 的 API 限流）"
+        info "使用代理: ${proxy}（api.github.com 直连，避开共享 IP 的 API 限流）"
     elif github_reachable; then
         info "未检测到代理，但 github.com 可直连"
     else
@@ -139,7 +139,7 @@ ensure_uv() {
 
 install_mcp() {
     local repo="$HERMES_HOME/hermes-agent"
-    [[ -d "$repo" ]] || die "未找到 $repo，请先执行 install"
+    [[ -d "$repo" ]] || die "未找到 ${repo}，请先执行 install"
     # 优先走 hermes 自带的 pm：它套用 pyproject 的 override 和 vetted 锁文件。
     # 直接用 uv pip install 会因 pillow==13.0.0 override 与 browser-harness
     # 的精确 pin 冲突而求解失败。
@@ -186,7 +186,7 @@ cmd_install() {
             show_failure 1
         fi
     fi
-    info "执行安装（pip 镜像: $UV_INDEX）..."
+    info "执行安装（pip 镜像: ${UV_INDEX}）..."
     UV_INDEX_URL="$UV_INDEX" bash "$tmp" 2>&1 | tee "$LOG"
     rc=${PIPESTATUS[0]}
     [[ $rc -eq 0 ]] || show_failure "$rc"
@@ -229,7 +229,7 @@ cmd_update() {
 remove_path() {
     local path="$1" desc="$2"
     if [[ -z "$path" ]]; then
-        warn "跳过 $desc：路径为空"
+        warn "跳过 ${desc}：路径为空"
         return 0
     fi
     case "$path" in

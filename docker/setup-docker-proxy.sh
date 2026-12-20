@@ -258,7 +258,7 @@ Environment=\"NO_PROXY=localhost,127.0.0.1\""
         echo "export NO_PROXY=localhost,127.0.0.1" >> "$SHELL_CONFIG_FILE"
     fi
 
-    echo "环境变量已添加到 $SHELL_CONFIG_FILE。"
+    echo "环境变量已添加到 ${SHELL_CONFIG_FILE}。"
     source "$SHELL_CONFIG_FILE"
     echo "环境变量已加载。"
 }
@@ -270,7 +270,7 @@ remove_proxy_config() {
         conf_dir="$dir/docker.service.d"
         if [ -d "$conf_dir" ] && [ -f "$conf_dir/$PROXY_CONF_FILE" ]; then
             rm -f "$conf_dir/$PROXY_CONF_FILE"
-            echo "已删除 $conf_dir/$PROXY_CONF_FILE。"
+            echo "已删除 $conf_dir/${PROXY_CONF_FILE}。"
         fi
     done
 

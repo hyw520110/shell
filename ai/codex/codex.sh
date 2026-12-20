@@ -95,7 +95,7 @@ codex_check_macos_compat() {
     req_major=$(echo "$req" | cut -d. -f1)
     codex_log_info "应用要求 macOS $req+，当前系统 $cur_ver"
     if (( req_major > cur_major )); then
-        codex_log_error "不兼容：此应用要求 macOS $req+，当前系统为 $cur_major，无法安装。"
+        codex_log_error "不兼容：此应用要求 macOS $req+，当前系统为 ${cur_major}，无法安装。"
         return 1
     fi
     codex_log_success "兼容性检查通过 (应用要求 $req+，当前 $cur_ver)"

@@ -123,7 +123,7 @@ install() {
 
 # 卸载
 uninstall() {
-    echo -e "${RED}即将卸载 Edge-TTS（删除链接 $BIN_DIR/edge-tts、目录 $BASE_DIR、pip 包）${NC}"
+    echo -e "${RED}即将卸载 Edge-TTS（删除链接 $BIN_DIR/edge-tts、目录 ${BASE_DIR}、pip 包）${NC}"
     read -p "确认卸载？(y/N) " confirm
     if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
         rm -f "$BIN_DIR/edge-tts"

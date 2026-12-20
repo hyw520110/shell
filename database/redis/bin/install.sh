@@ -769,7 +769,7 @@ handle_config() {
             logfile_to_set="$INSTALL_DIR/logs/redis-$port.log"
         fi
     else
-        echo "日志文件已配置为系统路径: $current_logfile，无需修改。"
+        echo "日志文件已配置为系统路径: ${current_logfile}，无需修改。"
         logfile_to_set="$current_logfile"
     fi
 
@@ -896,7 +896,7 @@ if [ $num -gt 1 ]; then
         fi
     done
     
-    echo "✅ Redis 集群模式已初始化，节点数: $num，起始端口: $port"
+    echo "✅ Redis 集群模式已初始化，节点数: ${num}，起始端口: $port"
     if [ -n "$password" ]; then
         echo "生成/使用的密码: $password"
         echo "提示: 可以使用以下命令修改密码 (将 NEW_PASSWORD 替换为新密码):"

@@ -206,18 +206,18 @@ download_seata() {
     if command -v aria2c &> /dev/null; then
         log_info "使用 aria2c 进行多线程并行下载 (8线程)"
         aria2c -x 8 -s 8 -c --max-connection-per-server=8 --split=8 --continue=true -d "$DOWNLOAD_DIR" -o "$tar_file" "$url" && return 0
-        log_warn "$url下载失败"
+        log_warn "${url}下载失败"
     # 如果 axel 可用
     elif command -v axel &> /dev/null; then
         log_info "使用 axel 进行多线程并行下载 (8线程)"
         axel -n 8 -o "$DOWNLOAD_DIR/$tar_file" "$url" && return 0
-        log_warn "$url下载失败"
+        log_warn "${url}下载失败"
     # 使用 wget 断点续传
     elif command -v wget &> /dev/null; then
         log_info "使用 wget 断点续传下载"
         # 使用 -c 进行断点续传，添加更多重试和超时设置
         wget -c --tries=5 --timeout=30 --continue -O "$DOWNLOAD_DIR/$tar_file" "$url" && return 0
-        log_warn "$url下载失败"
+        log_warn "${url}下载失败"
     elif command -v curl &> /dev/null; then
         log_info "使用 curl 断点续传下载"
         # 如果文件已存在部分，使用 -C - 进行断点续传
@@ -226,7 +226,7 @@ download_seata() {
         else
             curl -L --fail --connect-timeout 10 --max-time 3600 -o "$DOWNLOAD_DIR/$tar_file" "$url" && return 0
         fi
-        log_warn "$url下载失败"
+        log_warn "${url}下载失败"
     else
         print_error "无可用下载工具 (aria2c, axel, curl, wget)"
         return 1

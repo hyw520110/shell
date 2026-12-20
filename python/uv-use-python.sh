@@ -167,7 +167,7 @@ ensure_path_config() {
     local path_line=$(grep 'export PATH.*\.local/bin' "$shell_rc" | tail -1)
     if [[ -n "$path_line" ]] && [[ ! "$path_line" =~ \$HOME/\.local/bin:\$PATH ]] && [[ ! "$path_line" =~ \$HOME/.local/bin:\$PATH ]]; then
         log_warn "检测到 PATH 配置可能不在最前面"
-        log_info "建议手动编辑 $shell_rc，确保以下行在最前面:"
+        log_info "建议手动编辑 ${shell_rc}，确保以下行在最前面:"
         echo -e "   ${YELLOW}export PATH=\"\$HOME/.local/bin:\$PATH\"${NC}"
     fi
 }

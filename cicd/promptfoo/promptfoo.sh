@@ -110,7 +110,7 @@ check_node_for_npm() {
         return 0
     fi
 
-    log_warn "当前 Node.js 版本为 $node_version，官方文档要求 ^20.20.0 或 >=22.22.0。"
+    log_warn "当前 Node.js 版本为 ${node_version}，官方文档要求 ^20.20.0 或 >=22.22.0。"
 }
 
 require_promptfoo() {

@@ -46,7 +46,7 @@ cleanup_environment() {
     elif [ "$shell_type" = "zsh" ]; then
         rc_file="$HOME/.zshrc"
     else
-        echo "不支持的 shell 类型: $shell_type。无法自动清理用户级环境变量。"
+        echo "不支持的 shell 类型: ${shell_type}。无法自动清理用户级环境变量。"
         return
     fi
     

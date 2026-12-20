@@ -55,7 +55,7 @@ detect_proxy() {
     local common_ports=(7890 7891 1080 10808 10809)
     for port in "${common_ports[@]}"; do
         if curl -s --connect-timeout 0.5 "http://127.0.0.1:$port" > /dev/null 2>&1 || [ $? -eq 52 ]; then
-            log_info "检测到本地代理端口: $port，已自动应用。"
+            log_info "检测到本地代理端口: ${port}，已自动应用。"
             export http_proxy="http://127.0.0.1:$port"
             export https_proxy="http://127.0.0.1:$port"
             return 0

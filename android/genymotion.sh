@@ -288,7 +288,7 @@ do_uninstall(){
         ok "已删除 $dir (sudo)"
         removed=1
       else
-        err "无权限删除 $dir，请使用 sudo: sudo $0 uninstall --dir $dir"
+        err "无权限删除 ${dir}，请使用 sudo: sudo $0 uninstall --dir $dir"
       fi
     fi
   done <<< "$candidates"

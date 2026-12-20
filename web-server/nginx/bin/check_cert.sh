@@ -161,7 +161,7 @@ fi
 log "使用Nginx配置目录: $NGINX_CONF_DIR"
 
 # 查找包含指定proxy_pass的配置文件
-log "查找包含proxy_pass https://$API_DOMAIN的配置文件..."
+log "查找包含proxy_pass https://${API_DOMAIN}的配置文件..."
 NGINX_CONF_FILE=$(find "$NGINX_CONF_DIR" -type f -name "*.conf" -exec grep -l "proxy_pass https://$API_DOMAIN" {} \; 2>/dev/null | head -1)
 
 if [ -z "$NGINX_CONF_FILE" ]; then

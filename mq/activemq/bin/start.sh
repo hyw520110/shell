@@ -81,7 +81,7 @@ main() {
   if [[ -x "$INSTALL_DIR/bin/$mq_type" ]]; then
     case "$MODE" in
       start) 
-        echo "启动$mq_display_name服务..."
+        echo "启动${mq_display_name}服务..."
         if [[ "$mq_type" == "artemis" ]]; then
             "$INSTALL_DIR/bin/artemis-service" start
         else
@@ -89,7 +89,7 @@ main() {
         fi
         ;;
       console) 
-        echo "以控制台模式启动$mq_display_name服务..."
+        echo "以控制台模式启动${mq_display_name}服务..."
         if [[ "$mq_type" == "artemis" ]]; then
             "$INSTALL_DIR/bin/artemis" console
         else
@@ -101,7 +101,7 @@ main() {
         exit 1 ;;
     esac
   else
-    echo "错误: 未找到$mq_type启动脚本: $INSTALL_DIR/bin/$mq_type"
+    echo "错误: 未找到${mq_type}启动脚本: $INSTALL_DIR/bin/$mq_type"
     exit 1
   fi
 }

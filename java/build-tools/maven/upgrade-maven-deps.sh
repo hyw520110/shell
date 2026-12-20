@@ -100,7 +100,7 @@ else
         if [[ "$idx" =~ ^[0-9]+$ ]] && [ "$idx" -ge 1 ] && [ "$idx" -le "${#PROJECTS[@]}" ]; then
             SELECTED_PROJECTS+=("${PROJECTS[$((idx-1))]}")
         else
-            echo "无效选择: $idx，跳过。"
+            echo "无效选择: ${idx}，跳过。"
         fi
     done
 fi

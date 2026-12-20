@@ -576,7 +576,7 @@ main() {
                     rm -rf "$backup_dir"
                     log_warn "已存在同版本备份，先清理: $backup_dir"
                 fi
-                log_warn "备份现有 cmdline-tools 目录（版本 $old_version）..."
+                log_warn "备份现有 cmdline-tools 目录（版本 ${old_version}）..."
                 mv "$INSTALL_DIR/cmdline-tools" "$backup_dir"
             fi
             # 创建目标目录
@@ -599,7 +599,7 @@ main() {
                     rm -rf "$backup_dir"
                     log_warn "已存在同版本备份，先清理: $backup_dir"
                 fi
-                log_warn "备份现有 cmdline-tools 目录（版本 $old_version）..."
+                log_warn "备份现有 cmdline-tools 目录（版本 ${old_version}）..."
                 mv "$INSTALL_DIR/cmdline-tools" "$backup_dir"
             fi
             mv "$TEMP_DIR/cmdline-tools" "$INSTALL_DIR/"
@@ -874,7 +874,7 @@ uninstall_sdk_component() {
                     return 1
                 fi
                 target="$base_dir/cmdline-tools-backups/cmdline-tools-$version" ;;
-            *) log_error "未知组件: $component（支持 platforms/build-tools/platform-tools/emulator/system-images/cmdline-tools）"; return 1 ;;
+            *) log_error "未知组件: ${component}（支持 platforms/build-tools/platform-tools/emulator/system-images/cmdline-tools）"; return 1 ;;
         esac
         if [ ! -e "$target" ]; then
             log_error "组件不存在: $target"

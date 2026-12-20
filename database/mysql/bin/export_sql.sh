@@ -105,7 +105,7 @@ find_docker_container() {
 check_mysql_connection() {
     MYSQL_PWD="$MYSQL_PASSWORD" "$MYSQL_BIN" -h "$MYSQL_HOST" -P "$MYSQL_PORT" -u "$MYSQL_USER" -e "SELECT 1;" > /dev/null 2>&1
     if [ $? -ne 0 ]; then
-        echo "错误：MySQL 连接失败（$MYSQL_HOST:$MYSQL_PORT）。"
+        echo "错误：MySQL 连接失败（$MYSQL_HOST:${MYSQL_PORT}）。"
         return 1
     fi
     return 0
@@ -162,7 +162,7 @@ export_db_docker() {
     timestamp=$(date +"%Y%m%d_%H%M%S")
     local sql_file="$export_dir/${db_name}_${timestamp}.sql"
 
-    echo "导出 $db_name（Docker: $container_id）-> $export_dir/ ..."
+    echo "导出 ${db_name}（Docker: ${container_id}）-> $export_dir/ ..."
     docker exec -i "$container_id" env MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump -u root \
         --single-transaction --routines --triggers --events \
         --databases "$db_name" > "$sql_file"
@@ -188,14 +188,14 @@ after_export() {
     if $USE_GZIP; then
         gzip -f "$sql_file"
         if [ $? -eq 0 ]; then
-            echo "已生成：$sql_file.gz（压缩后 $(du -h "$sql_file.gz" | awk '{print $1}')，原始 $size）"
+            echo "已生成：$sql_file.gz（压缩后 $(du -h "$sql_file.gz" | awk '{print $1}')，原始 ${size}）"
             EXPORTED_FILES+=("$sql_file.gz")
         else
-            echo "警告：gzip 压缩失败，保留原始 SQL 文件。已生成：$sql_file（$size）"
+            echo "警告：gzip 压缩失败，保留原始 SQL 文件。已生成：${sql_file}（${size}）"
             EXPORTED_FILES+=("$sql_file")
         fi
     else
-        echo "已生成：$sql_file（$size）"
+        echo "已生成：${sql_file}（${size}）"
         EXPORTED_FILES+=("$sql_file")
     fi
 }
@@ -258,7 +258,7 @@ pack_exports() {
     if tar czf "$tar_file" -C "$export_dir" $names 2>/dev/null; then
         local size
         size=$(du -h "$tar_file" 2>/dev/null | awk '{print $1}')
-        echo "已生成：$tar_file（$size）"
+        echo "已生成：${tar_file}（${size}）"
 
         # 删除中间 .sql.gz / .sql（用户要求：打包完成删除中间压缩包）
         local deleted=0
@@ -394,7 +394,7 @@ main() {
             echo "目录 $DEFAULT_EXPORT_DIR 不可写，回退到 $fallback_dir"
             DEFAULT_EXPORT_DIR="$fallback_dir"
         else
-            echo "错误：无法写入导出目录 $DEFAULT_EXPORT_DIR（且回退 $fallback_dir 失败）。"
+            echo "错误：无法写入导出目录 ${DEFAULT_EXPORT_DIR}（且回退 $fallback_dir 失败）。"
             exit 1
         fi
     fi
@@ -444,7 +444,7 @@ main() {
     fi
 
     echo ""
-    echo "即将导出：${SELECTED_DATABASES[*]} -> $DEFAULT_EXPORT_DIR（$($USE_GZIP && echo 'gzip' || echo '无压缩')）"
+    echo "即将导出：${SELECTED_DATABASES[*]} -> ${DEFAULT_EXPORT_DIR}（$($USE_GZIP && echo 'gzip' || echo '无压缩')）"
 
     # 询问是否打包（多库导出）
     ask_pack

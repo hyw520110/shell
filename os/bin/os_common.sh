@@ -136,15 +136,15 @@ check_process_ready() {
     if pgrep -x "$process_name" > /dev/null; then
       local state=$(ps -o state= -p $(pgrep -x "$process_name"))
       if [[ "$state" =~ ^S ]]; then
-        echo "$process_name已启动。"
+        echo "${process_name}已启动。"
         return 0
       fi
     fi
-    echo "等待$process_name启动..."
+    echo "等待${process_name}启动..."
     sleep 1
     retries=$((retries - 1))
   done
-  echo "$process_name未能启动完成。"
+  echo "${process_name}未能启动完成。"
   return 1
 }
 wait_for_process_ready() {

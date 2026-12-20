@@ -119,14 +119,14 @@ fetch_release() {
     case "$CHANNEL" in
         stable)  api="$STABLE_API" ;;
         insider) api="$INSIDER_API" ;;
-        *) die "CATPAW_CHANNEL 只能是 stable 或 insider（当前: $CHANNEL）" ;;
+        *) die "CATPAW_CHANNEL 只能是 stable 或 insider（当前: ${CHANNEL}）" ;;
     esac
     platform="$(release_platform)" || die "官方桌面安装器暂不支持当前平台；macOS 支持 arm64/x64，Windows 支持 x64，Linux 请使用 Web / Cloud"
     response="$(with_proxy curl -fsSL --max-time 30 --get --data-urlencode "platform=$platform" "$api")" \
-        || die "获取 ${APP_NAME} 官方版本信息失败（platform=$platform, channel=$CHANNEL）"
+        || die "获取 ${APP_NAME} 官方版本信息失败（platform=$platform, channel=${CHANNEL}）"
     url="$(printf '%s' "$response" | json_field url)"
     version="$(printf '%s' "$response" | json_field version)"
-    [[ -n "$url" && "$url" != "null" ]] || die "官方 API 未返回安装包 URL（platform=$platform, channel=$CHANNEL）"
+    [[ -n "$url" && "$url" != "null" ]] || die "官方 API 未返回安装包 URL（platform=$platform, channel=${CHANNEL}）"
     printf '%s\t%s\n' "$url" "${version:-unknown}"
 }
 
@@ -359,7 +359,7 @@ do_start() {
     check_home
     p="$(catpaw_app_path)" || die "${APP_NAME} 未安装，请先执行 install"
     if [[ "${AI_HUB_NON_INTERACTIVE:-0}" == "1" ]]; then
-        info "非交互模式：请手动启动 ${APP_NAME}（$p）"
+        info "非交互模式：请手动启动 ${APP_NAME}（${p}）"
         return 0
     fi
     case "$(detect_platform)" in

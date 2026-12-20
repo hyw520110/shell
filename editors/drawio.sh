@@ -168,7 +168,7 @@ install_macos() {
             success "已是最新版本，无需更新"
             return 0
         else
-            warn "已安装版本: $installed_version，最新版本: $VERSION"
+            warn "已安装版本: ${installed_version}，最新版本: $VERSION"
             printf "是否更新? [Y/n] "
             read -r confirm
             confirm="${confirm:-Y}"
@@ -234,7 +234,7 @@ install_linux() {
             success "已是最新版本，无需更新"
             return 0
         else
-            warn "已安装版本: $installed_version，最新版本: $VERSION"
+            warn "已安装版本: ${installed_version}，最新版本: $VERSION"
             printf "是否更新? [Y/n] "
             read -r confirm
             confirm="${confirm:-Y}"

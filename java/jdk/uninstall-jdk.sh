@@ -182,7 +182,7 @@ uninstall_dir_jdk() {
 
     # 判断是否有写权限
     if [ ! -w "$(dirname "$jdk_dir")" ]; then
-        error "无权限删除 $jdk_dir，请使用 sudo 或有权限的用户运行"
+        error "无权限删除 ${jdk_dir}，请使用 sudo 或有权限的用户运行"
         return 1
     fi
 
@@ -198,7 +198,7 @@ uninstall_dir_jdk() {
             rm -rf "$real_dir"
             success "已删除 JDK 目录: $real_dir"
         else
-            warn "无权限删除 $real_dir，尝试 sudo..."
+            warn "无权限删除 ${real_dir}，尝试 sudo..."
             sudo rm -rf "$real_dir" && success "已删除 JDK 目录: $real_dir" || {
                 error "sudo 删除失败: $real_dir"
                 return 1
@@ -369,7 +369,7 @@ main() {
         done
         # Linux: 仅在未找到手动安装时，才尝试包管理器（避免误删系统JDK）
         if [ "$OS" != "Darwin" ] && [ -n "$JDK_VERSION" ] && [ "$overall_success" = false ]; then
-            info "未找到手动安装目录中的 JDK $JDK_VERSION，尝试包管理器..."
+            info "未找到手动安装目录中的 JDK ${JDK_VERSION}，尝试包管理器..."
             if uninstall_package_jdk "$JDK_VERSION"; then
                 overall_success=true
             fi

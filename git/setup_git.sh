@@ -388,7 +388,7 @@ select_key_type() {
                 return 0
                 ;;
             *)
-                print_warning "无效的密钥类型: $PARAM_KEY_TYPE，将使用默认值 ed25519"
+                print_warning "无效的密钥类型: ${PARAM_KEY_TYPE}，将使用默认值 ed25519"
                 echo "ed25519"
                 return 0
                 ;;
@@ -2285,7 +2285,7 @@ main() {
         # 配置 Git 基础设置
         git config --global user.name "$name"
         git config --global user.email "$email"
-        print_success "Git 配置已更新：用户名=$name，邮箱=$email"
+        print_success "Git 配置已更新：用户名=${name}，邮箱=$email"
 
         # 生成 SSH 密钥
         local key_type=$(select_key_type)

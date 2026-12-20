@@ -112,7 +112,7 @@ docker_install() {
     echo -e "${YELLOW}启动FunASR容器...${NC}"
     docker run -d --name funasr -p $HTTP_PORT:8080 -v $MODEL_DIR:/models $DOCKER_IMG
     
-    echo -e "${GREEN}Docker安装完成，服务已启动在$HTTP_PORT端口${NC}"
+    echo -e "${GREEN}Docker安装完成，服务已启动在${HTTP_PORT}端口${NC}"
     echo -e "访问 http://localhost:$HTTP_PORT 查看服务状态"
 }
 
