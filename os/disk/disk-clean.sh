@@ -6632,6 +6632,25 @@ cleanup_ai_clients() {
                 fi
             fi
         fi
+        # Hermes 安装目录整体 (源码/venv/node_modules, 官方安装器重装恢复)
+        # 警告: 删除后 hermes 命令立即不可用; 重装 = 官方安装脚本 (更新到同一状态),
+        # 但新版要求 macOS 13+ (node 26 dyld), 旧系统重装会失败, 恢复前 hermes 停摆
+        if [[ -d "$HOME/.hermes/hermes-agent" ]]; then
+            local hakb
+            hakb=$(du -sk "$HOME/.hermes/hermes-agent" 2>/dev/null | cut -f1)
+            if [[ "$hakb" =~ ^[0-9]+$ && "$hakb" -gt 0 ]]; then
+                if confirm_action "同时删除 Hermes 安装目录 (源码+venv, 重装恢复; hermes 将不可用直至重装)" "$(format_size_kb "$hakb")"; then
+                    if pgrep -f "hermes-agent" >/dev/null 2>&1; then
+                        echo -e "  ${YELLOW}⏭${NC} Hermes 正在运行，跳过安装目录删除"
+                    elif rm -rf "${HOME:?}/.hermes/hermes-agent" 2>/dev/null; then
+                        echo -e "  ${GREEN}✓${NC} 已删除 ~/.hermes/hermes-agent ($(format_size_kb "$hakb"))"
+                        echo -e "  ${YELLOW}提示${NC}: 重装 = bash \"\${SCRIPT_DIR}/hermes-agent/hermes-agent.sh\" install; 配置在 ~/.hermes/config.yaml 不受影响"
+                    else
+                        echo -e "  ${RED}✗${NC} 删除安装目录失败 (可能被占用)"
+                    fi
+                fi
+            fi
+        fi
     fi
 }
 
