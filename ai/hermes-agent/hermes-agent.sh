@@ -169,9 +169,22 @@ cmd_install() {
     check_home
     setup_proxy
 
-    local tmp rc
+    local repo="$HERMES_HOME/hermes-agent" rc tmp moved
     mkdir -p "$LOG_DIR" || die "无法创建日志目录 $LOG_DIR"
     LOG="$LOG_DIR/hermes-install-$(date +%Y%m%d-%H%M%S).log"
+
+    # 官方安装器的硬性要求：目标目录存在但不是 git 检出时必须先移走，
+    # 否则报 "exists and is not a Hermes git checkout" 直接失败。
+    # 典型场景：.git 丢失（如被清理工具误删）后重跑安装/更新。
+    # 移走是 rename 不占额外磁盘；安装成功后自动清理旧目录释放空间。
+    if [[ -d "$repo" && ! -d "$repo/.git" ]]; then
+        moved="${repo}.bak.$(date +%Y%m%d-%H%M%S)"
+        warn "安装目录 ${repo} 存在但非 git 检出，移走备份到 ${moved}"
+        if ! mv "$repo" "$moved"; then
+            die "移走旧目录失败: ${repo}"
+        fi
+        info "已移走旧安装目录（安装失败时保留，成功后自动清理）"
+    fi
 
     tmp=$(mktemp "${TMPDIR:-/tmp}/aihub-hermes.XXXXXX") || die "创建临时文件失败"
     trap 'rm -f -- "$tmp"' EXIT
@@ -190,6 +203,12 @@ cmd_install() {
     UV_INDEX_URL="$UV_INDEX" bash "$tmp" 2>&1 | tee "$LOG"
     rc=${PIPESTATUS[0]}
     [[ $rc -eq 0 ]] || show_failure "$rc"
+
+    # 安装成功：清理移走的旧目录（纯安装产物；配置在 config.yaml、数据在
+    # HERMES_HOME 其他位置，均不受影响）
+    if [[ -n "${moved:-}" && -d "${moved}" ]]; then
+        remove_path "$moved" "旧安装目录" || true
+    fi
 
     install_mcp
     info "Hermes Agent 安装完成。重新加载 shell 后运行 'hermes setup' 完成配置。"
