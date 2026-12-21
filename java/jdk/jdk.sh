@@ -651,32 +651,18 @@ cleanup_shell_rc() {
     fi
 }
 
-cmd_uninstall() {
-    if [[ -z "$USER_VERSION" ]]; then
-        # 未指定版本: 列出已安装版本供选择
-        log "已安装的 JDK 版本 ($INSTALL_DIR):"
-        local found=0 major build dir
-        while IFS='|' read -r major build dir; do
-            found=1
-            printf "  JDK %s  %s  %s\n" "$major" "$build" "$dir"
-        done < <(installed_versions "$INSTALL_DIR")
-        [[ "$found" -eq 0 ]] && { log "未检测到已安装的 JDK"; return 1; }
-        log "请指定要卸载的版本: $0 uninstall -v <版本>"
-        return 1
-    fi
-
-    local major="$USER_VERSION"
+# 卸载单个主版本: 软链 + 版本化目录 + current 清理 + shell rc + 自验证
+uninstall_one_major() {
+    local major="$1"
     local target_link="$INSTALL_DIR/jdk-$major"
     local found=0
+    local d
 
-    # 删除主软链 jdk-XX
     if [[ -e "$target_link" || -L "$target_link" ]]; then
         found=1
         remove_jdk_path "$target_link" || { log "卸载失败: $target_link"; return 1; }
     fi
 
-    # 删除同主版本的所有版本化目录 jdk-XX.*
-    local d
     for d in "$INSTALL_DIR"/jdk-"$major".*; do
         [[ -e "$d" ]] || [[ -L "$d" ]] || continue
         [[ "$d" = "$target_link" ]] && continue
@@ -710,6 +696,24 @@ cmd_uninstall() {
     if [[ -x "$SCRIPT_DIR/switch-java.sh" ]]; then
         log "提示: 运行 $SCRIPT_DIR/switch-java.sh -l 查看剩余版本"
     fi
+    return 0
+}
+
+cmd_uninstall() {
+    if [[ -z "$USER_VERSION" ]]; then
+        # 未指定版本: 卸载安装目录下所有已安装主版本
+        local found=0 major build dir
+        while IFS='|' read -r major build dir; do
+            found=1
+            uninstall_one_major "$major" || true
+        done < <(installed_versions "$INSTALL_DIR")
+        if [[ "$found" -eq 0 ]]; then
+            log "未检测到已安装的 JDK，目录: $INSTALL_DIR"
+            return 1
+        fi
+        return 0
+    fi
+    uninstall_one_major "$USER_VERSION"
 }
 
 # ---------------------------------------------------------------------------
@@ -783,7 +787,7 @@ JDK 安装/更新/卸载脚本
   $0 update                 更新所有已安装版本到最新构建
   $0 update -v VERSION      更新指定主版本到最新构建
   $0 update -y              更新时不逐个确认
-  $0 uninstall              列出已安装版本
+  $0 uninstall              卸载安装目录下所有已安装版本
   $0 uninstall -v VERSION    卸载指定主版本
 
 选项:

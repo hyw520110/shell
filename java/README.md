@@ -46,8 +46,7 @@ cd java
 
 | 脚本文件 | 说明 | 版本检测 | 帮助函数 |
 |---------|------|---------|---------|
-| `jdk/jdk.sh` | JDK安装脚本 | ✅ | ✅ |
-| `jdk/unjdk.sh` | JDK卸载脚本 | ✅ | ✅ |
+| `jdk/jdk.sh` | JDK安装/更新/检测/卸载脚本 | ✅ | ✅ |
 | `jdk/import_cert.sh` | SSL证书导入工具 | ❌ | ❌ |
 
 ### 诊断工具
@@ -126,17 +125,30 @@ cd java
 
 **指定版本安装**：
 ```bash
-./jdk/jdk.sh 17
+./jdk/jdk.sh -v 17
+```
+
+**检测已装版本与最新构建差距**：
+```bash
+./jdk/jdk.sh check
+```
+
+**更新到最新构建**（成功后自动清理旧构建）：
+```bash
+./jdk/jdk.sh update
+./jdk/jdk.sh update -v 21   # 仅更新指定主版本
 ```
 
 **卸载JDK**：
 ```bash
-./jdk/unjdk.sh
+./jdk/jdk.sh uninstall          # 卸载安装目录下所有已安装版本
+./jdk/jdk.sh uninstall -v 17     # 仅卸载指定主版本
 ```
 
 **查看版本**：
 ```bash
-./jdk/jdk.sh --version
+./jdk/jdk.sh check
+java -version
 ```
 
 ### Arthas 诊断工具

@@ -1752,9 +1752,9 @@ uninstall_apps() {
             # 特殊处理各软件卸载脚本路径
             case "$name" in
                 "JDK")
-                    uninstall_script_path="$script_dir/jdk/unjdk.sh"
-                    # unjdk.sh 不支持 --uninstall，用 -d 指定目录
-                    uninstall_cmd="bash \"$uninstall_script_path\""
+                    # jdk.sh uninstall: 卸载安装目录下所有已安装 JDK (无 -v 即全部)
+                    uninstall_script_path="$script_dir/jdk/jdk.sh"
+                    uninstall_cmd="bash \"$uninstall_script_path\" uninstall"
                     ;;
                 "Maven")
                     # maven.sh 不符合 install-xxx.sh 命名，手动指向
@@ -1790,7 +1790,7 @@ uninstall_apps() {
             if [ -n "$app_install_dir" ]; then
                 case "$name" in
                     "JDK")
-                        # unjdk.sh 用 -d 指定安装根目录
+                        # jdk.sh uninstall 用 -d 指定安装目录 (卸载该目录下所有已安装 JDK)
                         uninstall_cmd="$uninstall_cmd -d \"$app_install_dir\""
                         ;;
                     "MySQL")
