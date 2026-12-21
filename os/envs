@@ -101,6 +101,10 @@ backup_rc() {
     local rc="${1:-$(resolve_rc)}"
     local backup="${rc}.backup.$(date +%Y%m%d_%H%M%S)"
     if [[ -f "$rc" ]]; then
+        # 只保留一份滚动备份: 一次操作常多次写盘 (变量更新 + PATH 合并),
+        # 每次都留备份会堆积十几个几乎相同的历史; 旧备份全部清理,
+        # 回滚始终取最新一份
+        rm -f "${rc}.backup."* 2>/dev/null || true
         cp "$rc" "$backup"
         info "已备份: $rc → $backup"
     else
