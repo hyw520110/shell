@@ -315,7 +315,13 @@ main() {
         fi
     elif [ "$action" = update ]; then
         if [ -n "$entry" ]; then
-            "$APPIUM_CLI" driver update "$SPEC_NAME" ${allow_major:+--unsafe} || ok=0
+            # Appium CLI 内部 npm 失败时退出码可能仍为 0，必须检查输出文本。
+            local update_output
+            update_output="$("$APPIUM_CLI" driver update "$SPEC_NAME" ${allow_major:+--unsafe} 2>&1)" || ok=0
+            if [ $ok -eq 1 ] && printf '%s' "$update_output" | grep -qE 'failed to update|Encountered an error'; then
+                ok=0
+                printf '%s\n' "$update_output" | tail -5 >&2
+            fi
         fi
         if [ $ok -eq 1 ]; then
             entry="$(installed_json driver | jq -c --arg name "$SPEC_NAME" '.[$name] // empty')"
