@@ -5116,6 +5116,9 @@ launchpad_db_path() {
     printf '%s' "${db_root}/com.apple.dock.launchpad/db/db"
 }
 
+# 大小写转换（macOS 自带 bash 3.2 不支持 ${var,,}，统一走 tr）
+to_lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+
 # 当前已安装应用的 BundleID 集合（小写，与 Launchpad 记录大小写无关地比对）
 # 扫描范围对齐 Applications / System/Applications / CoreServices / Network / 用户目录，递归 .app
 launchpad_installed_bundles() {
@@ -5126,7 +5129,7 @@ launchpad_installed_bundles() {
         while IFS= read -r app; do
             [[ -d "$app" ]] || continue
             id=$(defaults read "$app/Contents/Info" CFBundleIdentifier 2>/dev/null || true)
-            [[ -n "$id" ]] && printf '%s\n' "${id,,}"
+            [[ -n "$id" ]] && printf '%s\n' "$(to_lower "$id")"
         done < <(find "$root" -type d -name "*.app" 2>/dev/null)
     done
 }
@@ -5177,11 +5180,11 @@ launchpad_check_schema() {
 # 用法: run_launchpad_cleanup <count|preview|interactive> [--app FILTER] [--all] [--report-file FILE]
 run_launchpad_cleanup() {
     local mode="${1:-preview}"
-    local app_filter="" select_all=false report_file=""
+    local app_filter="" app_filter_lc="" select_all=false report_file=""
     shift 2>/dev/null || true
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            --app) app_filter="$2"; shift 2 ;;
+            --app) app_filter="$2"; app_filter_lc=$(to_lower "$2"); shift 2 ;;
             --all) select_all=true; shift ;;
             --report-file) report_file="$2"; shift 2 ;;
             *) shift ;;
@@ -5214,16 +5217,18 @@ run_launchpad_cleanup() {
     " 2>/dev/null) || raw=""
 
     # 过滤候选：排除 com.apple.* / 已安装 / Spotlight 确认存在；--app 为标题或 BundleID 的精确匹配
-    local candidates="" line item_id uuid type title bid
+    local candidates="" line item_id uuid type title bid bid_lc title_lc
     while IFS=$'\t' read -r item_id uuid type title bid; do
         [[ -z "$title" || -z "$bid" ]] && continue
-        [[ "${bid,,}" == com.apple.* ]] && continue
+        bid_lc=$(to_lower "$bid")
+        [[ "$bid_lc" == com.apple.* ]] && continue
         if [[ -n "$app_filter" ]]; then
-            if [[ "${title,,}" != "$app_filter" && "${bid,,}" != "$app_filter" ]]; then
+            title_lc=$(to_lower "$title")
+            if [[ "$title_lc" != "$app_filter_lc" && "$bid_lc" != "$app_filter_lc" ]]; then
                 continue
             fi
         fi
-        printf '%s\n' "$installed" | grep -qxF "${bid,,}" && continue
+        printf '%s\n' "$installed" | grep -qxF "$bid_lc" && continue
         spotlight_exists "$bid" && continue
         candidates+="${item_id}"$'\t'"${uuid}"$'\t'"${type}"$'\t'"${title}"$'\t'"${bid}"$'\n'
     done <<< "$raw"
@@ -5304,7 +5309,7 @@ run_launchpad_cleanup() {
     recheck=$(launchpad_installed_bundles)
     while IFS=$'\t' read -r item_id uuid type title bid; do
         [[ -z "$bid" ]] && continue
-        if printf '%s\n' "$recheck" | grep -qxF "${bid,,}"; then
+        if printf '%s\n' "$recheck" | grep -qxF "$(to_lower "$bid")"; then
             echo "[ERROR]  选中应用已存在或无法确认状态，未删除" >&2
             return 1
         fi
