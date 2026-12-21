@@ -3506,6 +3506,217 @@ PY
     esac
 }
 
+# 读取配置文件中 MCP 的 enabled 状态: 输出 true/false/absent
+# 用法: read_mcp_enabled_in_file <config_file> <server_id>
+read_mcp_enabled_in_file() {
+    local config_file="$1"
+    local server_id="$2"
+    [[ -n "$config_file" && -n "$server_id" && -f "$config_file" ]] || { echo "absent"; return 0; }
+
+    case "$config_file" in
+        *.json)
+            command_exists jq || { echo "absent"; return 0; }
+            local val
+            val=$(jq -r --arg id "$server_id" '
+                ((.mcpServers? // {}) + (.mcp_servers? // {}) + (if (.mcp.servers? | type) == "object" then .mcp.servers else {} end))
+                | .[$id].enabled // "absent"' "$config_file" 2>/dev/null) || val="absent"
+            [[ "$val" == "true" || "$val" == "false" ]] || val="absent"
+            echo "$val"
+            ;;
+        *.toml)
+            command_exists python3 || { echo "absent"; return 0; }
+            python3 - "$config_file" "$server_id" <<'PY' 2>/dev/null || echo absent
+import json, re, sys
+from pathlib import Path
+section_re = re.compile(r'^\s*\[mcp_servers\.(.+)\]\s*$')
+key_re = re.compile(r'^\s*enabled\s*=\s*(true|false)\s*$')
+current = None
+for line in Path(sys.argv[1]).read_text().splitlines():
+    m = section_re.match(line)
+    if m:
+        raw = m.group(1).strip()
+        try:
+            name = json.loads(raw) if raw.startswith('"') else raw
+        except Exception:
+            name = raw.strip('"')
+        current = name if name == sys.argv[2] else None
+        continue
+    if current is not None:
+        km = key_re.match(line)
+        if km:
+            print(km.group(1))
+            raise SystemExit(0)
+raise SystemExit(1)
+PY
+            ;;
+        *.yaml|*.yml)
+            local py
+            py=$(_find_python_with_yaml) || { echo "absent"; return 0; }
+            "$py" - "$config_file" "$server_id" <<'PY' 2>/dev/null || echo absent
+import sys
+from pathlib import Path
+import yaml
+data = yaml.safe_load(Path(sys.argv[1]).read_text()) or {}
+for key in ("mcp_servers", "mcpServers"):
+    block = data.get(key)
+    if isinstance(block, dict) and sys.argv[2] in block:
+        item = block[sys.argv[2]]
+        if isinstance(item, dict):
+            val = item.get("enabled", "absent")
+            print("true" if val is True else "false" if val is False else "absent")
+            raise SystemExit(0)
+raise SystemExit(1)
+PY
+            ;;
+        *) echo "absent" ;;
+    esac
+}
+
+# 设置配置文件中 MCP 的 enabled 状态 (true/false)，带备份与 dry-run 支持
+# 用法: set_mcp_enabled_in_file <config_file> <server_id> <true|false>
+set_mcp_enabled_in_file() {
+    local config_file="$1"
+    local server_id="$2"
+    local want="${3:-true}"
+    [[ "$want" == "true" || "$want" == "false" ]] || { warn_log "enabled 取值只能是 true/false: $want"; return 1; }
+    [[ -f "$config_file" ]] || { warn_log "配置文件不存在: $config_file"; return 1; }
+
+    local action="启用"
+    [[ "$want" == "false" ]] && action="禁用"
+
+    case "$config_file" in
+        *.json)
+            command_exists jq || return 1
+            # opencode v2 无 per-server enabled 语义；只写文件中已存在的容器，避免污染
+            if is_opencode_v2_config_path "$config_file"; then
+                debug_log "$config_file 是 opencode v2 配置，不支持 per-server enabled，跳过"
+                return 0
+            fi
+            local has_ms has_mps has_v2 filter="."
+            has_ms=$(jq 'has("mcpServers")' "$config_file" 2>/dev/null) || true
+            has_mps=$(jq 'has("mcp_servers")' "$config_file" 2>/dev/null) || true
+            has_v2=$(jq '(.mcp | type) == "object" and (.mcp.servers | type) == "object"' "$config_file" 2>/dev/null) || true
+            [[ "$has_ms" == "true" ]] && filter=".mcpServers = (.mcpServers // {}) | .mcpServers[\$id].enabled = \$en"
+            [[ "$has_mps" == "true" ]] && filter="$filter | .mcp_servers = (.mcp_servers // {}) | .mcp_servers[\$id].enabled = \$en"
+            [[ "$has_v2" == "true" ]] && filter="$filter | .mcp.servers = (.mcp.servers // {}) | .mcp.servers[\$id].enabled = \$en"
+            if [[ "$filter" == "." ]]; then
+                debug_log "$config_file 未发现已知 MCP 容器，跳过 enabled 写入"
+                return 0
+            fi
+            local tmp
+            tmp=$(mktemp "$(dirname "$config_file")/.aihub-enabled.XXXXXX") || return 1
+            if jq --arg id "$server_id" --argjson en "$want" "$filter" \
+                "$config_file" > "$tmp" 2>/dev/null && jq empty "$tmp" >/dev/null 2>&1; then
+                if [[ "${AI_HUB_DRY_RUN:-0}" == "1" ]]; then
+                    info_log "[dry-run] 将${action} $server_id 于 $config_file"
+                    rm -f "$tmp"
+                    return 0
+                fi
+                commit_config_file "$config_file" "$tmp" && return 0
+            fi
+            rm -f "$tmp"
+            warn_log "${action} MCP 配置失败: $config_file ($server_id)"
+            return 1
+            ;;
+        *.toml)
+            command_exists python3 || return 1
+            local py_tmp
+            py_tmp=$(mktemp "$(dirname "$config_file")/.aihub-enabled.XXXXXX") || return 1
+            if python3 - "$config_file" "$server_id" "$want" "$py_tmp" <<'PY' 2>/dev/null
+import json, re, sys
+from pathlib import Path
+cfg, sid, want, out = sys.argv[1:5]
+section_re = re.compile(r'^\[mcp_servers\.(.+)\]\s*$')
+lines = Path(cfg).read_text().splitlines()
+# 1. 定位目标段落起始行
+start = None
+for i, line in enumerate(lines):
+    m = section_re.match(line)
+    if m:
+        raw = m.group(1).strip()
+        try:
+            name = json.loads(raw) if raw.startswith('"') else raw
+        except Exception:
+            name = raw.strip('"')
+        if name == sid:
+            start = i
+            break
+if start is None:
+    raise SystemExit(1)
+# 2. 段落结束 = 下一个表头或文件尾
+end = len(lines)
+for j in range(start + 1, len(lines)):
+    if lines[j].lstrip().startswith('['):
+        end = j
+        break
+# 3. 段内替换/追加 enabled
+sec = lines[start:end]
+inserted = False
+new_sec = []
+for line in sec:
+    if re.match(r'^\s*enabled\s*=.*$', line):
+        if not inserted:
+            new_sec.append(f"enabled = {want}")
+            inserted = True
+        continue
+    new_sec.append(line)
+if not inserted:
+    new_sec.append(f"enabled = {want}")
+lines[start:end] = new_sec
+Path(out).write_text("\n".join(lines) + ("\n" if lines else ""))
+raise SystemExit(0)
+PY
+            then
+                if [[ "${AI_HUB_DRY_RUN:-0}" == "1" ]]; then
+                    info_log "[dry-run] 将${action} $server_id 于 $config_file"
+                    rm -f "$py_tmp"
+                    return 0
+                fi
+                commit_config_file "$config_file" "$py_tmp" && return 0
+            fi
+            rm -f "$py_tmp"
+            warn_log "${action} MCP 配置失败: $config_file ($server_id)"
+            return 1
+            ;;
+        *.yaml|*.yml)
+            local py
+            py=$(_find_python_with_yaml) || return 1
+            local yaml_tmp
+            yaml_tmp=$(mktemp "$(dirname "$config_file")/.aihub-enabled.XXXXXX") || return 1
+            if "$py" - "$config_file" "$server_id" "$want" "$yaml_tmp" <<'PY' 2>/dev/null
+import sys
+from pathlib import Path
+import yaml
+cfg, sid, want, out = sys.argv[1:5]
+data = yaml.safe_load(Path(cfg).read_text()) or {}
+if not isinstance(data, dict):
+    raise SystemExit(1)
+block = data.get("mcp_servers")
+if not isinstance(block, dict) or sid not in block:
+    raise SystemExit(1)
+block[sid]["enabled"] = want == "true"
+Path(out).write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False))
+raise SystemExit(0)
+PY
+            then
+                if [[ "${AI_HUB_DRY_RUN:-0}" == "1" ]]; then
+                    info_log "[dry-run] 将${action} $server_id 于 $config_file"
+                    rm -f "$yaml_tmp"
+                    return 0
+                fi
+                commit_config_file "$config_file" "$yaml_tmp" && return 0
+            fi
+            rm -f "$yaml_tmp"
+            warn_log "${action} MCP 配置失败: $config_file ($server_id)"
+            return 1
+            ;;
+        *)
+            warn_log "暂不支持修改该格式的 enabled: $config_file"
+            return 1
+            ;;
+    esac
+}
+
 filter_missing_mcp_configs_for_file() {
     local config_file="$1"
     shift
@@ -4678,6 +4889,99 @@ view_skills() {
         "${group_order[@]}"
 }
 
+# 查看 AI 客户端列表 (cli/app/autonomous 三种形态)
+# 用法: view_ai_clients [form] [--installed]
+#   form: cli | app | autonomous | all(默认全部)
+view_ai_clients() {
+    local form_filter="all"
+    local installed_only=false
+    local a
+    for a in "$@"; do
+        case "$a" in
+            cli|app|autonomous|all) form_filter="$a" ;;
+            --installed) installed_only=true ;;
+        esac
+    done
+
+    detect_tool_status "fast" "agent"
+    echo -e "\n${CYAN}AI 客户端清单${NC}"
+    local total=0 installed_cnt=0 shown=0 i
+    local cli_cnt=0 app_cnt=0 auto_cnt=0
+    for i in "${!TOOLS[@]}"; do
+        parse_tool_data "${TOOLS[$i]}" "VC"
+        [[ "$VC_cat" != "agent" ]] && continue
+        total=$((total + 1))
+        [[ "${TOOL_STATUS[$i]}" == "true" ]] && installed_cnt=$((installed_cnt + 1))
+        case "$VC_form" in
+            cli) cli_cnt=$((cli_cnt + 1)) ;;
+            app) app_cnt=$((app_cnt + 1)) ;;
+            autonomous) auto_cnt=$((auto_cnt + 1)) ;;
+        esac
+    done
+    echo -e "  共 ${total} 个客户端（已安装 ${installed_cnt}）：cli ${cli_cnt} / app ${app_cnt} / autonomous ${auto_cnt}"
+    if [[ "$form_filter" != "all" ]]; then
+        local filter_note="仅 form=${form_filter}"
+        [[ "$installed_only" == true ]] && filter_note="${filter_note}，仅已安装"
+        echo -e "  过滤: ${filter_note}"
+    fi
+    echo ""
+    for i in "${!TOOLS[@]}"; do
+        parse_tool_data "${TOOLS[$i]}" "VC"
+        [[ "$VC_cat" != "agent" ]] && continue
+        [[ "$form_filter" != "all" && "$VC_form" != "$form_filter" ]] && continue
+        if [[ "$installed_only" == true && "${TOOL_STATUS[$i]}" != "true" ]]; then continue; fi
+        shown=$((shown + 1))
+        local status="未安装"
+        [[ "${TOOL_STATUS[$i]}" == "true" ]] && status="$(get_tool_display_status "$i")"
+        printf "  %-12s %-11s %s\n" "[$VC_form]" "$VC_id" "$VC_name ${status:+ [${status}]}"
+    done
+    echo ""
+    echo -e "  提示: 指定 form=${form_filter} 共显示 ${shown} 个；安装请用 ai-hub.sh -i <id>，"
+    echo -e "  MCP 配置请用 ai-hub.sh --mcp-ensure <mcp> [客户端...]"
+}
+
+# 按客户端查询过滤配置目标 (宽松匹配: 目标名/路径包含查询词，或按工具 id/命令名/配置路径精确匹配)
+# 依赖全局 targets/names (由 collect_mcp_config_targets 填充)，过滤后覆写这两个数组
+# 用法: _filter_config_targets <req1> [req2 ...]
+_filter_config_targets() {
+    local filtered_targets=() filtered_names=()
+    local req matched i tname tpath tname_lc tpath_lc req_lc ti
+    for req in "$@"; do
+        [[ -n "$req" ]] || continue
+        matched=false
+        req_lc=$(printf '%s' "$req" | tr '[:upper:]' '[:lower:]')
+        for i in "${!targets[@]}"; do
+            tname="${names[$i]}"; tpath="${targets[$i]}"
+            # 尝试从路径/名称推断 id（宽松匹配）
+            tname_lc=$(printf '%s' "$tname" | tr '[:upper:]' '[:lower:]')
+            tpath_lc=$(printf '%s' "$tpath" | tr '[:upper:]' '[:lower:]')
+            if [[ "$tname_lc" == *"$req_lc"* || "$tname_lc" == "$req_lc" || "$tpath_lc" == *"$req_lc"* || "$req_lc" == "$tname_lc" ]]; then
+                matched=true
+            else
+                # 再按工具 id 匹配
+                for ti in "${!TOOLS[@]}"; do
+                    parse_tool_data "${TOOLS[$ti]}" "FMT"
+                    local fmt_id_lc fmt_cmd_lc fmt_name_lc fmt_conf_exp
+                    fmt_id_lc=$(printf '%s' "$FMT_id" | tr '[:upper:]' '[:lower:]')
+                    fmt_cmd_lc=$(printf '%s' "$FMT_cmd" | tr '[:upper:]' '[:lower:]')
+                    fmt_name_lc=$(printf '%s' "$FMT_name" | tr '[:upper:]' '[:lower:]')
+                    fmt_conf_exp=$(expand_path "$FMT_config")
+                    if [[ "$fmt_id_lc" == "$req_lc" || "$fmt_cmd_lc" == "$req_lc" || "$fmt_name_lc" == *"$req_lc"* ]]; then
+                        if [[ "$fmt_conf_exp" == "$(expand_path "$tpath")" || "$tname" == "$FMT_name" || "$tname_lc" == "$fmt_name_lc" ]]; then
+                            matched=true; break
+                        fi
+                    fi
+                done
+            fi
+            if [[ "$matched" == "true" ]]; then
+                config_path_in_list "$tpath" "${filtered_targets[@]}" || { filtered_targets+=("$tpath"); filtered_names+=("$tname"); }
+                matched=false
+            fi
+        done
+    done
+    targets=("${filtered_targets[@]}"); names=("${filtered_names[@]}")
+}
+
 # 非交互安装指定名称的 MCP：按名称或 id 匹配，同步配置到目标工具 + 安装包。
 # 用法: ai-hub.sh -m -i <名称或id> [目标客户端...]
 # 未指定目标时默认同步到所有已发现的支持 MCP 的客户端/profile。
@@ -4706,45 +5010,8 @@ install_mcp_by_name() {
 
     # 若指定了目标客户端，仅保留匹配目标
     if [[ -n "$requested_targets_raw" ]]; then
-        local normalized="${requested_targets_raw//,/ }" req
-        local filtered_targets=() filtered_names=()
-        for req in $normalized; do
-            [[ -n "$req" ]] || continue
-            local matched=false i
-            for i in "${!targets[@]}"; do
-                local tname="${names[$i]}" tpath="${targets[$i]}"
-                local tid=""
-                # 尝试从路径/名称推断 id（宽松匹配）
-                local req_lc tname_lc tpath_lc
-                req_lc=$(printf '%s' "$req" | tr '[:upper:]' '[:lower:]')
-                tname_lc=$(printf '%s' "$tname" | tr '[:upper:]' '[:lower:]')
-                tpath_lc=$(printf '%s' "$tpath" | tr '[:upper:]' '[:lower:]')
-                if [[ "$tname_lc" == *"$req_lc"* || "$tname_lc" == "$req_lc" || "$tpath_lc" == *"$req_lc"* || "$req_lc" == "$tname_lc" ]]; then
-                    matched=true
-                else
-                    # 再按工具 id 匹配
-                    local ti
-                    for ti in "${!TOOLS[@]}"; do
-                        parse_tool_data "${TOOLS[$ti]}" "FMT"
-                        local fmt_id_lc fmt_cmd_lc fmt_name_lc fmt_conf_exp
-                        fmt_id_lc=$(printf '%s' "$FMT_id" | tr '[:upper:]' '[:lower:]')
-                        fmt_cmd_lc=$(printf '%s' "$FMT_cmd" | tr '[:upper:]' '[:lower:]')
-                        fmt_name_lc=$(printf '%s' "$FMT_name" | tr '[:upper:]' '[:lower:]')
-                        fmt_conf_exp=$(expand_path "$FMT_config")
-                        if [[ "$fmt_id_lc" == "$req_lc" || "$fmt_cmd_lc" == "$req_lc" || "$fmt_name_lc" == *"$req_lc"* ]]; then
-                            if [[ "$fmt_conf_exp" == "$(expand_path "$tpath")" || "$tname" == "$FMT_name" || "$tname_lc" == "$fmt_name_lc" ]]; then
-                                matched=true; break
-                            fi
-                        fi
-                    done
-                fi
-                if [[ "$matched" == "true" ]]; then
-                    config_path_in_list "$tpath" "${filtered_targets[@]}" || { filtered_targets+=("$tpath"); filtered_names+=("$tname"); }
-                    matched=false
-                fi
-            done
-        done
-        targets=("${filtered_targets[@]}"); names=("${filtered_names[@]}")
+        local normalized="${requested_targets_raw//,/ }"
+        _filter_config_targets $normalized
     fi
 
     [[ ${#targets[@]} -eq 0 ]] && { echo -e "${RED}[失败] 未发现匹配的支持 MCP 写入的工具/profile 配置${NC}" >&2; return 1; }
@@ -4768,6 +5035,118 @@ install_mcp_by_name() {
     done
     for id in "${selected_ids[@]}"; do install_mcp_server_package "$id"; done
     echo -e "${GREEN}[已安装] MCP '$found_name' 安装完成。${NC}"
+}
+
+# 确保 MCP 在指定/全部客户端配置中的启用状态（自动检测安装 + 配置缺失补写 + 已禁用启用）
+# 用法: ai-hub.sh --mcp-ensure <MCP id或名称> [客户端...] [--enable|--disable]
+#   默认 --enable:  配置缺失→写入(启用)；已存在但禁用→启用；已启用→无操作
+#   --disable:     已启用→禁用；缺失→跳过
+# 未指定客户端时处理所有已发现的支持 MCP 写入的客户端/profile。
+ensure_mcp_state() {
+    local query="$1"; shift || true
+    local mode="enable"
+    local requested_targets_raw=""
+    local arg
+    for arg in "$@"; do
+        case "$arg" in
+            --enable) mode="enable" ;;
+            --disable) mode="disable" ;;
+            *) requested_targets_raw+="$arg " ;;
+        esac
+    done
+    requested_targets_raw="${requested_targets_raw% }"
+
+    # 1. 解析 MCP id
+    local found_id="" found_name="" m id name rest
+    for m in "${mcp_servers[@]}"; do
+        id="${m%%:*}"; rest="${m#*:}"; name="${rest%%:*}"
+        if [[ "$id" == "$query" || "$name" == "$query" ]]; then
+            found_id="$id"; found_name="$name"; break
+        fi
+    done
+    if [[ -z "$found_id" ]]; then
+        echo -e "${RED}[失败] 未找到名称/id 为 '$query' 的 MCP 服务器。可用: ai-hub.sh -m${NC}" >&2
+        return 1
+    fi
+
+    # 2. 收集配置目标 (全部已安装客户端，或按查询过滤)
+    local targets=() names=() _cname _cconf
+    while IFS=$'\t' read -r _cname _cconf; do
+        [[ -n "$_cname" && -n "$_cconf" ]] || continue
+        config_path_in_list "$_cconf" "${targets[@]}" && continue
+        targets+=("$_cconf"); names+=("$_cname")
+    done < <(collect_mcp_config_targets)
+    if [[ -n "$requested_targets_raw" ]]; then
+        local normalized="${requested_targets_raw//,/ }"
+        _filter_config_targets $normalized
+    fi
+    [[ ${#targets[@]} -eq 0 ]] && { echo -e "${RED}[失败] 未发现匹配的支持 MCP 写入的工具/profile 配置${NC}" >&2; return 1; }
+
+    # 3. 环境与配置准备
+    local selected_ids=("$found_id")
+    filter_mcps_by_env selected_ids
+    [[ ${#selected_ids[@]} -eq 0 ]] && { echo -e "${RED}[失败] MCP '$found_name' 不适用于当前环境${NC}" >&2; return 1; }
+
+    local selected_configs=() conf
+    for id in "${selected_ids[@]}"; do
+        prepare_mcp_server_if_needed "$id"
+        conf=$(get_server_config "$id")
+        [[ -n "$conf" ]] && selected_configs+=("$id:$conf")
+    done
+    [[ ${#selected_configs[@]} -gt 0 ]] || { echo -e "${RED}[失败] 未匹配到可同步的 MCP 配置${NC}" >&2; return 1; }
+
+    local mode_desc="确保启用"
+    [[ "$mode" == "disable" ]] && mode_desc="确保禁用"
+    echo -e "${YELLOW}将把 MCP '$found_name' ${mode_desc}于 ${#targets[@]} 个工具/profile 配置（缺失补写，已禁用自动启用）${NC}"
+
+    # 4. 逐目标处理
+    local added=0 enabled=0 disabled=0 skipped=0 failed=0
+    local i cur_state
+    for i in "${!targets[@]}"; do
+        local tpath="${targets[$i]}" tname="${names[$i]}"
+        cur_state=$(read_mcp_enabled_in_file "$tpath" "$found_id")
+        if [[ "$cur_state" == "absent" ]]; then
+            if [[ "$mode" == "enable" ]]; then
+                echo -ne "   -> $tname: 配置缺失，写入 ... "
+                if add_all_mcp_configs_to_file "$tpath" "${selected_configs[@]}"; then
+                    # TOML add 不写 enabled，补一次显式启用（JSON/YAML add 已自带 enabled=true）
+                    case "$tpath" in
+                        *.toml) set_mcp_enabled_in_file "$tpath" "$found_id" true || true ;;
+                    esac
+                    echo "成功"; added=$((added + 1))
+                else
+                    echo "失败"; failed=$((failed + 1))
+                fi
+            else
+                debug_log "$tname: 配置缺失，--disable 跳过"
+                skipped=$((skipped + 1))
+            fi
+        elif [[ "$mode" == "enable" && "$cur_state" == "false" ]]; then
+            echo -ne "   -> $tname: 已禁用，启用 ... "
+            if set_mcp_enabled_in_file "$tpath" "$found_id" true; then
+                echo "成功"; enabled=$((enabled + 1))
+            else
+                echo "失败"; failed=$((failed + 1))
+            fi
+        elif [[ "$mode" == "disable" && "$cur_state" == "true" ]]; then
+            echo -ne "   -> $tname: 已启用，禁用 ... "
+            if set_mcp_enabled_in_file "$tpath" "$found_id" false; then
+                echo "成功"; disabled=$((disabled + 1))
+            else
+                echo "失败"; failed=$((failed + 1))
+            fi
+        else
+            debug_log "$tname: 状态无需调整 ($cur_state)"
+            skipped=$((skipped + 1))
+        fi
+    done
+
+    # 5. 安装缺失的 MCP 包
+    for id in "${selected_ids[@]}"; do install_mcp_server_package "$id"; done
+
+    echo -e "${GREEN}[完成] MCP '$found_name' ${mode_desc}: 新增 $added，启用 $enabled，禁用 $disabled，跳过 $skipped，失败 $failed${NC}"
+    [[ "$failed" -gt 0 ]] && return 1
+    return 0
 }
 
 # 非交互安装指定名称的 Skill：按名称或 id 匹配。
@@ -4903,6 +5282,11 @@ show_help() {
     echo "    $0 -s, --skills   # 只读查看 Skills 技能（按分组显示，默认）"
     echo "    $0 -m -i [名称]   # 安装 MCP：带名称=非交互安装指定；无名称=交互勾选"
     echo "    $0 -s -i [名称]   # 安装 Skill：带名称=非交互安装指定；无名称=交互勾选"
+    echo "    $0 --list-clients [--form cli|app|autonomous] [--installed]"
+    echo "                                      # 查看 AI 客户端清单（默认全部形态）"
+    echo "    $0 --mcp-ensure <MCP> [客户端...] [--enable|--disable]"
+    echo "                                      # 确保 MCP 启用状态：自动检测安装，"
+    echo "                                      # 配置缺失补写，已禁用自动启用；默认 --enable"
     echo "    $0 -d, --docs     # 直接进入 AI 文档管理"
     echo ""
     echo "  非交互式批量配置:"
@@ -5219,6 +5603,8 @@ main() {
     local do_batch=false; local do_install=false; local batch_tags=""; local targets_raw=""
     local remove_mcp_ids=""; local rollback_target=""
     local rebuild_cache=false sync_skills_target=""
+    local ensure_mcp_flag=false; local mcp_ensure_mode="enable"
+    local list_clients_flag=false; local clients_form=""; local clients_installed_only=false
     local positional_args=()
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -5240,6 +5626,14 @@ main() {
             -h|--help) want_help=true ;;
             --validate) do_validate=true ;;
             --rebuild-cache) rebuild_cache=true ;;
+            --mcp-ensure) ensure_mcp_flag=true ;;
+            --enable) mcp_ensure_mode="enable" ;;
+            --disable) mcp_ensure_mode="disable" ;;
+            --list-clients) list_clients_flag=true ;;
+            --form)
+                [[ -n "${2:-}" ]] || { error_log "--form 缺少参数 (cli|app|autonomous|all)"; return 2; }
+                clients_form="$2"; shift ;;
+            --installed) clients_installed_only=true ;;
             --sync-skills)
                 [[ -n "${2:-}" && "${2:0:1}" != "-" ]] || { error_log "--sync-skills 需要目标客户端"; return 2; }
                 sync_skills_target="$2"; shift ;;
@@ -5293,7 +5687,7 @@ main() {
     fi
     init_config || return 1
 
-    if [[ -n "$targets_raw" && "$do_batch" == false && "$do_install" == false && -z "$rollback_target" && -z "$op" && -z "$dm" ]]; then
+    if [[ -n "$targets_raw" && "$do_batch" == false && "$do_install" == false && "$ensure_mcp_flag" == false && -z "$rollback_target" && -z "$op" && -z "$dm" ]]; then
         error_log "提供了目标参数但在非交互模式下必须搭配动作参数 (如 -i, -u, --batch-apply, --rollback 等)"
         exit 2
     fi
@@ -5377,6 +5771,16 @@ main() {
                 fi ;;
             "docs") manage_ai_docs ;;
         esac
+    elif [[ "$ensure_mcp_flag" == true ]]; then
+        [[ -n "$op$dm" ]] && { error_log "--mcp-ensure 不能与 -u/-m 等动作同用"; exit 2; }
+        [[ -n "$tgt" ]] || { error_log "--mcp-ensure 需要 <MCP id或名称> [客户端...]"; exit 2; }
+        ensure_mcp_state "$tgt" "${positional_args[@]:1}" "--${mcp_ensure_mode}"
+        exit $?
+    elif [[ "$list_clients_flag" == true ]]; then
+        [[ -z "$op$dm" && "$do_batch" == false && "$do_install" == false && -z "$remove_mcp_ids" && -z "$rollback_target" ]] || {
+            error_log "--list-clients 不能与其他动作同用"; exit 2; }
+        view_ai_clients "${clients_form:-all}" ${clients_installed_only:+--installed}
+        exit 0
     elif [[ "$dm_select" == true ]]; then
         # -i [名称]：带名称时非交互安装该工具；不带名称时保持 --install 语义
         if [[ -n "$install_name" ]]; then
