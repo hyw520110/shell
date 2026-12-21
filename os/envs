@@ -123,6 +123,43 @@ restore_rc() {
     info "已恢复: $backup → $rc"
 }
 
+# ── 写后语法校验 ─────────────────────────────────────────────────────────────
+# rc 文件写入后语法校验: zshrc/zprofile 用 zsh -n, 其余用 bash -n;
+# 校验失败时自动回滚到最近备份, 防止损坏的 rc 让所有新终端无法启动
+validate_rc() {
+    local rc="$1"
+    local checker
+    case "$rc" in
+        *.zshrc|*.zprofile) command -v zsh >/dev/null 2>&1 && checker="zsh -n" ;;
+        *) command -v bash >/dev/null 2>&1 && checker="bash -n" ;;
+    esac
+    [[ -n "$checker" ]] || return 0
+    if ! $checker "$rc" >/dev/null 2>&1; then
+        warn "rc 文件语法校验失败: $rc — 自动回滚"
+        local backup
+        backup=$(ls -t "${rc}.backup."* 2>/dev/null | head -1)
+        if [[ -n "$backup" && -f "$backup" ]]; then
+            cp "$backup" "$rc"
+            warn "已回滚到备份: $backup"
+            return 1
+        fi
+        warn "无可用备份，请手动修复: $rc"
+        return 1
+    fi
+    return 0
+}
+
+# ── 安全写回 rc ─────────────────────────────────────────────────────────────
+# 统一写回出口: 先备份 → 原子替换 → 语法校验 → 失败自动回滚
+# 用法: write_rc_safely <tmp_file> <rc_file>
+write_rc_safely() {
+    local tmp="$1" rc="$2"
+    [[ -f "$tmp" ]] || { warn "候选文件缺失: $tmp"; return 1; }
+    backup_rc "$rc" || true
+    mv "$tmp" "$rc"
+    validate_rc "$rc"
+}
+
 # ── 列出所有变量 ───────────────────────────────────────────────────────────
 list_vars() {
     local rc="${1:-$(resolve_rc)}"
@@ -216,7 +253,7 @@ move_path_to_end() {
         echo "$l"
     done < "$rc" > "$tmp"
     echo "$path_line" >> "$tmp"
-    mv "$tmp" "$rc"
+    write_rc_safely "$tmp" "$rc"
     # 静默执行：PATH 后置是内部簿记细节，不占输出（多次 add 时也不重复提示）
 }
 
@@ -310,7 +347,7 @@ add_var() {
     fi
     
     # 替换原文件
-    mv "$tmp" "$rc"
+    write_rc_safely "$tmp" "$rc"
 
     local path_changed=false
     if ensure_path_for_env_var "$key" "$value" "$rc" "$first_old_value"; then
@@ -434,7 +471,7 @@ ensure_path_entry() {
         changed=true
     fi
 
-    mv "$tmp" "$rc"
+    write_rc_safely "$tmp" "$rc"
 
     if $changed; then
         info "已更新 PATH: $desired"
@@ -517,7 +554,7 @@ remove_var() {
         fi
     done < "$rc"
     
-    mv "$tmp" "$rc"
+    write_rc_safely "$tmp" "$rc"
     
     # 移除变量后，同步清理 PATH 中的派生条目 ($KEY/bin, $KEY)
     if $removed && ! is_path_var "$key"; then
@@ -536,7 +573,7 @@ remove_var() {
                         echo "$l" >> "$tmp2"
                     fi
                 done < "$rc"
-                mv "$tmp2" "$rc"
+                write_rc_safely "$tmp2" "$rc"
                 info "已从 PATH 清理派生条目: $key"
             fi
         fi
@@ -775,6 +812,10 @@ dedup_all() {
             continue
         fi
         
+        # 跨行断开的 PATH 定义会在文件里留下孤立引号行; 单独成行的引号不是
+        # 合法 shell, 合并时直接丢弃 (否则写回后 rc 语法损坏, source 全部报错)
+        [[ "$line" == "\"" || "$line" == "'" ]] && continue
+
         # 保存非 PATH 行
         other_lines+=("$line")
     done < "$rc"
@@ -833,7 +874,7 @@ dedup_all() {
         echo "$line" >> "$tmp"
     done
     
-    mv "$tmp" "$rc"
+    write_rc_safely "$tmp" "$rc"
     move_path_to_end "$rc"
     echo ""
     info "已完成合并，$path_count 个 PATH 定义合并为 1 个"
@@ -947,7 +988,7 @@ repair_path() {
             echo "$line" >> "$tmp"
         fi
     done < "$rc"
-    mv "$tmp" "$rc"
+    write_rc_safely "$tmp" "$rc"
     move_path_to_end "$rc"
     
     echo ""
