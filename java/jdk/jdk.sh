@@ -201,6 +201,9 @@ fetch_latest_packages() {
 # JDK 8 的 java_version 为 [1,8,0,x] (首位 1), 需特判
 pick_latest_package() {
     local major="$1" out=""
+    if ! command -v python3 >/dev/null 2>&1; then
+        return 0  # 无 python3: 静默回退, 由调用方走固定表
+    fi
     out=$(printf '%s' "$AZUL_JSON" | python3 -c '
 import json, sys
 major = int(sys.argv[1])
@@ -385,6 +388,9 @@ install_jdk_from_url() {
 
     deploy_jdk "$version" "$extract_dir"
     rm -rf "$temp_dir" 2>/dev/null || true
+
+    # 自验证
+    verify_state
 }
 
 # Download with integrity check
@@ -424,9 +430,9 @@ cleanup_old_builds() {
     for d in "$INSTALL_DIR"/jdk-"$major".*; do
         [[ -e "$d" ]] || [[ -L "$d" ]] || continue
         [[ "$d" = "$INSTALL_DIR/jdk-$major" ]] && continue
-        # 目录名解析构建号: jdk-21.0.2.jdk → 21.0.2
+        # 目录名解析构建号: jdk-21.0.2.jdk → 21.0.2 (%.* 最短匹配只剥 .jdk 后缀)
         build="${d##*$INSTALL_DIR/jdk-$major.}"
-        build="${build%%.*}"
+        build="${build%.*}"
         build="$major.$build"
         if [[ "$build" != "$new_build" ]]; then
             if rm -rf "$d" 2>/dev/null; then
@@ -456,6 +462,9 @@ update_jdk() {
 
     # 更新成功后清理旧构建
     cleanup_old_builds "$version" "$new_build"
+
+    # 自验证 (含同主版本残留检查)
+    verify_state "$version"
 }
 
 # ---------------------------------------------------------------------------
@@ -463,6 +472,9 @@ update_jdk() {
 # ---------------------------------------------------------------------------
 
 cmd_check() {
+    if ! command -v python3 >/dev/null 2>&1; then
+        log "警告: 未安装 python3，元数据解析不可用，将使用固定版本表 (仅支持 8/11/17/21)"
+    fi
     if ! fetch_latest_packages; then
         log "警告: Azul 元数据 API 不可用，仅显示已安装版本"
     fi
@@ -501,6 +513,9 @@ cmd_check() {
 # ---------------------------------------------------------------------------
 
 cmd_update() {
+    if ! command -v python3 >/dev/null 2>&1; then
+        log "警告: 未安装 python3，元数据解析不可用，将使用固定版本表 (仅支持 8/11/17/21)"
+    fi
     if ! fetch_latest_packages; then
         log "警告: Azul 元数据 API 不可用，将使用固定版本表 (可能非最新)"
     fi
@@ -688,8 +703,71 @@ cmd_uninstall() {
     cleanup_shell_rc "$major"
 
     log "JDK $major 卸载完成"
+
+    # 自验证
+    verify_state "$major"
+
     if [[ -x "$SCRIPT_DIR/switch-java.sh" ]]; then
         log "提示: 运行 $SCRIPT_DIR/switch-java.sh -l 查看剩余版本"
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# 自验证: 脚本变更后自行验证关键状态并输出结论 (不依赖外部工具)
+# ---------------------------------------------------------------------------
+
+verify_state() {
+    local remove_major="${1:-}"
+    local found=0 major build dir jh ver rc_file jh_line
+    echo ""
+    echo "---- 验证 ----"
+    # 1. 剩余已安装版本 java 可用
+    while IFS='|' read -r major build dir; do
+        found=1
+        jh="$(get_real_java_home "$dir")"
+        if [[ -x "$jh/bin/java" ]]; then
+            ver="$("$jh/bin/java" -version 2>&1 | head -1)"
+            echo "  [OK] JDK $major 可用: $ver"
+        else
+            echo "  [WARN] JDK $major 目录存在但 java 不可用: $dir"
+        fi
+    done < <(installed_versions "$INSTALL_DIR")
+    [[ "$found" -eq 0 ]] && echo "  [WARN] 无已安装的 JDK"
+    # 2. 指定主版本无残留 (uninstall/清理后); 排除 current 链接指向的目录 (新构建)
+    if [[ -n "$remove_major" ]]; then
+        local d leftover="" cur_target=""
+        if [[ -L "$INSTALL_DIR/jdk-$remove_major" ]]; then
+            cur_target="$(readlink "$INSTALL_DIR/jdk-$remove_major" 2>/dev/null || true)"
+            [[ "$cur_target" != /* ]] && cur_target="$INSTALL_DIR/$cur_target"
+        fi
+        for d in "$INSTALL_DIR"/jdk-"$remove_major".*; do
+            [[ -e "$d" ]] || [[ -L "$d" ]] || continue
+            [[ "$d" = "$cur_target" ]] && continue
+            leftover="$leftover $(basename "$d")"
+        done
+        if [[ -z "$leftover" ]]; then
+            echo "  [OK] JDK $remove_major 无残留"
+        else
+            echo "  [WARN] JDK $remove_major 残留: $leftover"
+        fi
+    fi
+    # 3. shell rc 中 JAVA_HOME 指向有效目录
+    if [ -n "${ZSH_VERSION:-}" ] || [ -f "$HOME/.zshrc" ]; then
+        rc_file="$HOME/.zshrc"
+    else
+        rc_file="$HOME/.bashrc"
+    fi
+    if [ -f "$rc_file" ]; then
+        jh_line="$(grep -E '^[[:space:]]*export[[:space:]]{1,}JAVA_HOME=' "$rc_file" | head -1 || true)"
+        if [[ -n "$jh_line" ]]; then
+            jh="${jh_line#*JAVA_HOME=\"}"
+            jh="${jh%%\"*}"
+            if [ -d "$jh" ]; then
+                echo "  [OK] JAVA_HOME 配置有效: $jh"
+            else
+                echo "  [WARN] JAVA_HOME 指向不存在目录: $jh (请手动修正或 source 后验证)"
+            fi
+        fi
     fi
 }
 
