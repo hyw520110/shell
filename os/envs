@@ -96,6 +96,28 @@ EOF
     exit 0
 }
 
+# 预检辅助: rc 中变量当前 export 值 (无定义输出空串)
+rc_get_var_value() {
+    local rc="$1" key="$2" line
+    line=$(grep -E "^export[[:space:]]+${key}=" "$rc" 2>/dev/null | head -1) || true
+    [[ -z "$line" ]] && return 0
+    extract_line_value "$line"
+}
+
+# 预检辅助: 变量定义出现次数
+rc_count_var_defs() {
+    local rc="$1" key="$2"
+    grep -cE "^export[[:space:]]+${key}=" "$rc" 2>/dev/null || true
+}
+
+# 预检辅助: PATH 行是否已包含某条目
+rc_path_has_entry() {
+    local rc="$1" entry="$2" path_line
+    path_line=$(grep -E '^export[[:space:]]+PATH=' "$rc" 2>/dev/null | head -1) || true
+    [[ -n "$path_line" ]] || return 1
+    printf '%s' "$path_line" | grep -qF -- "$entry"
+}
+
 # ── 备份 ──────────────────────────────────────────────────────────────────
 backup_rc() {
     local rc="${1:-$(resolve_rc)}"
@@ -285,14 +307,30 @@ add_var() {
     value="${value%\'}"
     value="${value#\'}"
     
+    # 检测是否是 PATH 类变量
+    local is_path
+    is_path_var "$key" && is_path=true || is_path=false
+
+    # 预检: 已存在且值相同、无重复定义、PATH 派生条目已就位 → 不编辑不备份
+    if [[ -f "$rc" ]]; then
+        local cur_val cur_count desired_entry
+        cur_val=$(rc_get_var_value "$rc" "$key")
+        cur_count=$(rc_count_var_defs "$rc" "$key")
+        desired_entry=$(infer_path_entry_for_env_var "$key" "$value" || true)
+        if [[ "$cur_val" == "$value" && "$cur_count" == 1 ]]; then
+            if $is_path || [[ -z "$desired_entry" ]] || rc_path_has_entry "$rc" "$desired_entry"; then
+                info "变量已存在且值相同，跳过: $key=$value"
+                auto_fix_path "$rc"
+                move_path_to_end "$rc"
+                return 0
+            fi
+        fi
+    fi
+
     info "添加/更新: $key=$value (文件: $rc)"
     
     # 确保文件存在
     touch "$rc"
-    
-    # 检测是否是 PATH 类变量
-    local is_path
-    is_path_var "$key" && is_path=true || is_path=false
     
     # 临时文件
     local tmp
