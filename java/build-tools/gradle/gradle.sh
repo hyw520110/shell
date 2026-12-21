@@ -539,10 +539,12 @@ uninstall_gradle() {
         return 0
     fi
 
-    # 删除安装目录
+    # 删除安装目录 (失败不中断: 仍要继续清理 shell 配置)
     if [ -d "$INSTALL_DIR" ]; then
         info "删除安装目录: $INSTALL_DIR"
-        rm -rf "$INSTALL_DIR"
+        if ! rm -rf "$INSTALL_DIR" 2>/dev/null; then
+            warn "删除安装目录失败 (权限或文件被占用): $INSTALL_DIR — 继续清理 shell 配置"
+        fi
     else
         warn "安装目录不存在: $INSTALL_DIR"
     fi
