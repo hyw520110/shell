@@ -208,6 +208,28 @@ get_shell_config_file() {
     esac
 }
 
+# 读取 rc 文件中变量的当前 export 值（不存在则输出空串）
+rc_var_current_value() {
+    local rc="$1" key="$2" line value
+    line=$(grep -E "^export[[:space:]]+${key}=" "$rc" 2>/dev/null | head -1) || true
+    [[ -z "$line" ]] && return 0
+    value="${line#*=}"
+    value="${value#\"}"
+    value="${value%\"}"
+    value="${value#\'}"
+    value="${value%\'}"
+    printf '%s' "$value"
+}
+
+# 编辑前备份一次：整轮运行共用一份备份；本脚本不管理备份文件的数量
+backup_once() {
+    local rc="$1"
+    [[ -f "$rc" ]] || return 0
+    local backup="${rc}.backup.$(date +%Y%m%d_%H%M%S)"
+    cp "$rc" "$backup"
+    info "已备份: $rc → $backup"
+}
+
 # 解析命令行参数
 parse_arguments() {
     while [[ $# -gt 0 ]]; do
@@ -458,7 +480,28 @@ configure_shell() {
 
     # envs 脚本（与本脚本同仓库: <repo>/os/envs；gradle.sh 位于 java/build-tools/gradle/）
     local envs_script="$SCRIPT_DIR/../../../os/envs"
-    if [ ! -f "$envs_script" ]; then
+
+    # 幂等预检: 变量与 PATH 均已是目标值 → 不修改、不备份 (重复执行脚本无副作用)
+    local gradle_home_target="$INSTALL_DIR/gradle-current"
+    local cur_home cur_gugh path_line
+    cur_home=$(rc_var_current_value "$config_file" GRADLE_HOME)
+    cur_gugh=$(rc_var_current_value "$config_file" GRADLE_USER_HOME)
+    path_line=$(grep -E '^export[[:space:]]+PATH=' "$config_file" 2>/dev/null | head -1) || true
+    if [ "$cur_home" = "$gradle_home_target" ] && [ "$cur_gugh" = "$GRADLE_USER_HOME" ] && printf '%s' "$path_line" | grep -qF '$GRADLE_HOME/bin'; then
+        info "Gradle 环境变量已是目标配置，跳过 (无修改无备份)"
+        return 0
+    fi
+
+    # 整轮只备份一份: 编辑前统一备份, 后续 envs 写盘点不再各自备份
+    backup_once "$config_file"
+
+    if [ -f "$envs_script" ]; then
+        # envs add: 更新变量；GRADLE_HOME 还会自动把 \$GRADLE_HOME/bin 并入统一 PATH 行（去重）
+        # ENVS_NO_BACKUP=1: 本轮已备份过, envs 内部写盘点跳过备份
+        ENVS_NO_BACKUP=1 "$envs_script" add GRADLE_HOME="$gradle_home_target" "$config_file"
+        ENVS_NO_BACKUP=1 "$envs_script" add GRADLE_USER_HOME="$GRADLE_USER_HOME" "$config_file"
+        info "Gradle环境变量已配置 (PATH 已合并进统一行)"
+    else
         warn "未找到 ${envs_script}，回退手动写入配置块"
         cat >> "$config_file" <<EOF
 
@@ -468,13 +511,7 @@ export PATH=\$GRADLE_HOME/bin:\$PATH
 export GRADLE_USER_HOME=$GRADLE_USER_HOME
 EOF
         info "Gradle环境变量已配置（legacy 回退模式）"
-        return 0
     fi
-
-    # envs add: 更新变量；GRADLE_HOME 还会自动把 \$GRADLE_HOME/bin 并入统一 PATH 行（去重）
-    "$envs_script" add GRADLE_HOME="$INSTALL_DIR/gradle-current" "$config_file"
-    "$envs_script" add GRADLE_USER_HOME="$GRADLE_USER_HOME" "$config_file"
-    info "Gradle环境变量已配置 (PATH 已合并进统一行)"
 }
 
 # 验证安装
@@ -514,9 +551,17 @@ uninstall_gradle() {
     local config_file envs_script
     config_file=$(get_shell_config_file)
     envs_script="$SCRIPT_DIR/../../../os/envs"
-    if [ -f "$envs_script" ]; then
-        "$envs_script" remove GRADLE_HOME "$config_file" 2>/dev/null || true
-        "$envs_script" remove GRADLE_USER_HOME "$config_file" 2>/dev/null || true
+    local cur_home cur_gugh
+    cur_home=$(rc_var_current_value "$config_file" GRADLE_HOME)
+    cur_gugh=$(rc_var_current_value "$config_file" GRADLE_USER_HOME)
+    if [[ -z "$cur_home" && -z "$cur_gugh" ]]; then
+        # 幂等: rc 中已无 Gradle 变量 → 无需清理、不备份
+        info "Shell配置中无 Gradle 变量，跳过清理"
+    elif [ -f "$envs_script" ]; then
+        # 整轮只备份一份, envs 内部写盘点不再各自备份
+        backup_once "$config_file"
+        ENVS_NO_BACKUP=1 "$envs_script" remove GRADLE_HOME "$config_file" 2>/dev/null || true
+        ENVS_NO_BACKUP=1 "$envs_script" remove GRADLE_USER_HOME "$config_file" 2>/dev/null || true
         info "Shell配置已清理 (变量 + PATH 派生条目)"
     else
         # legacy: 删除旧配置块

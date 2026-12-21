@@ -99,6 +99,11 @@ EOF
 # ── 备份 ──────────────────────────────────────────────────────────────────
 backup_rc() {
     local rc="${1:-$(resolve_rc)}"
+    # 调用方本轮已自行备份 (ENVS_NO_BACKUP=1): 不再重复建备份;
+    # 校验失败时 validate_rc 仍可回滚到调用方/历史留下的最新备份
+    if [[ "${ENVS_NO_BACKUP:-}" == "1" || "${ENVS_NO_BACKUP:-}" == "true" ]]; then
+        return 0
+    fi
     local backup="${rc}.backup.$(date +%Y%m%d_%H%M%S)"
     if [[ -f "$rc" ]]; then
         # 只保留一份滚动备份: 一次操作常多次写盘 (变量更新 + PATH 合并),
