@@ -116,15 +116,19 @@ bash init/init_kernel.sh
 # 修复 SSH 文件权限
 ./sshm -R
 
-# 直连 IP；会自动探测 22/2222 端口
+# 直连 IP；会自动探测 22/8022/2222 端口（含 Termux 8022）
 ./sshm sky@192.168.0.105
 
 # IP 后两段简写，默认展开为 192.168.0.105
 ./sshm sky@0.105
 SSHM_IP_PREFIX=192.168 ./sshm 0.105
+
+# 手机/设备重启后 IP 变化时，扫描局域网可达 SSH 端口
+./sshm scan 8022
+./sshm scan 8022 192.168.0.0/24
 ```
 
-SSH 管理使用 `sshm`。交互列表支持输入编号或 Host 名称，直接执行 `sshm NAME` 按名称连接。INI 导入需要 Python 3，仅导入主机、用户、端口和密钥路径；同名 Host（忽略大小写）跳过，重复导入不重复写入。新增条目放在已有 Host/Match 块前、全局选项后，避免排在通配 Host 之后而丢失优先级。导入前自动备份 SSH config，原 INI 保留，密码字段不会导入或输出。`.pub` 路径仅在对应私钥存在时转换为私钥路径。Include 文件中的同名 Host 需自行核对。
+SSH 管理使用 `sshm`。交互列表支持输入编号或 Host 名称，直接执行 `sshm NAME` 按名称连接。直连 IPv4 会自动探测 `22/8022/2222`（可用 `SSHM_PROBE_PORTS` 覆盖）；若 `~/.ssh/config` 已为该 IP 配置了 `User`/`Port` 会优先复用。`scan` 用于设备（如 Termux 手机上）重启后 IP 变化的场景，可按端口/网段扫描并选择连接；用户名需明确指定（Termux 可用 `whoami` 查看）。INI 导入需要 Python 3，仅导入主机、用户、端口和密钥路径；同名 Host（忽略大小写）跳过，重复导入不重复写入。新增条目放在已有 Host/Match 块前、全局选项后，避免排在通配 Host 之后而丢失优先级。导入前自动备份 SSH config，原 INI 保留，密码字段不会导入或输出。`.pub` 路径仅在对应私钥存在时转换为私钥路径。Include 文件中的同名 Host 需自行核对。
 
 ### 网络脚本
 

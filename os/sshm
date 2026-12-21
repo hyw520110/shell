@@ -21,6 +21,7 @@ REACHABLE_TIMEOUT=1
 CONFIG_RESOLVE_TIMEOUT=1
 TEST_LOGIN_TIMEOUT=30
 SSHM_IP_PREFIX="${SSHM_IP_PREFIX:-192.168}"  # 两段 IP 简写的默认前缀
+SSHM_PROBE_PORTS="${SSHM_PROBE_PORTS:-22 8022 2222}"  # 直连 IP 时自动探测的端口顺序
 
 resolve_script_path() {
     local source="${BASH_SOURCE[0]}"
@@ -524,6 +525,171 @@ normalize_ip_shorthand() {
     printf '%s\n' "$target"
 }
 
+get_probe_ports() {
+    local raw_ports="${1:-$SSHM_PROBE_PORTS}"
+    local p seen=" "
+    local -a ports=()
+    for p in $raw_ports; do
+        [[ "$p" =~ ^[0-9]+$ ]] || continue
+        (( p >= 1 && p <= 65535 )) || continue
+        [[ "$seen" == *" $p "* ]] && continue
+        seen+="$p "
+        ports+=("$p")
+    done
+    # 保底：至少探测常见端口
+    if [[ ${#ports[@]} -eq 0 ]]; then
+        ports=(22 8022 2222)
+    fi
+    printf '%s\n' "${ports[@]}"
+}
+
+is_private_ipv4() {
+    local host="$1"
+    [[ "$host" =~ ^10\. ]] && return 0
+    [[ "$host" =~ ^192\.168\. ]] && return 0
+    [[ "$host" =~ ^172\.(1[6-9]|2[0-9]|3[0-1])\. ]] && return 0
+    return 1
+}
+
+get_local_ipv4_prefixes() {
+    {
+        if command -v ipconfig >/dev/null 2>&1; then
+            ipconfig getifaddr en0 2>/dev/null || true
+            ipconfig getifaddr en1 2>/dev/null || true
+        fi
+        if command -v ip >/dev/null 2>&1; then
+            ip -4 -o addr show 2>/dev/null | awk '{print $4}' | sed 's#/.*##' || true
+        fi
+        if command -v ifconfig >/dev/null 2>&1; then
+            ifconfig 2>/dev/null | awk '/inet / && $2 != "127.0.0.1" {print $2}' || true
+        fi
+    } | awk -F. 'NF==4 {print $1"."$2"."$3}' | awk '!seen[$0]++'
+}
+
+collect_scan_candidates() {
+    local cidr_hint="$1"
+    local host ip prefix
+    # 1) arp 缓存（最快）
+    if command -v arp >/dev/null 2>&1; then
+        arp -a 2>/dev/null | sed -n 's/.*(\([0-9][0-9.]*\)).*/\1/p'
+    fi
+    # 2) known_hosts 中的私网 IP
+    if [[ -f "$KNOWN_HOSTS_FILE" ]]; then
+        awk '{print $1}' "$KNOWN_HOSTS_FILE" | tr ',' '\n' | sed 's/^\[//; s/\]:[0-9][0-9]*$//' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' || true
+    fi
+    # 3) ssh config 中的私网 HostName
+    if [[ -f "$SSH_CONFIG_FILE" ]]; then
+        awk 'tolower($1)=="hostname"{print $2}' "$SSH_CONFIG_FILE" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' || true
+    fi
+    # 4) 指定网段/前缀扫描
+    if [[ -n "$cidr_hint" ]]; then
+        if [[ "$cidr_hint" =~ ^([0-9]+\.[0-9]+\.[0-9]+)\.0/24$ ]]; then
+            prefix="${BASH_REMATCH[1]}"
+            for i in $(seq 1 254); do echo "$prefix.$i"; done
+        elif [[ "$cidr_hint" =~ ^([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            prefix="${BASH_REMATCH[1]}"
+            for i in $(seq 1 254); do echo "$prefix.$i"; done
+        elif is_complete_ipv4 "$cidr_hint"; then
+            echo "$cidr_hint"
+        fi
+    else
+        while IFS= read -r prefix; do
+            [[ -n "$prefix" ]] || continue
+            for i in $(seq 1 254); do echo "$prefix.$i"; done
+        done < <(get_local_ipv4_prefixes)
+    fi | awk '/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/' | awk '!seen[$0]++'
+}
+
+scan_ssh_hosts() {
+    local port_filter="${1:-}" cidr_hint="${2:-}" max_jobs="${SSHM_SCAN_JOBS:-64}"
+    local -a ports=()
+    local p ip found_any=false
+    if [[ -n "$port_filter" ]]; then
+        ports=("$port_filter")
+    else
+        while IFS= read -r p; do [[ -n "$p" ]] && ports+=("$p"); done < <(get_probe_ports "$SSHM_PROBE_PORTS")
+    fi
+
+    msg "扫描局域网 SSH 端口 (${ports[*]})..."
+    [[ -n "$cidr_hint" ]] && msg "扫描范围: $cidr_hint"
+    warn "提示：手机重启后 IP 可能变化；可用 sshm scan 8022 重新发现"
+
+    local tmp
+    tmp=$(mktemp)
+    local running=0
+    while IFS= read -r ip; do
+        [[ -n "$ip" ]] || continue
+        is_complete_ipv4 "$ip" || continue
+        is_private_ipv4 "$ip" || [[ -n "$cidr_hint" ]] || continue
+        (
+            for p in "${ports[@]}"; do
+                if check_tcp_reachable "$ip" "$p"; then
+                    echo "$ip $p"
+                fi
+            done
+        ) >>"$tmp" 2>/dev/null &
+        running=$((running + 1))
+        if (( running >= max_jobs )); then
+            wait 2>/dev/null || true
+            running=0
+        fi
+    done < <(collect_scan_candidates "$cidr_hint")
+    wait 2>/dev/null || true
+
+    local results
+    results=$(sort -V -k1,1 -k2,2n "$tmp" 2>/dev/null | awk '!seen[$0]++')
+    rm -f "$tmp"
+
+    if [[ -z "$results" ]]; then
+        warn "未发现可达的 SSH 端口"
+        msg "请确认手机 Termux 已执行: pkg install openssh && sshd && passwd"
+        msg "也可指定网段: sshm scan 8022 192.168.0.0/24"
+        return 1
+    fi
+
+    printf "%-3s %-16s %-6s %s\n" "#" "IP" "PORT" "HINT"
+    local i=1
+    local -a found_targets=()
+    while IFS=' ' read -r ip p; do
+        [[ -n "$ip" ]] || continue
+        local hint=""
+        [[ "$p" == "8022" ]] && hint="Termux 常用端口"
+        [[ "$p" == "22" ]] && hint="标准 SSH"
+        [[ "$p" == "2222" ]] && hint="备选 SSH"
+        printf "%-3s %-16s %-6s %s\n" "$i" "$ip" "$p" "$hint"
+        found_targets+=("$ip:$p")
+        i=$((i + 1))
+        found_any=true
+    done <<< "$results"
+
+    if [[ "$found_any" != true ]]; then
+        warn "未发现可达的 SSH 端口"
+        return 1
+    fi
+
+    echo ""
+    printf "输入编号连接 / IP 连接 / q 退出: "
+    read -r choice
+    [[ -z "$choice" || "$choice" == "q" || "$choice" == "Q" ]] && return 0
+    if [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#found_targets[@]} )); then
+        local selected="${found_targets[$((choice-1))]}"
+        local sel_ip="${selected%%:*}" sel_port="${selected##*:}"
+        printf "用户名 (回车默认 %s): " "$(id -un)"
+        read -r sel_user
+        sel_user="${sel_user:-$(id -un)}"
+        msg "正在尝试连接 $sel_user@$sel_ip:$sel_port..."
+        ssh -p "$sel_port" "$sel_user@$sel_ip"
+        return $?
+    fi
+    # 直接输入 IP
+    if is_complete_ipv4 "$choice" || [[ "$choice" == *@* ]]; then
+        connect_target "$choice"
+        return $?
+    fi
+    error "无效选择: $choice"
+    return 1
+}
+
 is_direct_ipv4_target() {
     local target="$1"
     local host="$target"
@@ -531,11 +697,13 @@ is_direct_ipv4_target() {
     is_complete_ipv4 "$host"
 }
 
-# 直连 IPv4 时自动选择 SSH 端口：优先配置中的非默认端口，否则探测 22/2222。
+# 直连 IPv4 时自动选择 SSH 端口：优先配置中的非默认端口，否则按 SSHM_PROBE_PORTS 探测。
 # 保留 ~/.ssh/config 中的用户名和 IdentityFile；没有用户名配置时使用当前用户。
 connect_direct_ipv4() {
     local target="$1"
-    local host="$target" user="" configured_user configured_port port
+    local host="$target" user="" configured_user configured_port port p
+    local -a probe_ports=()
+    local probe_ports_text=""
 
     if [[ "$target" == *@* ]]; then
         user="${target%@*}"
@@ -555,15 +723,36 @@ connect_direct_ipv4() {
     configured_port=$(get_resolved_host_field "$host" "Port")
     user="${user:-${configured_user:-$(id -un)}}"
 
+    while IFS= read -r p; do
+        [[ -n "$p" ]] && probe_ports+=("$p")
+    done < <(get_probe_ports "$SSHM_PROBE_PORTS")
+    probe_ports_text="${probe_ports[*]}"
+
     if [[ -n "$configured_port" && "$configured_port" != "22" ]]; then
         port="$configured_port"
-    elif check_tcp_reachable "$host" 22; then
-        port="22"
-    elif check_tcp_reachable "$host" 2222; then
-        port="2222"
-        msg "$host 的 22 端口不可用，自动切换到 2222"
+        if ! check_tcp_reachable "$host" "$port"; then
+            warn "$host 配置端口 $port 不可达，尝试自动探测: $probe_ports_text"
+            port=""
+            for p in "${probe_ports[@]}"; do
+                if check_tcp_reachable "$host" "$p"; then
+                    port="$p"
+                    msg "自动探测到可用端口: $host:$port"
+                    break
+                fi
+            done
+        fi
     else
-        error "$host 的 22 和 2222 端口均不可达，请使用 sshm -a 配置自定义端口，或直接使用 ssh -p PORT $user@$host"
+        for p in "${probe_ports[@]}"; do
+            if check_tcp_reachable "$host" "$p"; then
+                port="$p"
+                [[ "$p" != "22" ]] && msg "$host 的 22 端口不可用，自动切换到 $port"
+                break
+            fi
+        done
+    fi
+
+    if [[ -z "$port" ]]; then
+        error "$host 的端口均不可达（已探测: $probe_ports_text）。请确认设备在线/sshd 已启动，或用 sshm -a 配置端口后连接"
         return 1
     fi
 
@@ -1319,6 +1508,7 @@ ${C_YELLOW}选项:${C_RESET}
   -l, --list            显示所有服务器列表
   doctor                检查重复 Host、孤立 Match、缺失密钥、不可达直连 IP
   clean                 交互清理当前网络不可达的直连 IP Host
+  scan [PORT] [CIDR]    扫描局域网可达 SSH 端口（适合手机重启后 IP 变化）
   test NAME             测试指定 Host 的解析、TCP 可达性和免密登录
   --import-ini [FILE]    导入 INI 服务器配置，默认 ~/.ssh/servers.ini；同名跳过
   --known               列表中附带 known_hosts 发现项
@@ -1333,9 +1523,12 @@ ${C_YELLOW}示例:${C_RESET}
   sshm                  # 列出服务器，输入编号或名称连接
   sshm --import-ini      # 导入 INI 配置；不导入密码，不删除原文件
   sshm my-server        # 直接连接 my-server
-  sshm sky@192.168.0.105 # 直连 IPv4，自动探测 22/2222 端口
-  sshm 192.168.0.105    # 使用 SSH 配置中的 User，自动探测 22/2222
+  sshm sky@192.168.0.105 # 直连 IPv4，自动探测 22/8022/2222
+  sshm 192.168.0.105    # 使用 SSH 配置中的 User，自动探测端口
   sshm sky@0.105        # 按 SSHM_IP_PREFIX 展开为 sky@192.168.0.105
+  sshm scan             # 扫描局域网可达 SSH 端口（手机重启后 IP 变化时用）
+  sshm scan 8022        # 只扫描 Termux 8022
+  sshm scan 8022 192.168.0.0/24  # 指定网段扫描
   SSHM_IP_PREFIX=192.168 sshm 0.105
   sshm -a               # 添加新服务器
   sshm -d my-server     # 删除 my-server
@@ -1441,6 +1634,21 @@ main() {
             ;;
         clean|--clean)
             clean_config
+            ;;
+        scan|--scan)
+            shift
+            local _scan_port="" _scan_cidr=""
+            while [[ $# -gt 0 ]]; do
+                case "$1" in
+                    -p|--port) _scan_port="${2:-}"; shift 2 ;;
+                    -c|--cidr) _scan_cidr="${2:-}"; shift 2 ;;
+                    *)
+                        if [[ "$1" =~ ^[0-9]+$ ]]; then _scan_port="$1";
+                        else _scan_cidr="$1"; fi
+                        shift ;;
+                esac
+            done
+            scan_ssh_hosts "$_scan_port" "$_scan_cidr"
             ;;
         test|--test)
             [[ -z "${2:-}" ]] && { error "请指定服务器名称: sshm test NAME"; exit 1; }

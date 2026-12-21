@@ -6,7 +6,7 @@
 
 | 脚本文件 | 说明 | 版本检测 | 帮助函数 |
 |---------|------|---------|---------|
-| `install_android_sdk.sh` | Android SDK 安装脚本 | ❌ | ❌ |
+| `android_sdk.sh` | Android SDK 安装脚本 | ❌ | ❌ |
 | `optimize-android-phone.sh` | 手机提速 / 存储整理（adb 实机维护，不需要 root） | ✅ | ✅ |
 
 ## 🚀 快速开始
@@ -15,12 +15,12 @@
 
 ```bash
 cd android
-./install_android_sdk.sh
+./android_sdk.sh
 ```
 
 ## 🔧 详细说明
 
-### install_android_sdk.sh - Android SDK 安装脚本
+### android_sdk.sh - Android SDK 安装脚本
 
 **功能**: 安装 Android SDK 开发环境
 

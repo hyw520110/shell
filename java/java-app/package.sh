@@ -216,7 +216,7 @@ show_help() {
   -f, --force-build   忽略成功快照，重新执行全量构建
   --change-base COMMIT 将指定 Git 基线后的变更纳入构建计划
   -s, --settings FILE 指定 Maven settings.xml
-  -b, --builder=<mvnd|mvn|gradle> 强制使用指定构建工具（默认: 自动探测；Maven 优先 mvnd，Gradle 优先 gradlew）
+  -b, --builder=<mvnd|mvn|gradle|gradlew>  强制使用指定构建工具（默认: 自动探测；Maven 优先 mvnd，Gradle 优先 gradlew）
   -t, --threads=<num> 并行线程数（默认: 1C，显式参数优先生效）
   -v, --verbose       详细输出模式，实时显示完整 Maven 输出
   -l, --list-modules  列出所有可用模块；配合 --format 输出可部署服务清单
@@ -474,7 +474,7 @@ parse_arguments() {
             --builder=*)
                 BUILDER_CHOICE="${1#--builder=}"
                 if [[ "$BUILDER_CHOICE" != "mvnd" && "$BUILDER_CHOICE" != "mvn" && "$BUILDER_CHOICE" != "gradle" && "$BUILDER_CHOICE" != "gradlew" ]]; then
-                    die "无效的 --builder 值: ${BUILDER_CHOICE}。应为 mvnd、mvn 或 gradle"
+                    die "无效的 --builder 值: ${BUILDER_CHOICE}。应为 mvnd、mvn、gradle 或 gradlew"
                 fi
                 shift
                 ;;
@@ -1900,7 +1900,7 @@ setup_build_environment() {
                     log_debug "使用 Gradle (--builder): $BUILD_COMMAND"
                     ;;
                 mvnd|mvn)
-                    die "Gradle 项目不支持 --builder=${BUILDER_CHOICE}，请使用 --builder=gradle 或省略"
+                    die "Gradle 项目不支持 --builder=${BUILDER_CHOICE}，请使用 --builder=gradle|gradlew 或省略"
                     ;;
             esac
         elif [ -x "$PROJECT_ROOT_DIR/gradlew" ]; then

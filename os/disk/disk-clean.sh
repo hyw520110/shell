@@ -380,10 +380,35 @@ confirm_action() {
 }
 
 # 必须显式确认的操作：忽略 CLEANUP_CONFIRMED（即使扫描结果已整体确认也不自动放行）。
-# 用于慢/重的子操作（如 Maven 仓库智能清理）：防止默认勾选后静默触发长时间依赖扫描。
+# 用于不可逆/会中断工具的操作（如删除会话历史、删除 Hermes 安装目录）：
+# 即使主流程已按回车整体确认，仍逐项询问，避免误删。
 confirm_action_always() {
     local message="$1"
     local size="${2:-}"
+    # 非交互终端无法读取确认，保守跳过需显式确认的操作
+    if [[ ! -t 0 ]]; then
+        echo -e "  ${YELLOW}⏭${NC} ${message} (非交互模式跳过需显式确认的操作)"
+        return 1
+    fi
+    if [[ -n "$size" ]]; then
+        echo -ne "  - 确认${message} (大小: ${YELLOW}${size}${NC})"
+    else
+        echo -ne "  - 确认${message}"
+    fi
+    read -r -p "? [y/N] " response
+    [[ "$response" =~ ^[Yy]$ ]]
+}
+
+# 组合项内部的“附加项”确认（仅限可恢复/可重建的缓存类操作）：
+# 扫描清单已整体确认 (CLEANUP_CONFIRMED=1) 时自动通过，不再逐项重复询问；
+# 单独运行该菜单项时才询问。不可逆操作请用 confirm_action_always。
+confirm_subitem() {
+    local message="$1"
+    local size="${2:-}"
+    if [[ "${CLEANUP_CONFIRMED:-0}" == "1" ]]; then
+        echo -e "  - ${YELLOW}✓${NC} ${message}${size:+ (大小: ${YELLOW}${size}${NC})}"
+        return 0
+    fi
     if [[ -n "$size" ]]; then
         echo -ne "  - 确认${message} (大小: ${YELLOW}${size}${NC})"
     else
@@ -397,7 +422,7 @@ confirm_action_always() {
 # 避免每个子项再问一遍 y/N；单独运行某菜单项时仍保留询问。
 confirm_internal() {
     local message="$1"
-    if [[ $BATCH_MODE -eq 1 ]]; then
+    if [[ $BATCH_MODE -eq 1 || "${CLEANUP_CONFIRMED:-0}" == "1" ]]; then
         return 0
     fi
     local response
@@ -763,8 +788,8 @@ cleanup_user_cache() {
         size_before=$(get_dir_size "$cache_dir")
         echo -e "  - 当前大小: ${YELLOW}$size_before${NC}"
         
-        # 批量模式下跳过确认
-        if [[ $BATCH_MODE -eq 0 ]]; then
+        # 批量模式或清单已整体确认时跳过逐项确认
+        if [[ $BATCH_MODE -eq 0 && "${CLEANUP_CONFIRMED:-0}" != "1" ]]; then
             read -r -p "  - 确认清理 $name? [y/N] " response
             if [[ ! "$response" =~ ^[Yy]$ ]]; then
                 echo -e "  ${YELLOW}-${NC} 已跳过 $name"
@@ -2031,14 +2056,11 @@ cleanup_trash_dev_caches() {
         kb=$(du -sk "$trash_dir" 2>/dev/null | cut -f1)
         [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
         if [[ "$kb" -gt 0 ]]; then
-            if [[ $BATCH_MODE -eq 0 ]]; then
-                if ! confirm_action "清空废纸篓 ($trash_dir)" "$(format_size_kb "$kb")"; then
-                    echo -e "  ${YELLOW}-${NC} 已跳过废纸篓"
-                else
-                    rm -rf "${trash_dir:?}/"* 2>/dev/null && { echo -e "  ${GREEN}✓${NC} 已清空废纸篓 ($(format_size_kb "$kb"))"; total=$((total + kb)); ((cleaned++)); }
-                fi
-            else
+            # 废纸篓内容不可恢复: 整体确认后也不自动清空, 必须单独确认
+            if confirm_action_always "清空废纸篓 ($trash_dir, 不可恢复)" "$(format_size_kb "$kb")"; then
                 rm -rf "${trash_dir:?}/"* 2>/dev/null && { echo -e "  ${GREEN}✓${NC} 已清空废纸篓 ($(format_size_kb "$kb"))"; total=$((total + kb)); ((cleaned++)); }
+            else
+                echo -e "  ${YELLOW}-${NC} 已跳过废纸篓"
             fi
         fi
     fi
@@ -2273,24 +2295,32 @@ cleanup_pnpm() {
 }
 
 # 清理 Docker 缓存
+# 安全边界: 清单整体确认/批量模式只做保守 prune (不动卷和所有未使用镜像);
+# 带 -a --volumes 或清空虚拟机数据属于高风险, 必须单独确认。
 cleanup_docker() {
-    if command -v docker &> /dev/null; then
-        
-        # 批量模式下跳过确认
-        if [[ $BATCH_MODE -eq 0 ]]; then
-            read -r -p "  - 确认清理 Docker 缓存（镜像、容器、网络）? [y/N] " response
-            if [[ ! "$response" =~ ^[Yy]$ ]]; then
-                echo -e "  ${YELLOW}-${NC} 已跳过 Docker 缓存清理"
-                return
+    if ! command -v docker &> /dev/null; then
+        echo -e "  - 未检测到 Docker，跳过"
+        return 0
+    fi
+
+    if docker info > /dev/null 2>&1; then
+        echo -e "  - Docker 系统信息:"
+        docker system df 2>/dev/null || true
+        if [[ "${CLEANUP_CONFIRMED:-0}" == "1" || $BATCH_MODE -eq 1 ]]; then
+            echo -e "  ${BLUE}批量模式使用保守清理: 保留卷与未使用镜像${NC}"
+            if run_with_timeout 120 docker system prune --force 2>&1; then
+                echo -e "  ${GREEN}✓${NC} 已清理 Docker 悬空镜像/停止容器/网络/构建缓存"
+            else
+                local rc=$?
+                if [[ $rc -eq 124 ]]; then
+                    echo -e "  ${YELLOW}⚠${NC} Docker prune 超时（120s），已跳过"
+                else
+                    echo -e "  ${RED}✗${NC} Docker 保守清理失败 (exit=$rc)"
+                fi
             fi
-        fi
-        
-        # 检查 Docker 是否正在运行
-        if docker info > /dev/null 2>&1; then
-            echo -e "  - Docker 系统信息:"
-            docker system df 2>/dev/null || true
+        elif confirm_action_always "彻底清理 Docker 镜像/容器/卷 (prune -a --volumes, 会删除未使用卷数据)"; then
             if run_with_timeout 120 docker system prune -a --volumes --force 2>&1; then
-                echo -e "  ${GREEN}✓${NC} 已清理 Docker 缓存"
+                echo -e "  ${GREEN}✓${NC} 已彻底清理 Docker 缓存"
             else
                 local rc=$?
                 if [[ $rc -eq 124 ]]; then
@@ -2301,23 +2331,22 @@ cleanup_docker() {
                 fi
             fi
         else
-            echo -e "  ${YELLOW}!${NC} Docker 服务未运行，无法执行常规瘦身清理(prune)。"
-            if [[ $BATCH_MODE -eq 0 ]]; then
-                read -r -p "  - 是否要彻底删除所有 Docker 虚拟机数据(将清空所有镜像和容器!)? [y/N] " wipe_resp
-                if [[ "$wipe_resp" =~ ^[Yy]$ ]]; then
-                    echo -e "  - 正在清空 Docker 虚拟机数据..."
-                    rm -rf "$HOME/Library/Containers/com.docker.docker/Data/vms"/* 2>/dev/null
-                    rm -rf "$HOME/.docker/machine"/* 2>/dev/null
-                    echo -e "  ${GREEN}✓${NC} 已彻底清空 Docker 数据"
-                else
-                    echo -e "  ${YELLOW}-${NC} 已跳过 Docker 清理"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} Docker 未运行且处于非交互模式，已跳过清理"
-            fi
+            echo -e "  ${YELLOW}-${NC} 已跳过 Docker 高风险清理"
         fi
     else
-        echo -e "  - 未检测到 Docker，跳过"
+        echo -e "  ${YELLOW}!${NC} Docker 服务未运行，无法执行常规瘦身清理(prune)。"
+        if [[ $BATCH_MODE -eq 0 && "${CLEANUP_CONFIRMED:-0}" != "1" ]]; then
+            if confirm_action_always "彻底删除所有 Docker 虚拟机数据 (将清空所有镜像和容器!)"; then
+                echo -e "  - 正在清空 Docker 虚拟机数据..."
+                rm -rf "$HOME/Library/Containers/com.docker.docker/Data/vms"/* 2>/dev/null
+                rm -rf "$HOME/.docker/machine"/* 2>/dev/null
+                echo -e "  ${GREEN}✓${NC} 已彻底清空 Docker 数据"
+            else
+                echo -e "  ${YELLOW}-${NC} 已跳过 Docker 清理"
+            fi
+        else
+            echo -e "  ${YELLOW}-${NC} Docker 未运行且处于非交互/整体确认模式，已跳过高风险清理"
+        fi
     fi
 }
 
@@ -2433,13 +2462,13 @@ declare -a MENU_ITEMS=(
 if [[ "$OS_TYPE" == "macOS" ]]; then
     MENU_ITEMS=(
         # 一、安全缓存区 (纯缓存/临时文件, 默认全选)
-        "1|清理 IDE 缓存 (JetBrains/VS Code/Cursor/TRAE/Sublime)|true|macos|cleanup_ide_caches"
+        "1|清理 IDE 缓存 (JetBrains/IDEA/VS Code/Cursor/TRAE/Eclipse/Sublime)|true|macos|cleanup_ide_caches"
         "2|清理应用缓存与容器 (Caches/Containers)|true|macos|cleanup_all_app_caches_macos"
         "3|清理日志、诊断与审计 (应用/系统日志 + diag/audit)|true|macos|cleanup_logs_diagnostics_audit"
         "4|清理系统临时与部署残留 (/tmp + var/folders + /opt/tmp)|true|macos|cleanup_temp_all"
         "5|清理开发环境缓存 (Brew/NPM/npx/Docker/VM + ~/.cache)|true|macos|cleanup_dev_caches_all"
         "6|清理构建工具缓存 (Gradle/Maven/Cargo/Go/NuGet/Composer/Bazel/pnpm)|true|macos|cleanup_build_tool_caches"
-        "7|清理 AI 客户端缓存 (Codex/opencode/Qoder/TRAE/Hermes/Claude/Gemini)|true|macos|cleanup_ai_clients"
+        "7|清理 AI 客户端缓存 (含会话历史等高风险附加项, 单独确认)|true|macos|cleanup_ai_clients"
         "8|清理过期备份与残留应用数据 (僵尸文件)|true|macos|cleanup_orphans_backups"
         "9|清理壁纸缓存|true|macos|cleanup_wallpaper_cache"
         "10|清理浏览器缓存 (Chrome/Edge/Safari/Firefox/Brave/Arc)|true|macos|cleanup_browsers"
@@ -2447,19 +2476,19 @@ if [[ "$OS_TYPE" == "macOS" ]]; then
         # 二、应用专项
         "12|清理办公软件缓存 (WPS/Xmind/Office/Notion/Obsidian)|true|macos|cleanup_office_apps"
         "13|清理即时通讯软件缓存 (微信/QQ/钉钉/飞书/企业微信等)|true|macos|cleanup_im_apps"
-        "14|清理 Xcode 缓存与组件 (衍生数据/模拟器 + CommandLineTools)|false|macos|cleanup_xcode_all"
+        "14|清理 Xcode 缓存与组件 (含高风险 CommandLineTools)|false|macos|cleanup_xcode_all"
         # 三、维护与高风险
         "15|清理 Git 仓库垃圾 (gc/prune)|true|both|cleanup_git_repos"
-        "16|清理下载目录及浏览历史|false|both|cleanup_downloads_history"
+        "16|清理下载目录及浏览历史 [不可逆]|false|both|cleanup_downloads_history"
         "17|清理空目录|true|both|cleanup_empty_dirs"
         "18|清理音乐创作软件资源库 (GarageBand/Logic)|false|macos|cleanup_garageband_logic"
         # 四、分析工具 (不删除, 仅扫描)
         "19|扫描大文件 (>100MB)|false|both|scan_large_files"
         "20|检测重复文件|false|both|detect_duplicate_files"
         # 五、版本管理
-        "22|管理 Python 版本 (升级项目引用 + 删除旧版本)|false|macos|cleanup_python_versions"
-        "23|清理指定 Jenkins 任务历史与闲置生成目录|false|both|cleanup_jenkins"
-        "24|清废纸篓与大型开发缓存 (Trash/Playwright/Ollama/Rustup)|true|both|cleanup_trash_dev_caches"
+        "22|管理 Python 版本 (升级引用 + 删除旧版本, 高风险)|false|macos|cleanup_python_versions"
+        "23|清理指定 Jenkins 任务历史与闲置目录 [不可逆]|false|both|cleanup_jenkins"
+        "24|清理大型开发缓存 (Playwright/Ollama/Rustup; 废纸篓需单独确认)|false|both|cleanup_trash_dev_caches"
         "25|清理失效启动器图标及残留数据 (Launchpad)|true|macos|cleanup_launchpad_entries"
         # 组合操作
         "21|清理所有 (执行所有清理项目)|false|both|cleanup_all_macos"
@@ -3896,9 +3925,9 @@ cleanup_cargo_cache() {
 # 优先使用 go clean 命令（更安全），回退到直接删除
 cleanup_go_cache() {
     echo -e "\n${YELLOW}正在清理 Go 缓存...${NC}"
-    local go_dir="$HOME/go"
+    local go_dir="${GOPATH:-$HOME/go}"
     if [[ ! -d "$go_dir" ]]; then
-        echo -e "  ${YELLOW}-${NC} ~/go 目录不存在，跳过"
+        echo -e "  ${YELLOW}-${NC} $go_dir 目录不存在，跳过"
         return 0
     fi
     local cleaned=0
@@ -3927,10 +3956,10 @@ cleanup_go_cache() {
             fi
         fi
         local mod_size
-        mod_size=$(get_dir_size "$HOME/go/pkg")
+        mod_size=$(get_dir_size "$go_dir/pkg")
         if [[ "$mod_size" != "0KB" && "$mod_size" != "N/A" ]]; then
             if [[ $BATCH_MODE -eq 0 ]]; then
-                if ! confirm_action "清理 Go 模块缓存 (~/go/pkg)" "$mod_size"; then
+                if ! confirm_action "清理 Go 模块缓存 (${go_dir/#$HOME/~}/pkg)" "$mod_size"; then
                     echo -e "  ${YELLOW}-${NC} 已跳过 Go 模块缓存"
                 else
                     if go clean -modcache 2>/dev/null; then
@@ -4009,52 +4038,6 @@ cleanup_go_cache() {
     fi
 
     if [[ $cleaned -eq 0 ]]; then
-        echo -e "  - 未检测到可清理的 Cargo 缓存"
-    fi
-}
-
-# 清理 Go 缓存 (~/.go/pkg 与 ~/.go/bin，均可 go install/go mod 自动恢复)
-cleanup_go_cache() {
-    echo -e "\n${YELLOW}正在清理 Go 缓存...${NC}"
-    local go_root="${GOPATH:-$HOME/go}"
-    local cleaned=0
-    if [[ ! -d "$go_root" ]]; then
-        echo -e "  ${YELLOW}-${NC} $go_root 目录不存在，跳过"
-        return 0
-    fi
-    # 优先使用 go clean 命令（最安全）
-    if command -v go &>/dev/null; then
-        echo -e "  - 使用 go clean 清理缓存..."
-        if go clean -cache -modcache 2>/dev/null; then
-            echo -e "  ${GREEN}✓${NC} 已清理 Go 构建缓存和模块缓存 (go clean -cache -modcache)"
-            ((cleaned++))
-        else
-            echo -e "  ${YELLOW}-${NC} go clean 部分失败，回退到 rm 清理"
-        fi
-    fi
-    # 回退: 直接清理 pkg/bin 目录内容
-    for sub in pkg/mod pkg/sumdb bin; do
-        local d="$go_root/$sub"
-        [[ -d "$d" ]] || continue
-        local size
-        size=$(get_dir_size "$d")
-        if [[ "$size" == "0KB" || "$size" == "N/A" ]]; then
-            continue
-        fi
-        if [[ $BATCH_MODE -eq 0 ]]; then
-            if ! confirm_action "清理 Go $sub" "$size"; then
-                echo -e "  ${YELLOW}-${NC} 已跳过 Go $sub"
-                continue
-            fi
-        fi
-        if find "$d" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null; then
-            echo -e "  ${GREEN}✓${NC} 已清理 Go $sub ($size)"
-        else
-            echo -e "  ${RED}✗${NC} 清理 Go $sub 失败"
-        fi
-        ((cleaned++))
-    done
-    if [[ $cleaned -eq 0 ]]; then
         echo -e "  - 未检测到可清理的 Go 缓存"
     fi
 }
@@ -4066,7 +4049,8 @@ cleanup_vscode_extension_cache() {
 }
 
 # Electron 类应用的运行时缓存子目录白名单 (均为引擎缓存, 删除后自动重建)
-ELECTRON_SAFE_SUBS=("Cache" "CachedData" "CachedExtensions" "CachedExtensionVSIXs" "Code Cache" "GPUCache" "DawnGraphiteCache" "DawnWebGPUCache" "GrShaderCache" "GraphiteDawnCache" "ShaderCache" "logs" "Logs" "Crashpad")
+# 注意: macOS 默认大小写不敏感, 只保留 logs 一个条目, 避免重复统计/重复删除
+ELECTRON_SAFE_SUBS=("Cache" "CachedData" "CachedExtensions" "CachedExtensionVSIXs" "Code Cache" "GPUCache" "DawnGraphiteCache" "DawnWebGPUCache" "GrShaderCache" "GraphiteDawnCache" "ShaderCache" "logs" "Crashpad")
 # IDE 类 (VS Code 系 / Cursor / TRAE 等)
 IDE_ELECTRON_APPS=("TRAE SOLO CN" "Trae CN" "Code" "Code - Insiders" "Windsurf" "Cursor" "VSCodium")
 # AI 客户端类 (Codex/Comate/ChatGPT/豆包等)
@@ -5167,14 +5151,16 @@ spotlight_exists() {
 
 # 校验数据库结构：必需表/列 + 已知删除触发器，防止在异常结构上误操作
 launchpad_check_schema() {
-    local db="$1" tbl cols need sql
+    local db="$1" tbl cols need need_list sql
     for tbl in apps items image_cache; do
         cols=$(sqlite3 "$db" "PRAGMA table_info(${tbl})" 2>/dev/null | cut -d'|' -f2)
-        for need in $(case "$tbl" in
-            apps) echo "item_id title bundleid" ;;
-            items) echo "rowid uuid type parent_id ordering" ;;
-            image_cache) echo "item_id" ;;
-        esac); do
+        case "$tbl" in
+            apps) need_list="item_id title bundleid" ;;
+            items) need_list="rowid uuid type parent_id ordering" ;;
+            image_cache) need_list="item_id" ;;
+            *) need_list="" ;;
+        esac
+        for need in $need_list; do
             if ! grep -qx "$need" <<< "$cols"; then
                 echo "[ERROR]  Launchpad 数据库缺少 ${tbl}.${need} 列，停止操作" >&2
                 return 1
@@ -5737,11 +5723,10 @@ cleanup_codex_sessions() {
         echo -e "  ${YELLOW}-${NC} 无 30 天前的会话，已跳过"
         return 0
     fi
-    if [[ $BATCH_MODE -eq 0 ]]; then
-        if ! confirm_action "删除 30 天前的 Codex 会话 (不可恢复)" "$size"; then
-            echo -e "  ${YELLOW}-${NC} 已跳过"
-            return 0
-        fi
+    # 不可恢复: 即使扫描清单已整体确认, 也必须单独确认
+    if ! confirm_action_always "删除 30 天前的 Codex 会话 (不可恢复)" "$size"; then
+        echo -e "  ${YELLOW}-${NC} 已跳过"
+        return 0
     fi
     if find "$sess" -mindepth 2 -maxdepth 2 -type d -mtime +30 -exec rm -rf {} + 2>/dev/null; then
         echo -e "  ${GREEN}✓${NC} 已删除 30 天前的 Codex 会话"
@@ -6257,13 +6242,13 @@ cleanup_pnpm_store_full() {
 # 菜单组合项: 把同类清理合并为一个入口, 减少菜单项数量
 # 单项函数仍然保留, 组合项只做编排, 便于按需拆分/复用
 cleanup_ide_caches() {
+    # VS Code/Cursor/TRAE 的 CachedExtensionVSIXs 已由 Electron 白名单覆盖, 不再单独调用, 避免重复统计
     cleanup_electron_app_caches
-    cleanup_vscode_extension_cache
     cleanup_jetbrains_caches
     cleanup_sublime_caches
-    # Eclipse P2 插件池体积大且删除后需重装插件，交互时单独确认
-    if [[ -t 0 && -d "$HOME/.p2" ]]; then
-        if confirm_action "同时清理 Eclipse P2 插件池 (~/.p2, 需重装插件)" "$(get_dir_size "$HOME/.p2")"; then
+    # Eclipse P2 插件池需重装插件, 可重建但体积大: 单独运行时询问; 清单整体确认后自动放行
+    if [[ -d "$HOME/.p2" ]] && { [[ -t 0 ]] || [[ "${CLEANUP_CONFIRMED:-0}" == "1" ]]; }; then
+        if confirm_subitem "同时清理 Eclipse P2 插件池 (~/.p2, 需重装插件)" "$(get_dir_size "$HOME/.p2")"; then
             cleanup_eclipse_p2
         fi
     fi
@@ -6358,52 +6343,56 @@ cleanup_orphans_backups() {
 
 # 扩展缓存: IDE / 构建工具 / AI 客户端
 
+# JetBrains 可重建目录白名单: 只列索引/缓存/日志/临时目录, 不含 config/plugins/项目文件
+JETBRAINS_CACHE_SUBS=(caches index log logs tmp compile-server system)
+
+# 清理与扫描共用同一份目录清单, 避免“扫描说有、清理没删”或重复统计。
+# 输出换行分隔的路径 (路径本身不含换行)。
+jetbrains_cache_dirs() {
+    local root product sub d
+    for root in \
+        "$HOME/Library/Caches/JetBrains" \
+        "$HOME/Library/Application Support/JetBrains" \
+        "$HOME/Library/Caches/Google" \
+        "$HOME/Library/Application Support/Google"; do
+        [[ -d "$root" ]] || continue
+        while IFS= read -r -d '' product; do
+            [[ "$root" == */Google && "$(basename "$product")" != AndroidStudio* ]] && continue
+            for sub in "${JETBRAINS_CACHE_SUBS[@]}"; do
+                d="$product/$sub"
+                [[ -d "$d" ]] && printf '%s\n' "$d"
+            done
+        done < <(find "$root" -mindepth 1 -maxdepth 1 -type d -print0 2>/dev/null)
+    done
+    [[ -d "$HOME/Library/Logs/JetBrains" ]] && printf '%s\n' "$HOME/Library/Logs/JetBrains"
+}
+
+jetbrains_cache_kb() {
+    local d k total=0
+    while IFS= read -r d; do
+        [[ -n "$d" ]] || continue
+        k=$(du -sk "$d" 2>/dev/null | cut -f1)
+        [[ "$k" =~ ^[0-9]+$ ]] && total=$((total + k))
+    done < <(jetbrains_cache_dirs)
+    echo "$total"
+}
+
 # JetBrains 系 IDE (IDEA/PyCharm/WebStorm/GoLand/CLion/Android Studio)
-# 只清理索引/缓存/日志/临时目录, 不触碰配置、插件与项目文件
 cleanup_jetbrains_caches() {
     echo -e "\n${YELLOW}正在清理 JetBrains 系 IDE 缓存...${NC}"
-    local subs=(caches index log tmp compile-server)
-    local roots=("$HOME/Library/Caches/JetBrains" "$HOME/Library/Caches/Google")
-    local root product sub d kb cleaned=0
-    for root in "${roots[@]}"; do
-        [[ -d "$root" ]] || continue
-        local products=()
-        if [[ "$root" == */JetBrains ]]; then
-            shopt -s nullglob
-            products=("$root"/*/)
-            shopt -u nullglob
-        else
-            shopt -s nullglob
-            products=("$root"/AndroidStudio*/)
-            shopt -u nullglob
-        fi
-        for product in "${products[@]}"; do
-            [[ -d "$product" ]] || continue
-            for sub in "${subs[@]}"; do
-                d="${product%/}/$sub"
-                [[ -d "$d" ]] || continue
-                kb=$(du -sk "$d" 2>/dev/null | cut -f1)
-                [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
-                [[ "$kb" -eq 0 ]] && continue
-                if rm -rf "${d:?}/"* 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清理 ${d/#$HOME/~} ($(format_size_kb "$kb"))"
-                    ((cleaned++))
-                else
-                    echo -e "  ${RED}✗${NC} 清理失败: ${d/#$HOME/~}"
-                fi
-            done
-        done
-    done
-    local jb_logs="$HOME/Library/Logs/JetBrains"
-    if [[ -d "$jb_logs" ]]; then
-        local lkb
-        lkb=$(du -sk "$jb_logs" 2>/dev/null | cut -f1)
-        [[ "$lkb" =~ ^[0-9]+$ ]] || lkb=0
-        if [[ $lkb -gt 0 ]] && rm -rf "${jb_logs:?}/"* 2>/dev/null; then
-            echo -e "  ${GREEN}✓${NC} 已清理 ~/Library/Logs/JetBrains ($(format_size_kb "$lkb"))"
+    local d kb cleaned=0
+    while IFS= read -r d; do
+        [[ -n "$d" && -d "$d" ]] || continue
+        kb=$(du -sk "$d" 2>/dev/null | cut -f1)
+        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
+        [[ "$kb" -eq 0 ]] && continue
+        if rm -rf "${d:?}/"* 2>/dev/null; then
+            echo -e "  ${GREEN}✓${NC} 已清理 ${d/#$HOME/~} ($(format_size_kb "$kb"))"
             ((cleaned++))
+        else
+            echo -e "  ${RED}✗${NC} 清理失败: ${d/#$HOME/~}"
         fi
-    fi
+    done < <(jetbrains_cache_dirs)
     [[ $cleaned -eq 0 ]] && echo -e "  - 未检测到 JetBrains 缓存"
 }
 
@@ -6572,28 +6561,25 @@ cleanup_ai_clients() {
         cleanup_doubao_cache
     fi
 
-    if [[ -t 0 ]]; then
+    if [[ -t 0 || "${CLEANUP_CONFIRMED:-0}" == "1" ]]; then
         local trae_tools="$HOME/Library/Application Support/TRAE SOLO CN/ModularData/ai-agent/vm/tools"
         if [[ -d "$trae_tools" ]]; then
-            if confirm_action_always "同时清理 TRAE AI Agent 沙箱工具链 (需重新下载)" "$(get_dir_size "$trae_tools")"; then
+            if confirm_subitem "同时清理 TRAE AI Agent 沙箱工具链 (需重新下载)" "$(get_dir_size "$trae_tools")"; then
                 cleanup_trae_agent_sandbox
             fi
         fi
         if [[ -d "$HOME/.local/share/uv/tools" ]]; then
-            if confirm_action_always "同时清理 uv tool 工具 (保留 Python 解释器与项目 .venv)" "$(get_dir_size "$HOME/.local/share/uv/tools")"; then
+            if confirm_subitem "同时清理 uv tool 工具 (保留 Python 解释器与项目 .venv)" "$(get_dir_size "$HOME/.local/share/uv/tools")"; then
                 cleanup_uv_tool_data
             fi
         fi
-        if [[ -d "$HOME/.codex/sessions" ]]; then
-            if confirm_action_always "同时删除 30 天前的 Codex 会话历史" "$(get_dir_size "$HOME/.codex/sessions")"; then
-                cleanup_codex_sessions
-            fi
-        fi
+        # 会话历史不可恢复: cleanup_codex_sessions 内部会单独确认, 此处不再重复询问
+        [[ -d "$HOME/.codex/sessions" ]] && cleanup_codex_sessions
         if [[ -d "$HOME/.local/share/ai-hub" ]]; then
             local aihub_kb
             aihub_kb=$(ai_hub_node_modules_kb)
             if [[ "$aihub_kb" =~ ^[0-9]+$ ]] && [[ "$aihub_kb" -gt 0 ]]; then
-                if confirm_action_always "同时清理 ai-hub 本地工具依赖 node_modules (重新 ai-hub 安装可恢复)" "$(format_size_kb "$aihub_kb")"; then
+                if confirm_subitem "同时清理 ai-hub 本地工具依赖 node_modules (重新 ai-hub 安装可恢复)" "$(format_size_kb "$aihub_kb")"; then
                     cleanup_ai_hub_node_modules
                 fi
             fi
@@ -6601,7 +6587,7 @@ cleanup_ai_clients() {
         local ar_kb
         ar_kb=$(agent_runtime_dep_kb)
         if [[ "$ar_kb" =~ ^[0-9]+$ ]] && [[ "$ar_kb" -gt 0 ]]; then
-            if confirm_action_always "同时清理 Agent 运行时依赖 (hermes/codex/opencode, 重装可恢复)" "$(format_size_kb "$ar_kb")"; then
+            if confirm_subitem "同时清理 Agent 运行时依赖 (hermes/codex/opencode, 重装可恢复)" "$(format_size_kb "$ar_kb")"; then
                 cleanup_agent_runtime_deps
             fi
         fi
@@ -6613,7 +6599,7 @@ cleanup_ai_clients() {
                 [[ "$hsize" =~ ^[0-9]+$ ]] && hk=$((hk + hsize))
             done < <(find "$HOME/.hermes/tools" -maxdepth 1 -mindepth 1 -type d -not -name '.*' -print0 2>/dev/null)
             if [[ "$hk" =~ ^[0-9]+$ && "$hk" -gt 0 ]]; then
-                if confirm_action_always "同时清理 Hermes pm 工具缓存 (chromium/uv/python 等, 需 hermes pm 重新下载)" "$(format_size_kb "$hk")"; then
+                if confirm_subitem "同时清理 Hermes pm 工具缓存 (chromium/uv/python 等, 需 hermes pm 重新下载)" "$(format_size_kb "$hk")"; then
                     cleanup_hermes_tools
                 fi
             fi
@@ -6623,7 +6609,7 @@ cleanup_ai_clients() {
             local ihk
             ihk=$(du -sk "$HOME/.hermes/installs" 2>/dev/null | cut -f1)
             if [[ "$ihk" =~ ^[0-9]+$ && "$ihk" -gt 0 ]]; then
-                if confirm_action_always "同时清理 Hermes 安装事务残留 (~/.hermes/installs)" "$(format_size_kb "$ihk")"; then
+                if confirm_subitem "同时清理 Hermes 安装事务残留 (~/.hermes/installs)" "$(format_size_kb "$ihk")"; then
                     if rm -rf "${HOME:?}/.hermes/installs/"* 2>/dev/null; then
                         echo -e "  ${GREEN}✓${NC} 已清理 ~/.hermes/installs"
                     else
@@ -7492,30 +7478,7 @@ scan_item() {
             SCAN_RESULT_SIZES[$idx]=$(format_size_kb "$(scan_electron_apps_kb "${AI_ELECTRON_APPS[@]}")")
             ;;
         "cleanup_jetbrains_caches")
-            local jb_kb=0 jb_root jb_prod jb_sub jb_d jb_k jb_prods
-            for jb_root in "$HOME/Library/Caches/JetBrains" "$HOME/Library/Caches/Google"; do
-                [[ -d "$jb_root" ]] || continue
-                shopt -s nullglob
-                if [[ "$jb_root" == */JetBrains ]]; then
-                    jb_prods=("$jb_root"/*/)
-                else
-                    jb_prods=("$jb_root"/AndroidStudio*/)
-                fi
-                shopt -u nullglob
-                for jb_prod in "${jb_prods[@]}"; do
-                    for jb_sub in caches index log tmp compile-server; do
-                        jb_d="${jb_prod%/}/$jb_sub"
-                        [[ -d "$jb_d" ]] || continue
-                        jb_k=$(du -sk "$jb_d" 2>/dev/null | cut -f1)
-                        [[ "$jb_k" =~ ^[0-9]+$ ]] && jb_kb=$((jb_kb + jb_k))
-                    done
-                done
-            done
-            if [[ -d "$HOME/Library/Logs/JetBrains" ]]; then
-                jb_k=$(du -sk "$HOME/Library/Logs/JetBrains" 2>/dev/null | cut -f1)
-                [[ "$jb_k" =~ ^[0-9]+$ ]] && jb_kb=$((jb_kb + jb_k))
-            fi
-            SCAN_RESULT_SIZES[$idx]=$(format_size_kb "$jb_kb")
+            SCAN_RESULT_SIZES[$idx]=$(format_size_kb "$(jetbrains_cache_kb)")
             ;;
         "cleanup_sublime_caches")
             local sb_kb=0 sb_d sb_k
@@ -7615,7 +7578,16 @@ scan_item() {
             SCAN_RESULT_SIZES[$idx]=$(sum_scan_sizes "${br_sizes[@]}")
             ;;
         "cleanup_ide_caches")
-            SCAN_RESULT_SIZES[$idx]=$(composite_scan_size cleanup_electron_app_caches cleanup_vscode_extension_cache cleanup_jetbrains_caches cleanup_sublime_caches)
+            # CachedExtensionVSIXs 已包含在 Electron 白名单内; Eclipse P2 体积单独计入, 不重复统计
+            local ide_sizes=() ide_kb=0 ide_k
+            ide_sizes+=("$(format_size_kb "$(scan_electron_apps_kb "${IDE_ELECTRON_APPS[@]}")")")
+            ide_sizes+=("$(composite_scan_size cleanup_jetbrains_caches cleanup_sublime_caches)")
+            if [[ -d "$HOME/.p2" ]]; then
+                ide_k=$(du -sk "$HOME/.p2" 2>/dev/null | cut -f1)
+                [[ "$ide_k" =~ ^[0-9]+$ ]] && ide_kb=$ide_k
+            fi
+            [[ $ide_kb -gt 0 ]] && ide_sizes+=("$(format_size_kb "$ide_kb")")
+            SCAN_RESULT_SIZES[$idx]=$(sum_scan_sizes "${ide_sizes[@]}")
             ;;
         "cleanup_logs_diagnostics_audit")
             SCAN_RESULT_SIZES[$idx]=$(composite_scan_size cleanup_all_logs_states_macos cleanup_system_diagnostics cleanup_audit_logs cleanup_system_var_logs)

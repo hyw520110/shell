@@ -556,7 +556,8 @@ gradle2maven() {
 
     # 子模块 pom
     local m
-    for m in "${modules[@]}"; do
+    # bash 3.2 + set -u 下空数组展开会报 unbound, 用 + 形式兼容
+    for m in "${modules[@]+"${modules[@]}"}"; do
         [ -f "$PROJECT_DIR/$m/build.gradle" ] || continue
         local m_plugins="" m_source
         if grep -q "org.springframework.boot" "$PROJECT_DIR/$m/build.gradle" 2>/dev/null; then
@@ -575,7 +576,7 @@ gradle2maven() {
     # 根 pom 补 modules
     if [ "$MODULE_COUNT" -gt 1 ]; then
         local modules_xml=""
-        for m in "${modules[@]}"; do
+        for m in "${modules[@]+"${modules[@]}"}"; do
             [ -f "$PROJECT_DIR/$m/build.gradle" ] && modules_xml+="        <module>$m</module>\n"
         done
         rewrite_pom_modules "$PROJECT_DIR/pom.xml" "$modules_xml"
@@ -708,7 +709,7 @@ emit_file() { # $1=路径 $2=内容 $3=显示名（默认相对路径）
 
 apply_writes() {
     local i path name written=0 blocked=0
-    for i in "${!FILE_PATHS[@]}"; do
+    for i in "${FILE_PATHS[@]+"${!FILE_PATHS[@]}"}"; do
         path="${FILE_PATHS[$i]}"
         name="${path#$PROJECT_DIR/}"
         # 覆盖保护：已存在且未 --force 时拒绝覆盖，保留手动修改的配置
@@ -724,7 +725,7 @@ apply_writes() {
         log_info "已写入: $name"
     done
     [ "$written" -gt 0 ] || die "无文件写入（全部被覆盖保护拦截）"
-    [ "$blocked" -gt 0 ] && log_warn "${blocked} 个文件因已存在被跳过；用 --force 可覆盖"
+    [ "$blocked" -gt 0 ] && log_warn "${blocked} 个文件因已存在被跳过；用 --force 可覆盖" || true
 }
 
 # --- 清理构建系统文件（--clean） ---
@@ -770,7 +771,7 @@ clean_build() {
         maven)  system_label="Maven";  other="gradle" ;;
     esac
     local other_files=()
-    other_files=($(collect_build_files "$other"))
+    other_files=($(collect_build_files "$other" || true))
     if [ ${#other_files[@]} -eq 0 ]; then
         die "项目只有 $system_label 一套构建文件（${files[*]}），清理会删除唯一构建入口；拒绝执行"
     fi
@@ -946,7 +947,7 @@ main() {
                 log_warn "自动生成 Gradle Wrapper 失败，可手动执行: (cd \"$PROJECT_DIR\" && gradle wrapper)"
             fi
         fi
-        log_info "完成。原件备份在 ${BACKUP_DIR}；转换后建议跑 package.sh --dry-run 验证构建命令。"
+        log_info "完成。建议跑 package.sh --dry-run 验证构建命令。"
         if [ "$TARGET_SYSTEM" = gradle ] && [ ! -x "$PROJECT_DIR/gradlew" ] && ! command -v gradle >/dev/null 2>&1; then
             log_warn "未检测到 ./gradlew 或系统 gradle。可先安装 Gradle（如 brew install gradle），或在已安装 Gradle 的机器上执行 'gradle wrapper' 生成 wrapper 后再用 ./package.sh -b gradle 构建。"
         fi
