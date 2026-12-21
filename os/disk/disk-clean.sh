@@ -5635,10 +5635,54 @@ cleanup_hermes_cache() {
     fi
 }
 
+# ---- Hermes gateway (launchd 守护进程) 生命周期 ----
+# gateway 由 ~/Library/LaunchAgents/ai.hermes.gateway.plist 管理，是后台服务而非交互会话;
+# 交互式 agent 会话 (TUI) 在跑时必须整体跳过相关清理; 仅 gateway 守护在跑时
+# 可执行 停止→清理→重启 周期, 让 pm 工具/依赖/安装目录等大型项真正清得掉。
+hermes_gateway_running() {
+    launchctl list 2>/dev/null | awk -v l="ai.hermes.gateway" '$1 != "-" && $3 == l { found = 1 } END { exit found ? 0 : 1 }'
+}
+
+# 交互式 Hermes 会话是否在跑 (排除 gateway/监督器等已知后台角色)
+hermes_interactive_running() {
+    local pid cmd
+    while read -r pid; do
+        [[ -n "$pid" ]] || continue
+        cmd=$(ps -o command= -p "$pid" 2>/dev/null) || continue
+        case "$cmd" in
+            *gateway*|*mcp_death_supervisor*|*stderr_timestamp*) continue ;;
+        esac
+        return 0
+    done < <(pgrep -f "hermes" 2>/dev/null)
+    return 1
+}
+
+# hermes 进程是否占用 (交互会话 或 gateway 守护): 占用则相关大型项应跳过
+hermes_busy() {
+    hermes_interactive_running && return 0
+    hermes_gateway_running && return 0
+    return 1
+}
+
+hermes_gateway_stop() {
+    launchctl bootout "gui/$(id -u)/ai.hermes.gateway" 2>/dev/null || return 1
+    local i
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        hermes_gateway_running || return 0
+        sleep 1
+    done
+    return 1
+}
+
+hermes_gateway_start() {
+    launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/ai.hermes.gateway.plist" 2>/dev/null || \
+        launchctl load "$HOME/Library/LaunchAgents/ai.hermes.gateway.plist" 2>/dev/null
+}
+
 # 清理 Hermes pm 工具缓存 (版本化工具目录, hermes pm install 可重新下载)
 # 仅交互确认路径调用; hermes 进程运行时整体跳过, 避免破坏活动会话
 cleanup_hermes_tools() {
-    if pgrep -f "hermes-agent" >/dev/null 2>&1; then
+    if hermes_busy; then
         echo -e "  ${YELLOW}⏭${NC} Hermes 正在运行，跳过 pm 工具缓存清理"
         return 0
     fi
@@ -6501,7 +6545,7 @@ cleanup_agent_runtime_deps() {
     echo -e "\n${YELLOW}正在清理 Agent 运行时依赖 (可重新安装恢复)...${NC}"
     local cleaned=0 kb total=0
 
-    if pgrep -f "hermes-agent" >/dev/null 2>&1; then
+    if hermes_busy; then
         echo -e "  ${YELLOW}⏭${NC} Hermes 正在运行，跳过 hermes-agent 依赖"
     else
         local d
@@ -6584,6 +6628,23 @@ cleanup_ai_clients() {
                 fi
             fi
         fi
+        # Hermes gateway 周期: 交互会话在跑 → hermes 相关大型项整体跳过;
+        # 仅 gateway 守护在跑 → 询问一次「停止 gateway → 清理 → 自动重启」,
+        # 之后依赖/pm 工具/安装目录才能真正清理 (gateway 占用 ~/.hermes/tools 与安装目录)
+        local hermes_gw_stopped=0
+        if hermes_interactive_running; then
+            echo -e "  ${YELLOW}⏭${NC} Hermes 交互会话正在运行，跳过依赖/pm 工具/安装目录清理"
+        elif hermes_gateway_running && [[ $BATCH_MODE -eq 0 && -t 0 ]]; then
+            # gateway 停启是服务生命周期操作 (非文件删除), 即使扫描清单已确认也单独询问
+            if confirm_action_always "停止 Hermes gateway 守护进程后清理大型项 (清理完自动重启 gateway)" ""; then
+                if hermes_gateway_stop; then
+                    hermes_gw_stopped=1
+                    echo -e "  ${GREEN}✓${NC} Hermes gateway 已停止，开始清理"
+                else
+                    echo -e "  ${YELLOW}⏭${NC} gateway 停止失败，跳过相关清理"
+                fi
+            fi
+        fi
         local ar_kb
         ar_kb=$(agent_runtime_dep_kb)
         if [[ "$ar_kb" =~ ^[0-9]+$ ]] && [[ "$ar_kb" -gt 0 ]]; then
@@ -6621,19 +6682,40 @@ cleanup_ai_clients() {
         # Hermes 安装目录整体 (源码/venv/node_modules, 官方安装器重装恢复)
         # 警告: 删除后 hermes 命令立即不可用; 重装 = 官方安装脚本 (更新到同一状态),
         # 但新版要求 macOS 13+ (node 26 dyld), 旧系统重装会失败, 恢复前 hermes 停摆
+        local hermes_install_deleted=0
         if [[ -d "$HOME/.hermes/hermes-agent" ]]; then
             local hakb
             hakb=$(du -sk "$HOME/.hermes/hermes-agent" 2>/dev/null | cut -f1)
             if [[ "$hakb" =~ ^[0-9]+$ && "$hakb" -gt 0 ]]; then
-                if confirm_action_always "同时删除 Hermes 安装目录 (源码+venv, 重装恢复; hermes 将不可用直至重装)" "$(format_size_kb "$hakb")"; then
-                    if pgrep -f "hermes-agent" >/dev/null 2>&1; then
+                if confirm_subitem "同时删除 Hermes 安装目录 (源码+venv, 重装恢复; hermes 将不可用直至重装)" "$(format_size_kb "$hakb")"; then
+                    if hermes_busy; then
                         echo -e "  ${YELLOW}⏭${NC} Hermes 正在运行，跳过安装目录删除"
                     elif rm -rf "${HOME:?}/.hermes/hermes-agent" 2>/dev/null; then
                         echo -e "  ${GREEN}✓${NC} 已删除 ~/.hermes/hermes-agent ($(format_size_kb "$hakb"))"
-                        echo -e "  ${YELLOW}提示${NC}: 重装 = bash \"\${SCRIPT_DIR}/hermes-agent/hermes-agent.sh\" install; 配置在 ~/.hermes/config.yaml 不受影响"
+                        hermes_install_deleted=1
+                        echo -e "  ${YELLOW}提示${NC}: 重装 = bash \"ai/hermes-agent/hermes-agent.sh\" install; 配置在 ~/.hermes/config.yaml 不受影响"
                     else
                         echo -e "  ${RED}✗${NC} 删除安装目录失败 (可能被占用)"
                     fi
+                fi
+            fi
+        fi
+        # gateway 周期收尾: 重启 Hermes gateway (清理已完成, 恢复后台服务);
+        # 若本次已删除安装目录, gateway 运行时文件不存在, 重启必然失败 — 跳过并提示重装后 launchd 自动拉起
+        if [[ "${hermes_gw_stopped:-0}" == "1" ]]; then
+            if [[ "${hermes_install_deleted:-0}" == "1" ]]; then
+                echo -e "  ${YELLOW}提示${NC}: 本次已删除 Hermes 安装目录, gateway 暂不重启; 重装后 launchd (KeepAlive) 会自动拉起"
+            else
+                echo -e "\n${YELLOW}正在重启 Hermes gateway...${NC}"
+                if hermes_gateway_start; then
+                    sleep 2
+                    if hermes_gateway_running; then
+                        echo -e "  ${GREEN}✓${NC} Hermes gateway 已重启"
+                    else
+                        echo -e "  ${YELLOW}提示${NC}: gateway 尚未就绪，可手动: launchctl load ~/Library/LaunchAgents/ai.hermes.gateway.plist"
+                    fi
+                else
+                    echo -e "  ${RED}✗${NC} gateway 重启失败，请手动: launchctl load ~/Library/LaunchAgents/ai.hermes.gateway.plist"
                 fi
             fi
         fi
