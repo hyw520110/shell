@@ -41,7 +41,7 @@
   "default_enabled": false,
   "optional": true,
   "experimental": true,
-  "homepage": "https://github.com/AIPentest/CyberStrikeAI",
-  "repository": "https://github.com/Ed1s0nZ/CyberStrikeAI",
+  "homepage": "https://github.com/Sycun/CyberStrikeAI",
+  "repository": "https://github.com/Sycun/CyberStrikeAI",
   "notes": "本 Skill 不提供高风险利用步骤，也不自动提交漏洞；CyberStrikeAI 官方安全策略要求将部署视为高权限系统。"
 }

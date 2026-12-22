@@ -15,7 +15,7 @@ while [ -L "$SCRIPT_PATH" ]; do
 done
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$SCRIPT_PATH")" && pwd)"
 
-CYBERSTRIKE_REPOSITORY="${CYBERSTRIKE_REPOSITORY:-https://github.com/Ed1s0nZ/CyberStrikeAI.git}"
+CYBERSTRIKE_REPOSITORY="${CYBERSTRIKE_REPOSITORY:-https://github.com/Sycun/CyberStrikeAI.git}"
 CYBERSTRIKE_REF="${CYBERSTRIKE_REF:-main}"
 CYBERSTRIKE_ROOT="${CYBERSTRIKE_ROOT:-${HOME}/.local/share/cyberstrike-ai}"
 CYBERSTRIKE_BINARY="${CYBERSTRIKE_BINARY:-$CYBERSTRIKE_ROOT/cyberstrike-ai}"
@@ -48,7 +48,7 @@ CyberStrikeAI 本地安装与生命周期管理
   uninstall --yes      删除本脚本创建的用户目录
 
 环境变量：
-  CYBERSTRIKE_REPOSITORY  Git 仓库，默认上游 README 使用的 Ed1s0nZ/CyberStrikeAI
+  CYBERSTRIKE_REPOSITORY  Git 仓库，默认个人维护主线 Sycun/CyberStrikeAI
   CYBERSTRIKE_REF         分支、标签或提交，默认 main；安装后记录实际 commit
   CYBERSTRIKE_ROOT        安装根目录，默认 ~/.local/share/cyberstrike-ai
   CYBERSTRIKE_PORT        状态提示端口，默认 8080
@@ -75,7 +75,7 @@ require_commands() {
 
 validate_root_path() {
   case "$CYBERSTRIKE_ROOT" in
-    ''|/|.|..|"$HOME"|"$HOME/"*)
+    ''|/|.|..|"$HOME"|"$HOME/")
       die "拒绝使用过宽的安装目录：$CYBERSTRIKE_ROOT"
       ;;
   esac

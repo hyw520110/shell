@@ -54,8 +54,8 @@
     ]
   },
   "notes": "CyberStrikeAI 是高权限安全平台。默认绑定 localhost，使用本地自签 HTTPS，不自动配置 API Key，不注册 Codex MCP，不启用 C2、WebShell 或外部 MCP；启用这些能力前必须审查授权、网络隔离和审计配置。",
-  "homepage": "https://github.com/AIPentest/CyberStrikeAI",
-  "repository": "https://github.com/Ed1s0nZ/CyberStrikeAI",
+  "homepage": "https://github.com/Sycun/CyberStrikeAI",
+  "repository": "https://github.com/Sycun/CyberStrikeAI",
   "scenarios": [
     "security",
     "qa-testing",
