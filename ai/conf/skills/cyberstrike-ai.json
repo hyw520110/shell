@@ -1,6 +1,6 @@
 {
   "id": "cyberstrike-ai",
-  "name": "CyberStrikeAI 安全运营 Skill",
+  "name": "CyberStrike 安全运营 Skill",
   "description": "在明确授权和人工审批边界内使用 CyberStrikeAI 进行资产、漏洞、工具编排和证据报告管理。",
   "category": "security",
   "prompts": {
@@ -41,7 +41,7 @@
   "default_enabled": false,
   "optional": true,
   "experimental": true,
-  "homepage": "https://github.com/Sycun/CyberStrikeAI",
-  "repository": "https://github.com/Sycun/CyberStrikeAI",
+  "homepage": "https://github.com/CyberStrikeus/CyberStrike",
+  "repository": "https://github.com/CyberStrikeus/CyberStrike",
   "notes": "本 Skill 不提供高风险利用步骤，也不自动提交漏洞；CyberStrikeAI 官方安全策略要求将部署视为高权限系统。"
 }

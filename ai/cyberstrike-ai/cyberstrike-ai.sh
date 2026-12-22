@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# CyberStrikeAI 本地安装与生命周期管理封装。
+# CyberStrike 本地安装与生命周期管理封装（二进制分发版）。
 #
 # 设计边界：
-#   - 仅支持 macOS/Linux 的本地部署；默认绑定 127.0.0.1。
-#   - 安装源码后固定到实际解析出的 Git commit，更新前备份配置和数据。
+#   - 仅支持 macOS/Linux 的本地部署；上游发布预编译二进制（Go 单文件）。
+#   - 从 GitHub Releases 下载对应平台二进制，不本地构建、不建 venv。
 #   - 不自动启用 C2、WebShell、外部 MCP 或远程暴露。
-#   - 报告、配置、数据库和源码均保存在用户目录，不写入当前仓库之外的临时目录。
+#   - 二进制与版本记录保存在用户目录，不写入当前仓库之外的临时目录。
 
 set -euo pipefail
 
@@ -15,46 +15,44 @@ while [ -L "$SCRIPT_PATH" ]; do
 done
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$SCRIPT_PATH")" && pwd)"
 
-CYBERSTRIKE_REPOSITORY="${CYBERSTRIKE_REPOSITORY:-https://github.com/Sycun/CyberStrikeAI.git}"
-CYBERSTRIKE_REF="${CYBERSTRIKE_REF:-main}"
+CYBERSTRIKE_REPOSITORY="${CYBERSTRIKE_REPOSITORY:-https://github.com/CyberStrikeus/CyberStrike}"
+CYBERSTRIKE_VERSION="${CYBERSTRIKE_VERSION:-}"   # 指定版本（可带 v 前缀）；空 = releases/latest
 CYBERSTRIKE_ROOT="${CYBERSTRIKE_ROOT:-${HOME}/.local/share/cyberstrike-ai}"
-CYBERSTRIKE_BINARY="${CYBERSTRIKE_BINARY:-$CYBERSTRIKE_ROOT/cyberstrike-ai}"
-CYBERSTRIKE_CONFIG="${CYBERSTRIKE_CONFIG:-$CYBERSTRIKE_ROOT/config.yaml}"
+CYBERSTRIKE_BINARY="${CYBERSTRIKE_BINARY:-$CYBERSTRIKE_ROOT/bin/cyberstrike}"
 CYBERSTRIKE_LOG_DIR="${CYBERSTRIKE_LOG_DIR:-$CYBERSTRIKE_ROOT/logs}"
-CYBERSTRIKE_BACKUP_DIR="${CYBERSTRIKE_BACKUP_DIR:-$CYBERSTRIKE_ROOT/backups}"
-CYBERSTRIKE_PID_FILE="${CYBERSTRIKE_PID_FILE:-$CYBERSTRIKE_ROOT/cyberstrike-ai.pid}"
-CYBERSTRIKE_PORT="${CYBERSTRIKE_PORT:-8080}"
+CYBERSTRIKE_PID_FILE="${CYBERSTRIKE_PID_FILE:-$CYBERSTRIKE_ROOT/cyberstrike.pid"
 MARKER="$CYBERSTRIKE_ROOT/.managed-by-shell"
+VERSION_FILE="$CYBERSTRIKE_ROOT/.managed-version"
 
-die() { printf '[cyberstrike-ai][ERROR]  %s\n' "$*" >&2; exit 1; }
-log() { printf '[cyberstrike-ai] %s\n' "$*"; }
-ok() { printf '[cyberstrike-ai][INFO]  %s\n' "$*"; }
-warn() { printf '[cyberstrike-ai][WARN]  %s\n' "$*" >&2; }
+die() { printf '[cyberstrike][ERROR]  %s\n' "$*" >&2; exit 1; }
+log() { printf '[cyberstrike] %s\n' "$*"; }
+ok() { printf '[cyberstrike][INFO]  %s\n' "$*"; }
+warn() { printf '[cyberstrike][WARN]  %s\n' "$*" >&2; }
 has() { command -v "$1" >/dev/null 2>&1; }
 
 show_help() {
   cat <<EOF
-CyberStrikeAI 本地安装与生命周期管理
+CyberStrike 本地安装与生命周期管理（二进制分发）
 
 用法：$(basename "$0") <命令>
 
 命令：
-  install              克隆、创建 Python 环境并构建本地服务
-  update               备份后更新源码并重新构建
-  start                以 localhost HTTPS 服务启动
-  stop                 停止本脚本启动的服务
-  restart              重启服务
+  install              下载预编译二进制并安装到用户目录
+  update               备份记录后重新下载最新二进制
+  start                启动 CyberStrike（TUI，交互终端体验最佳）
+  stop                 停止本脚本启动的进程
+  restart              重启
   status               查看安装、版本和进程状态
   uninstall --yes      删除本脚本创建的用户目录
 
 环境变量：
-  CYBERSTRIKE_REPOSITORY  Git 仓库，默认个人维护主线 Sycun/CyberStrikeAI
-  CYBERSTRIKE_REF         分支、标签或提交，默认 main；安装后记录实际 commit
-  CYBERSTRIKE_ROOT        安装根目录，默认 ~/.local/share/cyberstrike-ai
-  CYBERSTRIKE_PORT        状态提示端口，默认 8080
+  CYBERSTRIKE_REPOSITORY  GitHub 仓库，默认 CyberStrikeus/CyberStrike
+  CYBERSTRIKE_VERSION    指定安装版本（如 2.0.0 或 v2.0.0）；空 = 最新稳定版
+  CYBERSTRIKE_ROOT       安装根目录，默认 ~/.local/share/cyberstrike-ai
+  CYBERSTRIKE_BINARY     二进制路径，默认 $CYBERSTRIKE_ROOT/bin/cyberstrike
 
-安全默认：绑定 127.0.0.1；使用仓库示例配置的本地自签 HTTPS；
-不自动配置 API Key，不启用 C2/WebShell/外部 MCP，不进行远程扫描或自动提交。
+安全默认：不自动配置 API Key，不启用 C2/WebShell/外部 MCP，
+不进行远程扫描或自动提交；仅本地使用。
 EOF
 }
 
@@ -81,35 +79,77 @@ validate_root_path() {
   esac
 }
 
-check_go_version() {
-  local version major minor
-  version="$(go version | awk '{print $3}' | sed 's/^go//')"
-  IFS=. read -r major minor _ <<EOF
-$version
-EOF
-  major="${major:-0}"; minor="${minor:-0}"
-  if [ "$major" -lt 1 ] || { [ "$major" -eq 1 ] && [ "$minor" -lt 25 ]; }; then
-    die "CyberStrikeAI 需要 Go 1.25+，当前为 Go $version"
+# 平台目标：os-arch（无 AVX2 的旧 CPU 加 -baseline 后缀）
+detect_target() {
+  require_commands curl unzip
+  local raw_os os arch combo
+  raw_os=$(uname -s)
+  os=$(printf '%s' "$raw_os" | tr '[:upper:]' '[:lower:]')
+  case "$raw_os" in
+    Darwin*) os="darwin" ;;
+    Linux*) os="linux" ;;
+    *) die "不支持的操作系统：$raw_os" ;;
+  esac
+  arch=$(uname -m)
+  case "$arch" in
+    x86_64) arch="x64" ;;
+    aarch64|arm64) arch="arm64" ;;
+    *) die "不支持的架构：$arch" ;;
+  esac
+  combo="$os-$arch"
+  case "$combo" in
+    linux-x64|linux-arm64|darwin-x64|darwin-arm64) ;;
+    *) die "不支持的 OS/Arch：$combo" ;;
+  esac
+  # 官方安装器同样逻辑：无 AVX2 时下载 -baseline 构建
+  if [ "$arch" = "x64" ]; then
+    local avx2="0"
+    if [ "$os" = "darwin" ]; then
+      avx2=$(sysctl -n hw.optional.avx2_0 2>/dev/null || echo 0)
+    fi
+    [ "$avx2" != "1" ] && combo="$combo-baseline"
   fi
-  log "Go 版本满足要求：$version"
+  printf '%s' "$combo"
 }
 
-check_python_version() {
-  local version major minor
-  version="$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
-  IFS=. read -r major minor <<EOF
-$version
-EOF
-  if [ "${major:-0}" -lt 3 ] || { [ "${major:-0}" -eq 3 ] && [ "${minor:-0}" -lt 10 ]; }; then
-    die "CyberStrikeAI 需要 Python 3.10+，当前为 Python $version"
+# 版本号解析：指定优先，否则 releases/latest
+resolve_version() {
+  local requested="${CYBERSTRIKE_VERSION#v}"
+  if [ -n "$requested" ]; then
+    printf '%s' "$requested"
+    return 0
   fi
-  log "Python 版本满足要求：$version"
+  local tag
+  tag=$(curl -fsS --max-time 30 "https://api.github.com/repos/${CYBERSTRIKE_REPOSITORY#https://github.com/}/releases/latest" \
+    | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p')
+  [ -n "$tag" ] || die "无法获取最新版本，请检查网络或用 CYBERSTRIKE_VERSION 指定"
+  printf '%s' "$tag"
 }
 
-ensure_dependencies() {
-  require_commands git go python3 awk sed grep mv mkdir cp chmod date sleep find rmdir tr nohup rm
-  check_go_version
-  check_python_version
+# 下载预编译二进制：releases zip → 解压到 bin/
+download_binary() {
+  local target version filename url tmpdir
+  target=$(detect_target)
+  version=$(resolve_version)
+  filename="cyberstrike-${target}.zip"
+  url="${CYBERSTRIKE_REPOSITORY}/releases/download/v${version}/${filename}"
+  log "下载 CyberStrike v${version}（${target}）"
+  tmpdir=$(mktemp -d)
+  curl -fsSL --max-time 600 -o "$tmpdir/$filename" "$url" || die "下载失败：$url"
+  unzip -q "$tmpdir/$filename" -d "$tmpdir" || die "解压失败：$filename"
+  mkdir -p "$(dirname "$CYBERSTRIKE_BINARY")"
+  # 官方包内层为 cyberstrike-<target>/cyberstrike；兼容直接平铺两种布局
+  local inner_bin="$tmpdir/cyberstrike-${target}/cyberstrike"
+  if [ -x "$inner_bin" ]; then
+    cp "$inner_bin" "$CYBERSTRIKE_BINARY"
+  else
+    cp "$tmpdir/cyberstrike" "$CYBERSTRIKE_BINARY" 2>/dev/null || die "包内未找到 cyberstrike 可执行文件"
+  fi
+  chmod 0755 "$CYBERSTRIKE_BINARY"
+  rm -rf "$tmpdir"
+  printf '%s\n' "$version" > "$VERSION_FILE"
+  chmod 600 "$VERSION_FILE"
+  ok "已安装 CyberStrike v${version} → $CYBERSTRIKE_BINARY"
 }
 
 ensure_root_safe() {
@@ -123,77 +163,27 @@ ensure_root_safe() {
 backup_state() {
   local stamp backup
   stamp="$(date +%Y%m%d-%H%M%S)"
-  backup="$CYBERSTRIKE_BACKUP_DIR/$stamp"
+  backup="$CYBERSTRIKE_ROOT/backups/$stamp"
   mkdir -p "$backup"
-  [ ! -f "$CYBERSTRIKE_CONFIG" ] || cp "$CYBERSTRIKE_CONFIG" "$backup/config.yaml"
-  [ ! -d "$CYBERSTRIKE_ROOT/data" ] || cp -R "$CYBERSTRIKE_ROOT/data" "$backup/data"
-  log "已备份配置/数据：$backup"
-}
-
-clone_or_validate_source() {
-  ensure_root_safe
-  if [ ! -d "$CYBERSTRIKE_ROOT/.git" ]; then
-    [ ! -e "$CYBERSTRIKE_ROOT" ] || [ -z "$(find "$CYBERSTRIKE_ROOT" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ] || die "安装目录非空且不是 Git 工作树：$CYBERSTRIKE_ROOT"
-    log "克隆 CyberStrikeAI：${CYBERSTRIKE_REPOSITORY}（ref=${CYBERSTRIKE_REF}）"
-    rmdir "$CYBERSTRIKE_ROOT" 2>/dev/null || true
-    git clone --depth 1 --branch "$CYBERSTRIKE_REF" "$CYBERSTRIKE_REPOSITORY" "$CYBERSTRIKE_ROOT"
-  fi
-  [ -f "$CYBERSTRIKE_ROOT/go.mod" ] || die "源码目录缺少 go.mod：$CYBERSTRIKE_ROOT"
-}
-
-initialize_config() {
-  if [ ! -f "$CYBERSTRIKE_CONFIG" ]; then
-    [ -f "$CYBERSTRIKE_ROOT/config.example.yaml" ] || die "源码缺少 config.example.yaml"
-    cp "$CYBERSTRIKE_ROOT/config.example.yaml" "$CYBERSTRIKE_CONFIG"
-    # 仅修改新复制的配置；不覆盖用户已有配置。
-    local tmp="$CYBERSTRIKE_CONFIG.tmp.$$"
-    awk 'BEGIN { done=0 } /^[[:space:]]*host:[[:space:]]*/ && done==0 { print "  host: \"127.0.0.1\""; done=1; next } { print }' "$CYBERSTRIKE_CONFIG" > "$tmp"
-    mv "$tmp" "$CYBERSTRIKE_CONFIG"
-    chmod 600 "$CYBERSTRIKE_CONFIG"
-    ok "已创建本地安全配置：$CYBERSTRIKE_CONFIG"
-  fi
-  grep -Eq '^[[:space:]]*host:[[:space:]]*.*127[.]0[.]0[.]1' "$CYBERSTRIKE_CONFIG" || die "配置未确认绑定 127.0.0.1，请检查：$CYBERSTRIKE_CONFIG"
-  grep -Eq '^[[:space:]]*tls_(enabled|auto_self_sign):[[:space:]]*true' "$CYBERSTRIKE_CONFIG" || die "配置未确认启用本地 HTTPS，请检查：$CYBERSTRIKE_CONFIG"
-  chmod 600 "$CYBERSTRIKE_CONFIG"
-}
-
-prepare_python_environment() {
-  local python_bin="$CYBERSTRIKE_ROOT/venv/bin/python3"
-  if [ ! -x "$python_bin" ]; then
-    log "创建 Python 虚拟环境"
-    python3 -m venv "$CYBERSTRIKE_ROOT/venv"
-  fi
-  if [ -f "$CYBERSTRIKE_ROOT/requirements.txt" ]; then
-    log "安装 Python 依赖"
-    "$python_bin" -m pip install -r "$CYBERSTRIKE_ROOT/requirements.txt"
-  fi
-}
-
-build_binary() {
-  log "下载 Go 依赖并构建 CyberStrikeAI"
-  git -C "$CYBERSTRIKE_ROOT" status --porcelain --untracked-files=no >/dev/null
-  (cd "$CYBERSTRIKE_ROOT" && go mod download && go build -o "$CYBERSTRIKE_BINARY" ./cmd/server)
-  chmod 0755 "$CYBERSTRIKE_BINARY"
-  git -C "$CYBERSTRIKE_ROOT" rev-parse HEAD > "$MARKER"
-  chmod 600 "$MARKER"
-  ok "已构建版本：$(git -C "$CYBERSTRIKE_ROOT" rev-parse --short HEAD)"
+  [ -f "$VERSION_FILE" ] && cp "$VERSION_FILE" "$backup/version"
+  log "已备份版本记录：$backup"
 }
 
 cmd_install() {
-  require_platform; ensure_dependencies; clone_or_validate_source; initialize_config; prepare_python_environment; build_binary
+  require_platform
+  ensure_root_safe
+  download_binary
+  printf 'managed-by-shell\n' > "$MARKER"
+  chmod 600 "$MARKER"
   ok "安装完成：$CYBERSTRIKE_ROOT"
-  log "首次启动前请编辑 $CYBERSTRIKE_CONFIG 配置 AI 通道；不会自动写入 API Key。"
-  log "启动命令：$(basename "$0") start"
+  log "启动命令：$(basename "$0") start（TUI 交互终端体验最佳）"
 }
 
 cmd_update() {
-  require_platform; ensure_dependencies
-  [ -f "$MARKER" ] && [ -d "$CYBERSTRIKE_ROOT/.git" ] || die "尚未安装，请先执行：$0 install"
+  require_platform
+  [ -f "$MARKER" ] || die "尚未安装，请先执行：$0 install"
   backup_state
-  [ -z "$(git -C "$CYBERSTRIKE_ROOT" status --porcelain --untracked-files=no)" ] || die "源码存在未提交修改，拒绝更新以避免覆盖：$CYBERSTRIKE_ROOT"
-  git -C "$CYBERSTRIKE_ROOT" fetch --tags origin "$CYBERSTRIKE_REF"
-  git -C "$CYBERSTRIKE_ROOT" checkout --detach FETCH_HEAD
-  initialize_config; prepare_python_environment; build_binary
+  download_binary
   ok "更新完成；C2、WebShell 和外部 MCP 保持不自动启用。"
 }
 
@@ -211,21 +201,20 @@ cmd_start() {
   [ -x "$CYBERSTRIKE_BINARY" ] || die "未找到可执行文件，请先执行：$0 install"
   local pid log_file
   if pid="$(read_pid || true)" && pid_running "$pid"; then
-    ok "CyberStrikeAI 已运行：PID $pid"
+    ok "CyberStrike 已在运行：PID $pid"
     return 0
   fi
   mkdir -p "$CYBERSTRIKE_LOG_DIR"
-  log_file="$CYBERSTRIKE_LOG_DIR/server-$(date +%Y%m%d).log"
+  log_file="$CYBERSTRIKE_LOG_DIR/cyberstrike-$(date +%Y%m%d).log"
   umask 077
-  log "启动本地 HTTPS 服务，日志：$log_file"
-  (cd "$CYBERSTRIKE_ROOT" && nohup "$CYBERSTRIKE_BINARY" --config "$CYBERSTRIKE_CONFIG" >> "$log_file" 2>&1 & echo $! > "$CYBERSTRIKE_PID_FILE")
+  log "启动 CyberStrike，日志：$log_file"
+  (nohup "$CYBERSTRIKE_BINARY" >> "$log_file" 2>&1 & echo $! > "$CYBERSTRIKE_PID_FILE")
   sleep 2
   pid="$(read_pid || true)"
   if pid_running "$pid"; then
-    ok "CyberStrikeAI 已启动：PID $pid"
-    log "本地地址：https://127.0.0.1:${CYBERSTRIKE_PORT}/"
+    ok "CyberStrike 已启动：PID $pid"
   else
-    warn "服务未保持运行，请查看日志：$log_file"
+    warn "进程未保持运行，请查看日志：$log_file"
     return 1
   fi
 }
@@ -235,7 +224,7 @@ cmd_stop() {
   pid="$(read_pid || true)"
   if ! pid_running "$pid"; then
     rm -f "$CYBERSTRIKE_PID_FILE"
-    log 'CyberStrikeAI 未运行。'
+    log 'CyberStrike 未运行。'
     return 0
   fi
   kill "$pid"
@@ -249,13 +238,13 @@ cmd_stop() {
     return 1
   fi
   rm -f "$CYBERSTRIKE_PID_FILE"
-  ok 'CyberStrikeAI 已停止。'
+  ok 'CyberStrike 已停止。'
 }
 
 cmd_status() {
   printf '安装目录：%s\n' "$CYBERSTRIKE_ROOT"
   if [ -f "$MARKER" ]; then
-    printf '安装状态：已安装\n版本提交：%s\n' "$(cat "$MARKER")"
+    printf '安装状态：已安装\n版本：%s\n' "$(cat "$VERSION_FILE" 2>/dev/null || echo 未知)"
   else
     printf '安装状态：未安装\n'
     return 0
@@ -264,11 +253,10 @@ cmd_status() {
   pid="$(read_pid || true)"
   if pid_running "$pid"; then
     printf '进程状态：运行中（PID %s）\n' "$pid"
-    printf '本地地址：https://127.0.0.1:%s/\n' "$CYBERSTRIKE_PORT"
   else
     printf '进程状态：未运行\n'
   fi
-  printf '配置文件：%s\n数据目录：%s\n' "$CYBERSTRIKE_CONFIG" "$CYBERSTRIKE_ROOT/data"
+  printf '二进制：%s\n' "$CYBERSTRIKE_BINARY"
 }
 
 cmd_uninstall() {
@@ -277,7 +265,7 @@ cmd_uninstall() {
   [ -f "$MARKER" ] || die "未找到本脚本管理标记，拒绝删除：$CYBERSTRIKE_ROOT"
   cmd_stop || true
   rm -rf -- "$CYBERSTRIKE_ROOT"
-  ok "已删除 CyberStrikeAI 用户目录：$CYBERSTRIKE_ROOT"
+  ok "已删除 CyberStrike 用户目录：$CYBERSTRIKE_ROOT"
 }
 
 main() {

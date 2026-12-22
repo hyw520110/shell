@@ -1,7 +1,7 @@
 {
   "id": "cyberstrike-ai",
-  "name": "CyberStrikeAI 安全测试平台",
-  "description": "AI 原生安全测试与证据管理平台，支持授权资产管理、工具编排、MCP 和报告整理。默认仅本地运行，不自动启用高风险能力。",
+  "name": "CyberStrike 安全测试平台",
+  "description": "AI 原生安全测试与证据管理平台（预编译二进制分发），支持授权资产管理、工具编排、MCP 和报告整理。默认仅本地运行，不自动启用高风险能力。",
   "tags": [
     "安全",
     "渗透测试",
@@ -12,7 +12,7 @@
   "install": {
     "methods": [
       {
-        "name": "本地源码构建（macOS/Linux）",
+        "name": "预编译二进制安装（macOS/Linux）",
         "type": "bash",
         "command": "bash \"${SCRIPT_DIR}/cyberstrike-ai/cyberstrike-ai.sh\" install",
         "check": "bash \"${SCRIPT_DIR}/cyberstrike-ai/cyberstrike-ai.sh\" status",
@@ -41,7 +41,7 @@
     }
   ],
   "setup_guide": {
-    "manual": "安装后先编辑 ~/.local/share/cyberstrike-ai/config.yaml 配置 AI 通道，再执行 start，并仅通过 https://127.0.0.1:8080/ 访问。",
+    "manual": "安装后直接运行 bash cyberstrike-ai/cyberstrike-ai.sh start 启动 TUI；交互终端体验最佳。",
     "workflows": [
       {
         "name": "安全启动",
@@ -53,9 +53,9 @@
       }
     ]
   },
-  "notes": "CyberStrikeAI 是高权限安全平台。默认绑定 localhost，使用本地自签 HTTPS，不自动配置 API Key，不注册 Codex MCP，不启用 C2、WebShell 或外部 MCP；启用这些能力前必须审查授权、网络隔离和审计配置。",
-  "homepage": "https://github.com/Sycun/CyberStrikeAI",
-  "repository": "https://github.com/Sycun/CyberStrikeAI",
+  "notes": "CyberStrike 是高权限安全平台。二进制分发，仅本地使用；不自动配置 API Key，不启用 C2、WebShell 或外部 MCP；启用这些能力前必须审查授权、网络隔离和审计配置。",
+  "homepage": "https://github.com/CyberStrikeus/CyberStrike",
+  "repository": "https://github.com/CyberStrikeus/CyberStrike",
   "scenarios": [
     "security",
     "qa-testing",
