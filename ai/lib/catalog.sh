@@ -28,6 +28,12 @@ tool_catalog_files() {
     while IFS=$'\t' read -r number key title path; do
         [[ -n "$path" ]] || continue
         if [[ "$key" == agent ]]; then
+            # Agent group: scan both the group's own top-level JSON AND its
+            # subgroup .json files (original bug omitted the top-level agent
+            # JSON files, dropping capy-class entries from the tool catalog).
+            for file in "$path"/*.json; do
+                [[ -f "$file" && "${file##*/}" != _* ]] && printf '%s\n' "$file"
+            done
             forms=$(tool_catalog_categories "$path") || return 1
             while IFS=$'\t' read -r form_number form_key form_title form_path; do
                 [[ -n "$form_path" ]] || continue
