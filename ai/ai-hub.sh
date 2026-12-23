@@ -1654,8 +1654,10 @@ is_supported_mcp_config_path() {
 
 # OpenCode v2 的 MCP 配置与通用 mcpServers 不同：
 #   通用: {"mcpServers": {"name": {"command": "npx", "args": [...], "env": {...}}}}
-#   v2:   {"mcp": {"servers": {"name": {"type": "local", "command": ["npx", ...],
-#                                        "environment": {...}}}}}
+#   v2:   {"mcp": {"name": {"type": "local", "command": ["npx", ...],
+#                           "environment": {...}, "enabled": true}}}
+# mcp 下直接以 server 名为键，不存在 mcp.servers 层级（旧版误写的 servers 键
+# opencode 不会加载，属于无效残留，写入时一并清理）。
 # 按配置路径识别，避免误伤其它客户端的 JSON 配置。
 # ai-hub 固定写 ~/.config/opencode/opencode.json（纯 JSON），用户自己的
 # opencode.jsonc（可能带注释）保持不动；OpenCode 会合并加载两者。
@@ -3089,7 +3091,9 @@ release_config_lock() {
     local lock_dir="${1:-${CONFIG_LOCK_DIR:-}}"
     [[ -n "$lock_dir" ]] || return 0
     rm -f "$lock_dir/pid" 2>/dev/null || true
-    rmdir "$lock_dir" 2>/dev/null || true
+    # 某些沙箱/系统策略下 rmdir 会返回 Operation not permitted，
+    # 残留空锁目录会让后续写入一直等待到超时；用 rm -rf 精确清理该锁目录兜底。
+    rmdir "$lock_dir" 2>/dev/null || rm -rf -- "$lock_dir" 2>/dev/null || true
     [[ "${CONFIG_LOCK_DIR:-}" == "$lock_dir" ]] && CONFIG_LOCK_DIR=""
 }
 
@@ -3406,7 +3410,8 @@ remove_mcp_configs_from_file() {
                 reduce $ids[] as $id (.;
                     if has("mcpServers") then .mcpServers |= del(.[$id]) else . end
                     | if has("mcp_servers") then .mcp_servers |= del(.[$id]) else . end
-                    | if (.mcp | type) == "object" and (.mcp.servers | type) == "object" then .mcp.servers |= del(.[$id]) else . end
+                    | if (.mcp | type) == "object" then .mcp |= del(.[$id]) else . end
+                    | if (.mcp.servers | type) == "object" then .mcp.servers |= del(.[$id]) else . end
                 )
             ' "$config_file" > "$tmp_file" && jq empty "$tmp_file" >/dev/null 2>&1; then
                 commit_config_file "$config_file" "$tmp_file"
@@ -3452,7 +3457,7 @@ mcp_config_exists_in_file() {
         *.json)
             command_exists jq || return 1
             jq -e --arg id "$server_id" \
-                '((.mcpServers? // {}) + (.mcp_servers? // {}) + (if (.mcp.servers? | type) == "object" then .mcp.servers else {} end)) | has($id)' \
+                '((.mcpServers? // {}) + (.mcp_servers? // {}) + (if (.mcp? | type) == "object" then (.mcp | del(.servers)) else {} end) + (if (.mcp.servers? | type) == "object" then .mcp.servers else {} end)) | has($id)' \
                 "$config_file" >/dev/null 2>&1
             ;;
         *.yaml|*.yml)
@@ -3518,7 +3523,7 @@ read_mcp_enabled_in_file() {
             command_exists jq || { echo "absent"; return 0; }
             local val
             val=$(jq -r --arg id "$server_id" '
-                ((.mcpServers? // {}) + (.mcp_servers? // {}) + (if (.mcp.servers? | type) == "object" then .mcp.servers else {} end))
+                ((.mcpServers? // {}) + (.mcp_servers? // {}) + (if (.mcp? | type) == "object" then (.mcp | del(.servers)) else {} end) + (if (.mcp.servers? | type) == "object" then .mcp.servers else {} end))
                 | .[$id].enabled // "absent"' "$config_file" 2>/dev/null) || val="absent"
             [[ "$val" == "true" || "$val" == "false" ]] || val="absent"
             echo "$val"
@@ -3595,10 +3600,10 @@ set_mcp_enabled_in_file() {
             local has_ms has_mps has_v2 filter="."
             has_ms=$(jq 'has("mcpServers")' "$config_file" 2>/dev/null) || true
             has_mps=$(jq 'has("mcp_servers")' "$config_file" 2>/dev/null) || true
-            has_v2=$(jq '(.mcp | type) == "object" and (.mcp.servers | type) == "object"' "$config_file" 2>/dev/null) || true
+            has_v2=$(jq '(.mcp | type) == "object"' "$config_file" 2>/dev/null) || true
             [[ "$has_ms" == "true" ]] && filter=".mcpServers = (.mcpServers // {}) | .mcpServers[\$id].enabled = \$en"
             [[ "$has_mps" == "true" ]] && filter="$filter | .mcp_servers = (.mcp_servers // {}) | .mcp_servers[\$id].enabled = \$en"
-            [[ "$has_v2" == "true" ]] && filter="$filter | .mcp.servers = (.mcp.servers // {}) | .mcp.servers[\$id].enabled = \$en"
+            [[ "$has_v2" == "true" ]] && filter="$filter | .mcp = (.mcp // {}) | .mcp[\$id].enabled = \$en"
             if [[ "$filter" == "." ]]; then
                 debug_log "$config_file 未发现已知 MCP 容器，跳过 enabled 写入"
                 return 0
@@ -3822,7 +3827,7 @@ add_all_mcp_configs_to_file() {
                     return 0
                 fi
                 if [[ "$opencode_v2" == "true" ]]; then
-                    echo '{"mcp":{"servers":{}}}' > "$config_file"
+                    echo '{"mcp":{}}' > "$config_file"
                 else
                     echo '{"mcpServers":{}}' > "$config_file"
                 fi
@@ -3831,7 +3836,7 @@ add_all_mcp_configs_to_file() {
             acquire_config_lock "$config_file" || return 1
             tmp_file=$(mktemp "$(dirname "$config_file")/.aihub-json.XXXXXX") || { release_config_lock "$config_lock"; return 1; }
             local jq_filter='.mcpServers = (.mcpServers // {}) | .mcpServers += $servers[0]'
-            [[ "$opencode_v2" == "true" ]] && jq_filter='.mcp = (.mcp // {}) | .mcp.servers = (.mcp.servers // {}) | .mcp.servers += $servers[0]'
+            [[ "$opencode_v2" == "true" ]] && jq_filter='.mcp = (.mcp // {}) | .mcp += $servers[0] | del(.mcp.servers)'
             if jq --slurpfile servers "$servers_json" "$jq_filter" \
                 "$config_file" > "$tmp_file" && jq empty "$tmp_file" >/dev/null 2>&1; then
                 commit_config_file "$config_file" "$tmp_file"
@@ -5305,6 +5310,7 @@ show_help() {
     echo "    AI_HUB_CONFIG_PROMPT_TIMEOUT 控制交互式变量输入超时秒数，默认 30。"
     echo "    例如: $0 --batch-apply cursor --tags 'design,coding'"
     echo "    例如: $0 --batch-apply opencode --tags '浏览器'  # 给 OpenCode v2 装浏览器 MCP/Skills"
+    echo "    例如: $0 --batch-apply opencode,codex --tags 'CyberStrike'  # 批量安装 CyberStrike 同源漏洞挖掘 MCP"
     echo "    例如: $0 --batch-apply cursor --dry-run      # 先看会改什么"
     echo "    例如: $0 --rollback cursor                   # 改坏了就退回上一份"
     echo ""
@@ -5623,7 +5629,7 @@ main() {
     local remove_mcp_ids=""; local rollback_target=""
     local rebuild_cache=false sync_skills_target=""
     local ensure_mcp_flag=false; local mcp_ensure_mode="enable"
-    local list_clients_flag=false; local clients_form=""; local clients_installed_only=false
+    local list_clients_flag=false; local clients_form=""; local clients_installed_only=""
     local positional_args=()
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -5798,7 +5804,11 @@ main() {
     elif [[ "$list_clients_flag" == true ]]; then
         [[ -z "$op$dm" && "$do_batch" == false && "$do_install" == false && -z "$remove_mcp_ids" && -z "$rollback_target" ]] || {
             error_log "--list-clients 不能与其他动作同用"; exit 2; }
-        view_ai_clients "${clients_form:-all}" ${clients_installed_only:+--installed}
+        if [[ -n "$clients_installed_only" ]]; then
+            view_ai_clients "${clients_form:-all}" --installed
+        else
+            view_ai_clients "${clients_form:-all}"
+        fi
         exit 0
     elif [[ "$dm_select" == true ]]; then
         # -i [名称]：带名称时非交互安装该工具；不带名称时保持 --install 语义
