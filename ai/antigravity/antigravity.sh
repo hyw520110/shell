@@ -13,7 +13,7 @@ IDE_FALLBACK_URL="https://edgedl.me.gvt1.com/edgedl/release2/j0qc3/antigravity/s
 APP_DIR="${HOME:-}/.local/opt/antigravity-ide"
 APP_LAUNCHER="${HOME:-}/.local/bin/antigravity"
 APP_DESKTOP="${HOME:-}/.local/share/applications/antigravity-ide.desktop"
-ADL="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/network/tools/adl"
+ADL="$(command -v adl 2>/dev/null || true)"
 LOG_DIR="${XDG_CACHE_HOME:-${HOME:-}/.cache}/ai-hub/logs"
 LOG=""
 

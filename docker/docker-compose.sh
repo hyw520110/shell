@@ -311,15 +311,9 @@ install_docker(){
         echo_info "镜像源: ${mirrors[*]}"
         echo ""
         
-        # 优先使用 adl（代理检测 + aria2 多线程 + 自动镜像回退）
-        local ADL_CMD=""
-        if command -v adl &> /dev/null; then
-            ADL_CMD="adl"
-        elif [[ -x "$(dirname "$0")/../network/tools/adl" ]]; then
-            ADL_CMD="$(dirname "$0")/../network/tools/adl"
-        elif [[ -x "$(dirname "$0")/../../network/tools/adl" ]]; then
-            ADL_CMD="$(dirname "$0")/../../network/tools/adl"
-        fi
+        # 优先使用 PATH 中的 adl（代理检测 + aria2 多线程 + 自动镜像回退）
+        local ADL_CMD
+        ADL_CMD="$(command -v adl 2>/dev/null || true)"
         
         if [[ -n "$ADL_CMD" ]]; then
             echo_info "检测到 adl ($ADL_CMD)，使用 aria2 加速下载（自动检测代理）..."

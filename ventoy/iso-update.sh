@@ -20,7 +20,7 @@
 #   -h, --help                  显示帮助
 #
 # 特性:
-#   - 使用项目内 network/tools/adl 或 PATH 中的 adl
+#   - 使用统一 adl 定位器（PATH 优先，仓库内兜底）
 #   - 支持断点续传，限制 aria2 并发，降低 ISO 站点限流概率
 #   - 下载后强制 SHA256 校验
 #   - 不删除旧 ISO；完整但校验错误的文件会改名保留
@@ -361,19 +361,6 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 find_adl() {
-    local candidate
-
-    for candidate in \
-        "$SCRIPT_DIR/adl" \
-        "$SCRIPT_DIR/../../network/tools/adl" \
-        "$(pwd)/network/tools/adl" \
-        "/Users/mac/workspace/shell/network/tools/adl"; do
-        if [[ -x "$candidate" ]]; then
-            printf '%s\n' "$candidate"
-            return 0
-        fi
-    done
-
     command -v adl 2>/dev/null || true
 }
 

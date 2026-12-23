@@ -39,18 +39,7 @@ codex_get_user_home() {
 }
 
 codex_find_adl() {
-    if command -v adl >/dev/null 2>&1; then
-        echo adl
-        return 0
-    fi
-    local p
-    for p in "$CODEX_REPO_DIR/network/tools/adl" "$(dirname "$CODEX_REPO_DIR")/network/tools/adl"; do
-        if [[ -x "$p" ]]; then
-            echo "$p"
-            return 0
-        fi
-    done
-    return 1
+    command -v adl 2>/dev/null
 }
 
 codex_download_file() {

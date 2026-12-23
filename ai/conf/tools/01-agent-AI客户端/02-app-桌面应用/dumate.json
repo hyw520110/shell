@@ -1,0 +1,79 @@
+{
+  "id": "dumate",
+  "name": "DuMate (百度千帆桌面版)",
+  "no_proxy": true,
+  "description": "百度千帆桌面客户端 (DuMate) - 百度官方 AI 桌面助手，支持智能体工作台与本地电脑协作；macOS 版仅有 arm64 构建，Intel Mac 不受官方支持，Linux 版提供 amd64 .deb（Deepin/Debian 系可直接安装）",
+  "sort_order": 31,
+  "sort_key": "DuMate",
+  "tags": ["ai", "assistant", "desktop", "baidu", "qianfan", "chat", "agent"],
+  "scenarios": ["productivity", "agent-workbench"],
+  "experimental": false,
+  "optional": true,
+
+  "install": {
+    "methods": [
+      {
+        "name": "官方源自动下载安装 (macOS arm64 DMG)",
+        "type": "bash",
+        "command": "bash dumate/dumate.sh",
+        "check": "[ -d \"/Applications/DuMate.app\" ] && [ \"$(/usr/bin/file \"/Applications/DuMate.app/Contents/MacOS/\"* 2>/dev/null | grep -oE 'arm64|x86_64' | head -1)\" = \"$(uname -m)\" ]"
+      },
+      {
+        "name": "官方源自动下载安装 (Linux amd64 .deb)",
+        "type": "bash",
+        "command": "bash dumate/dumate.sh",
+        "check": "(ls -d /opt/DuMate 2>/dev/null || command -v dumate >/dev/null 2>&1)"
+      }
+    ],
+    "default_method": 0
+  },
+
+  "update": {
+    "command": "bash dumate/dumate.sh --yes",
+    "check": "[ -d \"/Applications/DuMate.app\" ] && [ \"$(/usr/bin/file \"/Applications/DuMate.app/Contents/MacOS/\"* 2>/dev/null | grep -oE 'arm64|x86_64' | head -1)\" = \"$(uname -m)\" ] || (ls -d /opt/DuMate 2>/dev/null || command -v dumate >/dev/null 2>&1)",
+    "pre_update": []
+  },
+
+  "post_install": [
+    {"description": "显示架构提示", "command": "echo -e '\\nDuMate 首次打开后使用百度账号登录即可使用；Intel Mac 请改用 Linux (amd64) 机器安装'" }
+  ],
+
+  "config": {
+    "path": "$HOME/Library/Application Support/DuMate/",
+    "operations": {
+      "view": "ls -la \"$HOME/Library/Application Support/DuMate/\" 2>/dev/null | head -20 || echo '数据目录不存在'",
+      "edit": "open -a DuMate 2>/dev/null || echo '请在 DuMate 中手动打开设置'",
+      "reset": [
+        "cp -R \"$HOME/Library/Application Support/DuMate\" \"$HOME/Library/Application Support/DuMate.backup.$(date +%Y%m%d_%H%M%S)\" 2>/dev/null || true",
+        "echo '已备份数据目录；如需重置登录状态，请手动删除 ~/Library/Application Support/DuMate 后重新打开 DuMate'"
+      ]
+    }
+  },
+
+  "commands": {
+    "start": "open -a DuMate 2>/dev/null || (command -v dumate >/dev/null 2>&1 && dumate || echo '请从应用菜单启动 DuMate')",
+    "version": "defaults read /Applications/DuMate.app/Contents/Info.plist CFBundleShortVersionString 2>/dev/null || echo '未安装'",
+    "latest": "bash dumate/dumate.sh --print-url",
+    "open_data_dir": "open \"$HOME/Library/Application Support/DuMate\" 2>/dev/null || echo '数据目录不存在'"
+  },
+
+  "process_check": "DuMate",
+
+  "status_check": [
+    {"name": "检查应用", "command": "if [ -d \"/Applications/DuMate.app\" ] && [ \"$(/usr/bin/file \"/Applications/DuMate.app/Contents/MacOS/\"* 2>/dev/null | grep -oE 'arm64|x86_64' | head -1)\" = \"$(uname -m)\" ]; then echo '已安装'; elif ls -d /opt/DuMate >/dev/null 2>&1 || command -v dumate >/dev/null 2>&1; then echo '已安装 (Linux)'; elif [ -d \"/Applications/DuMate.app\" ]; then echo '存在但架构不匹配 (Intel Mac 无法运行 arm64 构建)'; else echo '未安装'; fi"},
+    {"name": "检查版本", "command": "defaults read /Applications/DuMate.app/Contents/Info.plist CFBundleShortVersionString 2>/dev/null || echo '未安装'"},
+    {"name": "检查数据目录", "command": "ls -la \"$HOME/Library/Application Support/DuMate/\" 2>/dev/null | head -5 || echo '数据目录不存在'"}
+  ],
+
+  "mcp_servers": {},
+
+  "skills": {},
+
+  "references": {
+    "homepage": "https://cloud.baidu.com/product/qianfan.html",
+    "update_source": "https://dumate-app-public.cdn.bcebos.com/release-info/artifacts-update/",
+    "install_script": "dumate/dumate.sh"
+  },
+
+  "notes": "macOS 官方仅发布 arm64 构建（DuMate-<ver>-arm64.dmg，Intel Mac 无法运行，访达会显示不支持）；Linux 提供 amd64 .deb（Deepin/Debian 系直接安装）。安装脚本通过官方 electron-updater 更新源 latest-mac.yml / latest-linux.yml 解析最新版，下载后校验体积与文件类型；macOS 走 DMG 挂载 + 临时目录原子替换，Linux 走 sudo dpkg -i + apt --fix-broken install。Intel Mac 上运行安装脚本会明确报错并引导改用 Linux 机器。"
+}

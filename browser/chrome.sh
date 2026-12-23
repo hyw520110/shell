@@ -85,26 +85,8 @@ python_bin() {
     fi
 }
 
-# 查找 adl 下载工具
 find_adl() {
-    if command -v adl >/dev/null 2>&1; then
-        command -v adl
-        return 0
-    fi
-    local script_dir
-    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    for p in \
-        "$script_dir/adl" \
-        "$script_dir/../network/tools/adl" \
-        "$script_dir/../../network/tools/adl" \
-        "/usr/local/bin/adl" \
-        "/opt/homebrew/bin/adl"; do
-        if [[ -x "$p" ]]; then
-            echo "$p"
-            return 0
-        fi
-    done
-    return 1
+    command -v adl 2>/dev/null
 }
 
 # 通用下载函数：优先 adl 多线程断点续传

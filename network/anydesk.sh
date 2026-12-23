@@ -13,14 +13,9 @@ log_error()  { echo "[ERROR]  $*" >&2; }
 log_ok()     { echo "[INFO]    $*" >&2; }
 
 # adl 检测
+
 find_adl() {
-    if command -v adl >/dev/null 2>&1 && adl --help >/dev/null 2>&1; then
-        echo "adl"; return 0
-    fi
-    for p in "$SCRIPT_DIR/../network/tools/adl" "$SCRIPT_DIR/../../network/tools/adl" "$SCRIPT_DIR/../../../network/tools/adl"; do
-        if [[ -x "$p" ]]; then echo "$p"; return 0; fi
-    done
-    return 1
+    command -v adl 2>/dev/null
 }
 
 # 下载（adl 优先，回退 curl）

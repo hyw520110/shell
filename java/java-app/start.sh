@@ -17,13 +17,182 @@ NETWORK_PREFERRED_IP="${NETWORK_PREFERRED_IP:-}"
 readonly CURRENT_DIR="$(cd "$(dirname "$0")" && pwd)"
 if [ "$(basename "$CURRENT_DIR")" = bin ]; then BASE_DIR="${CURRENT_DIR%/*}"; else BASE_DIR="$CURRENT_DIR"; fi
 BASE_DIR="${APP_HOME:-$BASE_DIR}"
+DEVELOPMENT_MODULE=""
+DEVELOPMENT_MODE=false
+BUILD_PROJECT_DIR=""
+DEVELOPMENT_JAR=""
+SKIP_DEVELOPMENT_SELECTION=false
 resolve_start_directory() {
     while [[ $# -gt 0 ]]; do
-        case "$1" in --base-dir) [[ $# -ge 2 ]] || { echo '--base-dir 需要目录' >&2; return 1; }; BASE_DIR="$2"; shift 2 ;; *) shift ;; esac
+        case "$1" in
+            --base-dir) [[ $# -ge 2 ]] || { echo '--base-dir 需要目录' >&2; return 1; }; BASE_DIR="$2"; shift 2 ;;
+            -m|--module) [[ $# -ge 2 ]] || { echo '--module 需要模块名' >&2; return 1; }; DEVELOPMENT_MODULE="$2"; shift 2 ;;
+            -j|--jvm-opts|-t|--timeout|-p|--debug-port|--skywalking-backend|--skywalking-log-level|--skywalking-opts|--log-context) [[ $# -ge 2 ]] || return 1; shift 2 ;;
+            --all|-h|--help) SKIP_DEVELOPMENT_SELECTION=true; shift ;;
+            *) shift ;;
+        esac
     done
+}
+pom_main_class() {
+    awk -v RS='<' -F'>' '
+        $1 ~ /^[A-Za-z_][A-Za-z0-9_.-]*$/ {
+            value=$2; gsub(/[[:space:]]/, "", value)
+            if (value == "") next
+            values[$1]=value
+            if ($1 == "mainClass") main[++count]=value
+        }
+        END {
+            for (i=1; i<=count; i++) {
+                value=main[i]
+                if (value ~ /^\$\{[A-Za-z_][A-Za-z0-9_.-]*\}$/) {
+                    key=substr(value,3,length(value)-3)
+                    if (key in values) value=values[key]
+                }
+                if (!seen[value]++) print value
+            }
+        }
+    ' "$1"
+}
+
+# 输出选中的下标；菜单走 stderr，避免污染调用者的命令替换结果。
+select_start_candidate() {
+    local selected=0 input="" key suffix i count=$# answer matches match
+    local labels=("$@")
+    if [ "$count" -eq 1 ]; then printf '0\n'; return 0; fi
+    if [ ! -t 0 ] || [ ! -t 2 ] || [ "${TERM:-dumb}" = dumb ]; then
+        printf '存在多个可启动候选，请使用 -m 指定模块或在交互终端选择：\n' >&2
+        printf '  %s\n' "$@" >&2
+        return 1
+    fi
+    printf '请选择启动应用（↑↓ 移动，回车确认；也可输入编号或名称）：\n' >&2
+    while :; do
+        for ((i=0; i<count; i++)); do
+            if [ "$i" -eq "$selected" ]; then
+                printf '\033[7m> %d. %s\033[0m\033[K\n' "$((i+1))" "${labels[i]}" >&2
+            else printf '  %d. %s\033[K\n' "$((i+1))" "${labels[i]}" >&2; fi
+        done
+        printf '输入: %s\033[K' "$input" >&2
+        if ! IFS= read -rsn1 key; then printf '\n' >&2; return 1; fi
+        case "$key" in
+            '')
+                if [ -z "$input" ]; then printf '\n' >&2; printf '%s\n' "$selected"; return 0; fi
+                if [[ "$input" =~ ^[0-9]+$ ]] && [ "${#input}" -le 9 ]; then
+                    answer=$((10#$input))
+                    if [ "$answer" -ge 1 ] && [ "$answer" -le "$count" ]; then printf '\n' >&2; printf '%s\n' "$((answer-1))"; return 0; fi
+                else
+                    matches=0; match=0
+                    for ((i=0; i<count; i++)); do
+                        case "${labels[i]}" in "$input"|"$input/"*|*/"$input"|*/"$input/"*) matches=$((matches+1)); match=$i ;; esac
+                    done
+                    if [ "$matches" -eq 1 ]; then printf '\n' >&2; printf '%s\n' "$match"; return 0; fi
+                fi
+                printf '\a' >&2; input="" ;;
+            $'\033')
+                if IFS= read -rsn1 -t 1 suffix && [[ "$suffix" == '[' || "$suffix" == O ]] && IFS= read -rsn1 -t 1 suffix; then
+                    case "$suffix" in A) selected=$(((selected+count-1)%count)); input="" ;; B) selected=$(((selected+1)%count)); input="" ;; esac
+                fi ;;
+            $'\177'|$'\b') input=${input%?} ;;
+            [[:print:]]) input+="$key" ;;
+        esac
+        printf '\r\033[%dA' "$count" >&2
+    done
+}
+
+# 只沿 POM 声明的模块递归，避免扫描源码、证据及其他无关目录。
+development_pom_dirs() {
+    local module=$1 child directory
+    printf '%s\n' "$module"
+    while IFS= read -r child; do
+        [ -n "$child" ] || continue
+        directory=$(cd "$module/$child" 2>/dev/null && pwd -P) || continue
+        [[ "$directory" == "$module/"* && -f "$directory/pom.xml" ]] || continue
+        development_pom_dirs "$directory"
+    done < <(awk -v RS='<' -F'>' '$1=="module" {gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2}' "$module/pom.xml")
+}
+
+is_development_application() {
+    [ -f "$1/pom.xml" ] && [ -n "$(pom_main_class "$1/pom.xml")" ] &&
+        [ "$(awk -v RS='<' -F'>' '$1 == "packaging" {gsub(/[[:space:]]/, "", $2); print $2; exit}' "$1/pom.xml")" != pom ]
+}
+
+jar_manifest_field() {
+    unzip -p "$1" META-INF/MANIFEST.MF 2>/dev/null | awk -v field="$2" '
+        { sub(/\r$/, "") }
+        /^$/ { ended=1 }
+        !ended && index($0, field ": ") == 1 { value=substr($0,length(field)+3); active=1; next }
+        !ended && active && /^ / { value=value substr($0,2); next }
+        { active=0 }
+        END { print value }
+    '
+}
+
+development_output_dirs() {
+    local module=$1 file configured=""
+    printf '%s/target\n' "$module"
+    for file in "$module/build.gradle" "$module/build.gradle.kts"; do
+        [ -f "$file" ] || continue
+        configured=$(sed -nE "s/^[[:space:]]*buildDir[[:space:]]*=[[:space:]]*['\"]([A-Za-z0-9_.-]+)['\"].*/\1/p; s/^[[:space:]]*layout\\.buildDirectory[[:space:]]*=[[:space:]]*file\\(['\"]([A-Za-z0-9_.-]+)['\"]\\).*/\1/p" "$file" | tail -1)
+        configured=${configured:-build}
+        case "$configured" in .|..|target) ;; *) printf '%s/%s\n' "$module" "$configured" ;; esac
+        break
+    done
+}
+
+development_jar_candidates() {
+    local module=$1 configured candidate main_class start_class directory
+    configured=$(pom_main_class "$module/pom.xml") || return 1
+    while IFS= read -r directory; do
+        for candidate in "$directory/"*.jar "$directory/libs/"*.jar; do
+            [ -f "$candidate" ] || continue
+            case "${candidate##*/}" in original-*|*-sources.jar|*-javadoc.jar|*-tests.jar|*-plain.jar) continue ;; esac
+            main_class=$(jar_manifest_field "$candidate" Main-Class) || continue
+            [ -n "$main_class" ] || continue
+            start_class=$(jar_manifest_field "$candidate" Start-Class) || continue
+            if printf '%s\n' "$configured" | grep -Fxq -e "$main_class" -e "${start_class:-$main_class}"; then printf '%s\n' "$candidate"; fi
+        done
+    done < <(development_output_dirs "$module")
+}
+
+resolve_development_module() {
+    local module relative candidate selected candidates=() jars=() modules=() labels=()
+    if [ -n "$DEVELOPMENT_MODULE" ]; then
+        module=$(cd "$BUILD_PROJECT_DIR/$DEVELOPMENT_MODULE" 2>/dev/null && pwd -P) || module=""
+        if [[ "$module" == "$BUILD_PROJECT_DIR" || "$module" == "$BUILD_PROJECT_DIR/"* ]] && is_development_application "$module"; then
+            BASE_DIR=$module; return 0
+        fi
+    fi
+    while IFS= read -r module; do
+        is_development_application "$module" || continue
+        relative=${module#"$BUILD_PROJECT_DIR"/}
+        [ "$module" != "$BUILD_PROJECT_DIR" ] || relative=.
+        if [ -n "$DEVELOPMENT_MODULE" ] && [ "$DEVELOPMENT_MODULE" != "$relative" ] && [ "$DEVELOPMENT_MODULE" != "${module##*/}" ]; then continue; fi
+        candidates+=("$module")
+    done < <(development_pom_dirs "$BUILD_PROJECT_DIR" | awk '!seen[$0]++')
+    if [ "${#candidates[@]}" -eq 0 ]; then printf '未找到配置 mainClass 的开发模式模块。\n' >&2; return 1; fi
+    if [ "${#candidates[@]}" -eq 1 ]; then BASE_DIR=${candidates[0]}; return 0; fi
+    for module in "${candidates[@]}"; do
+        while IFS= read -r candidate; do
+            [ -n "$candidate" ] || continue
+            jars+=("$candidate"); modules+=("$module"); labels+=("${candidate#"$BUILD_PROJECT_DIR"/}")
+        done < <(development_jar_candidates "$module")
+    done
+    if [ "${#jars[@]}" -eq 0 ]; then
+        printf '未找到可启动 JAR，请先执行 package.sh 构建以下应用：\n' >&2
+        printf '  %s\n' "${candidates[@]}" >&2; return 1
+    fi
+    selected=$(select_start_candidate "${labels[@]}") || return 1
+    BASE_DIR=${modules[selected]}; DEVELOPMENT_JAR=${jars[selected]}
 }
 resolve_start_directory "$@"
 BASE_DIR=$(cd "$BASE_DIR" && pwd -P) || { echo '应用目录不存在' >&2; exit 1; }
+if [ "${CURRENT_DIR##*/}" != bin ] && [ -f "$BASE_DIR/pom.xml" ]; then
+    DEVELOPMENT_MODE=true
+    BUILD_PROJECT_DIR=$BASE_DIR
+    # 帮助和批量部署不要求选择开发模块。
+    if [ "$SKIP_DEVELOPMENT_SELECTION" = false ]; then resolve_development_module || exit 1; fi
+elif [ -n "$DEVELOPMENT_MODULE" ]; then
+    echo '--module 仅用于存在 pom.xml 的开发模式' >&2; exit 1
+fi
 if [ -d "$BASE_DIR/lib" ] || [ "$(basename "$CURRENT_DIR")" = bin ]; then
     SERVICES_BASE_DIR="${SERVICES_BASE_DIR:-${BASE_DIR%/*}}"
 else
@@ -183,12 +352,15 @@ show_help() {
 
 用法: $0 [选项]
 
+开发模式：单个可启动应用自动选择；多个应用/JAR 在交互终端显示选择列表。
+
 选项:
   -f, --force                 强制重启（如果应用已在运行，则先停止再启动）
   -j, --jvm-opts <opts>        指定JVM选项，默认"$DEFAULT_JVM_OPTS"
   -t, --timeout <秒>           启动超时时间，默认为${DEFAULT_STARTUP_TIMEOUT}秒
   -p, --debug-port <端口>      调试端口，默认为$DEFAULT_DEBUG_PORT
   --base-dir <目录>            指定当前应用目录
+  -m, --module <模块路径>     开发模式选择含 mainClass 的 Maven 模块
   --skywalking                 启用 SkyWalking Agent
   --skywalking-backend <地址>   显式指定 SkyWalking 后端，优先于自动探测
   --skywalking-log-level <级别> 指定应用日志上报到 SkyWalking 的级别，默认 OFF
@@ -248,27 +420,69 @@ setup_directories() {
     fi
 }
 
-# 查找JAR文件
+# 自动发现主 JAR；开发模式匹配 POM 入口，部署模式排除被其他可执行包引用的依赖。
 find_jar_file() {
-    local jar_file="" preferred="" candidate directory
-    for directory in "$BASE_DIR/lib" "$BASE_DIR/target"; do
-        for candidate in "$directory/"*.jar; do
-            [ -f "$candidate" ] || continue
-            case "$candidate" in *-sources.jar|*-javadoc.jar) continue ;; esac
-            if [ -z "$jar_file" ] || [ "$candidate" -nt "$jar_file" ]; then jar_file="$candidate"; fi
-            if [[ "$(basename "$candidate")" == *"$APP_NAME"* ]] && { [ -z "$preferred" ] || [ "$candidate" -nt "$preferred" ]; }; then preferred="$candidate"; fi
+    local candidate directory main_class source entry dependency referenced selected
+    local candidates=() roots=() preferred=() entries=() labels=()
+    command -v unzip >/dev/null || { log_error '缺少 unzip，无法读取 JAR Manifest'; return 1; }
+    if [ "$DEVELOPMENT_MODE" = true ]; then
+        if [ -n "$DEVELOPMENT_JAR" ] && [ -f "$DEVELOPMENT_JAR" ]; then printf '%s\n' "$DEVELOPMENT_JAR"; return 0; fi
+        while IFS= read -r candidate; do
+            [ -n "$candidate" ] || continue
+            candidates+=("$candidate"); labels+=("${candidate#"$BASE_DIR"/}")
+        done < <(development_jar_candidates "$BASE_DIR")
+    else
+        for directory in "$BASE_DIR/lib" "$BASE_DIR/target"; do
+            for candidate in "$directory/"*.jar; do
+                [ -f "$candidate" ] || continue
+                case "${candidate##*/}" in original-*|*-sources.jar|*-javadoc.jar|*-tests.jar|*-plain.jar) continue ;; esac
+                main_class=$(jar_manifest_field "$candidate" Main-Class) || continue
+                [ -n "$main_class" ] || continue
+                candidates+=("$candidate")
+            done
         done
-        [ -z "$preferred" ] || jar_file="$preferred"
-        [ -z "$jar_file" ] || break
-    done
-    if [ -z "$jar_file" ] && [ "${AUTO_BUILD_ON_START:-false}" = true ] && [ -f "$BASE_DIR/package.sh" ] && [ -f "$BASE_DIR/pom.xml" ]; then
-        log_info '未找到 JAR，执行项目构建入口'
-        (cd "$BASE_DIR" && bash ./package.sh) >&2 || return 1
-        AUTO_BUILD_ON_START=false find_jar_file
-        return $?
     fi
-    [ -n "$jar_file" ] || { log_error "在 $BASE_DIR/lib 或 $BASE_DIR/target 中未找到可启动 JAR"; return 1; }
-    printf '%s\n' "$jar_file"
+    if [ "${#candidates[@]}" -eq 0 ]; then
+        if [ "$DEVELOPMENT_MODE" = true ] && [ "${AUTO_BUILD_ON_START:-false}" = true ] && [ -f "$BUILD_PROJECT_DIR/package.sh" ]; then
+            log_info '未找到 JAR，执行项目构建入口'
+            local module_path=${BASE_DIR#"$BUILD_PROJECT_DIR"/}
+            [ "$BASE_DIR" != "$BUILD_PROJECT_DIR" ] || module_path=.
+            (cd "$BUILD_PROJECT_DIR" && bash ./package.sh -m "$module_path") >&2 || return 1
+            AUTO_BUILD_ON_START=false find_jar_file
+            return $?
+        fi
+        log_error "在 $BASE_DIR 未找到匹配的可执行 JAR"
+        return 1
+    fi
+    if [ "${#candidates[@]}" -eq 1 ]; then printf '%s\n' "${candidates[0]}"; return 0; fi
+    if [ "$DEVELOPMENT_MODE" = true ]; then
+        selected=$(select_start_candidate "${labels[@]}") || return 1
+        printf '%s\n' "${candidates[selected]}"; return 0
+    fi
+    if [ "$DEVELOPMENT_MODE" != true ]; then
+        for candidate in "${candidates[@]}"; do
+            referenced=false
+            for source in "${candidates[@]}"; do
+                [ "$source" != "$candidate" ] || continue
+                IFS=' ' read -r -a entries <<< "$(jar_manifest_field "$source" Class-Path)"
+                for entry in "${entries[@]+"${entries[@]}"}"; do
+                    case "$entry" in /*|*://*|*%*) continue ;; esac
+                    dependency="${source%/*}/$entry"
+                    [ -f "$dependency" ] && [ "$dependency" -ef "$candidate" ] || continue
+                    referenced=true; break 2
+                done
+            done
+            [ "$referenced" = true ] || roots+=("$candidate")
+        done
+        if [ "${#roots[@]}" -eq 1 ]; then printf '%s\n' "${roots[0]}"; return 0; fi
+        for candidate in "${roots[@]+"${roots[@]}"}"; do
+            case "${candidate##*/}" in "$APP_NAME.jar"|"$APP_NAME-"*) preferred+=("$candidate") ;; esac
+        done
+        if [ "${#preferred[@]}" -eq 1 ]; then printf '%s\n' "${preferred[0]}"; return 0; fi
+    fi
+    log_error '存在多个可执行 JAR，无法唯一确认主 JAR，请清理旧构建产物或检查部署目录。'
+    printf '  %s\n' "${candidates[@]}" >&2
+    return 1
 }
 
 # 检查应用是否已在运行
@@ -1076,11 +1290,13 @@ extract_error_log() {
         return
     fi
 
-    # 从本次启动前记录的偏移量开始，匹配到关键错误后继续输出其后的 ctx_lines 行。
+    # 从本次启动偏移量提取错误上下文；无关键字命中时保留最近日志，避免 JVM 提前退出却看不到原因。
     tail -c "+$((start_offset + 1))" "$LOG_FILE" | awk -v keywords="$error_keywords" -v ctx="$ctx_lines" '
-        BEGIN { after=0 }
+        BEGIN { after=0; if (ctx<1) ctx=1 }
         {
+            recent[(NR-1)%ctx]=$0
             if ($0 ~ keywords) {
+                matched=1
                 printf "\033[31m%s\033[0m\n", $0
                 after = ctx
                 next
@@ -1089,6 +1305,9 @@ extract_error_log() {
                 print $0
                 after--
             }
+        }
+        END {
+            if (!matched) for (i=(NR>ctx ? NR-ctx : 0); i<NR; i++) print recent[i%ctx]
         }
     ' >&2
 }
@@ -1218,6 +1437,7 @@ main() {
         case "$1" in
             -f|--force) force_restart=true; shift 1 ;;
             --base-dir) shift 2 ;;
+            -m|--module) shift 2 ;;
             -j|--jvm-opts) jvm_opts="$2"; shift 2 ;;
             -t|--timeout) startup_timeout="$2"; shift 2 ;;
             -p|--debug-port) debug_port="$2"; shift 2 ;;
@@ -1235,14 +1455,13 @@ main() {
     
     export LOG_CONTEXT="$context_lines"
 
+    local jar_file
+    jar_file=$(find_jar_file) || die '无法确定可启动 JAR'
     ensure_file_descriptor_limit
     setup_directories
     check_if_running "$force_restart"
     # 启动前轮转历史控制台日志，避免跨重启累积成巨文件
     rotate_log_file "$LOG_FILE"
-    
-    local jar_file
-    jar_file=$(find_jar_file) || die '无法确定可启动 JAR'
     local java_bin
     java_bin=$(resolve_java_binary)
 

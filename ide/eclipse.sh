@@ -50,6 +50,7 @@ SMOKE=1          # --no-smoke  跳过启动冒烟测试
 DOCTOR=0         # --doctor    仅诊断
 UPDATE=0         # --update    升级模式
 PRINT_LATEST=0   # --latest    只打印最新可用版本
+UNINSTALL=0     # --uninstall 卸载
 
 # 升级过程中的回滚信息
 APP_BACKUP=""        # 旧安装被改名到的备份路径
@@ -1097,6 +1098,7 @@ Eclipse IDE 一键安装 / 诊断 / 修复 / 升级脚本
       --latest    只打印当前可用的最新正式版
       --no-smoke  安装后跳过启动冒烟测试
   -v, --version   输出版本号（空表示未安装）
+      --uninstall  卸载 Eclipse（删除安装目录、启动器、桌面快捷方式）
   -h, --help      显示帮助
 
 环境变量:
@@ -1112,6 +1114,7 @@ Eclipse IDE 一键安装 / 诊断 / 修复 / 升级脚本
   $0 --update             # 升级到最新正式版（失败自动回滚）
   $0 --update 2026-09     # 升级到指定版本
   $0 --repair -y          # 一键修复
+  $0 --uninstall           # 卸载 Eclipse
   $0 --latest             # 只查询最新版本号
   ECLIPSE_PACKAGE=jee $0 -i
 EOF
@@ -1148,6 +1151,78 @@ detect_package_from_install() {
     return 1
 }
 
+# ---------- 卸载 ----------
+uninstall_eclipse() {
+    local os app home bin desktop
+
+    if ! check_installed; then
+        log_info "未检测到 Eclipse 安装，无需卸载"
+        return 0
+    fi
+
+    os=$(detect_os)
+    if [ "$os" == "macos" ]; then
+        app=$(find_macos_app 2>/dev/null) || die "无法定位安装路径"
+        home="$app/Contents/Eclipse"
+    else
+        app=$(find_linux_home 2>/dev/null) || die "无法定位安装路径"
+        home="$app"
+    fi
+
+    log_info "将卸载 Eclipse: $app"
+    log_info "版本: $(get_version)"
+
+    if [ "$ASSUME_YES" -eq 0 ] && [ -t 0 ]; then
+        if ! confirm "确认卸载? (y/N)" "N"; then
+            log_info "已取消"
+            return 0
+        fi
+    fi
+
+    # 1) 删除应用本体
+    log_step "删除安装目录: $app"
+    rm -rf "$app"
+
+    # 2) 删除命令行启动器
+    for bin in /usr/local/bin/eclipse "$HOME/.local/bin/eclipse"; do
+        if [ -f "$bin" ]; then
+            log_info "删除启动器: $bin"
+            rm -f "$bin"
+        fi
+    done
+
+    # 3) 删除桌面快捷方式（Linux）
+    if [ "$os" != "macos" ] && [ -f "$ECLIPSE_DESKTOP_FILE" ]; then
+        log_info "删除桌面快捷方式: $ECLIPSE_DESKTOP_FILE"
+        rm -f "$ECLIPSE_DESKTOP_FILE"
+    fi
+
+    # 4) 清理 Eclipse Installer 残留的 bundle pool（可选）
+    if [ -d "$HOME/.p2/pool" ]; then
+        log_warn "检测到 Eclipse Installer 包池: $HOME/.p2/pool"
+        if [ "$ASSUME_YES" -eq 0 ] && [ -t 0 ]; then
+            if confirm "是否一并清理 ~/.p2/pool? (y/N)" "N"; then
+                log_step "清理包池: $HOME/.p2"
+                rm -rf "$HOME/.p2"
+                log_info "已清理 ~/.p2"
+            else
+                log_info "保留 ~/.p2"
+            fi
+        else
+            log_info "非交互模式，保留 ~/.p2"
+        fi
+    fi
+
+    # 5) 验证
+    if check_installed; then
+        log_error "卸载后仍检测到 Eclipse 安装，请手动检查: $app"
+        return 1
+    fi
+
+    log_info "Eclipse 已卸载: $app"
+    return 0
+}
+
 # ---------- 主函数 ----------
 main() {
     local arg
@@ -1163,6 +1238,7 @@ main() {
             -f|--force)   FORCE=1 ;;
             -y|--yes)     ASSUME_YES=1 ;;
             --no-smoke)   SMOKE=0 ;;
+            --uninstall)  UNINSTALL=1 ;;
             --update=*)   UPDATE=1; ECLIPSE_VERSION="${arg#--update=}" ;;
             [0-9][0-9][0-9][0-9]-[0-9][0-9]) ECLIPSE_VERSION="$arg" ;;
             *) log_error "未知选项: $arg"; show_help; exit 1 ;;
@@ -1184,6 +1260,12 @@ main() {
     # 升级模式
     if [ "$UPDATE" -eq 1 ]; then
         run_update
+        exit $?
+    fi
+
+    # 卸载模式
+    if [ "$UNINSTALL" -eq 1 ]; then
+        uninstall_eclipse
         exit $?
     fi
 

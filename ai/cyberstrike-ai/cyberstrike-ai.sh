@@ -135,7 +135,15 @@ download_binary() {
   url="${CYBERSTRIKE_REPOSITORY}/releases/download/v${version}/${filename}"
   log "下载 CyberStrike v${version}（${target}）"
   tmpdir=$(mktemp -d)
-  curl -fsSL --max-time 600 -o "$tmpdir/$filename" "$url" || die "下载失败：$url"
+  # 与 ai/trae/trae.sh 一致：adl 可用时优先走下载加速，否则回退 curl
+  if has adl && adl --help >/dev/null 2>&1; then
+    log "使用 adl 加速下载"
+    adl "$url" "$tmpdir" "$filename" || die "下载失败：$url"
+  else
+    warn "未找到 adl，使用 curl 下载"
+    curl -fsSL --retry 3 --connect-timeout 10 --max-time 600 -o "$tmpdir/$filename" "$url" || die "下载失败：$url"
+  fi
+  [ -s "$tmpdir/$filename" ] || die "下载文件为空：$url"
   unzip -q "$tmpdir/$filename" -d "$tmpdir" || die "解压失败：$filename"
   mkdir -p "$(dirname "$CYBERSTRIKE_BINARY")"
   # 官方包内层为 cyberstrike-<target>/cyberstrike；兼容直接平铺两种布局
@@ -160,6 +168,29 @@ ensure_root_safe() {
   mkdir -p "$CYBERSTRIKE_ROOT"
 }
 
+# 在 ~/.local/bin 创建命令软链，使提示中的 cyberstrike-ai.sh start 可直接执行
+COMMAND_LINK="${HOME}/.local/bin/cyberstrike-ai.sh"
+install_command_link() {
+  local script_abs="$SCRIPT_DIR/cyberstrike-ai.sh"
+  [ -f "$script_abs" ] || return 0
+  if [ -L "$COMMAND_LINK" ]; then
+    [ "$(readlink "$COMMAND_LINK")" = "$script_abs" ] && return 0
+    warn "跳过创建命令链接：$COMMAND_LINK 已指向 $(readlink "$COMMAND_LINK")"
+    return 0
+  fi
+  if [ -e "$COMMAND_LINK" ]; then
+    warn "跳过创建命令链接：$COMMAND_LINK 已存在且不是软链接"
+    return 0
+  fi
+  mkdir -p "$(dirname "$COMMAND_LINK")" 2>/dev/null || {
+    warn "无法创建 $(dirname "$COMMAND_LINK")，请改用绝对路径启动"
+    return 0
+  }
+  ln -s "$script_abs" "$COMMAND_LINK" 2>/dev/null && ok "已创建命令链接：$COMMAND_LINK" || \
+    warn "无法创建命令链接 ${COMMAND_LINK}，请改用绝对路径启动"
+  return 0
+}
+
 backup_state() {
   local stamp backup
   stamp="$(date +%Y%m%d-%H%M%S)"
@@ -175,8 +206,15 @@ cmd_install() {
   download_binary
   printf 'managed-by-shell\n' > "$MARKER"
   chmod 600 "$MARKER"
+  install_command_link
   ok "安装完成：$CYBERSTRIKE_ROOT"
-  log "启动命令：$(basename "$0") start（TUI 交互终端体验最佳）"
+  local start_cmd
+  if has cyberstrike-ai.sh; then
+    start_cmd="cyberstrike-ai.sh start"
+  else
+    start_cmd="$SCRIPT_DIR/cyberstrike-ai.sh start（或把 $(dirname "$COMMAND_LINK") 加入 PATH 后使用 cyberstrike-ai.sh start）"
+  fi
+  log "启动命令：${start_cmd}（TUI 交互终端体验最佳）"
 }
 
 cmd_update() {
@@ -265,6 +303,9 @@ cmd_uninstall() {
   [ -f "$MARKER" ] || die "未找到本脚本管理标记，拒绝删除：$CYBERSTRIKE_ROOT"
   cmd_stop || true
   rm -rf -- "$CYBERSTRIKE_ROOT"
+  if [ -L "$COMMAND_LINK" ] && [ "$(readlink "$COMMAND_LINK")" = "$SCRIPT_DIR/cyberstrike-ai.sh" ]; then
+    rm -f -- "$COMMAND_LINK"
+  fi
   ok "已删除 CyberStrike 用户目录：$CYBERSTRIKE_ROOT"
 }
 

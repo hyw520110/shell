@@ -5465,10 +5465,14 @@ non_interactive_install_tools() {
         fi
     fi
 
-    echo -e "${CYAN} 开始非交互式安装 AI 工具...${NC}"
-    echo "   请求目标: ${#requested_targets[@]}"
-    echo "   有效目标: $(( ${#resolved_indices[@]} + ${#resolved_mcps[@]} )) (CLI/Agent: ${#resolved_indices[@]}, MCP: ${#resolved_mcps[@]})"
-    [[ ${#unknown_targets[@]} -gt 0 ]] && echo -e "   ${YELLOW}未知目标: ${unknown_targets[*]}${NC}"
+    echo -e "\n${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+    echo -e "${CYAN}开始非交互式安装 AI 工具${NC}"
+    echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+    printf '  %-12s %s\n' '请求目标' "${#requested_targets[@]}"
+    printf '  %-12s %s (CLI/Agent: %s，MCP: %s)\n' \
+        '有效目标' "$(( ${#resolved_indices[@]} + ${#resolved_mcps[@]} ))" \
+        "${#resolved_indices[@]}" "${#resolved_mcps[@]}"
+    [[ ${#unknown_targets[@]} -gt 0 ]] && printf '  %b\n' "${YELLOW}未知目标: ${unknown_targets[*]}${NC}"
 
     local install_ok=0 install_failed=0 install_manual=0
     local successful_ids=() failed_ids=() manual_ids=()
@@ -5476,7 +5480,8 @@ non_interactive_install_tools() {
     for idx in "${resolved_indices[@]}"; do
         current=$((current + 1))
         parse_tool_data "${TOOLS[$idx]}" "NII"
-        echo -e "\n${BLUE}[$current/$total] ${NII_name} (${NII_id}, ${NII_cat:-其他})${NC}"
+        echo -e "\n${BLUE}[$current/$total] ${NII_name}${NC}"
+        printf '  ID: %s  分类: %s\n' "$NII_id" "${NII_cat:-其他}"
         local install_definition=""
         [[ -n "$NII_file" && -f "$NII_file" ]] && install_definition=$(jq -r '.install.methods[0].command // empty' "$NII_file" 2>/dev/null)
         # 平台支持检查（配置声明 platform_support 时）：不支持当前系统则提示并跳过
@@ -5500,6 +5505,13 @@ non_interactive_install_tools() {
         else
             install_failed=$((install_failed + 1))
             failed_ids+=("$NII_id")
+            if [[ "$NII_id" == "hermes-agent" ]]; then
+                local free_kib
+                free_kib=$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')
+                if [[ "$free_kib" =~ ^[0-9]+$ && "$free_kib" -lt $((2048 * 1024)) ]]; then
+                    printf '  %b\n' "${YELLOW}建议: 先执行 ./os/disk/disk-clean.sh --run 27，确保可用空间至少 2 GiB，再重试。${NC}"
+                fi
+            fi
         fi
     done
 
@@ -5515,12 +5527,19 @@ non_interactive_install_tools() {
         fi
     done
 
-    echo -e "\n 非交互式安装结果"
-    echo "   请求: ${#requested_targets[@]}，有效: ${total}，成功: ${install_ok}，失败: ${install_failed}，需手动: ${install_manual}，未知: ${#unknown_targets[@]}"
-    [[ ${#successful_ids[@]} -gt 0 ]] && echo -e "   ${GREEN}成功: ${successful_ids[*]}${NC}"
-    [[ ${#failed_ids[@]} -gt 0 ]] && echo -e "   ${RED}失败: ${failed_ids[*]}${NC}"
-    [[ ${#manual_ids[@]} -gt 0 ]] && echo -e "   ${YELLOW}需手动安装: ${manual_ids[*]}${NC}"
-    [[ ${#unknown_targets[@]} -gt 0 ]] && echo -e "   ${YELLOW}未知: ${unknown_targets[*]}${NC}"
+    echo -e "\n${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+    echo -e "${CYAN}非交互式安装结果${NC}"
+    echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+    printf '  %-12s %s\n' '请求' "${#requested_targets[@]}"
+    printf '  %-12s %s\n' '有效' "$total"
+    printf '  %-12s %s\n' '成功' "$install_ok"
+    printf '  %-12s %s\n' '失败' "$install_failed"
+    printf '  %-12s %s\n' '需手动' "$install_manual"
+    printf '  %-12s %s\n' '未知' "${#unknown_targets[@]}"
+    [[ ${#successful_ids[@]} -gt 0 ]] && printf '  %b\n' "${GREEN}成功项目: ${successful_ids[*]}${NC}"
+    [[ ${#failed_ids[@]} -gt 0 ]] && printf '  %b\n' "${RED}失败项目: ${failed_ids[*]}${NC}"
+    [[ ${#manual_ids[@]} -gt 0 ]] && printf '  %b\n' "${YELLOW}需手动安装: ${manual_ids[*]}${NC}"
+    [[ ${#unknown_targets[@]} -gt 0 ]] && printf '  %b\n' "${YELLOW}未知项目: ${unknown_targets[*]}${NC}"
 
     [[ $install_failed -eq 0 && $install_manual -eq 0 && ${#unknown_targets[@]} -eq 0 ]]
 }

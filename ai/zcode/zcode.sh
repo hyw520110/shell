@@ -29,7 +29,7 @@ ZCODE_COMPAT_VERSION="3.14.0"
 ZCODE_COMPAT_MAX_MAJOR="12"
 CURL_OPTS="--connect-timeout 3 --max-time 5"
 # adl 下载器 (优先使用, 用户要求)
-ADL_BIN="$(command -v adl 2>/dev/null || echo '/Users/mac/workspace/shell/network/tools/adl')"
+ADL_BIN="$(command -v adl 2>/dev/null || true)"
 # 统一下载目录 + 装后删包约定
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads}"
 # CDN 下载探测列表: 从最新已知版本逐级向下

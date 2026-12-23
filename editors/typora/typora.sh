@@ -16,14 +16,9 @@ log_error()  { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 log_ok()     { echo -e "${GREEN}[INFO]${NC}    $*" >&2; }
 
 # 检测 adl（优先）
+
 find_adl() {
-    if command -v adl >/dev/null 2>&1 && adl --help >/dev/null 2>&1; then
-        echo "adl"; return 0
-    fi
-    for p in "$SCRIPT_DIR/../network/tools/adl" "$SCRIPT_DIR/../../network/tools/adl" "$SCRIPT_DIR/../../../network/tools/adl"; do
-        [[ -x "$p" ]] && { echo "$p"; return 0; }
-    done
-    return 1
+    command -v adl 2>/dev/null
 }
 
 # 下载文件（adl 优先，回退 curl）

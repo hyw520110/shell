@@ -554,25 +554,7 @@ command_exists() {
 }
 
 find_adl() {
-    local candidate
-    for candidate in \
-        "${SCRIPT_DIR}/../tools/adl" \
-        "${SCRIPT_DIR}/../../network/tools/adl" \
-        "${SCRIPT_DIR}/adl" \
-        "/opt/homebrew/bin/adl" \
-        "/usr/local/bin/adl"; do
-        if [ -x "$candidate" ]; then
-            echo "$candidate"
-            return 0
-        fi
-    done
-
-    if command_exists adl && adl --help >/dev/null 2>&1; then
-        command -v adl
-        return 0
-    fi
-
-    return 1
+    command -v adl 2>/dev/null
 }
 
 download_single_url() {

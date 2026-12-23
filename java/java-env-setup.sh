@@ -14,11 +14,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads}"
 
 find_adl() {
-    if command -v adl >/dev/null 2>&1 && adl --help >/dev/null 2>&1; then
-        command -v adl
-        return 0
-    fi
-    return 1
+    command -v adl 2>/dev/null
 }
 
 # ADL下载函数 - 优先使用adl工具
@@ -134,7 +130,7 @@ ensure_envs_available() {
 ensure_adl_available() {
     prepend_common_tool_paths
 
-    local repo_adl="$SCRIPT_DIR/../network/tools/adl"
+    local repo_adl; repo_adl="$(find_adl || true)"
 
     # 统一的 aria2 安装逻辑 (adl 已可用或刚配置成功后都执行)
     install_aria2_if_missing() {
@@ -156,7 +152,7 @@ ensure_adl_available() {
     }
 
     if find_adl >/dev/null 2>&1; then
-        echo -e "${GREEN}[INFO]  adl 已可用: $(command -v adl)${NC}"
+        echo -e "${GREEN}[INFO]  adl 已可用: ${repo_adl}${NC}"
         install_aria2_if_missing
         return 0
     fi
@@ -170,7 +166,7 @@ ensure_adl_available() {
     if "$repo_adl" --install >/dev/null 2>&1; then
         prepend_common_tool_paths
         if find_adl >/dev/null 2>&1; then
-            echo -e "${GREEN}[INFO]  adl 已配置并可用: $(command -v adl)${NC}"
+            echo -e "${GREEN}[INFO]  adl 已配置并可用: ${repo_adl}${NC}"
             install_aria2_if_missing
             return 0
         fi

@@ -7,8 +7,7 @@
 #
 # 用法:
 #   交互模式:    ./disk-clean.sh
-#   安全自动:    ./disk-clean.sh --auto          (执行所有默认选中的安全清理项)
-#   仅安全清理:  ./disk-clean.sh --safe          (仅安全清理区, 纯缓存无风险)
+#   安全清理:    ./disk-clean.sh --safe          (执行所有默认选中的安全清理项, 纯缓存无风险; --auto 为别名)
 #   全部清理:    ./disk-clean.sh --all           (执行所有项, 含高风险)
 #   自定义编号:  ./disk-clean.sh --run 1,2,6     (按编号执行)
 #   预演不删:    ./disk-clean.sh --dry-run --safe
@@ -82,8 +81,7 @@ EARLY_CRON_MODE="safe"
             --list-cron)              EARLY_ACTION="list-cron" ;;
             --install-cron)           EARLY_ACTION="install-cron" ;;
             --remove-cron|--uninstall-cron) EARLY_ACTION="remove-cron" ;;
-            --auto|--default)         EARLY_MODE="default" ;;
-            --safe)                   EARLY_MODE="safe" ;;
+            --auto|--default|--safe)    EARLY_MODE="safe" ;;
             --all)                    EARLY_MODE="all" ;;
             --run)                    EARLY_MODE="${_early_args[_i+1]}"; ((_i++)) ;;
             --jenkins)                EARLY_MODE="23" ;;
@@ -106,29 +104,13 @@ case "$EARLY_ACTION" in
             # quiet 模式仍需提供函数，避免后续 run_non_interactive 调用未定义
             show_disk_usage() { :; }
         else
-            # 交互/非交互清理: 精简 banner (去分割线/安全版等冗余), 顺序: 标题 → 快速命令 → 磁盘信息
+            # 启动时只打标题；快速命令见 --help，磁盘情况移到扫描完成后再显示
             echo -e "${BLUE}${SCRIPT_NAME}${NC}"
 
-            # CLI 快速提示 (仅交互模式显示, 引导用户了解非交互/定时功能)
-            if [[ -t 0 && -t 1 ]]; then
-                echo -e "\n${BLUE}快速命令 (无需进入菜单即可执行):${NC}"
-                echo -e "  ${GREEN}推荐 (纯缓存, 无风险):${NC}  ${0##*/} --safe        安全清理区 (所有默认选中项)"
-                echo -e "  ${GREEN}推荐 (默认选中):${NC}        ${0##*/} --auto        所有默认选中项"
-                echo -e "  自定义编号:                    ${0##*/} --run 1,2,6   按编号执行"
-                echo -e "  预演不删:                      ${0##*/} --dry-run --safe"
-                echo -e "  定时清理:                      ${0##*/} --install-cron (每周日 03:00)"
-                echo -e "  查看帮助:                      ${0##*/} --help"
-            fi
-
-            # 显示当前磁盘使用情况 (放在快速命令之后)
+            # 一次 df 输出一行摘要，供扫描完成/清理结束时显示
             show_disk_usage() {
-                echo -e "\\n${YELLOW}当前磁盘使用情况:${NC}"
-                df -h "$HOME"
-                echo -e "\\n${YELLOW}当前可用磁盘空间:${NC}"
-                df -h "$HOME" | awk 'NR==2 {print $4 "B (" $5 " 已使用)"}'
+                df -h "$HOME" 2>/dev/null | awk 'NR==2 {printf "  当前可用: %s (已用 %s)\n", $4, $5}'
             }
-
-            show_disk_usage
         fi
         ;;
 esac
@@ -2388,6 +2370,7 @@ declare -a CLEAN_RULES=(
 #   "旧版某某::^OldApp( Data)?$::^com\.example\.oldapp$::应用已卸载时清理"
 declare -a APP_RESIDUE_RULES=(
     "TRAE Work/SOLO::^(TRAE SOLO CN|\.trae-aicc)$::^(cn\.trae\.solo\.app|com\.trae\.app$)::TRAE Work/SOLO 已合并到 TRAE，清理旧客户端残留"
+    "旧版 TRAE::^(Trae|\.trae)$::^com\.trae\.app$::旧版 Trae 已迁移到 TRAE CN 时清理残留数据"
     "iTools Pro 残留::^hk\.thinksky\.iTools-Pro$::^hk\.thinksky\.iTools-Pro$::iTools Pro 已卸载时清理偏好设置与 HTTPStorages 残留"
 )
 
@@ -2490,6 +2473,11 @@ if [[ "$OS_TYPE" == "macOS" ]]; then
         "23|清理指定 Jenkins 任务历史与闲置目录 [不可逆]|false|both|cleanup_jenkins"
         "24|清理大型开发缓存 (Playwright/Ollama/Rustup; 废纸篓需单独确认)|false|both|cleanup_trash_dev_caches"
         "25|清理失效启动器图标及残留数据 (Launchpad)|true|macos|cleanup_launchpad_entries"
+        "26|清理 Hermes 失败安装残留与依赖缓存|false|macos|cleanup_hermes_install_residue"
+        "27|Hermes 安装前空间回收 (仅可重建开发缓存)|false|macos|cleanup_hermes_install_prep"
+        "28|清理更新器下载包与旧版本备份 (ShipIt/.old/.bak/失败残留)|true|macos|cleanup_updater_and_backup_residue"
+        "29|清理可重建依赖与编译产物 (node_modules/target/nccl)|false|macos|cleanup_rebuildable_artifacts"
+        "30|清理旧安装包 (Downloads/Desktop 30天前 dmg/pkg)|false|both|cleanup_old_installers"
         # 组合操作
         "21|清理所有 (执行所有清理项目)|false|both|cleanup_all_macos"
         "0|退出|false|both|exit_script"
@@ -2514,6 +2502,7 @@ else
         "16|清理所有 (执行所有清理项目)|false|both|cleanup_all_linux"
         "17|清理重复/失效启动器入口 (.desktop)|false|linux|cleanup_desktop_entries"
         "18|清理 Maven 过期失败下载标记 (保留制品)|false|linux|cleanup_maven_old_versions"
+        "30|清理旧安装包 (Downloads/Desktop 30天前 dmg/pkg)|false|both|cleanup_old_installers"
         "0|退出|false|both|exit_script"
     )
 fi
@@ -5574,11 +5563,10 @@ cleanup_hermes_cache() {
     local cleaned=0 t size
     local -a targets=(
         "$HOME/.hermes/cache"
-        "$HOME/.hermes/hermes-agent/.git"
         # pm 工具暂存残留: 中断/失败安装留下的 staging/fetch/锁, 健康安装会自动清理
         "$HOME/.hermes/tools/.staging-"* "$HOME/.hermes/tools/fetch-"* "$HOME/.hermes/tools/.install.lock"
         # update 失败时移走的旧安装目录 (wrapper 成功路径已自动清理, 失败保留的可清)
-        "$HOME/.hermes/hermes-agent.bak."*
+        "$HOME/.hermes/hermes-agent.bak."* "$HOME/.hermes/hermes-agent.failed-"*
     )
     for t in "${targets[@]}"; do
         [[ -e "$t" ]] || continue
@@ -5640,10 +5628,79 @@ cleanup_hermes_cache() {
     fi
 }
 
+# 清理 Hermes 中断/失败安装残留 + 可重建依赖缓存。
+# 明确排除 ~/.hermes/hermes-agent、sessions、config.yaml 和 auth.json。
+cleanup_hermes_install_residue() {
+    echo -e "\n${YELLOW}正在清理 Hermes 失败安装残留与依赖缓存...${NC}"
+    local d size cleaned=0 uv_dir brew_dir
+    shopt -s nullglob
+    for d in "$HOME/.hermes"/hermes-agent.failed-*; do
+        [[ -d "$d" && "$d" != "$HOME/.hermes/hermes-agent" ]] || continue
+        size=$(get_dir_size "$d")
+        if [[ $BATCH_MODE -eq 0 ]] && ! confirm_action "清理失败安装残留: ${d#$HOME/}" "$size"; then
+            continue
+        fi
+        if rm -rf -- "$d" 2>/dev/null; then
+            echo -e "  ${GREEN}✓${NC} 已清理 ${d#$HOME/} ($size)"
+            ((cleaned++))
+        else
+            echo -e "  ${RED}✗${NC} 清理失败: ${d#$HOME/}"
+        fi
+    done
+    shopt -u nullglob
+
+    uv_dir="$HOME/.cache/uv"
+    if [[ -d "$uv_dir" ]]; then
+        size=$(get_dir_size "$uv_dir")
+        if [[ "$size" != "0KB" && "$size" != "N/A" ]]; then
+            if [[ $BATCH_MODE -eq 0 ]] && ! confirm_action "清理 uv 缓存" "$size"; then
+                :
+            elif command -v uv >/dev/null 2>&1 && uv cache clean >/dev/null 2>&1; then
+                echo -e "  ${GREEN}✓${NC} 已清理 uv 缓存 ($size)"
+                ((cleaned++))
+            elif find "$uv_dir" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null; then
+                echo -e "  ${GREEN}✓${NC} 已清理 uv 缓存 ($size)"
+                ((cleaned++))
+            else
+                echo -e "  ${RED}✗${NC} 清理 uv 缓存失败"
+            fi
+        fi
+    fi
+
+    # Homebrew cleanup 只处理 Homebrew 自己的缓存/旧下载，不触碰已安装软件。
+    if command -v brew >/dev/null 2>&1; then
+        brew_dir=$(brew --cache 2>/dev/null || true)
+        if [[ -n "$brew_dir" && -d "$brew_dir" ]]; then
+            size=$(get_dir_size "$brew_dir")
+            if [[ "$size" != "0KB" && "$size" != "N/A" ]]; then
+                if [[ $BATCH_MODE -eq 0 ]] && ! confirm_action "清理 Homebrew 缓存" "$size"; then
+                    :
+                elif brew cleanup --prune=all -s >/dev/null 2>&1; then
+                    echo -e "  ${GREEN}✓${NC} 已清理 Homebrew 缓存 ($size)"
+                    ((cleaned++))
+                else
+                    echo -e "  ${YELLOW}⚠${NC} Homebrew 清理失败，已跳过"
+                fi
+            fi
+        fi
+    fi
+    (( cleaned == 0 )) && echo -e "  - 未发现可清理的 Hermes 安装残留或依赖缓存"
+}
+
 # ---- Hermes gateway (launchd 守护进程) 生命周期 ----
 # gateway 由 ~/Library/LaunchAgents/ai.hermes.gateway.plist 管理，是后台服务而非交互会话;
 # 交互式 agent 会话 (TUI) 在跑时必须整体跳过相关清理; 仅 gateway 守护在跑时
 # 可执行 停止→清理→重启 周期, 让 pm 工具/依赖/安装目录等大型项真正清得掉。
+# Hermes 安装前的定向空间回收：只清理可重建的开发缓存，不碰应用数据、
+# Hermes 会话/配置/凭据，也不删除当前 Hermes 安装目录。
+cleanup_hermes_install_prep() {
+    echo -e "\n${YELLOW}正在为 Hermes 安装回收可重建缓存空间...${NC}"
+    cleanup_hermes_install_residue
+    cleanup_dot_cache_dev
+    cleanup_build_tool_caches
+    cleanup_trash_dev_caches
+}
+
 hermes_gateway_running() {
     launchctl list 2>/dev/null | awk -v l="ai.hermes.gateway" '$1 != "-" && $3 == l { found = 1 } END { exit found ? 0 : 1 }'
 }
@@ -6290,6 +6347,166 @@ cleanup_pnpm_store_full() {
 
 # 菜单组合项: 把同类清理合并为一个入口, 减少菜单项数量
 # 单项函数仍然保留, 组合项只做编排, 便于按需拆分/复用
+# 更新器下载包与旧版本备份残留（已完成下载/已废弃的副本，纯垃圾，不触碰正在使用的程序与数据）
+# 每行输出一个候选路径，供扫描估算与执行共用
+updater_backup_residue_list() {
+    local p tmp_root
+    local -a raw=()
+    # macOS Sparkle/ShipIt 与 Electron 更新包（下载完成后常驻留数 GB）
+    for p in "$HOME"/Library/Caches/*.ShipIt/update.* \
+             "$HOME"/Library/Caches/*/update.zip \
+             "$HOME"/Library/Caches/*/pending; do
+        [[ -e "$p" || -L "$p" ]] && raw+=("$p")
+    done
+    # Sparkle/ShipIt 更新日志（频繁更新会持续增长，保留状态文件）
+    for p in "$HOME"/Library/Caches/*.ShipIt/ShipIt_*.log \
+             "$HOME/Library/Application Support/Google/GoogleUpdater/"*.old; do
+        [[ -f "$p" ]] && raw+=("$p")
+    done
+    # ShipIt 临时目录中的旧版应用副本（更新完成后遗留，常驻数 GB；更新进行中不清理）
+    if ! pgrep -x ShipIt >/dev/null 2>&1; then
+        tmp_root=$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || true)
+        [[ -n "$tmp_root" ]] || tmp_root="${TMPDIR:-/tmp}"
+        if [[ -n "$tmp_root" && -d "$tmp_root" ]]; then
+            for p in "$tmp_root"/*.ShipIt.*; do
+                [[ -d "$p" && ! -L "$p" ]] && raw+=("$p")
+            done
+        fi
+    fi
+    # 旧二进制、数据库备份、历史修复备份、扩展备份、失败安装残留
+    for p in "$HOME"/.local/bin/*.old \
+             "$HOME"/.local/share/opencode/opencode.db.bak.* \
+             "$HOME"/.codex/backups/history-repair-* \
+             "$HOME"/.appium.backups/extensions-* \
+             "$HOME"/.hermes/hermes-agent.failed-* \
+             "$HOME"/.hermes/hermes-agent.bak.*; do
+        [[ -e "$p" || -L "$p" ]] && raw+=("$p")
+    done
+    (( ${#raw[@]} )) && printf '%s\n' "${raw[@]}" | awk '!seen[$0]++'
+}
+
+cleanup_updater_and_backup_residue() {
+    echo -e "\n${YELLOW}正在清理更新器下载包与旧版本备份...${NC}"
+    local p kb total=0 cleaned=0
+    while IFS= read -r p; do
+        [[ -n "$p" ]] || continue
+        kb=$(du -sk "$p" 2>/dev/null | cut -f1)
+        [[ "$kb" =~ ^[0-9]+$ ]] || continue
+        if [[ "$DRY_RUN" == true ]]; then
+            echo -e "${YELLOW}[DRY-RUN]${NC} rm -rf -- $p"
+            total=$((total + kb)); ((cleaned++))
+            continue
+        fi
+        if rm -rf -- "$p" 2>/dev/null; then
+            echo -e "  ${GREEN}✓${NC} 已清理 ${p/#$HOME/~} ($(format_size_kb "$kb"))"
+            total=$((total + kb)); ((cleaned++))
+        else
+            echo -e "  ${RED}✗${NC} 清理失败: ${p/#$HOME/~}"
+        fi
+    done < <(updater_backup_residue_list)
+    if (( cleaned == 0 )); then
+        echo -e "  ${YELLOW}-${NC} 未发现更新器下载包或旧版本备份"
+    else
+        echo -e "  ${GREEN}✓${NC} 共清理 $(format_size_kb "$total")"
+    fi
+    return 0
+}
+
+# 旧安装包（Downloads/Desktop 下超过 N 天的 dmg/pkg；默认 30 天，可调 OLD_INSTALLER_DAYS）
+old_installer_files() {
+    local days="${OLD_INSTALLER_DAYS:-30}"
+    [[ "$days" =~ ^[0-9]+$ ]] || days=30
+    find "$HOME/Downloads" "$HOME/Desktop" -maxdepth 2 -type f \
+        \( -iname '*.dmg' -o -iname '*.pkg' -o -iname '*.mpkg' \) \
+        -mtime +"$days" -print 2>/dev/null
+}
+
+cleanup_old_installers() {
+    local days="${OLD_INSTALLER_DAYS:-30}"
+    [[ "$days" =~ ^[0-9]+$ ]] || days=30
+    echo -e "\n${YELLOW}正在清理 ${days} 天前的旧安装包...${NC}"
+    local p kb total=0 total_kb=0 cleaned=0
+    local -a files=()
+    while IFS= read -r p; do
+        [[ -n "$p" ]] && files+=("$p")
+    done < <(old_installer_files)
+    if [[ ${#files[@]} -eq 0 ]]; then
+        echo -e "  ${YELLOW}-${NC} 未发现超过 ${days} 天的 dmg/pkg 安装包"
+        return 0
+    fi
+    for p in "${files[@]}"; do
+        kb=$(du -sk "$p" 2>/dev/null | cut -f1)
+        [[ "$kb" =~ ^[0-9]+$ ]] && total_kb=$((total_kb + kb))
+    done
+    echo -e "  - 发现 ${#files[@]} 个旧安装包，共 $(format_size_kb "$total_kb")"
+    if [[ "$DRY_RUN" == true ]]; then
+        for p in "${files[@]}"; do
+            echo -e "  ${YELLOW}[DRY-RUN]${NC} 删除 ${p/#$HOME/~}"
+        done
+        return 0
+    fi
+    if [[ $BATCH_MODE -eq 0 ]] && ! confirm_action "删除 ${days} 天前的旧安装包" "$(format_size_kb "$total_kb")"; then
+        echo -e "  ${YELLOW}-${NC} 已跳过"
+        return 0
+    fi
+    for p in "${files[@]}"; do
+        kb=$(du -sk "$p" 2>/dev/null | cut -f1)
+        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
+        if rm -f -- "$p" 2>/dev/null; then
+            echo -e "  ${GREEN}✓${NC} 已删除 ${p/#$HOME/~} ($(format_size_kb "$kb"))"
+            total=$((total + kb)); cleaned=$((cleaned + 1))
+        else
+            echo -e "  ${RED}✗${NC} 删除失败: ${p/#$HOME/~}"
+        fi
+    done
+    echo -e "  ${GREEN}✓${NC} 已清理 ${cleaned}/${#files[@]} 个旧安装包，共 $(format_size_kb "$total")"
+    log_action "SUCCESS" "清理旧安装包: ${cleaned} 个 ($(format_size_kb "$total"))"
+}
+
+# 可重建的依赖与编译产物（不影响源码/配置/数据；删除后首次使用需重新 npm install 或编译）
+rebuildable_artifacts_list() {
+    local p
+    local -a paths=(
+        "$HOME/.understand-anything/repo/node_modules"
+        "$HOME/.local/share/ai-hub/rtk-mcp/target"
+        "$HOME/.config/opencode/node_modules"
+        "$HOME/.config/vllm/nccl"
+        "$HOME/workspace/appAutoTest/javaAppTest/web-service/target"
+        "$HOME/workspace/appAutoTest/javaAppTest/apps/target"
+    )
+    for p in "${paths[@]}"; do
+        [[ -d "$p" ]] && printf '%s\n' "$p"
+    done
+}
+
+cleanup_rebuildable_artifacts() {
+    echo -e "\n${YELLOW}正在清理可重建依赖与编译产物...${NC}"
+    echo -e "  ${YELLOW}-${NC} 仅删除 node_modules / target / nccl 等可重建产物，不触碰源码与数据"
+    local p kb total=0 cleaned=0
+    while IFS= read -r p; do
+        [[ -n "$p" ]] || continue
+        kb=$(du -sk "$p" 2>/dev/null | cut -f1)
+        [[ "$kb" =~ ^[0-9]+$ ]] || continue
+        if [[ "$DRY_RUN" == true ]]; then
+            echo -e "${YELLOW}[DRY-RUN]${NC} rm -rf -- $p"
+            total=$((total + kb)); ((cleaned++))
+            continue
+        fi
+        if rm -rf -- "$p" 2>/dev/null; then
+            echo -e "  ${GREEN}✓${NC} 已清理 ${p/#$HOME/~} ($(format_size_kb "$kb"))"
+            total=$((total + kb)); ((cleaned++))
+        else
+            echo -e "  ${RED}✗${NC} 清理失败: ${p/#$HOME/~}"
+        fi
+    done < <(rebuildable_artifacts_list)
+    if (( cleaned == 0 )); then
+        echo -e "  ${YELLOW}-${NC} 未发现可重建依赖或编译产物"
+    else
+        echo -e "  ${GREEN}✓${NC} 共清理 $(format_size_kb "$total")（首次使用相关工具需重新构建）"
+    fi
+    return 0
+}
+
 cleanup_ide_caches() {
     # VS Code/Cursor/TRAE 的 CachedExtensionVSIXs 已由 Electron 白名单覆盖, 不再单独调用, 避免重复统计
     cleanup_electron_app_caches
@@ -6502,6 +6719,13 @@ cleanup_trae_cn_cache() {
     echo -e "\n${YELLOW}正在清理 TRAE CN 客户端缓存...${NC}"
     clear_dir_contents "$HOME/.trae-cn/hub_event_cache" "TRAE 事件缓存"
     clear_dir_contents "$HOME/.trae-cn/trae-browser-screenshots" "TRAE 浏览器截图缓存"
+    local part sub
+    for part in "$HOME/Library/Application Support/Trae CN"/Partitions/*; do
+        [[ -d "$part" ]] || continue
+        for sub in "Cache" "Code Cache" "GPUCache" "DawnGraphiteCache" "DawnWebGPUCache"; do
+            [[ -d "$part/$sub" ]] && clear_dir_contents "$part/$sub" "TRAE WebView 缓存 ($(basename "$part")/$sub)"
+        done
+    done
 }
 
 # ai-hub 下载的本地工具仓库依赖 (node_modules)
@@ -6809,6 +7033,7 @@ cleanup_all_macos() {
     if confirm_action "执行所有清理项目"; then
         cleanup_ide_caches
         cleanup_all_app_caches_macos
+        cleanup_updater_and_backup_residue
         cleanup_logs_diagnostics_audit
         cleanup_sys_tmp_update
         cleanup_var_folders_tmp
@@ -6825,6 +7050,7 @@ cleanup_all_macos() {
         cleanup_garageband_logic
         cleanup_xcode_all
         cleanup_trash_dev_caches
+        cleanup_old_installers
         echo -e "${GREEN}✓ 全部 macOS 清理完成${NC}"
     else
         echo -e "${YELLOW}已取消全部清理${NC}"
@@ -7183,6 +7409,28 @@ scan_item() {
             else
                 SCAN_RESULT_SIZES[$idx]="0KB"
             fi
+            ;;
+        "cleanup_hermes_install_residue")
+            local residue_kb=0 residue_d residue_kb_one
+            shopt -s nullglob
+            for residue_d in "$HOME/.hermes"/hermes-agent.failed-* "$HOME/.cache/uv"; do
+                [[ -e "$residue_d" ]] || continue
+                residue_kb_one=$(du -sk "$residue_d" 2>/dev/null | cut -f1)
+                [[ "$residue_kb_one" =~ ^[0-9]+$ ]] && residue_kb=$((residue_kb + residue_kb_one))
+            done
+            shopt -u nullglob
+            if command -v brew >/dev/null 2>&1; then
+                local residue_brew
+                residue_brew=$(brew --cache 2>/dev/null || true)
+                if [[ -d "$residue_brew" ]]; then
+                    residue_kb_one=$(du -sk "$residue_brew" 2>/dev/null | cut -f1)
+                    [[ "$residue_kb_one" =~ ^[0-9]+$ ]] && residue_kb=$((residue_kb + residue_kb_one))
+                fi
+            fi
+            SCAN_RESULT_SIZES[$idx]=$(format_size_kb "$residue_kb")
+            ;;
+        "cleanup_hermes_install_prep")
+            SCAN_RESULT_SIZES[$idx]=$(composite_scan_size cleanup_hermes_install_residue cleanup_dot_cache_dev cleanup_build_tool_caches cleanup_trash_dev_caches)
             ;;
         "cleanup_var_folders_tmp")
             SCAN_RESULT_SIZES[$idx]=$(scan_protected_dir_size /private/var/folders)
@@ -7594,11 +7842,19 @@ scan_item() {
             SCAN_RESULT_SIZES[$idx]=$(get_dir_size "$HOME/.gemini/tmp")
             ;;
         "cleanup_trae_cn_cache")
-            local tc_kb=0 tc_d tc_k
+            local tc_kb=0 tc_d tc_k tc_part
             for tc_d in "$HOME/.trae-cn/hub_event_cache" "$HOME/.trae-cn/trae-browser-screenshots"; do
                 [[ -d "$tc_d" ]] || continue
                 tc_k=$(du -sk "$tc_d" 2>/dev/null | cut -f1)
                 [[ "$tc_k" =~ ^[0-9]+$ ]] && tc_kb=$((tc_kb + tc_k))
+            done
+            for tc_part in "$HOME/Library/Application Support/Trae CN"/Partitions/*; do
+                [[ -d "$tc_part" ]] || continue
+                for tc_d in "$tc_part/Cache" "$tc_part/Code Cache" "$tc_part/GPUCache" "$tc_part/DawnGraphiteCache" "$tc_part/DawnWebGPUCache"; do
+                    [[ -d "$tc_d" ]] || continue
+                    tc_k=$(du -sk "$tc_d" 2>/dev/null | cut -f1)
+                    [[ "$tc_k" =~ ^[0-9]+$ ]] && tc_kb=$((tc_kb + tc_k))
+                done
             done
             SCAN_RESULT_SIZES[$idx]=$(format_size_kb "$tc_kb")
             ;;
@@ -7795,6 +8051,30 @@ scan_item() {
             ;;
         "cleanup_python_versions")
             SCAN_RESULT_SIZES[$idx]=$(python_versions_total_size)
+            ;;
+        "cleanup_updater_and_backup_residue")
+            local ub_kb=0 ub_p ub_item_kb
+            while IFS= read -r ub_p; do
+                ub_item_kb=$(du -sk "$ub_p" 2>/dev/null | cut -f1)
+                [[ "$ub_item_kb" =~ ^[0-9]+$ ]] && ub_kb=$((ub_kb + ub_item_kb))
+            done < <(updater_backup_residue_list)
+            SCAN_RESULT_SIZES[$idx]=$(format_size_kb "$ub_kb")
+            ;;
+        "cleanup_rebuildable_artifacts")
+            local ra_kb=0 ra_p ra_item_kb
+            while IFS= read -r ra_p; do
+                ra_item_kb=$(du -sk "$ra_p" 2>/dev/null | cut -f1)
+                [[ "$ra_item_kb" =~ ^[0-9]+$ ]] && ra_kb=$((ra_kb + ra_item_kb))
+            done < <(rebuildable_artifacts_list)
+            SCAN_RESULT_SIZES[$idx]=$(format_size_kb "$ra_kb")
+            ;;
+        "cleanup_old_installers")
+            local oi_kb=0 oi_p oi_item_kb
+            while IFS= read -r oi_p; do
+                oi_item_kb=$(du -sk "$oi_p" 2>/dev/null | cut -f1)
+                [[ "$oi_item_kb" =~ ^[0-9]+$ ]] && oi_kb=$((oi_kb + oi_item_kb))
+            done < <(old_installer_files)
+            SCAN_RESULT_SIZES[$idx]=$(format_size_kb "$oi_kb")
             ;;
         "cleanup_desktop_entries")
             local de_count
@@ -8143,7 +8423,9 @@ scan_selected_workers() (
     done
     total=${#numbers[@]}
     remaining=0
-    local scan_start=$SECONDS last_report=$SECONDS
+    local scan_start=$SECONDS last_output=$SECONDS
+    local progress_interval="${SCAN_PROGRESS_INTERVAL:-60}"
+    [[ "$progress_interval" =~ ^[0-9]{1,5}$ ]] || progress_interval=60
     printf '并行扫描: %s 项，最多 %s 个任务同时运行\n' "$total" "$max_jobs"
 
     while (( completed < total )); do
@@ -8186,15 +8468,27 @@ scan_selected_workers() (
                 remaining=$((remaining - 1))
                 printf '  [%s/%s] %s %s: %s (%ss)\n' "$completed" "$total" "${numbers[$i]}" "${names[$i]}" \
                     "$(cat "$tmp_dir/${numbers[$i]}" 2>/dev/null)" "$elapsed"
+                last_output=$SECONDS
             fi
         done
-        if (( remaining > 0 && SECONDS - last_report >= 10 )); then
+        # 心跳: 仅在长时间没有任何输出时打印，避免某个慢项卡住时反复刷同一行
+        if (( progress_interval > 0 && remaining > 0 && SECONDS - last_output >= progress_interval )); then
+            local slowest=0 slow_num="" waited
+            for ((i=0; i<next; i++)); do
+                [[ -z "${pids[$i]}" ]] && continue
+                waited=$((SECONDS - started[i]))
+                if (( waited > slowest )); then slowest=$waited; slow_num="${numbers[$i]}"; fi
+            done
             printf '  扫描中: 已完成 %s/%s，耗时 %ss；仍在扫描:' "$completed" "$total" "$((SECONDS - scan_start))"
             for ((i=0; i<next; i++)); do
                 [[ -z "${pids[$i]}" ]] || printf ' %s' "${numbers[$i]}"
             done
-            printf '\n'
-            last_report=$SECONDS
+            if [[ -n "$slow_num" ]]; then
+                printf ' (最慢: %s 已 %ss)\n' "$slow_num" "$slowest"
+            else
+                printf '\n'
+            fi
+            last_output=$SECONDS
         fi
         (( completed < total )) || break
         (( next >= total || remaining >= max_jobs )) || continue
@@ -8260,13 +8554,13 @@ show_help() {
   ./disk-clean.sh                  启动交互式 TUI 菜单 (默认)
 
 非交互模式 (按推荐执行, 适合定时/自动化):
-  ./disk-clean.sh --auto           执行所有"默认选中"的菜单项 (推荐, 最常用)
-  ./disk-clean.sh --safe           仅执行"安全清理区" (所有 default=true 的项, 纯缓存无风险)
+  ./disk-clean.sh --safe           执行所有"默认选中"的安全清理项 (纯缓存无风险, 推荐; --auto 为别名)
   ./disk-clean.sh --all            执行所有菜单项 (含高风险/需提权操作, 不推荐定时使用)
   ./disk-clean.sh --run 1,2,6      按菜单编号执行, 逗号/空格分隔
   ./disk-clean.sh --run 17         清理重复/失效启动器入口 (.desktop)，系统级失效软链自动提权
   ./disk-clean.sh --run 25         macOS 按规则清理失效 Launchpad 图标及残留数据（应用已卸载的幽灵图标 + 标准位置残留，逐项确认，先备份）
   ./disk-clean.sh --run 18         清理过期 Maven 失败下载标记（保留全部制品与来源元数据）
+  ./disk-clean.sh --run 27         Hermes 安装前回收可重建开发缓存
   ./disk-clean.sh --list           列出所有菜单项及编号/风险等级
 
 Jenkins 专项（在线 API，不直接删除数据目录；需要管理员权限和 Python 3）:
@@ -8284,6 +8578,7 @@ Jenkins 专项（在线 API，不直接删除数据目录；需要管理员权�
   ./disk-clean.sh --dry-run ...    预演模式: 只扫描不删除, 显示预计释放空间
   SCAN_ITEM_TIMEOUT=300           单项扫描超时秒数；扫描阶段不弹出 sudo 密码提示
   SCAN_MAX_JOBS=6                 最大并行扫描项数（1-32），避免磁盘 I/O 争用
+  SCAN_PROGRESS_INTERVAL=60       扫描心跳间隔秒数，仅在长时间无输出时提示（0 关闭心跳）
   ./disk-clean.sh --quiet          静默模式: 减少输出, 仅输出摘要 (配合非交互)
   ./disk-clean.sh --help           显示此帮助
 
@@ -8312,25 +8607,17 @@ list_menu_items() {
         printf " %-3s %-8s %-55s %s\n" "$num" "$marker" "$name" "$func"
     done
     echo "------------------------------------------------------------------"
-    echo "带 * 为默认选中项 (--auto 模式执行)"
+    echo "带 * 为默认选中项 (--safe 模式执行)"
 }
 
 # 按预设模式收集 SELECTED_ITEMS
 collect_selected_items() {
     local mode="$1"  # default | safe | all | "1,2,6"
     SELECTED_ITEMS=()
-    if [[ "$mode" == "default" ]]; then
+    if [[ "$mode" == "safe" || "$mode" == "default" ]]; then
         for item in "${MENU_ITEMS[@]}"; do
             IFS='|' read -r num name default system func <<< "$item"
             menu_item_available "$system" "$func" || continue
-            [[ "$num" == "0" ]] && continue
-            [[ "$default" == "true" ]] && SELECTED_ITEMS+=("$num")
-        done
-    elif [[ "$mode" == "safe" ]]; then
-        for item in "${MENU_ITEMS[@]}"; do
-            IFS='|' read -r num name default system func <<< "$item"
-            menu_item_available "$system" "$func" || continue
-            # 安全区: default=true 的项 (无论哪个区)
             [[ "$num" == "0" ]] && continue
             [[ "$default" == "true" ]] && SELECTED_ITEMS+=("$num")
         done
@@ -8557,9 +8844,7 @@ CRON_MODE="$CRON_MODE_DEFAULT"
 parse_cli_args() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            --auto|--default)
-                CLI_MODE="default" ;;
-            --safe)
+            --auto|--default|--safe)
                 CLI_MODE="safe" ;;
             --all)
                 CLI_MODE="all" ;;
@@ -8672,6 +8957,108 @@ execute_single_item() {
     done
 
     echo -e "${RED}无效选择: $choice${NC}"
+    return 1
+}
+
+# 本轮勾选项是否含需要管理员权限的操作
+# 用法: selected_items_need_sudo "${items_to_clean[@]}"
+# 用一次 declare -f + awk 构建「需交互提权函数集合 + 完整调用图」，再做传递闭包 BFS，
+# 确保任意深度的调用（如 cleanup_logs_diagnostics_audit -> cleanup_all_logs_states_macos
+# -> cleanup_diagnostic_reports -> cleanup ... "true"）都能在回车确认后一次性提权，
+# 不会在清理中途才弹出 sudo 密码提示。兼容 bash 3.2。
+selected_items_need_sudo() {
+    local choice item num name default system func line sudo_funcs="" call_graph=""
+    local all_funcs graph neighbors cur queue visited tok
+
+    # awk -v 不能携带换行，函数名清单用空格分隔传入
+    all_funcs=$(declare -F | awk '{print $3}' | tr '\n' ' ')
+    # awk 一次性解析全部函数体：排除注释与双引号字符串；sudo -n 不提示密码；
+    # cleanup / cleanup_generic 只在调用点显式传 "true" 才需要提权。
+    graph=$(declare -f | awk -v funcs="$all_funcs" '
+        BEGIN {
+            n = split(funcs, a, /[[:space:]]+/);
+            for (i = 1; i <= n; i++) if (a[i] != "") is_func[a[i]] = 1;
+            in_func = 0;
+        }
+        /^[A-Za-z_][A-Za-z0-9_]*[[:space:]]*\(\)/ && !in_func {
+            cur = $1;
+            has_sudo = 0; split("", edges); in_func = 1; next;
+        }
+        in_func && /^\}[[:space:]]*$/ {
+            if (cur == "show_help" || cur == "cleanup" || cur == "cleanup_generic") {
+                # 条件型 sudo 函数：仅靠调用点是否传 "true" 判定，不向下展开其 ensure_sudo 边
+                has_sudo = 0;
+            } else {
+                s = "";
+                for (c in edges) s = s c " ";
+                if (s != "") print "C|" cur "|" s;
+            }
+            if (has_sudo) print "S|" cur;
+            in_func = 0; next;
+        }
+        in_func {
+            if ($0 ~ /^[[:space:]]*#/) next;
+            line = $0;
+            gsub(/"[^"]*"/, "", line);
+            chk = line;
+            gsub(/sudo -n /, "", chk);
+            if (chk ~ /(^|[^A-Za-z0-9_])(sudo|ensure_sudo)([[:space:]]|$|[;|&])/) has_sudo = 1;
+            if (line ~ /(^|[^A-Za-z0-9_])(cleanup|cleanup_generic)[[:space:]]/ && \
+                $0 ~ /(^|[^A-Za-z0-9_])"?true"?([^A-Za-z0-9_]|$)/) has_sudo = 1;
+            rest = line;
+            while (match(rest, /[A-Za-z_][A-Za-z0-9_]*/)) {
+                tok = substr(rest, RSTART, RLENGTH);
+                if ((tok in is_func) && tok != cur) edges[tok] = 1;
+                rest = substr(rest, RSTART + RLENGTH);
+            }
+        }
+    ')
+
+    while IFS= read -r line; do
+        case "$line" in
+            S\|*) sudo_funcs+="|${line#S|}" ;;   # 用 | 分隔，便于 BFS 精确匹配
+            C\|*) call_graph+="${line#C|}"$'\n' ;;
+        esac
+    done <<< "$graph"
+
+    for choice in "$@"; do
+        func=""
+        for item in "${MENU_ITEMS[@]}"; do
+            IFS='|' read -r num name default system func <<< "$item"
+            if [[ "$num" == "$choice" ]]; then break; fi
+            func=""
+        done
+        [[ -n "$func" ]] || continue
+
+        # 从菜单函数出发做调用图 BFS，任一可达节点需要提权即返回 0
+        queue="$func"
+        visited=""
+        while [[ -n "$queue" ]]; do
+            cur="${queue%%$'\n'*}"
+            if [[ "$queue" == *$'\n'* ]]; then
+                queue="${queue#*$'\n'}"
+            else
+                queue=""
+            fi
+            [[ -z "$cur" || "$visited" == *"|$cur|"* ]] && continue
+            visited+="|$cur|"
+            case "${sudo_funcs}|" in
+                *"|$cur|"*) return 0 ;;
+            esac
+            neighbors=""
+            while IFS= read -r line; do
+                if [[ "$line" == "$cur|"* ]]; then
+                    neighbors="${line#*|}"
+                    break
+                fi
+            done <<< "$call_graph"
+            if [[ -n "$neighbors" ]]; then
+                for tok in $neighbors; do
+                    queue+="$tok"$'\n'
+                done
+            fi
+        done
+    done
     return 1
 }
 
@@ -8941,6 +9328,12 @@ while true; do
     echo -e "\n${YELLOW}扫描完成，以下项目将被清理:${NC}\n"
     
     items_to_clean=("${SELECTED_ITEMS[@]}")
+
+    # 提前判断本轮是否需要管理员授权，供确认提示与前置授权复用
+    NEED_SUDO_FOR_BATCH=false
+    if selected_items_need_sudo "${items_to_clean[@]}"; then
+        NEED_SUDO_FOR_BATCH=true
+    fi
     
     # 显示将要清理的项目
     for item_num in "${items_to_clean[@]}"; do
@@ -8983,8 +9376,13 @@ while true; do
     fi
     
     # 步骤3.5: 执行前确认。清单已列出，提示合并为一行：回车执行、q 取消。
+    sudo_hint=""
+    if [[ "$NEED_SUDO_FOR_BATCH" == "true" ]]; then
+        sudo_hint=" ${YELLOW}(含需提权项, 回车后将请求管理员密码)${NC}"
+    fi
     echo ""
-    echo -ne "  - 共 ${#items_to_clean[@]} 项，预计释放 ${GREEN}${total_size_str}${NC}，按 ${GREEN}回车${NC} 执行，按 ${YELLOW}q${NC} 取消: "
+    show_disk_usage
+    echo -ne "  - 共 ${#items_to_clean[@]} 项，预计释放 ${GREEN}${total_size_str}${NC}${sudo_hint}，按 ${GREEN}回车${NC} 执行，按 ${YELLOW}q${NC} 取消: "
     read -r confirm_input
     if [[ "$confirm_input" == "q" || "$confirm_input" == "Q" ]]; then
         echo -e "${YELLOW}已取消执行，返回主菜单${NC}"
@@ -8996,6 +9394,17 @@ while true; do
         echo -e "${YELLOW}已取消执行，返回主菜单${NC}"
         sleep 1
         continue
+    fi
+
+    # 前置提权: 勾选项含需管理员权限的操作时, 在"回车确认"后、执行循环前
+    # 一次性完成授权, 避免清理执行到一半才弹出密码提示。
+    # 各清理函数内的 ensure_sudo 仍然保留, 预认证成功时直接复用 SUDO_READY。
+    if [[ "$NEED_SUDO_FOR_BATCH" == "true" ]]; then
+        if ! ensure_sudo; then
+            echo -e "${YELLOW}授权失败或已跳过，取消本轮执行，返回主菜单${NC}"
+            sleep 1
+            continue
+        fi
     fi
 
     BATCH_MODE=1
@@ -9014,5 +9423,6 @@ while true; do
     BATCH_MODE=0
     
     echo -e "\n${GREEN}执行完成${NC}: 成功=${success_count}, 失败=${fail_count}"
+    show_disk_usage
     continue
 done

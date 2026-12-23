@@ -25,16 +25,9 @@ log_error() { echo "[ERROR]  $*" >&2; }
 log_ok()    { echo "[INFO]  $*" >&2; }
 
 # 检测 adl（优先）
+
 find_adl() {
-    if command -v adl >/dev/null 2>&1 && adl --help >/dev/null 2>&1; then
-        echo "adl"; return 0
-    fi
-    local script_dir
-    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    for p in "$script_dir/../network/tools/adl" "$script_dir/../../network/tools/adl" "$script_dir/../../../network/tools/adl"; do
-        if [[ -x "$p" ]]; then echo "$p"; return 0; fi
-    done
-    return 1
+    command -v adl 2>/dev/null
 }
 
 # 下载文件（adl 优先，回退 curl）

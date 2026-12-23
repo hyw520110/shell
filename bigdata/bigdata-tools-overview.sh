@@ -143,7 +143,7 @@ echo ""
 
 cat << 'EOF'
 # 安装所有第一优先级工具
-cd /Users/mac/workspace/shell/bigdata
+cd <你的仓库目录>/bigdata
 
 # 计算引擎
 ./compute/spark.sh

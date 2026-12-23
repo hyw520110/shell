@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # AI Hub 工具入口，文件名与 hermes-agent 配置 ID 对齐。
 # Hermes Agent 一键安装 / 更新 / 卸载 / 状态
-# 用法: hermes.sh <install|update|uninstall|status|install-mcp>
+# 用法: hermes.sh <install|update|uninstall|status|install-mcp|cleanup-source>
 
 set -uo pipefail
 
@@ -17,6 +17,9 @@ GIT_MIRRORS=(
     "https://ghfast.top"
 )
 MIRROR=""
+# 安装失败时保留半成品并恢复经过校验的旧安装；不触碰会话、配置和凭据。
+INSTALL_REPO=""
+MOVED_REPO=""
 
 info() { printf '%s\n' "$*"; }
 warn() { printf '警告: %s\n' "$*" >&2; }
@@ -25,6 +28,18 @@ die() { printf '错误: %s\n' "$*" >&2; exit 1; }
 check_home() {
     if [[ -z "${HOME:-}" || "$HOME" == "/" ]]; then
         die "HOME 为空或为 /，拒绝执行（避免误删系统目录）"
+    fi
+}
+
+check_install_disk_space() {
+    local free_kib min_mb min_kib
+    min_mb="${AI_HUB_HERMES_MIN_FREE_MB:-2048}"
+    free_kib=$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')
+    [[ "$free_kib" =~ ^[0-9]+$ && "$min_mb" =~ ^[0-9]+$ ]] || return 0
+    min_kib=$((min_mb * 1024))
+    if [[ "$free_kib" -lt "$min_kib" ]]; then
+        warn "磁盘可用空间不足：当前约 $((free_kib / 1024)) MiB，至少需要 ${min_mb} MiB"
+        die "请先清理磁盘空间后再安装 Hermes；为避免破坏现有安装，本次未开始下载"
     fi
 }
 
@@ -112,9 +127,56 @@ setup_proxy() {
     export GIT_TERMINAL_PROMPT=0
 }
 
+# Ctrl-C 不能走 show_failure；单独提供回滚函数，确保中断安装也不丢旧版本。
+restore_moved_repo() {
+    if [[ -n "${MOVED_REPO:-}" && -d "$MOVED_REPO" && -n "${INSTALL_REPO:-}" ]] && hermes_runtime_tree_usable "$MOVED_REPO"; then
+        local failed="${INSTALL_REPO}.failed.$(date +%Y%m%d-%H%M%S)"
+        if [[ -e "$INSTALL_REPO" || -L "$INSTALL_REPO" ]]; then
+            mv "$INSTALL_REPO" "$failed" || return 1
+            info "新安装半成品已保留: $failed"
+        fi
+        mv "$MOVED_REPO" "$INSTALL_REPO" || return 1
+        info "已恢复之前可用的 Hermes 安装: $INSTALL_REPO"
+        MOVED_REPO=""
+    fi
+}
+
+on_install_interrupt() {
+    warn "收到中断信号，停止安装并尝试恢复旧 Hermes 代码目录"
+    restore_moved_repo || warn "自动恢复失败，请保留 Hermes 备份目录"
+    exit 130
+}
+
 # 失败时把日志尾部打出来并暂停，避免 TUI 刷新导致错误一闪而过
 show_failure() {
     local rc="$1"
+
+    # cmd_install 只移动代码目录。新安装失败时，恢复可启动的旧代码目录；
+    # 新半成品改名保留，便于诊断，不做 rm -rf。
+    if [[ -n "${MOVED_REPO:-}" && -d "$MOVED_REPO" && -n "${INSTALL_REPO:-}" ]]; then
+        if hermes_runtime_tree_usable "$MOVED_REPO"; then
+            local failed="${INSTALL_REPO}.failed.$(date +%Y%m%d-%H%M%S)"
+            if [[ -e "$INSTALL_REPO" || -L "$INSTALL_REPO" ]]; then
+                if mv "$INSTALL_REPO" "$failed"; then
+                    info "新安装半成品已保留: $failed"
+                else
+                    warn "无法隔离新安装半成品: $INSTALL_REPO"
+                    failed=""
+                fi
+            fi
+            if [[ -n "$failed" || ! -e "$INSTALL_REPO" ]]; then
+                if mv "$MOVED_REPO" "$INSTALL_REPO"; then
+                    info "已恢复之前可用的 Hermes 安装: $INSTALL_REPO"
+                    MOVED_REPO=""
+                else
+                    warn "恢复旧 Hermes 安装失败，请保留备份目录: $MOVED_REPO"
+                fi
+            fi
+        else
+            warn "旧 Hermes 目录未通过完整性检查，保留原样，不自动恢复: $MOVED_REPO"
+        fi
+    fi
+
     printf '\n错误: 安装失败（退出码 %s）\n' "$rc" >&2
     if [[ -n "$LOG" && -s "$LOG" ]]; then
         printf '最近日志:\n' >&2
@@ -123,7 +185,8 @@ show_failure() {
         # hermes 新版固定 node 26+，要求 macOS 13+，旧系统装不上。
         if grep -q 'staged entry failed verification' "$LOG" 2>/dev/null && grep -q 'dyld' "$LOG" 2>/dev/null; then
             printf '\n提示: node 二进制与当前 macOS 版本不兼容（hermes 新版固定 node 26+，要求 macOS 13+）。\n' >&2
-            printf '      升级 macOS 或等待上游旧系统构建；旧版安装目录可先恢复保证可用。\n' >&2
+            printf '      升级 macOS，或等待上游给出旧系统兼容构建；wrapper 已对 macOS 12 自动锁定兼容提交，\n' >&2
+            printf '      仍失败时可手动指定 HERMES_INSTALL_COMMIT=<提交> 重装。\n' >&2
         fi
         printf '完整日志: %s\n' "$LOG" >&2
     fi
@@ -134,6 +197,30 @@ show_failure() {
     exit 1
 }
 
+# 仅判断代码检出是否完整，不把 .git 存在误认为安装成功。
+hermes_checkout_usable() {
+    local dir="$1"
+    [[ -d "$dir/.git" ]] || return 1
+    [[ -f "$dir/pyproject.toml" && -f "$dir/hermes_bootstrap.py" ]] || return 1
+    [[ -f "$dir/hermes_cli/__init__.py" ]] || return 1
+    git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1
+}
+
+# 旧安装没有 .git 也可以恢复：验证 launcher 和源码，不把会话/配置纳入迁移。
+hermes_runtime_tree_usable() {
+    local dir="$1"
+    [[ -x "$dir/.hermes/bin/hermes" ]] || return 1
+    [[ -f "$dir/pyproject.toml" && -f "$dir/hermes_cli/__init__.py" ]] || return 1
+    [[ -f "$dir/hermes_bootstrap.py" ]]
+}
+
+# PATH 中可能还留着已失效的 wrapper；command -v 只能证明文件存在，
+# 不能证明 Hermes 真能启动。
+hermes_command_usable() {
+    command -v hermes >/dev/null 2>&1 || return 1
+    hermes --version >/dev/null 2>&1
+}
+
 ensure_uv() {
     command -v uv >/dev/null 2>&1 && return 0
     command -v curl >/dev/null 2>&1 || die "未找到 curl，无法安装 uv"
@@ -141,6 +228,23 @@ ensure_uv() {
     curl -LsSf https://astral.sh/uv/install.sh | sh || die "uv 安装失败"
     export PATH="$HOME/.local/bin:$PATH"
     command -v uv >/dev/null 2>&1 || die "uv 安装后仍不可用，请检查 PATH"
+}
+
+# Intel Mac 上 cryptography 50.0.0 只有 arm64 wheel，x64 需要源码构建（需 Rust）。
+# 安装前确保 rustc 可用；已安装则跳过。
+RUST_SH="${AI_HUB_RUST_SH:-}"
+ensure_rust() {
+    if command -v rustc >/dev/null 2>&1; then
+        info "Rust 已就绪: $(rustc --version 2>/dev/null)"
+        return 0
+    fi
+    if [[ -x "$RUST_SH" ]]; then
+        info "检测到 Rust 未安装，执行 rust.sh install（cryptography 源码构建需要）..."
+        bash "$RUST_SH" install -m rsproxy -p minimal || warn "Rust 安装失败，cryptography 可能无法源码构建"
+        export PATH="$HOME/.cargo/bin:$PATH"
+        rustc --version 2>/dev/null && return 0
+    fi
+    warn "Rust 不可用，Intel Mac 上 cryptography==50.0.0 将无法源码构建"
 }
 
 install_mcp() {
@@ -173,19 +277,22 @@ install_mcp() {
 
 cmd_install() {
     check_home
+    check_install_disk_space
     setup_proxy
 
     local repo="$HERMES_HOME/hermes-agent" rc tmp moved
+    INSTALL_REPO="$repo"
+    MOVED_REPO=""
     mkdir -p "$LOG_DIR" || die "无法创建日志目录 $LOG_DIR"
     LOG="$LOG_DIR/hermes-install-$(date +%Y%m%d-%H%M%S).log"
 
-    # 官方安装器的硬性要求：目标目录存在但不是 git 检出时必须先移走，
-    # 否则报 "exists and is not a Hermes git checkout" 直接失败。
-    # 典型场景：.git 丢失（如被清理工具误删）后重跑安装/更新。
+    # 官方安装器的硬性要求：目标目录必须是完整 git 检出。
+    # 仅有 .git 的半成品也必须先移走，否则会在坏状态上继续安装。
     # 移走是 rename 不占额外磁盘；安装成功后自动清理旧目录释放空间。
-    if [[ -d "$repo" && ! -d "$repo/.git" ]]; then
+    if [[ -d "$repo" ]] && ! hermes_checkout_usable "$repo"; then
         moved="${repo}.bak.$(date +%Y%m%d-%H%M%S)"
-        warn "安装目录 ${repo} 存在但非 git 检出，移走备份到 ${moved}"
+        MOVED_REPO="$moved"
+        warn "安装目录 ${repo} 不完整，移走备份到 ${moved}"
         if ! mv "$repo" "$moved"; then
             die "移走旧目录失败: ${repo}"
         fi
@@ -194,19 +301,42 @@ cmd_install() {
 
     tmp=$(mktemp "${TMPDIR:-/tmp}/aihub-hermes.XXXXXX") || die "创建临时文件失败"
     trap 'rm -f -- "$tmp"' EXIT
+    trap 'on_install_interrupt' INT TERM
+
+    # macOS 12 及以下：pm 时代（8 月底起）固定 node 26.x，其 darwin-x64 构建
+    # 要求 macOS 13+（dyld 符号缺失，装上也跑不了）。回退到 pm 引入之前的
+    # 提交：那时安装器优先复用系统/Hermes 管理的 node（本机 ~/.hermes/node
+    # 里的 v22.23.2 可用），不下载 node 26。HERMES_INSTALL_COMMIT 可覆盖。
+    local installer="$OFFICIAL_INSTALLER" commit_args=""
+    local ver major
+    ver="$(sw_vers -productVersion 2>/dev/null || true)"
+    major="${ver%%.*}"
+    if [[ -n "${HERMES_INSTALL_COMMIT:-}" ]]; then
+        installer="https://raw.githubusercontent.com/NousResearch/hermes-agent/${HERMES_INSTALL_COMMIT}/scripts/install.sh"
+        commit_args="--commit $HERMES_INSTALL_COMMIT --force-commit"
+        info "按 HERMES_INSTALL_COMMIT 锁定安装提交: $HERMES_INSTALL_COMMIT"
+    elif [[ "$major" =~ ^[0-9]+$ && "$major" -lt 13 ]]; then
+        installer="https://raw.githubusercontent.com/NousResearch/hermes-agent/6e294f543d4d759caa7bbbf12711a3a920ef634c/scripts/install.sh"
+        commit_args="--commit 6e294f543d4d759caa7bbbf12711a3a920ef634c --force-commit"
+        info "macOS ${ver}：锁定 pm 之前提交 6e294f54（2026-08-29，安装器复用 node 22）"
+    fi
+    # 让安装器的 node 探测优先看到 ~/.hermes/node 里的 v22.23.2（满足
+    # 22.22+），从而跳过 node 26 下载——26 的 darwin-x64 构建跑不了 macOS 12。
+    export PATH="$HERMES_HOME/node/bin:$PATH"
 
     ensure_uv
+    ensure_rust
     info "下载官方安装脚本..."
-    if ! curl -fsSL -o "$tmp" "$OFFICIAL_INSTALLER"; then
+    if ! curl -fsSL -o "$tmp" "$installer"; then
         if [[ -n "${MIRROR:-}" ]]; then
             info "直连失败，改用镜像下载安装脚本..."
-            curl -fsSL -o "$tmp" "$MIRROR/$OFFICIAL_INSTALLER" || show_failure 1
+            curl -fsSL -o "$tmp" "$MIRROR/$installer" || show_failure 1
         else
             show_failure 1
         fi
     fi
     info "执行安装（pip 镜像: ${UV_INDEX}）..."
-    UV_INDEX_URL="$UV_INDEX" bash "$tmp" 2>&1 | tee "$LOG"
+    UV_INDEX_URL="$UV_INDEX" bash "$tmp" $commit_args 2>&1 | tee "$LOG"
     rc=${PIPESTATUS[0]}
     [[ $rc -eq 0 ]] || show_failure "$rc"
 
@@ -229,7 +359,18 @@ cmd_update() {
 
     local repo="$HERMES_HOME/hermes-agent"
     if [[ -d "$repo/.git" ]]; then
-        if command -v hermes >/dev/null 2>&1; then
+        if hermes_command_usable; then
+            # macOS 12 及以下：上游 main 固定 node 26.15.x（要求 macOS 13+），
+            # 直接 hermes update 会把可用版本升级成跑不起来的版本。
+            local uver umajor
+            uver="$(sw_vers -productVersion 2>/dev/null || true)"
+            umajor="${uver%%.*}"
+            if [[ "$umajor" =~ ^[0-9]+$ && "$umajor" -lt 13 && -z "${HERMES_INSTALL_COMMIT:-}" ]]; then
+                warn "本机 macOS ${uver}：上游 main 固定 node 26.15.x（要求 macOS 13+），"
+                warn "直接 hermes update 会升级成无法运行的版本，已跳过本次更新。"
+                info "上游发布兼容构建后可用 HERMES_INSTALL_COMMIT=<提交> bash hermes-agent.sh install 升级"
+                return 0
+            fi
             info "执行 hermes update ..."
             hermes update 2>&1 | tee "$LOG"
             local rc=${PIPESTATUS[0]}
@@ -291,7 +432,9 @@ cmd_uninstall() {
 cmd_status() {
     if command -v hermes >/dev/null 2>&1; then
         info "hermes: $(command -v hermes)"
-        hermes --version 2>/dev/null || true
+        if ! hermes --version 2>/dev/null; then
+            warn "hermes wrapper 存在但不可执行，建议通过 AI Hub 执行 install 修复"
+        fi
     else
         info "hermes: 未安装"
     fi
@@ -302,11 +445,44 @@ cmd_status() {
     fi
 }
 
+# 仅清理安装事务留下的旧/失败源码目录和暂存物。
+# 当前 ~/.hermes/hermes-agent 不能删除：launcher 会从该目录加载 hermes_cli。
+# 会话、配置、凭据和当前运行时均不在清理范围内。
+cmd_cleanup_source() {
+    check_home
+    local cleaned=0 path size
+    local -a targets=()
+    shopt -s nullglob
+    targets+=("$HERMES_HOME"/hermes-agent.bak.*)
+    targets+=("$HERMES_HOME"/hermes-agent.failed-*)
+    targets+=("$HERMES_HOME"/installs/*)
+    targets+=("$HERMES_HOME"/tools/.staging-* "$HERMES_HOME"/tools/fetch-* "$HERMES_HOME"/tools/.install.lock)
+    shopt -u nullglob
+
+    for path in "${targets[@]}"; do
+        [[ -e "$path" || -L "$path" ]] || continue
+        [[ "$path" != "$HERMES_HOME/hermes-agent" ]] || continue
+        size=$(du -sh "$path" 2>/dev/null | awk '{print $1}')
+        if rm -rf -- "$path" 2>/dev/null; then
+            info "已清理 Hermes 安装残留: ${path#$HOME/}${size:+ ($size)}"
+            cleaned=$((cleaned + 1))
+        else
+            warn "清理 Hermes 安装残留失败: $path"
+        fi
+    done
+    if [[ "$cleaned" -eq 0 ]]; then
+        info "未发现可清理的 Hermes 安装源码残留；当前安装目录已保留: $HERMES_HOME/hermes-agent"
+    else
+        info "已清理 $cleaned 个 Hermes 安装残留；当前安装目录未删除"
+    fi
+}
+
 case "${1:-}" in
     install) cmd_install ;;
     update) cmd_update ;;
     uninstall) cmd_uninstall ;;
     status) cmd_status ;;
     install-mcp) install_mcp ;;
-    *) die "用法: $(basename "$0") <install|update|uninstall|status|install-mcp>" ;;
+    cleanup|cleanup-source|cleanup-residue) cmd_cleanup_source ;;
+    *) die "用法: $(basename "$0") <install|update|uninstall|status|install-mcp|cleanup-source>" ;;
 esac

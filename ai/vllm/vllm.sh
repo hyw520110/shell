@@ -7,6 +7,7 @@
 ###############################################################################
 set -euo pipefail
 
+
 # --------------------------- 颜色输出 ----------------------------------------
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
 BLUE='\033[0;34m'; CYAN='\033[0;36m'; MAGENTA='\033[0;35m'
@@ -2290,7 +2291,7 @@ download_model() {
   # ---- 下载后端优先级: adl --repo > modelscope > hf ----
 
   # 1. adl --repo 后端 (断点续传 + 并行下载)。adl 自己负责探测 aria2c/代理。
-  local adl_path="${ADL_PATH:-${SCRIPT_DIR}/../../../network/tools/adl}"
+  local adl_path; adl_path="$(command -v adl 2>/dev/null || true)"
   if [[ -f "$adl_path" ]] && [[ -x "$adl_path" ]]; then
     info "检测到 adl，优先使用 adl --repo 批量下载模型..."
     mkdir -p "${model_dir}"

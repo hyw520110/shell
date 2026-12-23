@@ -6,7 +6,7 @@
 #   转换: bash build-convert.sh -t gradle [-p DIR] [--dry-run] [--force]
 #   清理: bash build-convert.sh --clean gradle|maven [-p DIR] [--dry-run]
 #
-# 转换：目标文件已存在时跳过覆盖（保护手动修改），--force 才覆盖；不再生成备份目录。
+# 转换：自动刷新未手改的生成文件；相同内容跳过；强制覆盖冲突时在原文件旁备份。
 # 清理：仅当项目同时存在 Maven 与 Gradle 两套构建文件时才允许清理（需确认）；
 #       只有一套构建文件时拒绝，防止删除唯一构建入口。
 #
@@ -148,6 +148,22 @@ pom_dependencies() {
         in_dep && !in_ex && $1=="classifier" { c=$2 }
         in_dep && in_ex && $1=="groupId" { ex = ex (ex==""?"":" ") $2 ":" }
         in_dep && in_ex && $1=="artifactId" { ex = ex $2 }
+    '
+}
+
+# Maven 默认主资源目录的简单排除规则；复杂资源布局拒绝猜测。
+pom_main_resource_excludes() {
+    strip_xml_comments "$1" | awk '
+        BEGIN { RS="<"; FS=">" }
+        $1=="build" { build=1; next }
+        $1=="/build" { build=0; next }
+        build && $1=="resources" { resources=1; next }
+        $1=="/resources" { resources=0; next }
+        resources && $1=="resource" { count++; next }
+        resources && $1=="directory" && $2!="src/main/resources" { unsupported=1 }
+        resources && ($1=="include" || $1=="targetPath" || ($1=="filtering" && $2=="true")) { unsupported=1 }
+        resources && $1=="exclude" { exclusions=exclusions $2 "\n" }
+        END { if (count>1 || unsupported) print "!unsupported"; else printf "%s", exclusions }
     '
 }
 
@@ -294,12 +310,15 @@ maven2gradle() {
     # 递归收集模块 pom（根 + 一级子模块；嵌套模块单独告警）
     local pom_list=()
     pom_list+=("$root_pom")
-    local mod rel m pom_abs
+    local mod rel m pom_abs internal_coordinates="" mod_a mod_g
     while IFS= read -r mod; do
         [ -n "$mod" ] || continue
         pom_abs="$PROJECT_DIR/$mod/pom.xml"
         if [ -f "$pom_abs" ]; then
             pom_list+=("$pom_abs")
+            mod_a=$(pom_project_field "$pom_abs" artifactId)
+            mod_g=$(pom_project_field "$pom_abs" groupId)
+            internal_coordinates+="${mod_g:-$group}|${mod_a:-$mod}|$mod"$'\n'
         else
             WARNINGS+=("模块目录无 pom.xml（已跳过）: $mod")
         fi
@@ -378,11 +397,25 @@ maven2gradle() {
         fi
         # 不打 fatjar：不把 spring-boot-maven-plugin 映射为 org.springframework.boot/bootJar
         content+="}\n\n"
-        content+="group = '$m_group'\nversion = '$m_version'\nbuildDir = 'target'\n"
+        content+="group = '$m_group'\nversion = '$m_version'\nlayout.buildDirectory = file('target')\n"
         if [ "$is_aggregator" != true ]; then
             [ -n "$m_java" ] && content+="java {\n    sourceCompatibility = '${m_java}'\n    targetCompatibility = '${m_java}'\n}\n\n"
             [ -n "$m_java" ] || WARNINGS+=("${mod_rel:-root}：未解析到 java.version/maven.compiler.source，需人工设置 sourceCompatibility")
+            if [ "$parent_artifact" = spring-boot-starter-parent ]; then
+                content+="tasks.withType(JavaCompile).configureEach {\n    options.encoding = 'UTF-8'\n    options.compilerArgs += ['-parameters']\n}\n\n"
+            fi
             content+="test {\n    useJUnitPlatform()\n    systemProperty 'java.awt.headless', 'true'\n}\n\n"
+            local exclusion resource_excludes
+            resource_excludes=$(pom_main_resource_excludes "$pom_abs")
+            if [ "$resource_excludes" = '!unsupported' ]; then
+                WARNINGS+=("${mod_rel:-root}：复杂 Maven resources 配置未转换，需人工核对")
+            elif [ -n "$resource_excludes" ]; then
+                content+="processResources {\n"
+                while IFS= read -r exclusion; do
+                    if [[ "$exclusion" =~ ^[a-zA-Z0-9_./*?+-]+$ ]]; then content+="    exclude '$exclusion'\n"; else WARNINGS+=("不支持的资源排除表达式: $exclusion"); fi
+                done <<< "$resource_excludes"
+                content+="}\n\n"
+            fi
         fi
         content+="\nrepositories {\n    mavenLocal()\n    mavenCentral()\n}\n\n"
         local bk bv
@@ -406,9 +439,15 @@ maven2gradle() {
         if [ "$is_aggregator" != true ]; then
             content+="dependencies {\n"
             local dep_line g a v s ex c mapped dep_notation
-            local has_lombok=false lombok_ver
+            local has_lombok=false lombok_ver has_junit=false has_engine=false has_launcher=false has_boot_test=false junit_ver
             while IFS='|' read -r g a v s ex c; do
                 [ -n "$a" ] || continue
+                case "$g:$a:$s" in
+                    org.junit.jupiter:junit-jupiter-api:test|org.junit.jupiter:junit-jupiter-params:test) has_junit=true ;;
+                    org.junit.jupiter:junit-jupiter:test|org.junit.jupiter:junit-jupiter-engine:test) has_junit=true; has_engine=true ;;
+                    org.junit.platform:junit-platform-launcher:test) has_launcher=true ;;
+                    org.springframework.boot:spring-boot-starter-test:test) has_boot_test=true ;;
+                esac
                 case "$s" in
                     test) mapped="testImplementation" ;;
                     provided) mapped="compileOnly" ;;
@@ -419,21 +458,15 @@ maven2gradle() {
                     *) mapped="api" ;;
                 esac
                 # 内部模块依赖（groupId+artifactId 匹配本项目模块）转为 project()
-                local is_internal=false mod
-                while IFS= read -r mod; do
+                local is_internal=false mod mod_a mod_g
+                while IFS='|' read -r mod_g mod_a mod; do
                     [ -n "$mod" ] || continue
-                    local mod_pom="$PROJECT_DIR/$mod/pom.xml"
-                    local mod_a mod_g
-                    mod_a=$(pom_project_field "$mod_pom" artifactId)
-                    [ -n "$mod_a" ] || mod_a="$mod"
-                    mod_g=$(pom_project_field "$mod_pom" groupId)
-                    [ -n "$mod_g" ] || mod_g="$group"
                     if [ "$a" = "$mod_a" ] && [ "$g" = "$mod_g" ]; then
                         dep_notation="project(':$mod')"
                         is_internal=true
                         break
                     fi
-                done < <(root_modules "$root_pom")
+                done <<< "$internal_coordinates"
 
                 if [ "$is_internal" = true ]; then
                     content+="    $mapped $dep_notation\n"
@@ -469,7 +502,22 @@ maven2gradle() {
             fi
             local launcher_ver
             launcher_ver=$(managed_version_lookup "$managed_versions" "org.junit.platform" "junit-platform-launcher")
-            [ -n "$launcher_ver" ] && content+="    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:${launcher_ver}'\n"
+            if [ "$has_junit" = true ] && [ "$has_engine" = false ] && [ "$has_boot_test" = false ]; then
+                junit_ver=$(managed_version_lookup "$managed_versions" "org.junit.jupiter" "junit-jupiter-engine")
+                [ -n "$junit_ver" ] || junit_ver=$(managed_version_lookup "$managed_versions" "org.junit.jupiter" "junit-jupiter-api")
+                if [ -n "$junit_ver" ] || [ "$parent_artifact" = spring-boot-starter-parent ]; then
+                    content+="    testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine${junit_ver:+:$junit_ver}'\n"
+                else
+                    WARNINGS+=("${mod_rel:-root}：JUnit Engine 版本无法推断，需人工配置")
+                fi
+            fi
+            if [ "$has_launcher" = false ] && { [ "$has_junit" = true ] || [ "$has_boot_test" = true ]; }; then
+                if [ -n "$launcher_ver" ] || [ "$parent_artifact" = spring-boot-starter-parent ]; then
+                    content+="    testRuntimeOnly 'org.junit.platform:junit-platform-launcher${launcher_ver:+:$launcher_ver}'\n"
+                else
+                    WARNINGS+=("${mod_rel:-root}：JUnit Platform Launcher 版本无法推断，需人工配置")
+                fi
+            fi
             content+="}\n"
         fi
 
@@ -480,9 +528,9 @@ maven2gradle() {
         main_class=$(strip_xml_comments "$pom_abs" | sed -n "s/.*<mainClass>\\([^<]*\\)<\\/mainClass>.*/\\1/p" | head -1)
         if [ -n "$main_class" ]; then
             content+="\njar {\n    manifest {\n        attributes 'Main-Class': '$main_class',\n"
-            content+="                   'Class-Path': provider { configurations.runtimeClasspath.collect { 'lib/' + it.name }.join(' ') }\n"
+            content+="                   'Class-Path': provider { configurations.runtimeClasspath.collect { '../lib/' + it.name }.join(' ') }\n"
             content+="    }\n}\n\n"
-            content+="tasks.register('copyRuntimeDeps', Copy) {\n    from(configurations.runtimeClasspath)\n    into(layout.buildDirectory.dir('lib'))\n}\njar.finalizedBy 'copyRuntimeDeps'\n"
+            content+="tasks.register('copyRuntimeDeps', Sync) {\n    from(configurations.runtimeClasspath)\n    into(layout.buildDirectory.dir('lib'))\n}\njar.finalizedBy 'copyRuntimeDeps'\n"
             [ -n "$final_name" ] && WARNINGS+=("${mod_rel:-root}：finalName 未映射，请按需配置 jar.archiveFileName")
         fi
 
@@ -494,6 +542,7 @@ maven2gradle() {
     # 不支持项告警
     pom_has_plugin "$root_pom" maven-assembly-plugin && WARNINGS+=("assembly 描述符无 Gradle 等价物，需人工迁移（或改用 application/shadow 插件）") || true
     pom_has_plugin "$root_pom" flatten-maven-plugin && WARNINGS+=("flatten-maven-plugin 无 Gradle 等价物，需人工核对版本管理策略") || true
+    pom_has_plugin "$root_pom" duplicate-finder-maven-plugin && WARNINGS+=("duplicate-finder-maven-plugin 的重复类及资源规则需在 Gradle check 中单独配置") || true
     if strip_xml_comments "$root_pom" | grep -q "<profile>"; then WARNINGS+=("POM <profiles> 未转换，需人工迁移到 Gradle（环境/依赖差异）"); fi
     if [ "$packaging" = "war" ]; then WARNINGS+=("packaging=war，需人工加 war 插件或改 bootJar"); fi
 }
@@ -551,7 +600,11 @@ gradle2maven() {
     local pom_deps="$DEP_XML"
     java_source=$(gradle_java_source "$root_gradle")
 
-    emit_file "$PROJECT_DIR/pom.xml" "$(build_pom_xml "$artifact" "$group" "$version" "$pom_deps" "$build_plugins" "$java_source" "")"
+    local modules_xml="" m
+    for m in "${modules[@]+"${modules[@]}"}"; do
+        [ -f "$PROJECT_DIR/$m/build.gradle" ] && modules_xml+="        <module>$m</module>"$'\n'
+    done
+    emit_file "$PROJECT_DIR/pom.xml" "$(build_pom_xml "$artifact" "$group" "$version" "$pom_deps" "$build_plugins" "$java_source" "$modules_xml")"
     MODULE_COUNT=1
 
     # 子模块 pom
@@ -572,15 +625,6 @@ gradle2maven() {
         emit_file "$PROJECT_DIR/$m/pom.xml" "$(build_pom_xml "$m" "$group" "$version" "$m_deps" "$m_plugins" "$m_source" "")"
         MODULE_COUNT=$((MODULE_COUNT + 1))
     done
-
-    # 根 pom 补 modules
-    if [ "$MODULE_COUNT" -gt 1 ]; then
-        local modules_xml=""
-        for m in "${modules[@]+"${modules[@]}"}"; do
-            [ -f "$PROJECT_DIR/$m/build.gradle" ] && modules_xml+="        <module>$m</module>\n"
-        done
-        rewrite_pom_modules "$PROJECT_DIR/pom.xml" "$modules_xml"
-    fi
 
     if grep -q "libs\." "$root_gradle" 2>/dev/null; then WARNINGS+=("检测到 version catalog（libs.xxx）引用，需人工迁移依赖坐标"); fi
 }
@@ -644,15 +688,16 @@ read_gradle_dependencies() {
     done < "$file"
 }
 
-build_pom_xml() { # artifact group version deps plugins java_source
-    local artifact=$1 group=$2 version=$3 deps=$4 plugins=$5 java_source=$6
+build_pom_xml() { # artifact group version deps plugins java_source modules
+    local artifact=$1 group=$2 version=$3 deps=$4 plugins=$5 java_source=$6 modules=${7:-} packaging=jar
+    [ -z "$modules" ] || packaging=pom
     local xml="<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <project xmlns=\"http://maven.apache.org/POM/4.0.0\">
     <modelVersion>4.0.0</modelVersion>
     <groupId>$group</groupId>
     <artifactId>$artifact</artifactId>
     <version>$version</version>
-    <packaging>jar</packaging>
+    <packaging>$packaging</packaging>
 
     <properties>
         <java.version>${java_source:-17}</java.version>
@@ -662,6 +707,12 @@ build_pom_xml() { # artifact group version deps plugins java_source
 ${deps}
     </dependencies>
 "
+    if [ -n "$modules" ]; then
+        xml+="
+    <modules>
+$modules    </modules>
+"
+    fi
     if [ -n "$plugins" ]; then
         xml+="
     <build>
@@ -675,19 +726,6 @@ $plugins
 </project>
 "
     printf '%s' "$xml"
-}
-
-rewrite_pom_modules() { # $1=pom $2=modules xml 段
-    local pom=$1 modules=$2
-    [ -f "$pom" ] || return 0
-    grep -q "<modules>" "$pom" && return 0
-    # 在 </dependencies> 后插入 <modules>（awk 实现，bash 3.2 兼容）
-    local tmp
-    tmp=$(mktemp) || return 1
-    awk -v modules="$modules" '
-        /<\/dependencies>/ && !inserted { print; print ""; print "    <modules>"; printf "%s", modules; print "    </modules>"; inserted=1; next }
-        { print }
-    ' "$pom" > "$tmp" && mv "$tmp" "$pom"
 }
 
 # --- 输出与落盘 ---
@@ -707,25 +745,99 @@ emit_file() { # $1=路径 $2=内容 $3=显示名（默认相对路径）
     FILE_CONTENTS+=("$content")
 }
 
+sha256_stream() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum | awk '{print $1}'
+    else
+        shasum -a 256 | awk '{print $1}'
+    fi
+}
+
+# 标记记录生成来源与内容指纹；Gradle 手工附加区放在生成结束标记之后。
+generated_meta() {
+    local path="$1" line pattern
+    [ -f "$path" ] && [ ! -L "$path" ] || return 1
+    if [[ "$path" = */pom.xml ]]; then
+        line=$(sed -n '2p' "$path")
+        pattern='^<!-- build-convert: source=(gradle) sha256=([0-9a-f]{64}) -->$'
+    else
+        line=$(sed -n '1p' "$path")
+        pattern='^// build-convert: source=(maven) sha256=([0-9a-f]{64})$'
+    fi
+    [[ "$line" =~ $pattern ]] || return 1
+    printf '%s %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+}
+
+generated_unchanged() {
+    local path="$1" meta actual
+    meta=$(generated_meta "$path") || return 1
+    if [[ "$path" = */pom.xml ]]; then
+        actual=$(sed '2d' "$path" | sha256_stream) || return 1
+    else
+        [ "$(grep -Fxc '// build-convert: end' "$path" || true)" = 1 ] || return 1
+        actual=$(awk 'NR==1 {next} $0=="// build-convert: end" {exit} {print}' "$path" | sha256_stream) || return 1
+    fi
+    [ "$actual" = "${meta#* }" ]
+}
+
+render_generated() {
+    local path="$1" content="$2" digest
+    digest=$(printf '%b\n' "$content" | sha256_stream) || return 1
+    if [[ "$path" = */pom.xml ]]; then
+        printf '%b\n' "$content" | awk -v d="$digest" 'NR==1 {print; print "<!-- build-convert: source=gradle sha256=" d " -->"; next} {print}'
+    else
+        printf '// build-convert: source=maven sha256=%s\n' "$digest"
+        printf '%b\n' "$content"
+        printf '// build-convert: end\n'
+        # 仅保留边界明确的自定义附加区；不尝试猜测生成块内的手工修改。
+        if generated_meta "$path" >/dev/null && [ "$(grep -Fxc '// build-convert: end' "$path" || true)" = 1 ]; then
+            awk 'found {print; next} $0=="// build-convert: end" {found=1}' "$path"
+        fi
+    fi
+}
+
 apply_writes() {
-    local i path name written=0 blocked=0
+    local i path name written=0 blocked=0 unchanged=0 planned=()
     for i in "${FILE_PATHS[@]+"${!FILE_PATHS[@]}"}"; do
         path="${FILE_PATHS[$i]}"
         name="${path#$PROJECT_DIR/}"
-        # 覆盖保护：已存在且未 --force 时拒绝覆盖，保留手动修改的配置
-        if [ -f "$path" ] && [ "$FORCE" != true ]; then
-            log_warn "目标文件已存在，跳过覆盖（保护手动修改）: $name"
-            log_warn "  如确认要用转换结果覆盖，请加 --force 重跑"
+        [ ! -L "$path" ] || die "拒绝覆盖符号链接: $name"
+        if [ -f "$path" ] && cmp -s "$path" <(render_generated "$path" "${FILE_CONTENTS[$i]}"); then
+            unchanged=$((unchanged + 1))
+            continue
+        fi
+        if [ -e "$path" ] && { [ ! -f "$path" ] || { [ "$FORCE" != true ] && ! generated_unchanged "$path"; }; }; then
+            log_warn "目标文件未标记或生成块已手改，保护: $name"
             blocked=$((blocked + 1))
             continue
         fi
+        planned+=("$i")
+    done
+    [ "$blocked" -eq 0 ] || die "有 ${blocked} 个受保护文件；未写入任何文件。确认可覆盖后使用 --force"
+    local rendered backup suffix
+    for i in "${planned[@]+"${planned[@]}"}"; do
+        path="${FILE_PATHS[$i]}"
+        name="${path#$PROJECT_DIR/}"
+        # 先渲染到内存，避免截断旧文件后无法读取其手工附加区。
+        rendered=$(render_generated "$path" "${FILE_CONTENTS[$i]}" && printf '\001')
+        rendered=${rendered%$'\001'}
+        # 只有明确强制覆盖无法安全更新的文件时才备份；不创建备份目录、不覆盖旧备份。
+        if [ -f "$path" ] && [ "$FORCE" = true ] && ! generated_unchanged "$path"; then
+            backup="$path.bak"
+            suffix=1
+            while [ -e "$backup" ] || [ -L "$backup" ]; do
+                backup="$path.bak.$suffix"
+                suffix=$((suffix + 1))
+            done
+            cp -p "$path" "$backup" || die "备份失败，未覆盖: $name"
+            log_info "已备份: ${backup#$PROJECT_DIR/}"
+        fi
         mkdir -p "$(dirname "$path")"
-        printf '%b' "${FILE_CONTENTS[$i]}" > "$path"
+        printf '%s' "$rendered" > "$path"
         written=$((written + 1))
         log_info "已写入: $name"
     done
-    [ "$written" -gt 0 ] || die "无文件写入（全部被覆盖保护拦截）"
-    [ "$blocked" -gt 0 ] && log_warn "${blocked} 个文件因已存在被跳过；用 --force 可覆盖" || true
+    log_info "转换结果: 更新 $written 个，内容未变 $unchanged 个"
 }
 
 # --- 清理构建系统文件（--clean） ---
@@ -798,12 +910,14 @@ usage() {
   -t, --to <gradle|maven>     转换目标（可选；不指定时自动判断）
   -p, --project-dir <DIR>    目标项目目录（默认: 自动向上查找 pom.xml / build.gradle）
   -n, --dry-run              仅预览，不写入（默认直接写入）
-  -f, --force                覆盖已存在的目标文件（默认已存在时跳过，保护手动修改）
+  -f, --force                显式覆盖无标记或生成块已手改的文件
   -c, --clean <gradle|maven> 删除指定构建系统的文件（gradle|maven）
   -h, --help                 显示帮助
 
 说明:
-  转换：目标文件已存在时跳过覆盖（保护手动修改），需 --force 才覆盖；不再生成备份目录。
+  转换：未手改的生成块自动更新，相同内容不写入，保留 Gradle 结束标记之后的手工附加区。
+        无标记或生成块已手改时拒绝本次写入，确认可覆盖后使用 --force（冲突文件同目录 .bak 备份）。
+        仅转换构建配置，不自动下载或生成 Gradle Wrapper。
   清理：仅当项目同时存在 Maven 与 Gradle 两套构建文件时才允许清理并需确认；
         只有一套构建文件时拒绝（防止删除唯一构建入口）。
 
@@ -840,6 +954,11 @@ detect_target() {
         return 0
     fi
     if [ "$pom" = true ] && [ "$gradle" = true ]; then
+        local pom_origin gradle_origin
+        pom_origin=$(generated_meta "$PROJECT_DIR/pom.xml" || true)
+        gradle_origin=$(generated_meta "$PROJECT_DIR/build.gradle" || generated_meta "$PROJECT_DIR/settings.gradle" || true)
+        if [[ "$gradle_origin" = maven\ * ]] && [ -z "$pom_origin" ]; then echo gradle; return 0; fi
+        if [[ "$pom_origin" = gradle\ * ]] && [ -z "$gradle_origin" ]; then echo maven; return 0; fi
         die "同时检测到 pom.xml 和 Gradle 构建文件，请用 -t/--to 指定转换方向"
     fi
     die "未检测到 pom.xml 或 Gradle 构建文件，请确认 --project-dir 是否正确"
@@ -934,18 +1053,6 @@ main() {
         fi
         if [ "$TARGET_SYSTEM" = maven ] && ! has_pom; then
             die "转换已执行但目录下仍未检测到 pom.xml，请检查输出与权限"
-        fi
-        if [ "$TARGET_SYSTEM" = gradle ] && [ ! -x "$PROJECT_DIR/gradlew" ] && command -v gradle >/dev/null 2>&1; then
-            log_info "检测到系统 gradle，尝试生成 Gradle Wrapper..."
-            if (cd "$PROJECT_DIR" && gradle wrapper >/dev/null 2>&1); then
-                if [ -x "$PROJECT_DIR/gradlew" ]; then
-                    log_info "已生成 Gradle Wrapper: ./gradlew"
-                else
-                    log_warn "gradle wrapper 执行完成，但未发现 ./gradlew；可手动检查。"
-                fi
-            else
-                log_warn "自动生成 Gradle Wrapper 失败，可手动执行: (cd \"$PROJECT_DIR\" && gradle wrapper)"
-            fi
         fi
         log_info "完成。建议跑 package.sh --dry-run 验证构建命令。"
         if [ "$TARGET_SYSTEM" = gradle ] && [ ! -x "$PROJECT_DIR/gradlew" ] && ! command -v gradle >/dev/null 2>&1; then

@@ -76,33 +76,9 @@ die()  { printf '[qoder] error: %s\n' "$*" >&2; exit 1; }
 
 command_exists() { command -v "$1" >/dev/null 2>&1; }
 
-# PATH 里经常没有 adl，再按环境变量和仓库内固定位置探测。
 resolve_adl() {
-    local c
     [[ "${QODER_USE_ADL:-${AI_HUB_USE_ADL:-1}}" != "0" ]] || return 1
-    if [[ -n "${ADL_PATH:-}" && -x "${ADL_PATH}" ]]; then
-        printf '%s\n' "${ADL_PATH}"
-        return 0
-    fi
-    if c=$(command -v adl 2>/dev/null) && [[ -n "$c" && -x "$c" ]]; then
-        printf '%s\n' "$c"
-        return 0
-    fi
-    local script_dir
-    script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-    for c in \
-        "$script_dir/../../network/tools/adl" \
-        "$script_dir/../network/tools/adl" \
-        "${HOME}/.local/bin/adl" \
-        "/usr/local/bin/adl" \
-        "/opt/homebrew/bin/adl"
-    do
-        if [[ -x "$c" ]]; then
-            printf '%s\n' "$(cd "$(dirname "$c")" && pwd)/$(basename "$c")"
-            return 0
-        fi
-    done
-    return 1
+    command -v adl 2>/dev/null
 }
 
 host_arch() {

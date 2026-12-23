@@ -2093,18 +2093,7 @@ check_network() {
 
 # 检测可用的下载工具
 find_adl() {
-    if command -v adl >/dev/null 2>&1 && adl --help >/dev/null 2>&1; then
-        command -v adl
-        return 0
-    fi
-
-    local repo_adl="$SCRIPT_DIR/../../../network/tools/adl"
-    if [ -x "$repo_adl" ] && "$repo_adl" --help >/dev/null 2>&1; then
-        echo "$repo_adl"
-        return 0
-    fi
-
-    return 1
+    command -v adl 2>/dev/null
 }
 
 detect_download_tool() {

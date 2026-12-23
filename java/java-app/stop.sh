@@ -9,13 +9,20 @@ set -euo pipefail
 CURRENT_DIR="$(cd "$(dirname "$0")" && pwd)"
 if [ "$(basename "$CURRENT_DIR")" = bin ]; then BASE_DIR="${CURRENT_DIR%/*}"; else BASE_DIR="$CURRENT_DIR"; fi
 BASE_DIR="${APP_HOME:-$BASE_DIR}"
+EXPLICIT_BASE_DIR=false
+DEVELOPMENT_DISPATCH=false
 resolve_stop_directory() {
     while [[ $# -gt 0 ]]; do
-        case "$1" in --base-dir) [[ $# -ge 2 ]] || { echo '--base-dir 需要目录' >&2; return 1; }; BASE_DIR="$2"; shift 2 ;; *) shift ;; esac
+        case "$1" in
+            --base-dir) [[ $# -ge 2 ]] || { echo '--base-dir 需要目录' >&2; return 1; }; BASE_DIR="$2"; EXPLICIT_BASE_DIR=true; shift 2 ;;
+            -n|--app-name|-m|--module) [[ $# -ge 2 ]] || return 1; shift 2 ;;
+            *) shift ;;
+        esac
     done
 }
 resolve_stop_directory "$@"
 BASE_DIR=$(cd "$BASE_DIR" && pwd -P) || { echo '应用目录不存在' >&2; exit 1; }
+if [ "$EXPLICIT_BASE_DIR" = false ] && [ "${CURRENT_DIR##*/}" != bin ] && [ -f "$BASE_DIR/pom.xml" ]; then DEVELOPMENT_DISPATCH=true; fi
 if [ -d "$BASE_DIR/lib" ] || [ "$(basename "$CURRENT_DIR")" = bin ]; then
     SERVICES_BASE_DIR="${SERVICES_BASE_DIR:-${BASE_DIR%/*}}"
 else
@@ -25,13 +32,13 @@ APP_NAME="$(basename "$BASE_DIR")"
 PID_FILE="${BASE_DIR}/${APP_NAME}.pid"
 
 # 加载全局级和应用级自定义环境变量，确保停止服务时使用与启动一致的 Nacos 命名空间。
-if [ -f "${SERVICES_BASE_DIR}/.env" ]; then
+if [ "$DEVELOPMENT_DISPATCH" = false ] && [ -f "${SERVICES_BASE_DIR}/.env" ]; then
     set -a
     source "${SERVICES_BASE_DIR}/.env"
     set +a
 fi
 
-if [ -f "${BASE_DIR}/.env" ]; then
+if [ "$DEVELOPMENT_DISPATCH" = false ] && [ -f "${BASE_DIR}/.env" ]; then
     set -a
     source "${BASE_DIR}/.env"
     set +a
@@ -67,8 +74,9 @@ show_help() {
   -s, --status            显示应用状态
   -h, --help              显示此帮助信息
   -n, --app-name <name>   (高级) 指定要停止的应用名称
+  -m, --module <name>     (开发) 指定当前项目的模块名称或路径
   --base-dir <path>       (高级) 指定目标应用的根目录
-  --all                   (批量) 停止位于 '$SERVICES_BASE_DIR' 目录下的所有服务
+  --all                   (批量) 开发模式停止当前项目；部署模式停止 '$SERVICES_BASE_DIR' 下的服务
   --log-check             启用日志检测模式进行优雅停止（默认启用）
   --no-log-check          禁用日志检测模式，直接发送TERM信号
 
@@ -79,6 +87,7 @@ show_help() {
   $0 -s                   # 查看当前应用状态
   $0 --all                # 批量停止所有服务（优雅停止）
   $0 --all -f             # 批量强制停止所有服务
+  $0 -m apps              # 开发模式停止指定模块
   $0 --app-name myapp --base-dir /path/to/app  # 停止指定应用
   $0 --log-check          # 启用日志检测的优雅停止
   $0 --no-log-check       # 不使用日志检测的优雅停止
@@ -92,6 +101,7 @@ show_help() {
   LOG_CHECK_TIMEOUT       日志检测超时时间（默认: ${LOG_CHECK_TIMEOUT}秒）
 
 说明:
+  开发模式自动发现当前项目的 Java 应用；多进程时交互选择，可按方向键、编号、名称或选择全部。
   优雅停止会先从 Nacos 注销服务，然后根据模式发送TERM信号，等待应用完成清理后自行退出；
   如果启用日志检测模式，会监控应用日志活动，当日志在指定时间内无变化时发送TERM信号；
   如果优雅停止超时，则会自动执行强制停止（发送KILL信号）。
@@ -102,15 +112,15 @@ EOF
 }
 
 log_info() {
-    echo "$(date '+%Y-%m-%d %H:%M:%S') [INFO]  $*"
+    echo "$(date '+%Y-%m-%d %H:%M:%S') [INFO] $*"
 }
 
 log_error() {
-    echo "$(date '+%Y-%m-%d %H:%M:%S') [ERROR]  $*" >&2
+    echo "$(date '+%Y-%m-%d %H:%M:%S') [ERROR] $*" >&2
 }
 
 log_warn() {
-    echo "$(date '+%Y-%m-%d %H:%M:%S') [WARN]  $*"
+    echo "$(date '+%Y-%m-%d %H:%M:%S') [WARN] $*"
 }
 
 log_debug() {
@@ -418,8 +428,48 @@ check_port_listening() {
 }
 
 # 获取应用进程ID
+# 开发模式只接受当前模块构建输出目录中以 java -jar 启动的主进程。
+development_output_dirs() {
+    local module=$1 file configured=""
+    printf '%s/target\n' "$module"
+    for file in "$module/build.gradle" "$module/build.gradle.kts"; do
+        [ -f "$file" ] || continue
+        configured=$(sed -nE "s/^[[:space:]]*buildDir[[:space:]]*=[[:space:]]*['\"]([A-Za-z0-9_.-]+)['\"].*/\1/p; s/^[[:space:]]*layout\\.buildDirectory[[:space:]]*=[[:space:]]*file\\(['\"]([A-Za-z0-9_.-]+)['\"]\\).*/\1/p" "$file" | tail -1)
+        configured=${configured:-build}
+        case "$configured" in .|..|target) ;; *) printf '%s/%s\n' "$module" "$configured" ;; esac
+        break
+    done
+}
+
+development_jar_pids() {
+    local directories
+    directories=$(development_output_dirs "$1") || return 1
+    awk -v dirs="$directories" '
+        BEGIN { count=split(dirs, roots, "\n") }
+        $1 ~ /^[0-9]+$/ && $1>1 && $2 !~ /Z/ && $3 ~ /(^|\/)java$/ {
+            pos=index($0," -jar "); if (!pos) next
+            for (i=1;i<=count;i++) {
+                prefix=" -jar " roots[i] "/"
+                if (substr($0,pos,length(prefix))==prefix && substr($0,pos+length(prefix)) ~ /^(libs\/)?[^\/]+\.jar([[:space:]]|$)/) { print $1; break }
+            }
+        }
+    '
+}
+
+development_pid_matches() {
+    local pid=$1 executable
+    [[ "$pid" =~ ^[0-9]+$ && "$pid" -gt 1 ]] || return 1
+    executable=$(ps -ww -p "$pid" -o comm= 2>/dev/null) || return 1
+    [[ "$executable" == java || "$executable" == */java ]] || return 1
+    ps -ww -p "$pid" -o pid=,stat=,args= 2>/dev/null | development_jar_pids "$BASE_DIR" | grep -Fxq "$pid"
+}
+
 pid_belongs_to_app() {
     local pid="$1" command_line state
+    if [ -n "${DEVELOPMENT_STOP_PID:-}" ]; then
+        [ "$pid" = "$DEVELOPMENT_STOP_PID" ] && development_pid_matches "$pid"
+        return $?
+    fi
     [[ "$pid" =~ ^[0-9]+$ && "$pid" -gt 1 ]] || return 1
     command_line=$(ps -p "$pid" -o command= 2>/dev/null || true)
     state=$(ps -p "$pid" -o stat= 2>/dev/null || true)
@@ -447,6 +497,11 @@ pid_is_build_wrapper() {
 
 get_application_pid() {
     local pid="" pid_file
+    if [ -n "${DEVELOPMENT_STOP_PID:-}" ]; then
+        development_pid_matches "$DEVELOPMENT_STOP_PID" || return 1
+        printf '%s|开发模块\n' "$DEVELOPMENT_STOP_PID"
+        return 0
+    fi
     while IFS= read -r pid_file; do
         [ -f "$pid_file" ] || continue
         pid=$(cat "$pid_file" 2>/dev/null || true)
@@ -487,15 +542,15 @@ stop_aux_port_listeners() {
 # stop.sh 停掉包装 shell 后子进程仍存活。按构建包装特征二次扫描并停止，
 # 优雅停止失败再强制；最多 3 轮（子进程退出有延迟）。
 stop_app_family_stragglers() {
-    local pid attempts=0
+    local pid candidate attempts=0
     # 排除自身与父 shell：调用方命令行若同时引用项目路径与 spring-boot:run
     # 字样（如调试命令），ps 扫描会误匹配终端进程。
     local self_pids=" $$ $PPID "
     while [ "$attempts" -lt 3 ]; do
         pid=""
-        while IFS= read -r pid; do
-            case "$self_pids" in *" $pid "*) continue ;; esac
-            if pid_is_build_wrapper "$pid"; then break; fi
+        while IFS= read -r candidate; do
+            case "$self_pids" in *" $candidate "*) continue ;; esac
+            if pid_is_build_wrapper "$candidate"; then pid=$candidate; break; fi
         done < <(ps -axo pid=,command= 2>/dev/null | awk -v root="$BASE_DIR" 'index($0, root) > 0 { print $1 }')
         [ -n "$pid" ] || return 0
         log_warn "仍有构建包装进程存活: PID=${pid}，一并停止"
@@ -529,7 +584,7 @@ wait_for_process_stop() {
         elapsed=$((elapsed + interval))
 
         if [ $((elapsed % 5)) -eq 0 ]; then
-            echo -ne "\r$(date '+%Y-%m-%d %H:%M:%S') [INFO]  等待进程停止... (${elapsed}/${timeout}秒)"
+            echo -ne "\r$(date '+%Y-%m-%d %H:%M:%S') [INFO] 等待进程停止... (${elapsed}/${timeout}秒)"
         fi
     done
     echo # 换行
@@ -714,7 +769,7 @@ force_stop() {
 cleanup_resources() {
     # log_info "清理应用资源..."
     # 删除PID文件
-    if [ -f "$PID_FILE" ]; then
+    if [ -f "$PID_FILE" ] && { [ -z "${DEVELOPMENT_STOP_PID:-}" ] || [ "$(cat "$PID_FILE" 2>/dev/null || true)" = "$DEVELOPMENT_STOP_PID" ]; }; then
         rm -f "$PID_FILE"
         log_info "已删除PID文件: $PID_FILE"
     fi
@@ -873,9 +928,10 @@ show_application_status() {
     log_info "应用名称: $APP_NAME"
     log_info "应用目录: $BASE_DIR"
 
-    local pid
-    if pid=$(get_application_pid);
+    local pid pid_info
+    if pid_info=$(get_application_pid);
         then
+        pid=${pid_info%%|*}
         log_info "进程状态: 运行中 (PID: $pid)"
         if command -v ps >/dev/null 2>&1;
             then
@@ -903,6 +959,8 @@ stop_application() {
     local pid_info
     if ! pid_info=$(get_application_pid); then
         log_info "应用未运行或已停止"
+        # 已明确选择的开发进程已退出时，不能回退停止其他实例或端口。
+        [ -z "${DEVELOPMENT_STOP_PID:-}" ] || return 0
         [ -f "$PID_FILE" ] && rm -f "$PID_FILE"
         stop_aux_port_listeners
         return 0
@@ -956,8 +1014,11 @@ stop_application() {
         log_error "应用停止失败"
     fi
 
-    stop_aux_port_listeners
-    stop_app_family_stragglers
+    # 被精确选中的开发 JAR 只停止该 Java 进程；不要波及同项目其他实例。
+    if [ -z "${DEVELOPMENT_STOP_PID:-}" ]; then
+        stop_aux_port_listeners
+        stop_app_family_stragglers
+    fi
 
     # generate_stop_report $stop_result "$pid" "$stop_method"
     return $stop_result
@@ -988,6 +1049,110 @@ batch_stop_all_services() {
     return "$failed"
 }
 
+# 仅扫描 POM 声明的模块目录，与 start.sh 的开发模式范围一致。
+development_pom_dirs() {
+    local module=$1 child directory
+    printf '%s\n' "$module"
+    while IFS= read -r child; do
+        [ -n "$child" ] || continue
+        directory=$(cd "$module/$child" 2>/dev/null && pwd -P) || continue
+        [[ "$directory" == "$module/"* && -f "$directory/pom.xml" ]] || continue
+        development_pom_dirs "$directory"
+    done < <(awk -v RS='<' -F'>' '$1=="module" {gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2}' "$module/pom.xml")
+}
+
+select_stop_candidate() {
+    local selected=0 input="" key suffix i count=$# answer matches match
+    local labels=("$@")
+    if [ ! -t 0 ] || [ ! -t 2 ] || [ "${TERM:-dumb}" = dumb ]; then
+        printf '存在多个运行进程，请使用 -m 指定模块或 --all 批量停止：\n' >&2
+        printf '  %s\n' "$@" >&2; return 1
+    fi
+    printf '请选择要停止的应用（↑↓ 移动，回车确认；也可输入编号或名称）：\n' >&2
+    while :; do
+        for ((i=0; i<count; i++)); do
+            if [ "$i" -eq "$selected" ]; then printf '\033[7m> %d. %s\033[0m\033[K\n' "$((i+1))" "${labels[i]}" >&2
+            else printf '  %d. %s\033[K\n' "$((i+1))" "${labels[i]}" >&2; fi
+        done
+        printf '输入: %s\033[K' "$input" >&2
+        if ! IFS= read -rsn1 key; then printf '\n' >&2; return 1; fi
+        case "$key" in
+            '')
+                if [ -z "$input" ]; then printf '\n' >&2; printf '%s\n' "$selected"; return 0; fi
+                if [[ "$input" =~ ^[0-9]+$ ]] && [ "${#input}" -le 9 ]; then
+                    answer=$((10#$input))
+                    if [ "$answer" -ge 1 ] && [ "$answer" -le "$count" ]; then printf '\n' >&2; printf '%s\n' "$((answer-1))"; return 0; fi
+                else
+                    matches=0; match=0
+                    for ((i=0; i<count; i++)); do
+                        case "${labels[i]}" in "$input"|"$input ("*|*/"$input ("*) matches=$((matches+1)); match=$i ;; esac
+                    done
+                    if [ "$input" = '全部停止' ] && [ "${labels[count-1]}" = 'all (全部停止)' ]; then matches=1; match=$((count-1)); fi
+                    if [ "$matches" -eq 1 ]; then printf '\n' >&2; printf '%s\n' "$match"; return 0; fi
+                fi
+                printf '\a' >&2; input="" ;;
+            $'\033')
+                if IFS= read -rsn1 -t 1 suffix && [[ "$suffix" == '[' || "$suffix" == O ]] && IFS= read -rsn1 -t 1 suffix; then
+                    case "$suffix" in A) selected=$(((selected+count-1)%count)); input="" ;; B) selected=$(((selected+1)%count)); input="" ;; esac
+                fi ;;
+            $'\177'|$'\b') input=${input%?} ;;
+            [[:print:]]) input+="$key" ;;
+        esac
+        printf '\r\033[%dA' "$count" >&2
+    done
+}
+
+dispatch_development_stop() {
+    local target=$1 batch=$2 force=$3 interactive=$4 status=$5 log_check=$6
+    local root=$BASE_DIR module relative pid snapshot declared selected i failed=0 order_file
+    local modules=() pids=() labels=() args=() indexes=()
+    # 单次读取进程表；不依据可能过期的 PID 文件或应用名字匹配其他项目。
+    # macOS 在同时输出 comm 和 args 时会截断 comm，不能用截断列判定 Java。
+    snapshot=$(ps -ww -axo pid=,stat=,args=) || { log_error '无法读取进程列表'; return 1; }
+    declared=$(development_pom_dirs "$root" | awk '!seen[$0]++') || return 1
+    while IFS= read -r module; do
+        [ -n "$module" ] || continue
+        relative=${module#"$root"/}; [ "$module" != "$root" ] || relative=.
+        if [ -n "$target" ] && [ "$target" != "$relative" ] && [ "$target" != "${module##*/}" ]; then continue; fi
+        while IFS= read -r pid; do
+            [ -n "$pid" ] || continue
+            (BASE_DIR="$module"; development_pid_matches "$pid") || continue
+            modules+=("$module"); pids+=("$pid"); labels+=("${relative} (PID: ${pid})")
+        done < <(development_jar_pids "$module" <<< "$snapshot")
+    done <<< "$declared"
+    if [ "${#pids[@]}" -eq 0 ]; then log_info '当前项目没有匹配的运行中应用'; return 0; fi
+    if [ "$batch" = true ]; then selected=${#pids[@]}
+    elif [ "${#pids[@]}" -eq 1 ]; then selected=0
+    else
+        labels+=('all (全部停止)')
+        selected=$(select_stop_candidate "${labels[@]}") || return 1
+    fi
+    if [ "$selected" -eq "${#pids[@]}" ]; then
+        # 有服务依赖顺序时优先按其逆序停止；未列入顺序文件的运行模块也不遗漏。
+        order_file="$root/.service-order.conf"
+        if [ -f "$order_file" ]; then
+            while IFS= read -r relative; do
+                [ -n "$relative" ] || continue
+                for ((i=${#pids[@]}-1; i>=0; i--)); do
+                    if [ "${modules[i]}" = "$root/$relative" ] || { [ "$relative" = . ] && [ "${modules[i]}" = "$root" ]; }; then indexes+=("$i"); fi
+                done
+            done < <(source "$order_file"; for ((i=${#SERVICE_DEPENDENCY_ORDER[@]}-1; i>=0; i--)); do printf '%s\n' "${SERVICE_MODULE_PATHS[i]:-${SERVICE_DEPENDENCY_ORDER[i]}}"; done)
+        fi
+        for ((i=${#pids[@]}-1; i>=0; i--)); do
+            case " ${indexes[*]:-} " in *" $i "*) ;; *) indexes+=("$i") ;; esac
+        done
+    else indexes=("$selected"); fi
+    [ "$force" != true ] || args+=(-f)
+    [ "$interactive" != true ] || args+=(-i)
+    [ "$status" != true ] || args+=(-s)
+    [ "$log_check" != false ] || args+=(--no-log-check)
+    for i in "${indexes[@]}"; do
+        # 子脚本按明确的模块目录加载配置，并在真正停止前再次验证 PID 归属。
+        if ! DEVELOPMENT_STOP_PID="${pids[i]}" bash "$CURRENT_DIR/${BASH_SOURCE[0]##*/}" --base-dir "${modules[i]}" "${args[@]+"${args[@]}"}"; then failed=1; fi
+    done
+    return "$failed"
+}
+
 # 脚本入口
 main() {
     local force_mode=false
@@ -998,20 +1163,13 @@ main() {
     local batch_mode=false
     local log_check_enabled=true  # 默认启用日志检测
 
-    # 如果没有参数，直接执行默认停止
-    if [ $# -eq 0 ]; then
-        LOG_CHECK_ENABLED=$log_check_enabled
-        stop_application false false
-        exit $?
-    fi
-
     while [[ $# -gt 0 ]]; do
         case $1 in
             -f|--force) force_mode=true; shift ;;
             -i|--interactive) interactive=true; shift ;;
             -s|--status) show_status=true; shift ;;
             -h|--help) show_help; exit 0 ;;
-            -n|--app-name) target_app_name="$2"; shift 2 ;;
+            -n|--app-name|-m|--module) [[ $# -ge 2 && -n "$2" ]] || { log_error '需要应用或模块名称'; return 1; }; target_app_name="$2"; shift 2 ;;
             --base-dir) target_base_dir="$2"; shift 2 ;;
             --all) batch_mode=true; shift ;;
             --log-check) log_check_enabled=true; shift ;;
@@ -1023,6 +1181,11 @@ main() {
                 ;;
         esac
     done
+
+    if [ "$DEVELOPMENT_DISPATCH" = true ]; then
+        dispatch_development_stop "$target_app_name" "$batch_mode" "$force_mode" "$interactive" "$show_status" "$log_check_enabled"
+        exit $?
+    fi
 
     # 批量模式
     if [ "$batch_mode" = true ]; then
