@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
-# Capy install lifecycle wrapper (SaaS desktop app distribution).
-# Design boundaries:
-#   - macOS only; Capy (Scrapybara, Inc.) is a commercial SaaS desktop App with
-#     no public CLI. Package downloads from official CDN (AmazonS3, macOS x64,
-#     182MB). We host no credentials, tokens, or subscription state; status only
-#     checks app existence and version record.
-#   - Install to ~/Applications/Capy.app; version record under HOME/.config/ai-hub.
-#   - Install/uninstall need confirmation; download intermediates kept for diff.
+# Capy（Scrapybara, Inc.）桌面版 App 安装生命周期脚本
+# 设计边界：
+#   - 仅 macOS；商业 SaaS 桌面 App，无公开 CLI；从官方 CDN 下载安装包。
+#   - 不托管账号、Token 或订阅状态；status 仅检查 App 存在与版本记录。
+#   - 默认安装到 ~/Applications/Capy.app，版本记录存于 ~/.config/ai-hub。
 
 set -euo pipefail
 
@@ -24,6 +21,7 @@ has()  { command -v "$1" >/dev/null 2>&1; }
 INSTALL_DIR="${CAPY_APP_DIR:-$HOME/Applications/Capy.app}"
 VERSION_FILE="${CAPY_VERSION_FILE:-$HOME/.config/ai-hub/capy-version}"
 DOWNLOAD_URL="${CAPY_DOWNLOAD_URL:-https://downloads.capy.ai/stable/Capy-0.13.2-x64.dmg}"
+DOWNLOAD_DIR="${CAPY_DOWNLOAD_DIR:-$HOME/Downloads}"
 EXPECTED_VERSION="0.13.2"
 APP_BUNDLE="${CAPY_APP_NAME:-Capy}.app"
 
@@ -31,141 +29,27 @@ mkdir -p "$(dirname "$VERSION_FILE")" 2>/dev/null || true
 
 usage() {
   cat <<EOF
-Capy lifecycle (SaaS desktop App distribution)
+Capy 桌面版 App 安装管理（capy.ai）
 
-Usage: $(basename "$0") <command> [options]
+用法: $(basename "$0") <命令> [选项]
 
-Commands:
-  install        Download and install capy.ai desktop App (idempotent; re-run skips if same version)
-                 --force reinstall
-  update         Reinstall if current version differs
-  status         Show install state, version, subscription floor
-  uninstall      Remove the desktop App (ask for confirmation; --yes skips)
+命令:
+  install        下载并安装 capy.ai 桌面版 App（幂等；版本一致时跳过）
+                 --force 强制重装
+  update         版本不一致时重新安装
+  status         查看安装状态、版本与订阅档位
+  uninstall      卸载 App（需确认；--yes 跳过确认）
 
-Env:
-  CAPY_DOWNLOAD_URL      Official download URL (default ...)
-  CAPY_APP_NAME          App bundle name, default Capy.app
-  CAPY_APP_DIR           Install dir, default \$HOME/Applications/Capy.app
-  CAPY_VERSION_FILE      Version record file, default ~/.config/ai-hub/capy-version
+环境变量:
+  CAPY_DOWNLOAD_URL   安装包地址或本地文件路径（默认官方最新版）
+  CAPY_DOWNLOAD_DIR   下载目录（默认 \$HOME/Downloads）
+  CAPY_APP_NAME       App 名称，默认 Capy.app
+  CAPY_APP_DIR        安装目录，默认 \$HOME/Applications/Capy.app
+  CAPY_VERSION_FILE   版本记录文件，默认 ~/.config/ai-hub/capy-version
 EOF
 }
 
-# Functions below MUST be defined before any case/if that calls them:
-# GNU bash 5.3 does eager binding for case/if branches, so defer function resolution.
-
-do_install() {
-  local force=false
-  for f in "$@"; do case "$f" in --force) force=true;; esac; done
-
-  # Idempotent precheck: installed with matching version -> skip
-  local installed_ver=""
-  if [ -d "$INSTALL_DIR" ] && [[ "$INSTALL_DIR" == */"$APP_BUNDLE" ]]; then
-    installed_ver=$(extract_version_from_app "$INSTALL_DIR")
-  fi
-  if [ "$force" != "true" ] && [ -n "$installed_ver" ] && [ "$installed_ver" = "$EXPECTED_VERSION" ]; then
-    ok "Capy installed ($EXPECTED_VERSION), skip"
-    echo "Install dir: $INSTALL_DIR"
-    echo "Version: $installed_ver"
-    return 0
-  fi
-  if [ -d "$INSTALL_DIR" ] && [ -n "$installed_ver" ]; then
-    warn "Installed but version mismatch ($installed_ver != $EXPECTED_VERSION); use --force to reinstall"
-  fi
-
-  echo "Downloading capy.ai desktop App ($EXPECTED_VERSION) ..."
-  echo "  URL: $DOWNLOAD_URL"
-  echo "  Dir: $INSTALL_DIR"
-  echo
-
-  local tmpfile
-  tmpfile="$(mktemp "${TMPDIR:-/tmp}/capy-dl-XXXXXX.dmg" 2>/dev/null || mktemp /tmp/capy-dl-XXXXXX.dmg)"
-  [ -n "$tmpfile" ] || die "temp file creation failed"
-
-  ok "Starting download ..."
-  local download_url="$DOWNLOAD_URL"
-  if command -v adl >/dev/null 2>&1 && adl --help >/dev/null 2>&1; then
-    # Prefer adl (trae.sh pattern). adl auto-picks proxy env vars, but if those
-    # proxies are dead (e.g. 127.0.0.1:7890 transparent proxy) adl hangs.
-    # Strategy: try adl normally; if it fails, retry direct by clearing proxy env.
-    if adl "$download_url" "${TMPDIR:-/tmp}" "$(basename "$tmpfile")"; then
-      ok "Downloaded via adl"
-    else
-      rm -f "$tmpfile"
-      warn "ADL first attempt failed (picked dead proxy); retrying direct..."
-      (unset HTTP_PROXY HTTPS_PROXY http_proxy https_proxy; export no_proxy='*') && adl "$download_url" "${TMPDIR:-/tmp}" "$(basename "$tmpfile")" && ok "Downloaded via adl (direct)" || {
-        die "ADL download failed: $download_url (proxy dead; set CAPY_DOWNLOAD_URL to a local file)"
-      }
-    fi
-  elif ! curl -fsSL --retry 3 --connect-timeout 30 --max-time 3600 -o "$tmpfile" "$download_url" 2>/dev/null; then
-    # Same dead-proxy scenario: curl's env picks up the dead proxy; bypass once.
-    rm -f "$tmpfile"
-    if [[ -n "${HTTP_PROXY:-}${HTTPS_PROXY:-}${http_proxy:-}${https_proxy:-}" ]]; then
-      if curl -fsSL --retry 3 --connect-timeout 30 --max-time 3600 --noproxy '*' -o "$tmpfile" "$download_url" 2>/dev/null; then
-        ok "Downloaded (direct, proxy bypassed)"
-      else
-        die "Download failed: $download_url (proxy 127.0.0.1:7890 unreachable; set CAPY_DOWNLOAD_URL to a local file)"
-      fi
-    else
-      die "Download failed: $download_url (network down or broken URL; set CAPY_DOWNLOAD_URL to a local file)"
-    fi
-  fi
-  local dl_size
-  dl_size=$(stat -f %z "$tmpfile" 2>/dev/null || stat -c %s "$tmpfile" 2>/dev/null || echo 0)
-  if [ "$dl_size" -lt 1000000 ]; then
-    rm -f "$tmpfile"
-    die "Downloaded file too small ($dl_size bytes; corrupted/truncated). Retry or localize CAPY_DOWNLOAD_URL"
-  fi
-
-  local fs_ok=false fs_detail=""
-  if has hdiutil && [[ "$(uname -s)" == "Darwin" ]]; then
-    fs_ok=true; fs_detail="hdiutil"
-  elif has 7z || has bsdtar; then
-    fs_ok=true; fs_detail="$(command -v 7z || command -v bsdtar)"
-  elif has tar; then
-    fs_ok=true; fs_detail="tar"
-  fi
-  [ "$fs_ok" = "true" ] || { rm -f "$tmpfile"; die "Cannot mount installer: missing $fs_detail and tar extraction unsupported"; }
-
-  ok "Mounting installer ..."
-  local mount_vol=""
-  if has hdiutil && [[ "$(uname -s)" == "Darwin" ]]; then
-    mount_vol="$(hdiutil attach -nobrowse -noaltcheck -quiet "$tmpfile" 2>&1 | awk '/Apple_partition_scheme|Apple_HFS/ {print $NF; exit}')" || mount_vol=""
-  elif has 7z || has bsdtar; then
-    mount_vol="$(7z l "$tmpfile" 2>/dev/null | awk '/^[A-Z]/{print $NF; exit}' || tar tf "$tmpfile" 2>/dev/null | awk -F'/' 'NF>=2 && $NF ~ /\.(app)$/{print $NF; exit}')" || mount_vol=""
-  else
-    mount_vol="$(tar tf "$tmpfile" 2>/dev/null | awk -F'/' 'NF>=2 && $NF ~ /\.(app)$/{print $NF; exit}')" || mount_vol=""
-  fi
-  [ -n "$mount_vol" ] || { rm -f "$tmpfile"; die "Installer structure abnormal: no .app found (mount failed)"; }
-  ok "Mounted volume: $mount_vol"
-
-  # Remove previous install
-  if [ -d "$INSTALL_DIR" ]; then
-    warn "Removing previous install ..."
-    rm -rf "$INSTALL_DIR" 2>/dev/null || true
-  fi
-
-  ok "Moving to $INSTALL_DIR ..."
-  if mv -f "$mount_vol" "$INSTALL_DIR" 2>/dev/null || sudo mv -f "$mount_vol" "$INSTALL_DIR" 2>/dev/null; then
-    ok "Install done"
-  else
-    rm -f "$tmpfile"
-    die "Move failed: $mount_vol -> $INSTALL_DIR"
-  fi
-
-  if [ ! -d "$INSTALL_DIR/$APP_BUNDLE" ]; then
-    warn "Structure invalid: $INSTALL_DIR/$APP_BUNDLE missing; trying re-mount from lower layer ..."
-    hdiutil detach "$mount_vol" -quiet 2>/dev/null || true
-    rm -rf "$INSTALL_DIR" "$tmpfile"
-    die "Install validation failed: $INSTALL_DIR/$APP_BUNDLE absent"
-  fi
-
-  rm -f "$tmpfile"
-  ok "Installer file removed"
-  echo "Install dir: $INSTALL_DIR"
-  write_version_file "$EXPECTED_VERSION"
-  echo "Version record: $VERSION_FILE"
-  echo
-}
+# 函数须在任何 case/if 分支调用前定义（GNU bash 5.3 使用提前绑定）。
 
 extract_version_from_app() {
   local app_path="$1"
@@ -183,22 +67,123 @@ write_version_file() {
   chmod 600 "$VERSION_FILE" 2>/dev/null || true
 }
 
+# 下载安装包：adl 优先（仅传 URL 与下载目录，文件名取 URL 末段），不建临时目录/随机文件
+# 结果写入全局变量 DOWNLOADED_PKG
+do_download() {
+  local pkg_path=""
+  if [ -f "$DOWNLOAD_URL" ]; then
+    pkg_path="$DOWNLOAD_URL"
+    ok "使用本地安装包: $pkg_path"
+  else
+    local pkg_name="${DOWNLOAD_URL##*/}"
+    [[ "$pkg_name" == *.* && "$pkg_name" != *"/"* ]] || die "无法从链接推导安装包文件名: $DOWNLOAD_URL"
+    pkg_path="$DOWNLOAD_DIR/$pkg_name"
+
+    ok "开始下载 ..."
+    if has adl; then
+      # ADL_QUIET=1 收敛内部日志；先直连绕过失效的系统代理，失败再按默认策略重试
+      if (unset HTTP_PROXY HTTPS_PROXY http_proxy https_proxy; export no_proxy='*'; ADL_QUIET=1 adl "$DOWNLOAD_URL" "$DOWNLOAD_DIR" "$pkg_name") \
+          || ADL_QUIET=1 adl "$DOWNLOAD_URL" "$DOWNLOAD_DIR" "$pkg_name"; then
+        ok "已通过 adl 下载"
+      else
+        die "下载失败: $DOWNLOAD_URL（网络或代理异常，可设 CAPY_DOWNLOAD_URL 指向本地安装包）"
+      fi
+    elif curl -fsSL --retry 3 --connect-timeout 30 --max-time 3600 --noproxy '*' -o "$pkg_path" "$DOWNLOAD_URL" 2>/dev/null; then
+      ok "已通过 curl 下载"
+    else
+      die "下载失败: $DOWNLOAD_URL（网络不可达或链接错误，可设 CAPY_DOWNLOAD_URL 指向本地安装包）"
+    fi
+  fi
+
+  [ -f "$pkg_path" ] || die "安装包不存在: $pkg_path"
+  local pkg_size
+  pkg_size=$(stat -f %z "$pkg_path" 2>/dev/null || stat -c %s "$pkg_path" 2>/dev/null || echo 0)
+  [ "$pkg_size" -ge 1000000 ] || die "安装包过小 ($pkg_size 字节，可能损坏或未下载完整): $pkg_path"
+  DOWNLOADED_PKG="$pkg_path"
+}
+
+do_install() {
+  local force=false
+  for f in "$@"; do case "$f" in --force) force=true;; esac; done
+
+  # 幂等预检：已安装且版本一致则跳过
+  local installed_ver=""
+  if [ -d "$INSTALL_DIR" ] && [[ "$INSTALL_DIR" == */"$APP_BUNDLE" ]]; then
+    installed_ver=$(extract_version_from_app "$INSTALL_DIR")
+  fi
+  if [ "$force" != "true" ] && [ -n "$installed_ver" ] && [ "$installed_ver" = "$EXPECTED_VERSION" ]; then
+    ok "已安装 ($EXPECTED_VERSION)，跳过"
+    echo "安装目录: $INSTALL_DIR"
+    echo "版本: $installed_ver"
+    return 0
+  fi
+  if [ -d "$INSTALL_DIR" ] && [ -n "$installed_ver" ]; then
+    warn "已安装但版本不符 ($installed_ver != $EXPECTED_VERSION)，需 --force 重装"
+  fi
+
+  echo "正在安装 capy.ai 桌面版 App ($EXPECTED_VERSION) ..."
+  echo "  链接: $DOWNLOAD_URL"
+  echo "  目录: $INSTALL_DIR"
+  echo
+
+  local pkg_path=""
+  do_download
+  pkg_path="$DOWNLOADED_PKG"
+
+  has hdiutil || die "缺少 hdiutil，无法挂载 dmg 安装包"
+  ok "挂载安装包 ..."
+  local attach_out mount_vol=""
+  attach_out="$(hdiutil attach -nobrowse "$pkg_path" 2>&1)" || { die "挂载失败: $pkg_path"; }
+  mount_vol="$(printf '%s\n' "$attach_out" | awk -F'\t' '$1 ~ /^\/dev\/disk/ && $2 ~ /Apple_HFS/ {print $NF; exit}')"
+  [ -n "$mount_vol" ] && [ -d "$mount_vol" ] || { die "挂载结构异常: 未找到可用卷 ($attach_out)"; }
+  ok "已挂载卷: $mount_vol"
+
+  local app_src="$mount_vol/$APP_BUNDLE"
+  if [ ! -d "$app_src" ]; then
+    app_src="$(find "$mount_vol" -maxdepth 2 -name "$APP_BUNDLE" -type d 2>/dev/null | head -1)"
+  fi
+  if [ -z "$app_src" ] || [ ! -d "$app_src" ]; then
+    hdiutil detach "$mount_vol" -quiet 2>/dev/null || true
+    die "安装包结构异常: $APP_BUNDLE 不存在"
+  fi
+
+  # 移除旧安装
+  if [ -d "$INSTALL_DIR" ]; then
+    warn "正在移除旧安装 ..."
+    rm -rf "$INSTALL_DIR" 2>/dev/null || true
+  fi
+
+  ok "正在安装到 $INSTALL_DIR ..."
+  if ! cp -R "$app_src" "$INSTALL_DIR" 2>/dev/null; then
+    hdiutil detach "$mount_vol" -quiet 2>/dev/null || true
+    die "拷贝失败: $app_src -> $INSTALL_DIR"
+  fi
+  hdiutil detach "$mount_vol" -quiet 2>/dev/null || true
+
+  [ -f "$INSTALL_DIR/Contents/Info.plist" ] || die "安装校验失败: $INSTALL_DIR/Contents/Info.plist 不存在"
+  write_version_file "$EXPECTED_VERSION"
+  ok "安装完成"
+  echo "安装目录: $INSTALL_DIR"
+  echo "版本记录: $VERSION_FILE"
+  echo
+}
+
 do_update() {
   local installed_ver=""
   if [ -d "$INSTALL_DIR" ] && [[ "$INSTALL_DIR" == */"$APP_BUNDLE" ]]; then
     installed_ver=$(extract_version_from_app "$INSTALL_DIR")
   fi
   if [ -z "$installed_ver" ]; then
-    warn "Not installed; run 'install' first"
+    warn "尚未安装，请先执行 install"
     return 1
   fi
   if [ "$installed_ver" = "$EXPECTED_VERSION" ]; then
-    ok "Already at $EXPECTED_VERSION, nothing to update"
-    echo "Install dir: $INSTALL_DIR"
+    ok "已是最新版本 $EXPECTED_VERSION，无需更新"
+    echo "安装目录: $INSTALL_DIR"
     return 0
   fi
-  warn "Current: $installed_ver, Target: $EXPECTED_VERSION"
-  echo "Reinstalling latest ..."
+  warn "当前版本: $installed_ver，目标版本: $EXPECTED_VERSION"
+  echo "正在重新安装 ..."
   do_install "$@"
 }
 
@@ -208,41 +193,41 @@ do_status() {
     app_path="$INSTALL_DIR"
     ver=$(extract_version_from_app "$INSTALL_DIR")
   fi
-  if [ -z "$app_path" ] || [ ! -d "$INSTALL_DIR/$APP_BUNDLE" ]; then
-    warn "Capy not installed"
-    echo "Install dir: (none)"
+  if [ -z "$app_path" ] || [ ! -d "$INSTALL_DIR" ]; then
+    warn "Capy 未安装"
+    echo "安装目录: (无)"
     return 0
   fi
-  ok "Capy installed"
-  echo "Install dir: $INSTALL_DIR"
-  echo "Version: $ver"
-  echo "Version record: $VERSION_FILE"
+  ok "Capy 已安装"
+  echo "安装目录: $INSTALL_DIR"
+  echo "版本: $ver"
+  echo "版本记录: $VERSION_FILE"
   if [ -f "$VERSION_FILE" ]; then
-    echo "  Recorded: $(cut -f1 "$VERSION_FILE")"
-    echo "  Recorded at: $(cut -f2 "$VERSION_FILE" 2>/dev/null || true)"
+    echo "  记录版本: $(cut -f1 "$VERSION_FILE")"
+    echo "  记录时间: $(cut -f2 "$VERSION_FILE" 2>/dev/null || true)"
   fi
   if [[ "$(uname -s)" == "Darwin" ]]; then
-    ok "Plan: commercial SaaS (Captain / Review / Automations / Slack / GitHub / Linear / Vercel / MCP)"
-    ok "Free tier: personal devices agents + 4 free models + 100 review credits/mo"
-    ok "Renewal: Lite \$20/mo ﾷ Pro \$100/mo ﾷ Max \$200/mo ﾷ Enterprise custom"
+    ok "订阅档位: 商业 SaaS（Captain / Review / Automations / Slack / GitHub / Linear / Vercel / MCP）"
+    ok "免费额度: 自有电脑 agents + 4 个免费模型 + 100 review credits/月"
+    ok "付费档位: Lite \$20/月 · Pro \$100/月 · Max \$200/月 · Enterprise 定制"
   fi
   echo
 }
 
 do_uninstall() {
   if [ ! -d "$INSTALL_DIR" ] || [[ "$INSTALL_DIR" != */"$APP_BUNDLE" ]]; then
-    warn "Capy not installed, nothing to uninstall"
+    warn "Capy 未安装，无需卸载"
     return 0
   fi
-  warn "Removes $INSTALL_DIR and $VERSION_FILE"
-  printf 'Confirm uninstall capy.ai? This deletes the installed file.\n' >&2
+  warn "将删除 $INSTALL_DIR 和 $VERSION_FILE"
+  printf '确认卸载 capy.ai？会删除已安装的 App。\n' >&2
   local answer=""
-  read -r answer < <(printf 'y/n: '); case "$answer" in y|Y|yes|YES) ;; *) warn "Cancelled"; return 0;; esac
+  read -r answer < <(printf 'y/n: '); case "$answer" in y|Y|yes|YES) ;; *) warn "已取消"; return 0;; esac
   rm -rf "$INSTALL_DIR" 2>/dev/null || true
   rm -f "$VERSION_FILE" 2>/dev/null || true
-  ok "Capy uninstalled"
-  echo "Install dir: (removed)"
-  echo "Version record: (removed)"
+  ok "Capy 已卸载"
+  echo "安装目录: (已删除)"
+  echo "版本记录: (已删除)"
 }
 
 main() {
@@ -254,7 +239,7 @@ main() {
     update)   do_update "$@" ;;
     status)   do_status ;;
     uninstall) do_uninstall "$@" ;;
-    *) die "Unknown command: $cmd" ;;
+    *) die "未知命令: $cmd" ;;
   esac
 }
 
