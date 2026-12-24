@@ -1,7 +1,7 @@
 {
   "id": "capy",
   "name": "Capy",
-  "description": "Scrapybara, Inc.（YC）的商业 SaaS Agent Swarm 平台：Captain 编排 agents、Review、Automations、Slack/GitHub/Linear/Vercel/MCP 集成；desktop App + Web + 云端混合。无公开 CLI，仅通过 desktop App 管理。免费额度含自有电脑 agents、4 个免费模型和 100 review credits/月。",
+  "description": "Scrapybara, Inc.（YC）的商业 SaaS Agent Swarm 平台：Captain 编排并行 agents、Capy Review 逐行审查、Automations 事件触发、Slack/GitHub/Linear/Vercel/MCP 集成；客户端含桌面 App、Web、Dock CLI 与 iOS。订阅 Free 即可使用（自有电脑 agents、4 个免费模型、100 review credits/月）。",
   "sort_order": 9100,
   "tags": [
     "AI Agent",
@@ -15,12 +15,12 @@
   "install": {
     "methods": [
       {
-        "name": "capy.ai 官方桌面 App 安装（macOS x64）",
+        "name": "capy.ai 官方桌面 App 安装",
         "type": "bash",
-        "command": "bash \"${SCRIPT_DIR}/tools/capy/capy-install.sh\" install",
-        "check": "bash \"${SCRIPT_DIR}/tools/capy/capy-install.sh\" status",
+        "command": "bash \"${SCRIPT_DIR}/../capy/capy.sh\" install",
+        "check": "bash \"${SCRIPT_DIR}/../capy/capy.sh\" status",
         "uninstall": [
-          "bash \"${SCRIPT_DIR}/tools/capy/capy-install.sh\" uninstall --yes"
+          "bash \"${SCRIPT_DIR}/../capy/capy.sh\" uninstall --yes"
         ]
       }
     ],
@@ -28,22 +28,21 @@
   },
 
   "update": {
-    "command": "bash \"${SCRIPT_DIR}/tools/capy/capy-install.sh\" update",
-    "check": "bash \"${SCRIPT_DIR}/tools/capy/capy-install.sh\" status"
+    "command": "bash \"${SCRIPT_DIR}/../capy/capy.sh\" update",
+    "check": "bash \"${SCRIPT_DIR}/../capy/capy.sh\" status"
   },
 
   "commands": {
-    "install": "bash \"${SCRIPT_DIR}/tools/capy/capy-install.sh\" install",
-    "update": "bash \"${SCRIPT_DIR}/tools/capy/capy-install.sh\" update",
-    "status": "bash \"${SCRIPT_DIR}/tools/capy/capy-install.sh\" status",
-    "uninstall": "bash \"${SCRIPT_DIR}/tools/capy/capy-install.sh\" uninstall --yes",
-    "version": "bash \"${SCRIPT_DIR}/tools/capy/capy-install.sh\" status"
+    "install": "bash \"${SCRIPT_DIR}/../capy/capy.sh\" install",
+    "update": "bash \"${SCRIPT_DIR}/../capy/capy.sh\" update",
+    "status": "bash \"${SCRIPT_DIR}/../capy/capy.sh\" status",
+    "uninstall": "bash \"${SCRIPT_DIR}/../capy/capy.sh\" uninstall --yes"
   },
 
   "status_check": [
     {
-      "name": "检查 Capy.app 是否存在",
-      "command": "ls -d $HOME/Applications/Capy.app 2>/dev/null || echo '未安装'"
+      "name": "检查 Capy.app 完整性与版本",
+      "command": "bash \"${SCRIPT_DIR}/../capy/capy.sh\" status"
     },
     {
       "name": "检查版本记录",
@@ -52,34 +51,51 @@
   ],
 
   "config": {
-    "path": "$HOME/Applications/Capy.app",
+    "path": "",
     "operations": {
-      "view": "open $HOME/Applications/Capy.app",
-      "edit": "open -W $HOME/Applications/Capy.app",
+      "view": "open -a Capy",
+      "edit": "open https://capy.ai",
       "reset": []
     }
   },
 
   "setup_guide": {
-    "manual": "1. capy.ai 下载链接会给出桌面 App 安装包（macOS x64，182MB）；可执行 status 后按提示手动下载到 ~/Downloads 再 `hdiutil attach` 挂载后拖入 Applications，或直接执行 `bash \"${SCRIPT_DIR}/tools/capy/capy-install.sh\" install`。2. 安装后启动 Capy.app 登录订阅（Free 计划含自有电脑 agents、4 免费模型、100 review credits/月）。3. OpenCode 侧通过 MCP / Integrations 连接 Capy（Integrations 列表含 MCP），无需额外 CLI。",
+    "manual": "登录后在 Slack 里 @Capy 或把 Linear issue 委派给 Capy，Captain 会把任务拆成多个 thread，每个 agent 在独立分支与隔离沙箱中完成并回交可合并的 PR；Capy Review 逐行给出审查意见，AUTOFIX 自动修复 CI 失败、review 意见与合并冲突。Automations 可由 Sentry 告警、Linear 事件或定时任务触发；Integrations 连接 GitHub、Slack、Linear、Vercel、Tailscale 与自定义 MCP server。模型可接入已有的 ChatGPT/Codex、Copilot 订阅或 API key（零加价），Free 计划自带 4 个免费模型与 100 review credits/月；订阅与额度在 capy.ai 控制台查看。",
     "workflows": [
       {
-        "name": "桌面版启动",
-        "example": "open $HOME/Applications/Capy.app"
+        "name": "启动桌面版",
+        "example": "open -a Capy"
       },
       {
-        "name": "通过 MCP 接入 OpenCode",
-        "example": "在 Capy 中配置 MCP server，连接 OpenCode 即可查询历史上下文"
+        "name": "Captain 编排",
+        "example": "Slack @Capy 或 Linear 委派 issue → Captain 拆分 thread → 回交可合并的 PR"
+      },
+      {
+        "name": "代码审查",
+        "example": "Capy Review 逐行评论；AUTOFIX 自动修 CI / review 意见 / 冲突（Free 含 100 credits/月）"
+      },
+      {
+        "name": "本地线程",
+        "example": "capy dock 在自有电脑或构建机运行 thread（$0 机器时间），可与云端 thread 中途互迁"
+      },
+      {
+        "name": "自动化",
+        "example": "Automations 由 Sentry 告警 / Linear issue / 定时任务触发，无需人工介入直到 review"
+      },
+      {
+        "name": "模型与集成",
+        "example": "接入自有订阅或 API key（零加价）；Integrations 可配置自定义 MCP server"
       }
     ]
   },
 
-  "notes": "capy.ai 为 YC 公司（Scrapybara, Inc.）商业 SaaS，不是本地工具。订阅与额度请在 capy.ai 控制台查看；本工具仅负责安装/版本/卸载管理，不托管账号、Token 或订阅状态。若无法访问官方下载 CDN，可手动下载 dmg 后设置 $CAPY_DOWNLOAD_URL 指向本地文件。Macintosh Intel 12.7.6 安装 Intel x64 版本；arm64 版本需 macOS 14+，Apple Silicon 用户请在 capy.ai 官网选择 arm64 下载。",
+  "notes": "capy.ai 是 Scrapybara, Inc.（YC F24）的商业 SaaS Agent Swarm 平台，非本地工具、非开源 IDE；订阅与额度请在 capy.ai 控制台查看，本工具不托管账号、Token 或订阅状态。仅连接 GitHub.com 仓库，云端 thread 运行于独立 Linux microVM。",
   "homepage": "https://capy.ai",
-  "repository": "https://github.com/wengchengjian/magpie-capy-desktop",
+  "repository": "https://github.com/scrapybara",
+  "docs": "https://docs.capy.ai",
   "scenarios": [
-    "team-orchestration",
-    "agile-review",
+    "agent-workbench",
+    "automation",
     "code-review"
   ],
   "default_enabled": false,

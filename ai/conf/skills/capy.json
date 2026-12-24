@@ -7,7 +7,7 @@
     "team-orchestration": "读取目标代码仓库或 backlog，按 Captain 编排模式生成 Agent Threads：每个 Thread 分配一个专门角色（审查/迁移/QA/文档/自动化），记录负责人与依赖；仅建议 Pair/Instruct 级别编排，必要时 Human-in-the-loop 审批。",
     "review": "产出结构化 Review：按 LGTM/Minor/Major 分类，附变更理由与上下文，输出可直接粘贴到 PR 评论。注意尊重 reviewer 原始风格，不替换他们的判断。",
     "automations": "基于 Capy Automations 能力，设计 schedule 或 webhook 触发的 Pipeline：payload 解析 → 决策判断 → 行动动作 → 通知反馈；提醒 reviewer 测试 payload 是否匹配。",
-    "integrations-setup": "引导通过 Integrations（MCP、Slack、GitHub、Linear、Vercel）将当前 OpenCode 会话接入 Capy：先在 Capy 应用配置 MCP server，再按需连接 Slack/GitHub 等渠道。"
+    "integrations-setup": "引导在 Capy 的 Integrations 中连接 GitHub、Slack、Linear、Vercel、Tailscale 与自定义 MCP server，把外部工具和上下文接入 Captain 与 thread；按最小权限配置，不自动暴露敏感路径或内部服务。"
   },
   "capabilities": [
     "Captain 编排多线程 Agent Swarms",
@@ -25,7 +25,7 @@
     ],
     "scope": "仅服务个人/团队日常 coding 协作（Review、编排、自动化），不替代安全审计或法律合规评估"
   },
-  "view_group": "AI 客户端/协作",
+  "view_group": "Agent平台",
   "tags": [
     "Agent",
     "Review",
@@ -35,14 +35,14 @@
     "团队协作"
   ],
   "scenarios": [
-    "team-orchestration",
-    "agile-review",
+    "agent-workbench",
+    "automation",
     "code-review"
   ],
   "default_enabled": false,
   "optional": true,
   "experimental": false,
   "homepage": "https://capy.ai",
-  "repository": "https://github.com/wengchengjian/magpie-capy-desktop",
-  "notes": "capy.ai 是 YC 商业 SaaS，非本地工具，依赖订阅；本 Skill 不提供任何离线/独立可用的编排能力。OpenCode 接入 Capy 主要通过 Integrations MCP 配置；Alternative：开源本地 MCP 工具 tajpure/capy 提供免订阅上下文查询（需 macOS 14+ 和 Apple Silicon）。Skill 实际效果需在有订阅的 capy.ai 账号上验证。"
+  "repository": "https://github.com/scrapybara",
+  "notes": "capy.ai 是 Scrapybara, Inc.（YC F24）的商业 SaaS Agent Swarm 平台，非本地工具、非开源 IDE，依赖订阅；本 Skill 不提供离线编排能力，也不托管账号或 Token。Capy 通过 Integrations 连接 GitHub（仅 GitHub.com）、Slack、Linear、Vercel、Tailscale 与自定义 MCP server；桌面版与 Dock CLI 可在自有电脑运行 thread。Skill 实际效果需在有订阅的 capy.ai 账号上验证。"
 }

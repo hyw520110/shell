@@ -652,9 +652,10 @@ _split_command_segments() {
 }
 
 # 脚本参数只允许落在仓库内，避免 conf 指向外部绝对路径。
+# 仓库根是 ai-hub.sh 所在 ai/ 的上一级（工具脚本可放在仓库根下的独立目录）。
 _path_inside_repo() {
     local p="$1" root abs dir
-    root=$(cd "${SCRIPT_DIR:-.}" 2>/dev/null && pwd -P) || return 1
+    root=$(cd "${SCRIPT_DIR:-.}/.." 2>/dev/null && pwd -P) || return 1
     [[ -n "$p" ]] || return 1
     if [[ "$p" == /* ]]; then
         dir=$(cd "$(dirname "$p")" 2>/dev/null && pwd -P) || return 1
@@ -5351,7 +5352,7 @@ acquire_non_interactive_lock() {
             return 1
         fi
         rm -f "$BATCH_LOCK_DIR/pid" 2>/dev/null || true
-        rmdir "$BATCH_LOCK_DIR" 2>/dev/null || true
+        rmdir "$BATCH_LOCK_DIR" 2>/dev/null || rm -rf "$BATCH_LOCK_DIR" 2>/dev/null || true
         mkdir "$BATCH_LOCK_DIR" 2>/dev/null || {
             error_log "无法创建非交互任务锁: $BATCH_LOCK_DIR"
             BATCH_LOCK_DIR=""
@@ -5617,7 +5618,7 @@ main() {
     esac
     check_dependencies
     local ostty=""; [[ -t 0 ]] && ostty=$(stty -g 2>/dev/null)
-    trap 'if [[ -n "$BATCH_LOCK_DIR" ]]; then rm -f "$BATCH_LOCK_DIR/pid" 2>/dev/null; rmdir "$BATCH_LOCK_DIR" 2>/dev/null; fi; if [[ -n "$CONFIG_LOCK_DIR" ]]; then rm -f "$CONFIG_LOCK_DIR/pid" 2>/dev/null; rmdir "$CONFIG_LOCK_DIR" 2>/dev/null; fi; [[ -n "$ostty" ]] && stty "$ostty" 2>/dev/null; exit' INT TERM EXIT
+    trap 'if [[ -n "$BATCH_LOCK_DIR" ]]; then rm -f "$BATCH_LOCK_DIR/pid" 2>/dev/null; rmdir "$BATCH_LOCK_DIR" 2>/dev/null || rm -rf "$BATCH_LOCK_DIR" 2>/dev/null; fi; if [[ -n "$CONFIG_LOCK_DIR" ]]; then rm -f "$CONFIG_LOCK_DIR/pid" 2>/dev/null; rmdir "$CONFIG_LOCK_DIR" 2>/dev/null || rm -rf "$CONFIG_LOCK_DIR" 2>/dev/null; fi; [[ -n "$ostty" ]] && stty "$ostty" 2>/dev/null; exit' INT TERM EXIT
 
     local log="quiet"; local dm=""; local op=""; local tgt=""; local want_help=false; local do_validate=false
     local dm_select=false; local dm_view=false; local install_name=""
