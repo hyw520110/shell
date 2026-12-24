@@ -11,6 +11,7 @@
 #   - Qwen:    ~/.qwen-<provider>/settings.json
 #   - Hermes:  ~/.hermes/config.yaml + ~/.hermes/.env (native providers and credentials)
 #   - OpenCode:~/.config/opencode/opencode.json (providers.<name>)
+#   - CyberStrike: ~/.config/cyberstrike/cyberstrike.json (provider.<name>)
 # - Shell wrappers: managed block in ~/.bashrc/~/.zshrc exports API key env vars
 #   and defines per-client functions (codex-*/claude-*/aider-*/qwen-*). Hermes
 #   uses native config and no wrapper; OpenCode uses native config and no wrapper.
@@ -48,6 +49,7 @@ DEFAULT_AIDER_MAX_CHAT_HISTORY_TOKENS="12000"
 DEFAULT_QWEN_TIMEOUT_MS="180000"
 DEFAULT_HERMES_PROVIDER="openai-api"
 DEFAULT_OPENCODE_CONFIG="${HOME}/.config/opencode/opencode.json"
+DEFAULT_CYBERSTRIKE_CONFIG="${HOME}/.config/cyberstrike/cyberstrike.json"
 
 info() {
     printf '%b[INFO]%b %s\n' "$BLUE" "$NC" "$1"
@@ -87,7 +89,7 @@ usage() {
   --codex-home DIR          自定义 CODEX_HOME；默认: ~/.codex-<provider>
   --clients LIST            配置哪些客户端；原生多 provider 客户端不生成 wrapper
                             默认: ${DEFAULT_CLIENTS}
-                            可选值: codex,claude,aider,qwen,hermes,opencode，用逗号分隔
+                            可选值: codex,claude,aider,qwen,hermes,opencode,cyberstrike，用逗号分隔
   --no-prefix               函数名不加 client 前缀，直接用 provider 名称
                             （仅单 client 时推荐；多 client 会函数名冲突）
   --claude-base-url URL     Claude Code 使用的 ANTHROPIC_BASE_URL；
@@ -108,6 +110,9 @@ usage() {
   --hermes-provider VALUE   Hermes Agent model.provider；默认: ${DEFAULT_HERMES_PROVIDER}
                             NVIDIA 官方接口使用: nvidia
   --opencode-config FILE    OpenCode 配置文件；默认: ${DEFAULT_OPENCODE_CONFIG}
+  --cyberstrike-config FILE CyberStrike 配置文件；默认: ${DEFAULT_CYBERSTRIKE_CONFIG}
+  --sync-cyberstrike        从 OpenCode 配置同步已有 provider（含内置 provider 的
+                            apiKey 覆盖）到 CyberStrike；不写 shell rc，不启动客户端
   --preset ID               使用推荐预设填充默认值；仍需提供 API Key
   --ls                      查看推荐预设（只读）；可与 -p、--clients 组合过滤
   --auto-discover           自动发现本机/局域网 OpenAI-compatible 服务并补齐缺省参数
@@ -122,6 +127,8 @@ usage() {
   $0 --ls
   $0 --ls -p openrouter,groq --clients aider,qwen,opencode
   $0 --preset openrouter -k sk-xxx --clients opencode
+  $0 --preset agnes -k sk-xxx --clients cyberstrike
+  $0 --sync-cyberstrike     # 同步 agnes-ai/teleai/zhipuai-coding-plan 等已有配置
   $0 -p token173 -k sk-xxx -b https://token173.com/v1 -m hermes
   $0 -p nvidia --clients hermes --hermes-provider nvidia \\
      -b https://integrate.api.nvidia.com/v1 -m deepseek-ai/deepseek-v4
@@ -323,10 +330,10 @@ validate_clients() {
     IFS=',' read -r -a client_list <<< "$normalized"
     for client in "${client_list[@]}"; do
         case "$client" in
-            codex|claude|aider|qwen|hermes|opencode)
+            codex|claude|aider|qwen|hermes|opencode|cyberstrike)
                 ;;
             *)
-                error "不支持的 client: ${client}；可选值: codex, claude, aider, qwen, hermes, opencode"
+                error "不支持的 client: ${client}；可选值: codex, claude, aider, qwen, hermes, opencode, cyberstrike"
                 exit 1
                 ;;
         esac
@@ -368,15 +375,15 @@ validate_model_id() {
 recommended_presets_tsv() {
     # id|name|base_url|model|clients|key_url|note
     cat <<'PRESETS'
-openrouter|OpenRouter|https://openrouter.ai/api/v1|recursive/flint-v1.0:free|aider,qwen,hermes,opencode|https://openrouter.ai/settings/keys|聚合多家模型；免费模型常以 :free 结尾，额度/可用性以平台当前政策为准
-groq|Groq|https://api.groq.com/openai/v1|llama-3.3-70b-versatile|aider,qwen,hermes,opencode|https://console.groq.com/keys|OpenAI-compatible；免费层级有速率限制，模型以控制台为准
-gemini|Google Gemini|https://generativelanguage.googleapis.com/v1beta/openai/|gemini-2.5-flash|aider,qwen,hermes,opencode|https://aistudio.google.com/apikey|Google AI Studio OpenAI-compatible 端点；免费额度/限制以 Google 当前政策为准
-nvidia|NVIDIA NIM|https://integrate.api.nvidia.com/v1|meta/llama-3.1-70b-instruct|aider,qwen,hermes,opencode|https://build.nvidia.com/|NVIDIA NIM；部分模型有免费额度，模型 ID 以控制台为准
-sambanova|SambaNova Cloud|https://api.sambanova.ai/v1|gpt-oss-120b|aider,qwen,hermes,opencode|https://cloud.sambanova.ai/apis|OpenAI-compatible；有免费层级但配额/可用模型以 /v1/models 和控制台为准
-siliconflow|SiliconFlow|https://api.siliconflow.com/v1|Qwen/Qwen2.5-7B-Instruct|aider,qwen,hermes,opencode|https://cloud.siliconflow.com/account/ak|OpenAI-compatible；新用户通常有免费额度/部分免费模型，额度与模型以控制台为准
-cloudflare|Cloudflare Workers AI|https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1|@cf/meta/llama-3.1-8b-instruct|aider,qwen,hermes,opencode|https://dash.cloudflare.com/profile/api-tokens|OpenAI-compatible；需将 <ACCOUNT_ID> 替换为你的账号ID，免费每日额度以 Cloudflare 当前政策为准
-teleai|中国电信天翼AI星辰|https://api-maas.teleai.com.cn/v1|Xing4.1-Preview|aider,qwen,hermes,opencode|https://www.teleai.com.cn/doc/gWIMlX7SG3URnprakWGF/zBu7z5IBYuEJwcDsFB8g|OpenAI-compatible Chat Completions（无 /responses）；编程与 Agent 推荐 Xing4.1-Preview（预览版），可选 Xing4.0-29B-A4B/TeleChat3-438B-A24B；需订阅对应模型并获取 API Key，实际权限以控制台为准
-agnes|Agnes AI|https://api.agnes-ai.cn/v1|agnes-2.5-flash|aider,qwen,hermes,opencode|https://agnes-ai.com/|免费多模态聚合 API（文本/图像/视频模型），OpenAI-compatible；编码推荐 agnes-2.5-flash，复杂任务可用 agnes-3.0-pro；模型列表以控制台为准
+openrouter|OpenRouter|https://openrouter.ai/api/v1|recursive/flint-v1.0:free|aider,qwen,hermes,opencode,cyberstrike|https://openrouter.ai/settings/keys|聚合多家模型；免费模型常以 :free 结尾，额度/可用性以平台当前政策为准
+groq|Groq|https://api.groq.com/openai/v1|llama-3.3-70b-versatile|aider,qwen,hermes,opencode,cyberstrike|https://console.groq.com/keys|OpenAI-compatible；免费层级有速率限制，模型以控制台为准
+gemini|Google Gemini|https://generativelanguage.googleapis.com/v1beta/openai/|gemini-2.5-flash|aider,qwen,hermes,opencode,cyberstrike|https://aistudio.google.com/apikey|Google AI Studio OpenAI-compatible 端点；免费额度/限制以 Google 当前政策为准
+nvidia|NVIDIA NIM|https://integrate.api.nvidia.com/v1|meta/llama-3.1-70b-instruct|aider,qwen,hermes,opencode,cyberstrike|https://build.nvidia.com/|NVIDIA NIM；部分模型有免费额度，模型 ID 以控制台为准
+sambanova|SambaNova Cloud|https://api.sambanova.ai/v1|gpt-oss-120b|aider,qwen,hermes,opencode,cyberstrike|https://cloud.sambanova.ai/apis|OpenAI-compatible；有免费层级但配额/可用模型以 /v1/models 和控制台为准
+siliconflow|SiliconFlow|https://api.siliconflow.com/v1|Qwen/Qwen2.5-7B-Instruct|aider,qwen,hermes,opencode,cyberstrike|https://cloud.siliconflow.com/account/ak|OpenAI-compatible；新用户通常有免费额度/部分免费模型，额度与模型以控制台为准
+cloudflare|Cloudflare Workers AI|https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1|@cf/meta/llama-3.1-8b-instruct|aider,qwen,hermes,opencode,cyberstrike|https://dash.cloudflare.com/profile/api-tokens|OpenAI-compatible；需将 <ACCOUNT_ID> 替换为你的账号ID，免费每日额度以 Cloudflare 当前政策为准
+teleai|中国电信天翼AI星辰|https://api-maas.teleai.com.cn/v1|Xing4.1-Preview|aider,qwen,hermes,opencode,cyberstrike|https://www.teleai.com.cn/doc/gWIMlX7SG3URnprakWGF/zBu7z5IBYuEJwcDsFB8g|OpenAI-compatible Chat Completions（无 /responses）；编程与 Agent 推荐 Xing4.1-Preview（预览版），可选 Xing4.0-29B-A4B/TeleChat3-438B-A24B；需订阅对应模型并获取 API Key，实际权限以控制台为准
+agnes|Agnes AI|https://api.agnes-ai.cn/v1|agnes-2.5-flash|aider,qwen,hermes,opencode,cyberstrike|https://agnes-ai.com/|免费多模态聚合 API（文本/图像/视频模型），OpenAI-compatible；编码推荐 agnes-2.5-flash，复杂任务可用 agnes-3.0-pro；模型列表以控制台为准
 opencode|OpenCode Free|| |opencode|https://opencode.ai/|OpenCode 内置免费模型（opencode/*-free），无需在本脚本写入 provider；使用 opencode models 查看
 PRESETS
 }
@@ -641,7 +648,19 @@ def opencode_key():
         return ""
     cfg = json.loads(path.read_text(encoding="utf-8"))
     entry = cfg.get("providers", {}).get(provider, {})
-    return literal(entry.get("settings", {}).get("apiKey", ""))
+    value = literal(entry.get("settings", {}).get("apiKey", ""))
+    if value:
+        return value
+    # 标准 provider 段（内置 provider 的 apiKey 覆盖）
+    return literal((cfg.get("provider", {}).get(provider, {}).get("options") or {}).get("apiKey", ""))
+
+def cyberstrike_key():
+    path = home / ".config/cyberstrike/cyberstrike.json"
+    if not path.is_file():
+        return ""
+    cfg = json.loads(path.read_text(encoding="utf-8"))
+    entry = cfg.get("provider", {}).get(provider, {})
+    return literal((entry.get("options") or {}).get("apiKey", ""))
 
 def hermes_key():
     env_path = home / ".hermes/.env"
@@ -676,9 +695,9 @@ def wrapper_key():
                     return value
     return ""
 
-readers = {"opencode": opencode_key, "hermes": hermes_key, "codex": codex_key}
+readers = {"opencode": opencode_key, "cyberstrike": cyberstrike_key, "hermes": hermes_key, "codex": codex_key}
 # 优先本次所选客户端，再尝试同 provider 的其他客户端；不额外保存一份密钥。
-order = list(dict.fromkeys(clients.split(",") + ["opencode", "hermes", "codex", "wrapper"]))
+order = list(dict.fromkeys(clients.split(",") + ["opencode", "cyberstrike", "hermes", "codex", "wrapper"]))
 for client in order:
     try:
         value = readers.get(client, wrapper_key)()
@@ -1505,6 +1524,145 @@ write_opencode_config() {
     success "OpenCode 配置已保存: $opencode_config"
 }
 
+write_cyberstrike_config() {
+    local provider_name="$1"
+    local base_url="$2"
+    local api_key="$3"
+    local model="$4"
+    local cyberstrike_config="$5"
+    local models_json="${6:-[]}"
+
+    command_exists jq || { error "配置 cyberstrike client 需要 jq"; exit 1; }
+    cyberstrike_config=$(expand_home_path "$cyberstrike_config")
+    local config_dir tmp_file backup_file
+    config_dir=$(dirname "$cyberstrike_config")
+    mkdir -p "$config_dir"
+
+    tmp_file="${cyberstrike_config}.tmp.$$"
+    if [[ -f "$cyberstrike_config" ]]; then
+        jq --argjson models "$models_json" --arg pn "$provider_name" --arg base "$base_url" --arg key "$api_key" --arg model "$model" '
+            .provider = (.provider // {}) |
+            .provider[$pn] = ((.provider[$pn] // {}) + {
+                "npm": (.provider[$pn].npm // "@ai-sdk/openai-compatible"),
+                "name": (.provider[$pn].name // $pn),
+                "options": ((.provider[$pn].options // {}) + (
+                    (if $base != "" then {"baseURL": $base} else {} end) +
+                    (if $key != "" then {"apiKey": $key} else {} end)
+                )),
+                "models": (reduce ($models + (if $model != "" then [$model] else [] end))[] as $id ((.provider[$pn].models // {});
+                    .[$id] = ((.[$id] // {}) + {"name": (.[$id].name // $id)})))
+            })' "$cyberstrike_config" > "$tmp_file" || { rm -f "$tmp_file"; error "写入 CyberStrike 配置失败: $cyberstrike_config"; exit 1; }
+    else
+        jq -n --argjson models "$models_json" --arg pn "$provider_name" --arg base "$base_url" --arg key "$api_key" --arg model "$model" '{
+                "$schema": "https://cyberstrike.io/config.json",
+                "provider": {
+                    ($pn): {
+                        "npm": "@ai-sdk/openai-compatible",
+                        "name": $pn,
+                        "options": {
+                            "baseURL": $base,
+                            "apiKey": $key
+                        },
+                        "models": (reduce ($models + (if $model != "" then [$model] else [] end))[] as $id ({}; .[$id] = {"name": $id}))
+                    }
+                }
+            }' > "$tmp_file"
+    fi
+    chmod 600 "$tmp_file"
+    if [[ -f "$cyberstrike_config" ]] && jq -e --slurpfile candidate "$tmp_file" '. == $candidate[0]' "$cyberstrike_config" >/dev/null; then
+        rm -f "$tmp_file"
+        success "CyberStrike 配置未变化: $cyberstrike_config"
+        return
+    fi
+    if [[ -f "$cyberstrike_config" ]]; then
+        backup_file="${cyberstrike_config}.backup.$(date +%Y%m%d_%H%M%S)"
+        cp "$cyberstrike_config" "$backup_file"
+        rotate_backups "$cyberstrike_config" "${AI_PROVIDER_BACKUP_KEEP:-3}"
+        info "备份 CyberStrike 配置: $backup_file"
+    fi
+    mv "$tmp_file" "$cyberstrike_config"
+    success "CyberStrike 配置已保存: $cyberstrike_config"
+}
+
+# 从 OpenCode 配置同步已有 provider 到 CyberStrike（自定义 providers + 内置 provider 覆盖）
+sync_cyberstrike_from_opencode() {
+    local source_config="$1" target_config="$2"
+    command_exists python3 || { error "同步 CyberStrike 配置需要 python3"; exit 1; }
+    source_config=$(expand_home_path "$source_config")
+    target_config=$(expand_home_path "$target_config")
+    [[ -f "$source_config" ]] || { error "未找到 OpenCode 配置: $source_config"; exit 1; }
+    mkdir -p "$(dirname "$target_config")"
+    local tmp_file backup_file summary
+    tmp_file="${target_config}.tmp.$$"
+    if ! summary=$(python3 - "$source_config" "$target_config" "$tmp_file" <<'PY'
+import json, os, sys
+from pathlib import Path
+
+src, dst, tmp = sys.argv[1:]
+source = json.loads(Path(src).read_text(encoding="utf-8"))
+target = json.loads(Path(dst).read_text(encoding="utf-8")) if Path(dst).is_file() else {}
+target.setdefault("$schema", "https://cyberstrike.io/config.json")
+providers = target.setdefault("provider", {})
+added = []
+
+# 1) OpenCode 自定义 providers（复数段）→ CyberStrike 标准 provider 段
+for name, entry in (source.get("providers") or {}).items():
+    if not isinstance(entry, dict):
+        continue
+    settings = entry.get("settings") or {}
+    base = settings.get("baseURL") or ""
+    key = settings.get("apiKey") or ""
+    item = providers.setdefault(name, {})
+    item["npm"] = "@ai-sdk/openai-compatible"
+    item["name"] = entry.get("name") or name
+    opts = item.setdefault("options", {})
+    if base:
+        opts["baseURL"] = base
+    if key:
+        opts["apiKey"] = key
+    models = item.setdefault("models", {})
+    for mid, minfo in (entry.get("models") or {}).items():
+        models[mid] = {"name": (minfo.get("name") if isinstance(minfo, dict) else None) or mid}
+    added.append(f"{name}({len(models)} models)")
+
+# 2) OpenCode 标准 provider 段（内置 provider 的 apiKey 覆盖）→ 仅合并 options，保留内置模型目录
+for name, entry in (source.get("provider") or {}).items():
+    if not isinstance(entry, dict):
+        continue
+    opts = entry.get("options") or {}
+    if not opts:
+        continue
+    target_opts = providers.setdefault(name, {}).setdefault("options", {})
+    for k, v in opts.items():
+        target_opts[k] = v
+    if name not in added:
+        added.append(f"{name}(built-in override)")
+
+Path(tmp).write_text(json.dumps(target, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+os.chmod(tmp, 0o600)
+print(" | ".join(added))
+PY
+    ); then
+        rm -f "$tmp_file"
+        error "同步 CyberStrike 配置失败: $source_config"
+        exit 1
+    fi
+    if [[ -f "$target_config" ]] && jq -e --slurpfile candidate "$tmp_file" '. == $candidate[0]' "$target_config" >/dev/null; then
+        rm -f "$tmp_file"
+        success "CyberStrike 配置未变化: $target_config"
+        return 0
+    fi
+    if [[ -f "$target_config" ]]; then
+        backup_file="${target_config}.backup.$(date +%Y%m%d_%H%M%S)"
+        cp "$target_config" "$backup_file"
+        rotate_backups "$target_config" "${AI_PROVIDER_BACKUP_KEEP:-3}"
+        info "备份 CyberStrike 配置: $backup_file"
+    fi
+    mv "$tmp_file" "$target_config"
+    info "同步 provider: ${summary:-无}"
+    success "CyberStrike 配置已保存: $target_config"
+}
+
 generate_ai_provider_rc_block() {
     # Config via nameref associative array _CFG (see build_cfg in main).
     local -n _CFG="$1"
@@ -1806,6 +1964,10 @@ validate_config() {
             printf '  配置文件: %s\n' "$opencode_config"
             printf '  配置项: providers.%s（保留已有模型与其他配置）\n' "$provider_name"
         fi
+        if client_enabled "$clients" cyberstrike; then
+            printf '  CyberStrike 配置: %s\n' "${_CFG[cyberstrike_config]:-$DEFAULT_CYBERSTRIKE_CONFIG}"
+            printf '  CyberStrike 配置项: provider.%s（保留已有模型与其他配置）\n' "$provider_name"
+        fi
         return 0
     fi
     if [[ "$no_prefix" == "true" ]]; then
@@ -1857,6 +2019,9 @@ validate_config() {
     if client_enabled "$clients" opencode; then
         echo "OpenCode config: ${opencode_config:-$DEFAULT_OPENCODE_CONFIG}"
     fi
+    if client_enabled "$clients" cyberstrike; then
+        echo "CyberStrike config: ${_CFG[cyberstrike_config]:-$DEFAULT_CYBERSTRIKE_CONFIG}"
+    fi
     if client_enabled "$clients" codex || client_enabled "$clients" aider || client_enabled "$clients" qwen || client_enabled "$clients" hermes; then
         echo ""
         echo "将写入/更新配置:"
@@ -1878,6 +2043,9 @@ validate_config() {
     if client_enabled "$clients" opencode; then
         echo "  ${opencode_config:-$DEFAULT_OPENCODE_CONFIG} (providers.${provider_name})"
     fi
+    if client_enabled "$clients" cyberstrike; then
+        echo "  ${_CFG[cyberstrike_config]:-$DEFAULT_CYBERSTRIKE_CONFIG} (provider.${provider_name})"
+    fi
     echo ""
     echo "客户端入口:"
     if client_enabled "$clients" codex; then
@@ -1897,6 +2065,9 @@ validate_config() {
     fi
     if client_enabled "$clients" opencode; then
         echo "  OpenCode: opencode（原生 provider）"
+    fi
+    if client_enabled "$clients" cyberstrike; then
+        echo "  CyberStrike: cyberstrike-ai.sh start（原生 provider）"
     fi
 }
 
@@ -2361,6 +2532,7 @@ build_cfg() {
     _cfg[no_prefix]="$no_prefix"
     _cfg[hermes_provider]="$hermes_provider"
     _cfg[opencode_config]="$opencode_config"
+    _cfg[cyberstrike_config]="$cyberstrike_config"
 }
 
 main() {
@@ -2389,6 +2561,8 @@ main() {
     local list_recommended=false
     local preset=""
     local opencode_config="$DEFAULT_OPENCODE_CONFIG"
+    local cyberstrike_config="$DEFAULT_CYBERSTRIKE_CONFIG"
+    local sync_cyberstrike=false
     local remove_mode=false
     local show_mode=false
     local archive=false
@@ -2556,6 +2730,16 @@ main() {
                 [[ -n "$opencode_config" ]] || { error "--opencode-config 需要参数"; exit 1; }
                 shift
                 ;;
+            --cyberstrike-config)
+                shift
+                cyberstrike_config="${1:-}"
+                [[ -n "$cyberstrike_config" ]] || { error "--cyberstrike-config 需要参数"; exit 1; }
+                shift
+                ;;
+            --sync-cyberstrike)
+                sync_cyberstrike=true
+                shift
+                ;;
             --preset)
                 shift
                 preset="${1:-}"
@@ -2610,6 +2794,11 @@ main() {
                 ;;
         esac
     done
+
+    if [[ "$sync_cyberstrike" == true ]]; then
+        sync_cyberstrike_from_opencode "$opencode_config" "$cyberstrike_config"
+        exit 0
+    fi
 
     if [[ "$list_recommended" == true ]]; then
         local ls_clients="$clients"
@@ -2714,6 +2903,7 @@ main() {
     aider_metadata_file=$(expand_home_path "$aider_metadata_file")
     aider_settings_file=$(expand_home_path "$aider_settings_file")
     opencode_config=$(expand_home_path "$opencode_config")
+    cyberstrike_config=$(expand_home_path "$cyberstrike_config")
     key_env="${key_env:-$(key_env_for "$provider_name")}"
     clients="${clients//[[:space:]]/}"
     claude_base_url="${claude_base_url:-$(claude_base_url_for "$base_url")}"
@@ -2757,6 +2947,9 @@ main() {
     if client_enabled "$clients" opencode; then
         write_opencode_config "$provider_name" "$base_url" "$api_key" "$model" "$opencode_config" "$models_json"
     fi
+    if client_enabled "$clients" cyberstrike; then
+        write_cyberstrike_config "$provider_name" "$base_url" "$api_key" "$model" "$cyberstrike_config" "$models_json"
+    fi
     if clients_need_wrappers "$clients"; then
         update_shell_function "$rc_file" CFG
     fi
@@ -2781,6 +2974,11 @@ main() {
             printf '启动: opencode\n'
             printf '模型: %s/%s（在客户端选择）\n' "$provider_name" "$model"
             printf '查看模型列表: opencode models\n'
+        fi
+        if client_enabled "$clients" cyberstrike; then
+            printf '启动: cyberstrike-ai.sh start\n'
+            printf '模型: %s/%s（在客户端 /models 选择）\n' "$provider_name" "$model"
+            printf '查看自定义 provider: cyberstrike provider list\n'
         fi
         return 0
     fi
@@ -2808,6 +3006,10 @@ main() {
     if client_enabled "$clients" opencode; then
         echo "  OpenCode: opencode；在客户端选择 ${provider_name}/${model}"
         echo "  查看模型列表: opencode models"
+    fi
+    if client_enabled "$clients" cyberstrike; then
+        echo "  CyberStrike: cyberstrike-ai.sh start；在客户端 /models 选择 ${provider_name}/${model}"
+        echo "  查看自定义 provider: cyberstrike provider list"
     fi
     echo ""
     if client_enabled "$clients" codex; then

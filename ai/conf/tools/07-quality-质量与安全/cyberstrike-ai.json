@@ -41,11 +41,11 @@
     }
   ],
   "setup_guide": {
-    "manual": "安装后直接运行 bash cyberstrike-ai/cyberstrike-ai.sh start 启动 TUI；交互终端体验最佳。",
+    "manual": "安装后直接运行 cyberstrike-ai.sh start 前台进入 TUI；脚本会自动查找并停止已有实例以避免 4096 端口冲突。若输入问题无回复，在 TUI 中用 /models 更换可用且余额充足的模型 Provider，运行日志见 ~/.local/share/cyberstrike/log/。",
     "workflows": [
       {
         "name": "安全启动",
-        "example": "bash cyberstrike-ai/cyberstrike-ai.sh start"
+        "example": "cyberstrike-ai.sh start"
       },
       {
         "name": "安全检查",

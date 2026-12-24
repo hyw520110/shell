@@ -1,7 +1,7 @@
 {
   "id": "cyberstrike-ai",
   "name": "CyberStrike 安全运营 Skill",
-  "description": "在明确授权和人工审批边界内使用 CyberStrikeAI 进行资产、漏洞、工具编排和证据报告管理。",
+  "description": "在明确授权和人工审批边界内使用 CyberStrikeAI（v2.0.0，基于 OpenCode 架构的 AI 原生渗透测试客户端）进行资产、漏洞、工具编排和证据报告管理。",
   "category": "security",
   "prompts": {
     "authorized-assessment": "开始前复述授权主体、目标资产、测试窗口、允许的工具和禁止的操作。默认只执行低影响、可回滚、只读检查；不要把公网可达、版本暴露或组件识别直接称为漏洞。",
@@ -17,8 +17,8 @@
   "instructions": {
     "authorization": "没有明确书面授权时拒绝远程扫描、主动验证、WebShell、C2、外部 MCP 和批量任务；公益 SRC 页面不能替代具体资产授权范围。",
     "safe_defaults": [
-      "CyberStrikeAI 仅绑定 127.0.0.1，使用 HTTPS 和强管理员密码",
-      "保持 c2.enabled=false，不配置 WebShell，不连接不受信任的外部 MCP",
+      "CyberStrike v2.0.0 以本地 OpenCode 架构客户端运行（HTTP 服务监听 127.0.0.1:4096），不要暴露到公网；启动前确认所选模型 Provider 可用且余额充足",
+      "不自动启用 C2/WebShell/Bolt 远程工具服务器或不受信任的外部 MCP；仅对明确授权目标使用 Vortex/HackBrowser 等内置能力",
       "高风险工具、命令执行、写入、删除、上传、凭据处理和内部探测必须人工审批",
       "优先使用 Nuclei 安全模板、ZAP baseline 和只读接口检查",
       "报告只保存必要证据，脱敏 Cookie、Token、API Key 和个人数据"
@@ -43,5 +43,5 @@
   "experimental": true,
   "homepage": "https://github.com/CyberStrikeus/CyberStrike",
   "repository": "https://github.com/CyberStrikeus/CyberStrike",
-  "notes": "本 Skill 不提供高风险利用步骤，也不自动提交漏洞；CyberStrikeAI 官方安全策略要求将部署视为高权限系统。"
+  "notes": "本 Skill 不提供高风险利用步骤，也不自动提交漏洞；CyberStrike v2.0.0 为 OpenCode 架构的开源（AGPL-3.0-only）攻防智能体，官方安全策略要求将部署视为高权限系统。"
 }

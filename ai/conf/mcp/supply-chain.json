@@ -1,0 +1,62 @@
+{
+  "id": "supply-chain",
+  "name": "CyberStrike Supply Chain MCP",
+  "description": "CyberStrike 同源软件供应链安全 MCP（npm: supply-chain-mcp-server），提供漏洞扫描、包分析、来源验证、typosquatting 检测与 npm/PyPI/crates.io/Go 等生态的依赖情报。",
+  "category": "security",
+  "install": {
+    "type": "bash",
+    "command": "bash \"${SCRIPT_DIR}/conf/mcp/cyberstrike-mcp.sh\" install supply-chain"
+  },
+  "compatibility": {
+    "check": "case \"$(uname -s 2>/dev/null)\" in Darwin|Linux) exit 0 ;; *) exit 1 ;; esac",
+    "reason": "支持 macOS/Linux，需要 Node.js/npm。"
+  },
+  "config": {
+    "command": "${node_bin}/node",
+    "args": [
+      "${HOME}/.local/share/cyberstrike-ai/mcp/node_modules/supply-chain-mcp-server/dist/index.js"
+    ],
+    "transportType": "stdio",
+    "env": {}
+  },
+  "required_tools": [
+    "node",
+    "npm"
+  ],
+  "requires_env": [],
+  "status_check": [
+    {
+      "name": "检查 supply-chain-mcp-server 安装",
+      "command": "bash \"${SCRIPT_DIR}/conf/mcp/cyberstrike-mcp.sh\" check supply-chain"
+    }
+  ],
+  "tools": [
+    {
+      "name": "dependency_vuln_scan",
+      "description": "依赖漏洞扫描"
+    },
+    {
+      "name": "provenance_verify",
+      "description": "包来源与完整性验证"
+    }
+  ],
+  "view_group": "安全/审计",
+  "tags": [
+    "安全",
+    "供应链",
+    "依赖审计",
+    "MCP",
+    "CyberStrike"
+  ],
+  "scenarios": [
+    "security",
+    "code-review"
+  ],
+  "default_enabled": false,
+  "optional": true,
+  "experimental": false,
+  "homepage": "https://www.npmjs.com/package/supply-chain-mcp-server",
+  "recommended_scenarios": "授权项目的依赖漏洞、投毒/typosquatting 与来源完整性核查，配合 cve 做版本影响面判定。",
+  "unsuitable_scenarios": "需要完整生态情报时可能访问外部 registry；离线环境仅本地分析工具可用。",
+  "notes": "与 CyberStrike 内置 supply-chain MCP 同源。配置直接指向持久安装的 node 入口，避免 npx -y 首次 registry 解析超时；安装助手会同步在 CyberStrike 项目配置中启用该 MCP。"
+}

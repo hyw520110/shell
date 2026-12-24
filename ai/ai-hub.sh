@@ -5471,9 +5471,7 @@ non_interactive_install_tools() {
         fi
     fi
 
-    echo -e "\n${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-    echo -e "${CYAN}开始非交互式安装 AI 工具${NC}"
-    echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+    echo -e "\n${CYAN}开始非交互式安装 AI 工具${NC}"
     printf '  %-12s %s\n' '请求目标' "${#requested_targets[@]}"
     printf '  %-12s %s (CLI/Agent: %s，MCP: %s)\n' \
         '有效目标' "$(( ${#resolved_indices[@]} + ${#resolved_mcps[@]} ))" \
@@ -5533,9 +5531,7 @@ non_interactive_install_tools() {
         fi
     done
 
-    echo -e "\n${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-    echo -e "${CYAN}非交互式安装结果${NC}"
-    echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+    echo -e "\n${CYAN}非交互式安装结果${NC}"
     printf '  %-12s %s\n' '请求' "${#requested_targets[@]}"
     printf '  %-12s %s\n' '有效' "$total"
     printf '  %-12s %s\n' '成功' "$install_ok"

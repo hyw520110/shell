@@ -1,0 +1,62 @@
+{
+  "id": "github-security",
+  "name": "CyberStrike GitHub Security MCP",
+  "description": "CyberStrike 同源 GitHub 安全态势 MCP（npm: github-security-mcp），提供组织/仓库/Actions/Secrets/供应链分析工具，适合代码仓库安全审计与配置核查。",
+  "category": "security",
+  "install": {
+    "type": "bash",
+    "command": "bash \"${SCRIPT_DIR}/conf/mcp/cyberstrike-mcp.sh\" install github-security"
+  },
+  "compatibility": {
+    "check": "case \"$(uname -s 2>/dev/null)\" in Darwin|Linux) exit 0 ;; *) exit 1 ;; esac",
+    "reason": "支持 macOS/Linux，需要 Node.js/npm。"
+  },
+  "config": {
+    "command": "${node_bin}/node",
+    "args": [
+      "${HOME}/.local/share/cyberstrike-ai/mcp/node_modules/github-security-mcp/dist/index.js"
+    ],
+    "transportType": "stdio",
+    "env": {}
+  },
+  "required_tools": [
+    "node",
+    "npm"
+  ],
+  "requires_env": [],
+  "status_check": [
+    {
+      "name": "检查 github-security-mcp 安装",
+      "command": "bash \"${SCRIPT_DIR}/conf/mcp/cyberstrike-mcp.sh\" check github-security"
+    }
+  ],
+  "tools": [
+    {
+      "name": "repo_security_audit",
+      "description": "仓库安全配置审计"
+    },
+    {
+      "name": "actions_secrets_review",
+      "description": "Actions 与 Secrets 风险检查"
+    }
+  ],
+  "view_group": "安全/审计",
+  "tags": [
+    "安全",
+    "GitHub",
+    "供应链",
+    "MCP",
+    "CyberStrike"
+  ],
+  "scenarios": [
+    "security",
+    "code-review"
+  ],
+  "default_enabled": false,
+  "optional": true,
+  "experimental": false,
+  "homepage": "https://www.npmjs.com/package/github-security-mcp",
+  "recommended_scenarios": "授权代码仓库的分支保护、Actions 权限、Secrets 泄露面与依赖供应链核查。",
+  "unsuitable_scenarios": "私有仓库需 GitHub Token（通过 GITHUB_TOKEN/GH_TOKEN 提供）；未配置时仅公开信息与本地分析可用。",
+  "notes": "与 CyberStrike 内置 github-security MCP 同源。配置直接指向持久安装的 node 入口，避免 npx -y 首次 registry 解析超时；安装助手会同步在 CyberStrike 项目配置中启用该 MCP。"
+}

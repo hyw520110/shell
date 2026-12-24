@@ -1,0 +1,61 @@
+{
+  "id": "osint",
+  "name": "CyberStrike OSINT MCP",
+  "description": "CyberStrike 同源开源情报 MCP（npm: osint-mcp-server），聚合 Shodan、VirusTotal、SecurityTrails、Censys、DNS、WHOIS、crt.sh、Wayback、BGP，用于被动侦察与资产面梳理。",
+  "category": "security",
+  "install": {
+    "type": "bash",
+    "command": "bash \"${SCRIPT_DIR}/conf/mcp/cyberstrike-mcp.sh\" install osint"
+  },
+  "compatibility": {
+    "check": "case \"$(uname -s 2>/dev/null)\" in Darwin|Linux) exit 0 ;; *) exit 1 ;; esac",
+    "reason": "支持 macOS/Linux，需要 Node.js/npm。"
+  },
+  "config": {
+    "command": "${node_bin}/node",
+    "args": [
+      "${HOME}/.local/share/cyberstrike-ai/mcp/node_modules/osint-mcp-server/dist/index.js"
+    ],
+    "transportType": "stdio",
+    "env": {}
+  },
+  "required_tools": [
+    "node",
+    "npm"
+  ],
+  "requires_env": [],
+  "status_check": [
+    {
+      "name": "检查 osint-mcp-server 安装",
+      "command": "bash \"${SCRIPT_DIR}/conf/mcp/cyberstrike-mcp.sh\" check osint"
+    }
+  ],
+  "tools": [
+    {
+      "name": "shodan_search",
+      "description": "Shodan 主机与服务检索"
+    },
+    {
+      "name": "crtsh_subdomains",
+      "description": "证书透明日志子域发现"
+    }
+  ],
+  "view_group": "安全/审计",
+  "tags": [
+    "安全",
+    "OSINT",
+    "被动侦察",
+    "MCP",
+    "CyberStrike"
+  ],
+  "scenarios": [
+    "security"
+  ],
+  "default_enabled": false,
+  "optional": true,
+  "experimental": false,
+  "homepage": "https://www.npmjs.com/package/osint-mcp-server",
+  "recommended_scenarios": "明确授权目标的被动资产测绘、子域/证书/历史页面梳理，配合 cve 与 dns-security 形成侦察闭环。",
+  "unsuitable_scenarios": "未授权资产探测；Shodan/VirusTotal/SecurityTrails/Censys 等需要 API Key 才能返回完整结果，未配置时仅部分工具可用。",
+  "notes": "与 CyberStrike 内置 osint MCP 同源。配置直接指向持久安装的 node 入口，避免 npx -y 首次 registry 解析超时；安装助手会同步在 CyberStrike 项目配置中启用该 MCP。"
+}

@@ -1,0 +1,62 @@
+{
+  "id": "cve",
+  "name": "CyberStrike CVE MCP",
+  "description": "CyberStrike 同源漏洞情报 MCP（npm: cve-mcp），41 工具 / 11 情报源：NVD、EPSS、KEV、GHSA、OSV、Shodan、VulnCheck、Vulners、Nuclei、Metasploit、CIRCL、ATT&CK。用于 CVE 检索、影响面判定与利用链关联。",
+  "category": "security",
+  "install": {
+    "type": "bash",
+    "command": "bash \"${SCRIPT_DIR}/conf/mcp/cyberstrike-mcp.sh\" install cve"
+  },
+  "compatibility": {
+    "check": "case \"$(uname -s 2>/dev/null)\" in Darwin|Linux) exit 0 ;; *) exit 1 ;; esac",
+    "reason": "支持 macOS/Linux，需要 Node.js/npm。"
+  },
+  "config": {
+    "command": "${node_bin}/node",
+    "args": [
+      "${HOME}/.local/share/cyberstrike-ai/mcp/node_modules/cve-mcp/dist/index.js"
+    ],
+    "transportType": "stdio",
+    "env": {}
+  },
+  "required_tools": [
+    "node",
+    "npm"
+  ],
+  "requires_env": [],
+  "status_check": [
+    {
+      "name": "检查 cve-mcp 安装",
+      "command": "bash \"${SCRIPT_DIR}/conf/mcp/cyberstrike-mcp.sh\" check cve"
+    }
+  ],
+  "tools": [
+    {
+      "name": "search_cve",
+      "description": "按关键字/产品/版本检索 CVE"
+    },
+    {
+      "name": "get_cve",
+      "description": "获取 CVE 详情、EPSS/KEV 与参考链接"
+    }
+  ],
+  "view_group": "安全/审计",
+  "tags": [
+    "安全",
+    "漏洞情报",
+    "CVE",
+    "MCP",
+    "CyberStrike"
+  ],
+  "scenarios": [
+    "security",
+    "code-review"
+  ],
+  "default_enabled": false,
+  "optional": true,
+  "experimental": false,
+  "homepage": "https://www.npmjs.com/package/cve-mcp",
+  "recommended_scenarios": "授权范围内确认组件 CVE、EPSS/KEV 优先级、Nuclei/Metasploit 利用面与漏洞报告佐证。",
+  "unsuitable_scenarios": "未授权目标的批量探测；需要联网情报源（Shodan/Vulners 等）时须自行配置对应 API Key。",
+  "notes": "与 CyberStrike 内置 cve MCP 同源。由 conf/mcp/cyberstrike-mcp.sh 复用 cyberstrike-ai.sh mcp install 持久安装并自动发现 bin 入口，配置直接指向 node 入口，避免 npx -y 解析 registry 造成 30s 握手超时；同时会把该 MCP 在 CyberStrike 项目配置中启用。"
+}

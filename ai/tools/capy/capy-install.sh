@@ -82,19 +82,32 @@ do_install() {
   [ -n "$tmpfile" ] || die "temp file creation failed"
 
   ok "Starting download ..."
-  local use_curl=true
-  if [ -f "$DOWNLOAD_URL" ]; then
-    # Local file as URL: curl rejects file paths without a host part
-    use_curl=false
-    cp -f "$DOWNLOAD_URL" "$tmpfile"
-    ok "Copied local file"
-  elif ! echo "$DOWNLOAD_URL" | grep -qE '^https?://'; then
-    warn "DOWNLOAD_URL looks non-URL: $DOWNLOAD_URL; copying local file"
-    cp -f "$DOWNLOAD_URL" "$tmpfile"
-    ok "Copied local file"
-  elif ! curl -fsSL -m 600 --retry 3 --retry-delay 10 -o "$tmpfile" "$DOWNLOAD_URL"; then
+  local download_url="$DOWNLOAD_URL"
+  if command -v adl >/dev/null 2>&1 && adl --help >/dev/null 2>&1; then
+    # Prefer adl (trae.sh pattern). adl auto-picks proxy env vars, but if those
+    # proxies are dead (e.g. 127.0.0.1:7890 transparent proxy) adl hangs.
+    # Strategy: try adl normally; if it fails, retry direct by clearing proxy env.
+    if adl "$download_url" "${TMPDIR:-/tmp}" "$(basename "$tmpfile")"; then
+      ok "Downloaded via adl"
+    else
+      rm -f "$tmpfile"
+      warn "ADL first attempt failed (picked dead proxy); retrying direct..."
+      (unset HTTP_PROXY HTTPS_PROXY http_proxy https_proxy; export no_proxy='*') && adl "$download_url" "${TMPDIR:-/tmp}" "$(basename "$tmpfile")" && ok "Downloaded via adl (direct)" || {
+        die "ADL download failed: $download_url (proxy dead; set CAPY_DOWNLOAD_URL to a local file)"
+      }
+    fi
+  elif ! curl -fsSL --retry 3 --connect-timeout 30 --max-time 3600 -o "$tmpfile" "$download_url" 2>/dev/null; then
+    # Same dead-proxy scenario: curl's env picks up the dead proxy; bypass once.
     rm -f "$tmpfile"
-    die "Download failed: $DOWNLOAD_URL (network down or broken URL; set CAPY_DOWNLOAD_URL to a local file)"
+    if [[ -n "${HTTP_PROXY:-}${HTTPS_PROXY:-}${http_proxy:-}${https_proxy:-}" ]]; then
+      if curl -fsSL --retry 3 --connect-timeout 30 --max-time 3600 --noproxy '*' -o "$tmpfile" "$download_url" 2>/dev/null; then
+        ok "Downloaded (direct, proxy bypassed)"
+      else
+        die "Download failed: $download_url (proxy 127.0.0.1:7890 unreachable; set CAPY_DOWNLOAD_URL to a local file)"
+      fi
+    else
+      die "Download failed: $download_url (network down or broken URL; set CAPY_DOWNLOAD_URL to a local file)"
+    fi
   fi
   local dl_size
   dl_size=$(stat -f %z "$tmpfile" 2>/dev/null || stat -c %s "$tmpfile" 2>/dev/null || echo 0)

@@ -1,0 +1,62 @@
+{
+  "id": "dns-security",
+  "name": "CyberStrike DNS Security MCP",
+  "description": "CyberStrike 同源 DNS 安全情报 MCP（npm: dns-security-mcp），104 工具覆盖 DNSSEC 校验、劫持检测、隧道分析、typosquatting、邮件安全、证书透明、黑名单与基础设施审计；100% 本地，零外部 API 调用。",
+  "category": "security",
+  "install": {
+    "type": "bash",
+    "command": "bash \"${SCRIPT_DIR}/conf/mcp/cyberstrike-mcp.sh\" install dns-security"
+  },
+  "compatibility": {
+    "check": "case \"$(uname -s 2>/dev/null)\" in Darwin|Linux) exit 0 ;; *) exit 1 ;; esac",
+    "reason": "支持 macOS/Linux，需要 Node.js/npm。"
+  },
+  "config": {
+    "command": "${node_bin}/node",
+    "args": [
+      "${HOME}/.local/share/cyberstrike-ai/mcp/node_modules/dns-security-mcp/dist/index.js"
+    ],
+    "transportType": "stdio",
+    "env": {}
+  },
+  "required_tools": [
+    "node",
+    "npm"
+  ],
+  "requires_env": [],
+  "status_check": [
+    {
+      "name": "检查 dns-security-mcp 安装",
+      "command": "bash \"${SCRIPT_DIR}/conf/mcp/cyberstrike-mcp.sh\" check dns-security"
+    }
+  ],
+  "tools": [
+    {
+      "name": "dnssec_validate",
+      "description": "DNSSEC 链校验"
+    },
+    {
+      "name": "typosquatting_check",
+      "description": "域名仿冒/误植检测"
+    }
+  ],
+  "view_group": "安全/审计",
+  "tags": [
+    "安全",
+    "DNS",
+    "本地工具",
+    "MCP",
+    "CyberStrike"
+  ],
+  "scenarios": [
+    "security",
+    "ops-monitoring"
+  ],
+  "default_enabled": false,
+  "optional": true,
+  "experimental": false,
+  "homepage": "https://www.npmjs.com/package/dns-security-mcp",
+  "recommended_scenarios": "授权目标的 DNS 配置审计、DNSSEC/邮件安全校验、隧道与仿冒域名排查；无需任何 API Key 即可完整使用。",
+  "unsuitable_scenarios": "需要实时权威 DNS 数据写入或大规模主动扫描（本 MCP 以本地分析为主）。",
+  "notes": "与 CyberStrike 内置 dns-security MCP 同源，是推荐组里唯一 100% 本地、不依赖外部 API 的 MCP。配置直接指向持久安装的 node 入口，避免 npx -y 首次 registry 解析超时。"
+}
