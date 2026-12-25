@@ -1,0 +1,91 @@
+{
+  "id": "loopforge",
+  "name": "LoopForge (AI 编码代理编排平台)",
+  "description": "腾讯开源的自托管 AI 编码代理编排平台 (LOOP 工作流引擎)；可视化编排 CodeBuddy/Codex/Claude Code/OpenCode/Cursor CLI 等 10 种代理；Docker 沙箱 + 人工审批门禁 + 需求追踪 + 成本核算；支持 MCP API；7.1k stars",
+  "sort_order": 2490,
+  "sort_key": "LoopForge",
+  "tags": ["loop", "workflow", "orchestration", "agent-ide", "coding-agents", "docker", "self-hosted", "human-gate", "sdlc", "open-source", "mcp"],
+  "scenarios": ["agent-orchestration", "workflow-automation", "sdlc", "multi-agent"],
+  "experimental": false,
+  "optional": true,
+
+  "install": {
+    "methods": [
+      {
+        "name": "Kiri 轻量容器 + GitHub 克隆自动部署 (推荐，~100MB)",
+        "type": "bash",
+        "command": "bash \"${SCRIPT_DIR}/../docker/kiri.sh\" install && bash loopforge/loopforge.sh --yes",
+        "check": "lsof -i :8090 -t >/dev/null 2>&1 || docker ps --format '{{.Names}}' 2>/dev/null | grep -q loopforge",
+        "uninstall": [
+          "bash loopforge/loopforge.sh --uninstall --yes"
+        ]
+      },
+      {
+        "name": "已有 Docker (Desktop/Kiri) 直接部署",
+        "type": "bash",
+        "command": "bash loopforge/loopforge.sh --yes",
+        "check": "lsof -i :8090 -t >/dev/null 2>&1 || docker ps --format '{{.Names}}' 2>/dev/null | grep -q loopforge",
+        "uninstall": [
+          "bash loopforge/loopforge.sh --uninstall --yes"
+        ]
+      }
+    ],
+    "default_method": 0
+  },
+
+  "update": {
+    "command": "cd $HOME/loopforge && git pull --ff-only && ./start.sh",
+    "check": "lsof -i :8090 -t >/dev/null 2>&1 || docker ps --format '{{.Names}}' 2>/dev/null | grep -q loopforge",
+    "pre_update": [
+      "cd $HOME/loopforge && docker compose stop platform 2>/dev/null || true"
+    ]
+  },
+
+  "post_install": [
+    {"description": "首次访问", "command": "echo -e '\\nLoopForge 已部署；访问 http://localhost:8090\\n首个注册的账号自动成为管理员\\n配置模型 API Key 后开始使用'"}
+  ],
+
+  "config": {
+    "path": "$HOME/loopforge/.env",
+    "operations": {
+      "view": "cat $HOME/loopforge/.env 2>/dev/null || echo '配置文件不存在'",
+      "edit": "${EDITOR:-vim} $HOME/loopforge/.env",
+      "reset": [
+        "cd $HOME/loopforge && docker compose down -v",
+        "rm -rf $HOME/loopforge"
+      ]
+    }
+  },
+
+  "commands": {
+    "start": "cd $HOME/loopforge && ./start.sh",
+    "stop": "cd $HOME/loopforge && ./start.sh stop",
+    "restart": "cd $HOME/loopforge && ./start.sh restart",
+    "logs": "cd $HOME/loopforge && ./start.sh logs",
+    "version": "cd $HOME/loopforge && git log --oneline -1 2>/dev/null || echo '未安装'",
+    "status": "lsof -i :8090 -t >/dev/null 2>&1 && echo 'LoopForge 运行中' || echo 'LoopForge 未运行'"
+  },
+
+  "process_check": "loopforge",
+
+  "status_check": [
+    {"name": "检查端口", "command": "lsof -i :8090 -t >/dev/null 2>&1 && echo 'LoopForge 运行中 (端口 8090)' || echo 'LoopForge 未运行'"},
+    {"name": "检查容器", "command": "cd $HOME/loopforge 2>/dev/null && docker compose ps --format json 2>/dev/null | head -5 || echo '未安装或容器未运行'"},
+    {"name": "检查 Web 响应", "command": "curl -fsS --connect-timeout 2 --max-time 5 http://localhost:8090 >/dev/null 2>&1 && echo 'Web 前端响应正常' || echo 'Web 未响应'"},
+    {"name": "检查版本", "command": "cd $HOME/loopforge 2>/dev/null && git log --oneline -1 || echo '代码目录不存在'"}
+  ],
+
+  "mcp_servers": {},
+
+  "skills": {},
+
+  "references": {
+    "homepage": "https://loopforge.cn",
+    "github": "https://github.com/Tencent/LoopForge",
+    "docs": "https://github.com/Tencent/LoopForge/tree/main/docs",
+    "api": "https://github.com/Tencent/LoopForge/blob/main/docs/api/README.md",
+    "install_script": "loopforge/loopforge.sh"
+  },
+
+  "notes": "LoopForge 是腾讯开源 (MIT) 的自托管 AI 编码代理编排平台，支持 CodeBuddy、Codex、Claude Code、OpenCode、Cursor CLI、Antigravity、Kimi Code、Pi、DeepSeek Harness、ZCode 共 10 种编码代理 CLI 作为执行器。核心概念 LOOP 是可视化工作流画布，节点包括 Agent / Script / Human-gate / Sub-LOOP / Preview。支持条件路由与分支合并。默认占用 8090 端口，数据存储在 Docker MySQL 中。依赖 Docker (推荐 Kiri 轻量容器运行时，bash docker/kiri.sh install) + Docker Compose + Python3 + Git，不需要本地安装 Go 或 Node.js。安装后访问 http://localhost:8090，首个注册账号自动成为管理员。"
+}
