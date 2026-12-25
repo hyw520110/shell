@@ -5,7 +5,7 @@
   "category": "automation",
   "install": {
     "type": "bash",
-    "command": "bash \"${SCRIPT_DIR}/../../appium/appium.sh\" install"
+    "command": "bash \"${SCRIPT_DIR}/../appium/appium.sh\" install"
   },
   "config": {
     "command": "appium-mcp",
@@ -24,7 +24,7 @@
   "status_check": [
     {
       "name": "检查 Appium 环境",
-      "command": "bash \"${SCRIPT_DIR}/../../appium/appium.sh\" check"
+      "command": "bash \"${SCRIPT_DIR}/../appium/appium.sh\" check"
     }
   ],
   "view_group": "测试/QA",

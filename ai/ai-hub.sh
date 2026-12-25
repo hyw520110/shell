@@ -211,6 +211,19 @@ operate_tool() {
     # 检测到该变量时不再自己暂停，避免回到菜单前要按两次键
     export AI_HUB_NO_PAUSE=1
 
+    # 安装前先检测是否已安装：已安装则直接返回，避免「已安装」后又打印「install 成功」
+    if [[ "$op" == "install" && -n "$OP_file" && -f "$OP_file" ]]; then
+        local installed_check
+        installed_check=$(jq -r '.install.methods[0].check // empty' "$OP_file" 2>/dev/null)
+        if [[ -n "$installed_check" ]] && bash -c "$(expand_vars "$installed_check")" >/dev/null 2>&1; then
+            success_msg "$OP_name 已安装"
+            show_tool_usage_guide "$OP_file" "$OP_name" "$op"
+            rm -f "$TOOLS_STATUS_CACHE_FILE" 2>/dev/null || true
+            TOOL_STATUS=()
+            return 0
+        fi
+    fi
+
     # 配置中的 npm 命令也需要运行环境，不能仅在 exec_pkg_op 的兜底分支检查。
     if [[ "$OP_type" == "npm" && ( "$op" == "install" || "$op" == "update" ) ]]; then
         ensure_node_runtime || return $?
@@ -497,6 +510,10 @@ uninstall_tool_extended() {
 show_tool_usage_guide() {
     local file="$1" name="$2" operation="${3:-安装}"
     [[ -f "$file" ]] || return 0
+    case "$operation" in
+        install) operation="安装" ;;
+        update)  operation="更新" ;;
+    esac
 
     # trae 安装/更新后不打印「使用指南」输出（其他工具不受影响）。
     # 恢复显示时，把对应名称从下面列表去掉即可。
@@ -526,6 +543,10 @@ show_tool_usage_guide() {
     local command_key command_value
     while IFS=$'\t' read -r command_key command_value; do
         [[ -n "$command_key" && -n "$command_value" ]] || continue
+        # Orca 的操作命令属于菜单动作，不在使用指南里罗列打开/版本等细节
+        case "$name" in
+            [Oo]rca*) continue ;;
+        esac
         case "$command_key" in
             start|start-*|run*|open|help|auth|config|version|chat|sessions)
                 echo -e "  ${GREEN}${command_key}:${NC} ${command_value}" ;;
@@ -5514,7 +5535,7 @@ non_interactive_install_tools() {
                 local free_kib
                 free_kib=$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')
                 if [[ "$free_kib" =~ ^[0-9]+$ && "$free_kib" -lt $((2048 * 1024)) ]]; then
-                    printf '  %b\n' "${YELLOW}建议: 先执行 ./os/disk/disk-clean.sh --run 27，确保可用空间至少 2 GiB，再重试。${NC}"
+                    printf '  %b\n' "${YELLOW}建议: 先执行 ./os/disk/disk-clean.sh --run 24，确保可用空间至少 2 GiB，再重试。${NC}"
                 fi
             fi
         fi

@@ -24,7 +24,7 @@ CYBERSTRIKE_DOWNLOAD_DIR="${CYBERSTRIKE_DOWNLOAD_DIR:-${HOME}/Downloads}"
 CYBERSTRIKE_PID_FILE="${CYBERSTRIKE_PID_FILE:-$CYBERSTRIKE_ROOT/cyberstrike.pid}"
 CYBERSTRIKE_STOP_TIMEOUT="${CYBERSTRIKE_STOP_TIMEOUT:-10}"
 # 漏洞挖掘工作仓库；start 时自动切换到该目录，可用环境变量或 start <路径> 覆盖
-CYBERSTRIKE_WORKDIR="${CYBERSTRIKE_WORKDIR:-/Users/mac/workspace/security}"
+CYBERSTRIKE_WORKDIR="${CYBERSTRIKE_WORKDIR:-${HOME}/workspace/security}"
 MARKER="$CYBERSTRIKE_ROOT/.managed-by-shell"
 VERSION_FILE="$CYBERSTRIKE_ROOT/.managed-version"
 
@@ -78,7 +78,7 @@ CyberStrike 本地安装与生命周期管理（二进制分发）
                        同时调用 envs 将 bin 目录加入 PATH、写入 CYBERSTRIKE_WORKDIR
   update               备份记录后重新下载最新二进制
   start [工作目录]      自动批量停止冲突实例，切换到工作目录后前台启动 CyberStrike TUI
-                       不传目录时使用 CYBERSTRIKE_WORKDIR（默认 /Users/mac/workspace/security）
+                       不传目录时使用 CYBERSTRIKE_WORKDIR（默认 ~/workspace/security）
   stop                 批量停止全部 CyberStrike 实例（含其它方式启动的）
   restart [工作目录]    重启
   status               查看安装、版本和进程状态
@@ -101,7 +101,7 @@ CyberStrike 本地安装与生命周期管理（二进制分发）
   CYBERSTRIKE_ROOT         安装根目录，默认 ~/.local/share/cyberstrike-ai
   CYBERSTRIKE_BINARY       二进制路径，默认 $CYBERSTRIKE_ROOT/bin/cyberstrike
   CYBERSTRIKE_DOWNLOAD_DIR 安装包下载目录，默认 ~/Downloads（安装成功后自动删除）
-  CYBERSTRIKE_WORKDIR      启动工作目录，默认 /Users/mac/workspace/security
+  CYBERSTRIKE_WORKDIR      启动工作目录，默认 ~/workspace/security
   CYBERSTRIKE_MCP_CONFIG   MCP 配置文件，默认 $CYBERSTRIKE_WORKDIR/cyberstrike.json（项目级）
   CYBERSTRIKE_MCP_HOME     MCP 包持久安装目录，默认 $CYBERSTRIKE_ROOT/mcp
   CYBERSTRIKE_STOP_TIMEOUT 批量停止时等待优雅退出的总秒数，默认 10（超时后一次强制终止进程树）
@@ -349,14 +349,18 @@ configure_envs() {
     warn '未找到 envs，跳过 PATH / CYBERSTRIKE_WORKDIR 配置'
     return 0
   fi
-  local rc="" bin_dir output pair
+  local rc="" bin_dir output pair workdir_value
   case "$(basename "${SHELL:-}")" in
     bash) rc="${HOME}/.bashrc" ;;
     *) rc="${HOME}/.zshrc" ;;
   esac
   [ -f "$rc" ] || rc=""
   bin_dir="$(dirname "$CYBERSTRIKE_BINARY")"
-  for pair in "PATH=${bin_dir}" "CYBERSTRIKE_WORKDIR=${CYBERSTRIKE_WORKDIR}"; do
+  # 默认工作目录写成 $HOME 形式，避免把当前机器的主目录固化进 shell 配置；
+  # 用户显式指定 CYBERSTRIKE_WORKDIR 时仍按原值写入。
+  workdir_value="$CYBERSTRIKE_WORKDIR"
+  [ "$workdir_value" = "${HOME}/workspace/security" ] && workdir_value='${HOME}/workspace/security'
+  for pair in "PATH=${bin_dir}" "CYBERSTRIKE_WORKDIR=${workdir_value}"; do
     if [ -n "$rc" ]; then
       output="$(envs add "$pair" "$rc" 2>&1)" || { warn "envs 配置失败（${pair}）：${output}"; continue; }
     else
