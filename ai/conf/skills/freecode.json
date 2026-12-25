@@ -1,0 +1,42 @@
+{
+  "id": "freecode",
+  "name": "freecode 编码代理 Skill",
+  "description": "在明确授权边界内使用 freecode.sh 编排 AI 编码代理：从第一行代码到做完所有事；桌面版支持 macOS/Windows/Linux，Web 版任意设备访问。无需 API key、订阅或信用卡；sponsor 模式赞助可永久无限使用，免费额度约 3 次/天。",
+  "category": "team",
+  "prompts": {
+    "agent-workbench": "按 freecode 的 Captain 编排模式生成 Agent Threads：每个 Thread 分配一个专门角色（写作/调试/重构/测试/文档），记录负责人与依赖；仅建议 Pair/Instruct 级别编排，必要时 Human-in-the-loop 审批。",
+    "automation": "基于 freecode Automations 能力，设计 schedule 或 webhook 触发的 Pipeline：payload 解析 → 决策判断 → 行动动作 → 通知反馈；提醒 reviewer 测试 payload 是否匹配。",
+    "code-review": "产出结构化 Review：按 LGTM/Minor/Major 分类，附变更理由与上下文；freecode Review 逐行给出审查意见，AUTOFIX 自动修 CI 失败、review 意见与合并冲突。",
+    "productivity": "用 freecode 在本地文件夹编排协作：Git worktree 隔离变更、Changes/Files/Agents/Side chat 面板跟踪进度、preview 与 publish 发布。",
+    "research": "用 freecode 在 cloud project 里检索与整合信息：agent 编辑文件、git worktree 隔离、share your work 协作。"
+  },
+  "instructions": {
+    "subscription": "订阅与额度请在 freecode.sh 控制台查看，sponsor 模式赞助可永久无限使用；本 Skill 不托管账号或 Token。",
+    "safe_defaults": [
+      "优先使用 freecode Review（约 3 次/天）而非 Captain 编排，避免耗尽免费额度",
+      "Captain 编排默认只建议 Low 影响任务；高影响或大规模并行（如 >50 threads）前必须经人工审批",
+      "Config 禁止自动暴露敏感路径或内部服务到 freecode 的 MCP",
+      "LLM 输出保留完整上下文到 freecode 历史；不转发不含业务上下文的 prompt 到额度之外"
+    ],
+    "scope": "仅服务个人/团队日常 coding 协作（Review、编排、自动化），不替代安全审计或法律合规评估"
+  },
+  "view_group": "Agent平台",
+  "tags": [
+    "Agent",
+    "Review",
+    "Orchestration",
+    "SaaS",
+    "编码代理"
+  ],
+  "scenarios": [
+    "agent-workbench",
+    "automation",
+    "code-review"
+  ],
+  "default_enabled": false,
+  "optional": true,
+  "experimental": false,
+  "homepage": "https://freecode.sh",
+  "repository": "https://github.com/freecode",
+  "notes": "freecode.sh 是 sponsor 模式免费的 AI 编码代理，桌面版仅支持 macOS Apple Silicon（M1+）与 Windows/Linux，Web 版任意设备访问；本 Skill 不提供离线编排能力，也不托管账号或 Token。免费额度有限（约 3 次/天），sponsor 模式赞助可永久无限使用。"
+}

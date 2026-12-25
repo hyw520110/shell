@@ -1,0 +1,90 @@
+{
+  "id": "freecode",
+  "name": "freecode",
+  "description": "freecode.sh 免费的 AI 编码代理：从第一行代码到做完所有事；桌面版支持 macOS（Apple Silicon M1+）/ Windows / Linux，Web 版任意设备访问。无需 API key、订阅或信用卡；sponsor 模式赞助可永久无限使用，免费额度约 3 次/天。",
+  "sort_order": 9200,
+  "tags": [
+    "AI Agent",
+    "编码代理",
+    "免费",
+    "SaaS"
+  ],
+
+  "install": {
+    "methods": [
+      {
+        "name": "freecode.sh 官方桌面 App 安装（macOS / Linux）",
+        "type": "bash",
+        "command": "bash \"${SCRIPT_DIR}/../freecode/freecode.sh\" install",
+        "check": "bash \"${SCRIPT_DIR}/../freecode/freecode.sh\" status",
+        "uninstall": [
+          "bash \"${SCRIPT_DIR}/../freecode/freecode.sh\" uninstall --yes"
+        ]
+      }
+    ],
+    "default_method": 0
+  },
+
+  "update": {
+    "command": "bash \"${SCRIPT_DIR}/../freecode/freecode.sh\" update",
+    "check": "bash \"${SCRIPT_DIR}/../freecode/freecode.sh\" status"
+  },
+
+  "commands": {
+    "install": "bash \"${SCRIPT_DIR}/../freecode/freecode.sh\" install",
+    "update": "bash \"${SCRIPT_DIR}/../freecode/freecode.sh\" update",
+    "status": "bash \"${SCRIPT_DIR}/../freecode/freecode.sh\" status",
+    "uninstall": "bash \"${SCRIPT_DIR}/../freecode/freecode.sh\" uninstall --yes"
+  },
+
+  "status_check": [
+    {
+      "name": "检查 freecode.app 完整性与版本",
+      "command": "bash \"${SCRIPT_DIR}/../freecode/freecode.sh\" status"
+    }
+  ],
+
+  "config": {
+    "path": "",
+    "operations": {
+      "view": "open -a freecode 2>/dev/null || open https://freecode.sh",
+      "edit": "open https://freecode.sh",
+      "reset": []
+    }
+  },
+
+  "setup_guide": {
+    "manual": "登录 https://freecode.sh，在新项目里新建 local project 选择文件夹即可开始使用；也可直接用 Web 版 https://freecode.sh/app 打开云端项目。免费额度约 3 次/天，sponsor 模式赞助可永久无限使用。",
+    "workflows": [
+      {
+        "name": "桌面版启动",
+        "example": "open -a freecode"
+      },
+      {
+        "name": "新建本地项目",
+        "example": "打开 freecode 新建项目 → 新建 local project → 选择项目文件夹"
+      },
+      {
+        "name": "浏览器访问",
+        "example": "https://freecode.sh/app（无需安装）"
+      },
+      {
+        "name": "赞助解锁无限额度",
+        "example": "在 freecode.sh 登录后进入 sponsor 页面，选择 sponsorship 档位"
+      }
+    ]
+  },
+
+  "notes": "freecode.sh 是 sponsor 模式免费的 AI 编码代理，桌面版仅支持 macOS Apple Silicon（M1+）与 Windows/Linux；本工具不托管账号、Token 或订阅状态。免费额度有限（约 3 次/天），sponsor 模式赞助可永久无限使用。",
+  "homepage": "https://freecode.sh",
+  "repository": "https://github.com/freecode",
+  "docs": "https://freecode.sh/docs/desktop",
+  "scenarios": [
+    "agent-workbench",
+    "coding",
+    "design-prototype"
+  ],
+  "default_enabled": false,
+  "optional": true,
+  "experimental": false
+}

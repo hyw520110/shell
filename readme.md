@@ -125,6 +125,7 @@ bash java/jdk/switch-java.sh --version 11
 | `ai/lib/` | 公共框架 | 目录发现、JSON 解析、缓存、配置及菜单 | ✅ |
 | `ai/gateway/sub2api/` | Sub2API 资源 | 保留 compose 与程序资源，通过 `ai/sub2api/sub2api.sh` 调用 | ✅ |
 | `ai/fastgpt/` | FastGPT | 知识库平台，compose 最小组合部署（mongo/pgvector/minio） | ✅ |
+| `freecode/` | freecode 桌面版 App 安装脚本 | macOS/Linux .deb 与 macOS/Windows 桌面包；Web 版任意设备访问 | ⬜ 未安装 |
 | `ai/maxkb/` | MaxKB | 知识库平台，docker 单容器部署 | ✅ |
 | `ai/ds4/`、`ai/localai/`、`ai/ollama/`、`ai/open-webui/`、`ai/vllm/`、`ai/whichllm/` | 运行时资源 | 原 `runtime/*` 已上移，保留各自文档、Compose 与模型目录 | ✅ |
 
