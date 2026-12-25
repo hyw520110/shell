@@ -639,45 +639,69 @@ net_available() {
 # 单条文本的实际播放（edge-tts+play -> macOS say -> Linux espeak 回退，失败不影响退出码）
 # 播放均带超时保护：防止引擎/网络挂起导致锁被永久占用
 # 离线或 TTS_FORCE_LOCAL=true 时跳过 edge-tts，直达本地引擎
+# 播放本地音频文件：afplay -> play(sox) -> ffplay，任一成功即返回 0
+play_audio_file() {
+    local file="$1" t="${2:-8}"
+    [ -s "$file" ] || return 1
+    if command -v afplay >/dev/null 2>&1; then
+        perl -e 'alarm shift; exec @ARGV' "$t" afplay "$file" >/dev/null 2>&1 && return 0
+    fi
+    if command -v play >/dev/null 2>&1; then
+        perl -e 'alarm shift; exec @ARGV' "$t" play -q "$file" >/dev/null 2>&1 && return 0
+    fi
+    if command -v ffplay >/dev/null 2>&1; then
+        perl -e 'alarm shift; exec @ARGV' "$t" ffplay -nodisp -autoexit -loglevel quiet "$file" >/dev/null 2>&1 && return 0
+    fi
+    return 1
+}
+
 play_tts_once() {
     local text="$1" voice="${TTS_VOICE:-zh-CN-XiaoxiaoNeural}"
     local timeout="${TTS_PLAY_TIMEOUT:-8}" p0
     local edge_proxy="${TTS_EDGE_PROXY:-${HTTPS_PROXY:-${https_proxy:-${HTTP_PROXY:-${http_proxy:-}}}}}"
-    local -a edge_args=(--voice "$voice" --text "$text")
+    local -a base_args=(--voice "$voice" --text "$text")
     # 播放参数: rate/volume/pitch (仅当非 0 时添加，避免 edge-tts 报错)
     local rate="${TTS_RATE:-0}" volume="${TTS_VOLUME:-0}" pitch="${TTS_PITCH:-0}"
     if [ "$rate" != "0" ] && [ -n "$rate" ]; then
-        edge_args+=(--rate "+${rate}%")
+        base_args+=(--rate "+${rate}%")
     fi
     if [ "$volume" != "0" ] && [ -n "$volume" ]; then
-        edge_args+=(--volume "+${volume}%")
+        base_args+=(--volume "+${volume}%")
     fi
     if [ "$pitch" != "0" ] && [ -n "$pitch" ]; then
-        edge_args+=(--pitch "+${pitch}Hz")
+        base_args+=(--pitch "+${pitch}Hz")
     fi
+    local -a edge_args=("${base_args[@]}")
     if [ -n "$edge_proxy" ]; then
         edge_args+=(--proxy "$edge_proxy")
     fi
     tts_log "说明: $text"
 
-    # 1) edge-tts + play（需在线；PIPESTATUS 校验 edge-tts 退出码，防止假成功）
-    if command -v edge-tts >/dev/null 2>&1 && command -v play >/dev/null 2>&1 \
-        && net_available; then
-        # 瞬时失败重试 1 次，避免偶发网络抖动导致音质降级到本地引擎
+    # 1) edge-tts 先落盘再本地播放（代理失败时自动直连重试，避免静默无声）
+    if command -v edge-tts >/dev/null 2>&1 && net_available; then
+        local tmp_mp3 attempt mp3_bytes
+        tmp_mp3="$(mktemp -t tts-notify.XXXXXX 2>/dev/null || printf '/tmp/tts-notify.%s.mp3' "$$")"
         p0=1
         for attempt in 1 2; do
-            perl -e 'alarm shift; exec @ARGV' "$timeout" edge-tts "${edge_args[@]}" 2>/dev/null \
-                | play -q -t mp3 - >/dev/null 2>&1
-            p0="${PIPESTATUS[0]}"
-            [ "$p0" -eq 0 ] && break
-            tts_log "edge-tts 第 ${attempt} 次播放失败，重试/回退"
+            if [ "$attempt" -eq 1 ]; then
+                perl -e 'alarm shift; exec @ARGV' "$timeout" edge-tts "${edge_args[@]}" --write-media "$tmp_mp3" >/dev/null 2>&1
+            else
+                perl -e 'alarm shift; exec @ARGV' "$timeout" edge-tts "${base_args[@]}" --write-media "$tmp_mp3" >/dev/null 2>&1
+            fi
+            p0=$?
+            [ "$p0" -eq 0 ] && [ -s "$tmp_mp3" ] && break
+            tts_log "edge-tts 第 ${attempt} 次合成失败（代理链路或服务端限流）"
             [ "$attempt" -eq 1 ] && sleep 1
         done
-        if [ "$p0" -eq 0 ]; then
-            tts_log "使用 edge-tts + play"
+        mp3_bytes=0
+        [ -s "$tmp_mp3" ] && mp3_bytes=$(wc -c <"$tmp_mp3" 2>/dev/null | tr -d ' ')
+        if [ "$p0" -eq 0 ] && [ "${mp3_bytes:-0}" -gt 1000 ] && play_audio_file "$tmp_mp3" "$timeout"; then
+            tts_log "使用 edge-tts + 本地播放器 ($mp3_bytes bytes)"
+            rm -f -- "$tmp_mp3" 2>/dev/null || true
             return 0
         fi
-        tts_log "edge-tts 播放失败，回退本地引擎"
+        tts_log "edge-tts 合成或播放失败，回退本地引擎"
+        rm -f -- "$tmp_mp3" 2>/dev/null || true
     elif [ "${TTS_FORCE_LOCAL:-false}" = "true" ]; then
         tts_log "TTS_FORCE_LOCAL=true，跳过 edge-tts 使用本地引擎"
     elif ! net_available; then
@@ -856,12 +880,24 @@ EOF
 tts_speak() {
     local text="$1" event="${2:-text}"
     if [ "${TTS_ASYNC:-true}" = "true" ]; then
-        tts_speak_sync "$text" "$event" >/dev/null 2>&1 &
-        disown 2>/dev/null || true
+        # 脱离当前进程组运行，避免父 shell 退出时把播放进程一起带走导致无声
+        tts_detach_run env TTS_ASYNC=false TTS_THROTTLE=0 bash "${BASH_SOURCE[0]:-$0}" info --text "$text"
     else
         tts_speak_sync "$text" "$event"
     fi
     return 0
+}
+
+# 在独立会话中后台运行（macOS 无 setsid，用 perl POSIX::setsid 兜底）
+tts_detach_run() {
+    if command -v setsid >/dev/null 2>&1; then
+        setsid "$@" >/dev/null 2>&1 &
+    elif command -v perl >/dev/null 2>&1; then
+        perl -e 'use POSIX (); POSIX::setsid(); exec @ARGV; exit 127' "$@" >/dev/null 2>&1 &
+    else
+        nohup "$@" >/dev/null 2>&1 &
+    fi
+    disown 2>/dev/null || true
 }
 
 # 桌面通知（可选，静音场景也能看到）：macOS osascript / Linux notify-send
