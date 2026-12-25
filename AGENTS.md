@@ -2,6 +2,26 @@
 
 本文件是本仓库唯一的协作约定，人和 AI Agent 都必须遵守。新增脚本、修改脚本、提交代码前先读本文件。
 
+## 0. 仓库边界（最高优先级）
+
+本仓库只做**环境搭建与运维自动化**。安全测试类脚本由独立仓库 `~/workspace/security` 维护，**两边不重复、不交叉**：
+
+| 内容 | 归属 |
+| --- | --- |
+| 漏扫 / 渗透 / 信息收集 / 漏洞验证（nuclei、nmap、nikto、zap、sqlmap、burp、ffuf、katana…） | `~/workspace/security` |
+| 入侵防护与主机加固（fail2ban、clamav、waf、ossec、rkhunter、aide、lynis） | `~/workspace/security` |
+| 代码/依赖安全（bandit、safety、semgrep、codeql、pip-audit、dependency-check） | `~/workspace/security` |
+| 密钥与凭据管理（vault 等） | `~/workspace/security` |
+| 环境安装、中间件部署、监控、备份、磁盘、CI/CD、AI 工具链 | 本仓库 |
+
+执行规则：
+
+1. **新增脚本前必须跨仓库查重**：`rg -l "<工具名>" ~/workspace/shell ~/workspace/security`。命中即不重复实现——要么在 security 仓库增强现有脚本，要么在本仓库只做"环境依赖安装"这一层并注明引用。
+2. **本仓库 `os/security/`、`os/init/` 只保留既有系统初始化与加固脚本，冻结新增**。需要新的安全工具，去 security 仓库加。
+3. **规范不跨仓库生效**：在 `~/workspace/security` 工作必须遵守它的 `AGENTS.md`（授权边界、Gate 门槛、扫描执行规范），本文件的安全类约束不替代它；反之亦然。
+4. 两边共用的脚本（如 `adl` 下载器）按 PATH 查找，不复制副本、不互相引用相对路径。
+5. 若历史原因出现重复（同一工具两个仓库都有），以 security 仓库为安全类唯一入口，本仓库删除重复实现，不反向合并。
+
 ## 1. 仓库定位与总原则
 
 - 本仓库是面向运维工程师和开发人员的 Bash 自动化脚本集合：环境搭建、中间件部署、监控告警、安全加固、CI/CD、AI 工具链管理。
@@ -99,7 +119,7 @@ trap 'error_exit "脚本执行失败，行号: $LINENO"' ERR
 3. **幂等性**：重复执行不产生副作用；已安装时应输出"已安装"并直接返回，而不是重复下载或覆盖配置。
 4. **参数解析**：支持 `--help` / `-h`；破坏性操作（删除、覆盖、卸载）支持 `--yes` 跳过确认；支持 `--check` 只读检查。
 5. **系统检查**：需要 root 的脚本调用 `check_root`；用 `check_os` 区分 RedHat 系 / Debian 系 / macOS；占用端口时用 `check_port` 提前报错。
-6. **版本锁定**：下载类安装固定版本号并允许环境变量覆盖，不做"永远取最新"的隐式升级。
+6. **版本锁定与漂移提示**：下载类安装固定版本号并允许环境变量覆盖，不做"永远取最新"的隐式升级；`--check` 必须把已安装版本与脚本锁定版本**分别打印**，两者不一致时明确提示"版本漂移"，不得静默当作正常。
 7. **可回滚**：安装中途失败必须清理已写入的文件或提示恢复方式；覆盖文件前先备份。
 8. **健康检查**：安装结束后执行一次验证（`--version`、端口探测、HTTP 健康接口），失败要给出明确失败原因。
 9. **临时文件**：`mktemp -d` 创建，`trap 'rm -rf "$TMP_DIR"' EXIT` 清理。
@@ -140,20 +160,21 @@ command_exists() { command -v "$1" >/dev/null 2>&1; }
 
 ## 4. 新增脚本的完整步骤
 
-1. 在 `docs/环境说明.md` 中确认该工具属于哪一类、优先级（P0 必须 / P1 推荐 / P2 可选）。
-2. 选目录：沿用第 2 节的领域划分，优先放入已有目录。
-3. 写脚本：按 3.1 骨架 + 3.2 规范，命名按 2.3。
-4. 写 `README.md`：用途、依赖、用法示例、验证方式、卸载方式。
-5. 自测：
+1. **先查边界与重复**：按第 0 节在 `~/workspace/shell` 与 `~/workspace/security` 两个仓库检索工具名，确认归本仓库且无现成实现。
+2. 在 `docs/环境说明.md` 中确认该工具属于哪一类、优先级（P0 必须 / P1 推荐 / P2 可选）。
+3. 选目录：沿用第 2 节的领域划分，优先放入已有目录。
+4. 写脚本：按 3.1 骨架 + 3.2 规范，命名按 2.3。
+5. 写 `README.md`：用途、依赖、用法示例、验证方式、卸载方式。
+6. 自测：
    ```bash
    bash -n <脚本路径>          # 语法
    bash <脚本路径> --help      # 帮助
    bash <脚本路径> --check     # 只读状态检查
    ```
-   有条件时在 Docker 容器里跑一次真实安装。
-6. 更新根 `readme.md` 对应分类的表格行（目录、名称、说明、状态）。
-7. 涉及 AI 工具的，同时补齐 `ai/conf/tools/<编号-分类>/<形态>/<工具>.json` 和 `ai/<工具>/<工具>.sh`（见第 5 节）。
-8. 提交：`feat: 新增 <工具名> 安装脚本`。
+   有条件时在 Docker 容器里跑一次真实安装；**没有用户授权不得在本机真实安装或改系统配置**。
+7. 更新根 `readme.md` 对应分类的表格行（目录、名称、说明、状态）。
+8. 涉及 AI 工具的，同时补齐 `ai/conf/tools/<编号-分类>/<形态>/<工具>.json` 和 `ai/<工具>/<工具>.sh`（见第 5 节）。
+9. 提交：`feat: 新增 <工具名> 安装脚本`。
 
 ## 5. AI 子系统（`ai/`）额外规范
 
@@ -184,12 +205,26 @@ command_exists() { command -v "$1" >/dev/null 2>&1; }
 
 ## 8. 多 Agent 并行协作约定（Orca / 多 worktree）
 
-- 一个任务一个 worktree，命名 `feat-*` / `fix-*` / `exp-*` / `review-*`，完成后立即删除。
-- **文件归属**：每个 Agent 只改自己负责的工具目录（`<领域>/<工具名>/`）。共享文件（根 `readme.md`、`AGENTS.md`、`ai/conf/global.json`、`ai/lib/*`）由集成方统一修改，避免并行冲突。
+**派活前**
+
+- 先确认运行时就绪：`orca status`；再确认客户端可用与额度：`opencode --version` / `codex --version`。`codex` 有 usage limit，额度用尽会直接在终端报错失败（实测：提示恢复时间），必须准备备用客户端并当场切换。
+- 规范先落 main 再建 worktree：`AGENTS.md` / `CLAUDE.md` 必须先提交，禁止"复制一份规范到 worktree"这种注入方式（复制品未提交，Agent 一旦 `git add -A` 就会把规范改动带进分支）。
+- worktree 基于 `main` 而非 `origin/main`，避免拿不到本地规范与近期脚本。
+
+**执行中**
+
+- 一个任务一个 worktree，命名 `feat-*` / `fix-*` / `exp-*` / `review-*`，一次并行不超过 3 个。
+- **文件归属**：每个 Agent 只改自己负责的工具目录（`<领域>/<工具名>/`）。共享文件（根 `readme.md`、`AGENTS.md`、`CLAUDE.md`、`docs/`、`ai/conf/global.json`、`ai/lib/*`）由集成方统一修改。
+- 派活指令里必须写明：允许新建的路径、禁止修改的共享文件、禁止 `git push`、禁止真实安装/改系统、验收命令。
 - 同一文件最多 2 个 Agent 并行；超过就串行排队。
-- Agent 不得自行 `git push`、不得改动他人目录、不得删除他人脚本。
-- 合并前必须独立复验：`bash -n`、`--help`、`--check`，不采信 Agent 自述"已完成"。
+
+**合并与收尾**
+
+- 合并前工作区必须干净：`git status` 无暂存改动。index 里有暂存内容时 `git merge` 会直接失败（实测报"本地修改将被覆盖"），要先提交或撤回。
+- 合并前独立复验：`bash -n`、`--help`、`--check`，不采信 Agent 自述"已完成"。
 - 合并使用 `git merge --no-ff`（worktree 常基于 `origin/main`，`--ff-only` 会失败）。
+- 合并后由集成方补 `readme.md` 索引行，并再跑一次全量语法检查。
+- 立即 `orca worktree rm --force`，避免左侧工作区堆积。
 
 ## 9. 工具与 MCP / Skill 路由
 
@@ -218,6 +253,7 @@ command_exists() { command -v "$1" >/dev/null 2>&1; }
 
 ## 10. 禁止事项
 
+- 禁止在本仓库新增安全测试 / 漏扫 / 渗透 / 密钥管理类脚本（归 `~/workspace/security`，见第 0 节）。
 - 禁止把密码、Token、私钥写进脚本或示例。
 - 禁止 `rm -rf` 作用在未校验的变量上（先判空、再判不是 `/`）。
 - 禁止未经确认执行 `git push --force`、`git reset --hard`、删除分支等破坏性操作。
