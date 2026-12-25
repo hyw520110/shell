@@ -416,9 +416,8 @@ bash java/jdk/switch-java.sh --version 11
 
 | 目录 | 名称 | 说明 | 状态 |
 |-----|------|------|------|
-| `docs/dev-environment.md` | 开发环境文档 | 开发环境搭建指南 | ✅ |
-| `docs/server-environment.md` | 服务器环境文档 | 服务器环境配置指南 | ✅ |
-| `docs/ai-environment.md` | AI 环境文档 | AI 工具链环境搭建指南 | ✅ |
+| `docs/环境说明.md` | 环境说明 | 开发 / 服务器 / AI 三套环境（含工具清单与优先级） | ✅ |
+| `docs/AI短视频.md` | AI 短视频 | AI 短视频工具链与生产路线 | ✅ |
 
 ---
 
