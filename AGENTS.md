@@ -2,29 +2,9 @@
 
 本文件是本仓库唯一的协作约定，人和 AI Agent 都必须遵守。新增脚本、修改脚本、提交代码前先读本文件。
 
-## 0. 仓库边界（最高优先级）
-
-本仓库只做**环境搭建与运维自动化**。安全测试类脚本由独立仓库 `~/workspace/security` 维护，**两边不重复、不交叉**：
-
-| 内容 | 归属 |
-| --- | --- |
-| 漏扫 / 渗透 / 信息收集 / 漏洞验证（nuclei、nmap、nikto、zap、sqlmap、burp、ffuf、katana…） | `~/workspace/security` |
-| 入侵防护与主机加固（fail2ban、clamav、waf、ossec、rkhunter、aide、lynis） | `~/workspace/security` |
-| 代码/依赖安全（bandit、safety、semgrep、codeql、pip-audit、dependency-check） | `~/workspace/security` |
-| 密钥与凭据管理（vault 等） | `~/workspace/security` |
-| 环境安装、中间件部署、监控、备份、磁盘、CI/CD、AI 工具链 | 本仓库 |
-
-执行规则：
-
-1. **新增脚本前必须跨仓库查重**：`rg -l "<工具名>" ~/workspace/shell ~/workspace/security`。命中即不重复实现——要么在 security 仓库增强现有脚本，要么在本仓库只做"环境依赖安装"这一层并注明引用。
-2. **本仓库 `os/security/`、`os/init/` 只保留既有系统初始化与加固脚本，冻结新增**。需要新的安全工具，去 security 仓库加。
-3. **规范不跨仓库生效**：在 `~/workspace/security` 工作必须遵守它的 `AGENTS.md`（授权边界、Gate 门槛、扫描执行规范），本文件的安全类约束不替代它；反之亦然。
-4. 两边共用的脚本（如 `adl` 下载器）按 PATH 查找，不复制副本、不互相引用相对路径。
-5. 若历史原因出现重复（同一工具两个仓库都有），以 security 仓库为安全类唯一入口，本仓库删除重复实现，不反向合并。
-
 ## 1. 仓库定位与总原则
 
-- 本仓库是面向运维工程师和开发人员的 Bash 自动化脚本集合：环境搭建、中间件部署、监控告警、安全加固、CI/CD、AI 工具链管理。
+- 本仓库是面向运维工程师和开发人员的 Bash 自动化脚本集合：环境搭建、中间件部署、监控告警、系统初始化、CI/CD、AI 工具链管理。
 - 文档、脚本注释、日志文案、提交信息一律使用中文。
 - 目标平台：Linux（CentOS / RHEL / Rocky / AlmaLinux / Ubuntu / Debian）与 macOS，必要时兼容 Windows WSL。
 - 脚本必须兼容 **Bash 3.2+**（macOS 自带版本）：不使用 `declare -A`、`mapfile`、`${var^^}` 等 Bash 4 特性；确需关联数组时按 `ai/lib/assoc.sh` 的方式在 `_USE_ASSOC_ARRAY` 下降级。
@@ -160,7 +140,7 @@ command_exists() { command -v "$1" >/dev/null 2>&1; }
 
 ## 4. 新增脚本的完整步骤
 
-1. **先查边界与重复**：按第 0 节在 `~/workspace/shell` 与 `~/workspace/security` 两个仓库检索工具名，确认归本仓库且无现成实现。
+1. **先在本仓库查重**：`rg -l "<工具名>" .`；已有实现就增强现有脚本，不重复新建。
 2. 在 `docs/环境说明.md` 中确认该工具属于哪一类、优先级（P0 必须 / P1 推荐 / P2 可选）。
 3. 选目录：沿用第 2 节的领域划分，优先放入已有目录。
 4. 写脚本：按 3.1 骨架 + 3.2 规范，命名按 2.3。
@@ -253,7 +233,6 @@ command_exists() { command -v "$1" >/dev/null 2>&1; }
 
 ## 10. 禁止事项
 
-- 禁止在本仓库新增安全测试 / 漏扫 / 渗透 / 密钥管理类脚本（归 `~/workspace/security`，见第 0 节）。
 - 禁止把密码、Token、私钥写进脚本或示例。
 - 禁止 `rm -rf` 作用在未校验的变量上（先判空、再判不是 `/`）。
 - 禁止未经确认执行 `git push --force`、`git reset --hard`、删除分支等破坏性操作。

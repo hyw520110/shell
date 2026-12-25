@@ -352,7 +352,7 @@ bash java/jdk/switch-java.sh --version 11
 |-----|------|------|------|
 | `os/bin/` | 入口脚本与公共库 | setup.sh 主入口 + os_common.sh 公共函数库 | ✅ |
 | `os/init/` | 系统初始化 | 审计/内核/安全/时间/用户/YUM 初始化 | ✅ |
-| `os/security/` | 安全加固 | Rootkit 检测、权限管理、安全审计（安全测试类脚本见 `~/workspace/security`） | ✅ |
+| `os/security/` | 安全加固 | Rootkit 检测、权限管理、安全审计 | ✅ |
 | `os/monitor/` | 监控与性能 | CPU/内存/磁盘/连接监控 | ✅ |
 | `os/disk/` | 磁盘与文件 | 磁盘清理、测速、Swap 配置 | ✅ |
 | `os/backup/` | 备份恢复 | 环境与软件备份、恢复 | ✅ |
