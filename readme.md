@@ -214,6 +214,8 @@ bash java/jdk/switch-java.sh --version 11
 | `db/tidb/` | TiDB | TiDB 分布式 NewSQL 数据库 | ✅ |
 | `db/oceanbase/` | OceanBase | OceanBase 分布式数据库 | ✅ |
 | `db/dm/` | 达梦数据库 | 国产达梦数据库 | ✅ |
+| `database/qdrant/` | Qdrant | 向量数据库（Docker 部署） | ✅ |
+| `database/pgvector/` | pgvector | PostgreSQL 向量扩展 | ✅ |
 
 ### 🌐 Web 服务器
 
@@ -223,7 +225,8 @@ bash java/jdk/switch-java.sh --version 11
 | `web/apache/` | Apache | Apache HTTP Server | ✅ |
 | `web/caddy/` | Caddy | Caddy 自动 HTTPS 服务器 | ✅ |
 | `web/openresty/` | OpenResty | OpenResty Nginx 增强 | ✅ |
-| `web/tomcat/` | Tomcat | Tomcat 应用服务器 | ✅ |
+| `web-server/tomcat/` | Tomcat | Tomcat 应用服务器（tar.gz 安装 + 启停） | ✅ |
+| `web-server/swagger-ui/` | Swagger UI | OpenAPI 文档界面（Docker 部署） | ✅ |
 | `web/node-server/` | Node.js 服务 | Node.js Web 服务部署 | ✅ |
 | `web/traefik/` | Traefik | Traefik 云原生反向代理 | ✅ |
 
