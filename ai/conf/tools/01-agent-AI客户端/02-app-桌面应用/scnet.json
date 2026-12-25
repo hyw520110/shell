@@ -1,0 +1,71 @@
+{
+  "id": "scnet",
+  "name": "scnet",
+  "description": "SCNet (Supercomputing Internet) desktop client: SaaS compute platform for AI Services / HPC / Container / Elastic Compute; supports macOS 13+, Windows 10+, Linux; companion web access at scnet.cn. Free tier only, sponsor mode unlimited. No API key needed.",
+  "sort_order": 9300,
+  "tags": [
+    "AI Service",
+    "HPC",
+    "Container",
+    "SaaS",
+    "desktop",
+    "MCP connector"
+  ],
+
+  "install": {
+    "methods": [
+      {
+        "name": "scnet.sh 官方桌面 App 安装（macOS / Windows / Linux）",
+        "type": "bash",
+        "command": "bash \"${SCRIPT_DIR}/../scnet/scnet.sh\" install",
+        "check": "bash \"${SCRIPT_DIR}/../scnet/scnet.sh\" status",
+        "uninstall": [
+          "bash \"${SCRIPT_DIR}/../scnet/scnet.sh\" uninstall --yes"
+        ]
+      }
+    ],
+    "default_method": 0
+  },
+
+  "update": {
+    "command": "bash \"${SCRIPT_DIR}/../scnet/scnet.sh\" update",
+    "check": "bash \"${SCRIPT_DIR}/../scnet/scnet.sh\" status"
+  },
+
+  "commands": {
+    "install": "bash \"${SCRIPT_DIR}/../scnet/scnet.sh\" install",
+    "update": "bash \"${SCRIPT_DIR}/../scnet/scnet.sh\" update",
+    "status": "bash \"${SCRIPT_DIR}/../scnet/scnet.sh\" status",
+    "uninstall": "bash \"${SCRIPT_DIR}/../scnet/scnet.sh\" uninstall --yes"
+  },
+
+  "status_check": [
+    "bash \"${SCRIPT_DIR}/../scnet/scnet.sh\" status"
+  ],
+
+  "config": {
+    "operation": [
+      {
+        "name": "app-dir",
+        "description": "Change install directory",
+        "command": "bash \"${SCRIPT_DIR}/../scnet/scnet.sh\" install --force"
+      }
+    ]
+  },
+
+  "scenarios": [
+    "agent-workbench",
+    "software-development",
+    "hpc-cluster",
+    "container-management"
+  ],
+
+  "setup_guide": "Install the desktop client via the install command; configure account credentials in the SCNet web console at scnet.cn.",
+
+  "notes": [
+    "macOS requires >= 13.0 (enforced by the install script)",
+    "Free tier: limited daily usage (~3 runs); sponsor mode gives unlimited",
+    "Web access at https://www.scnet.cn (no install needed)",
+    "Download URL is resolved from the official SPA page; use SCNET_DOWNLOAD_URL to override if auto-detection fails"
+  ]
+}

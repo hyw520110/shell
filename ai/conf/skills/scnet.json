@@ -1,0 +1,49 @@
+{
+  "id": "scnet",
+  "name": "SCNet",
+  "description": "SCNet (Supercomputing Internet) desktop client integrates SaaS AI services, HPC, container, and elastic compute. Triggers installation management (install/update/status/uninstall), MCP connector setup, and account configuration guidance through the installed scnet.sh script. macOS >= 13 required; sponsor mode unlimited, free tier limited.",
+  "category": "team",
+  "tags": [
+    "AI Service",
+    "HPC",
+    "Container",
+    "SaaS",
+    "desktop",
+    "MCP connector"
+  ],
+  "view_group": "Agent平台",
+  "scenarios": [
+    "agent-workbench",
+    "automation"
+  ],
+  "default_enabled": false,
+  "optional": true,
+  "repository_hint": "ai/tools/scnet/",
+  "homepage": "https://www.scnet.cn",
+  "repository": "https://github.com/scnet/scnet",
+  "prompts": {
+    "agent-workbench": "Guide agent to orchestrate SCNet MCP connector and AI service tools: configure MCP endpoint, plan compute tasks (AI inference / HCP batch / container orchestration), track resource usage, and coordinate with human review.",
+    "automation": "Design SCNet pipeline: payload parsing -> resource allocation -> task dispatch -> monitoring alerts; remind reviewer to verify payload matches and monitor cost.",
+    "hpc-cluster": "Plan HPC workloads on SCNet: job submission, resource scheduling, data migration, and result retrieval.",
+    "container-management": "Manage SCNet Containers: deploy/scale/terminate containers, monitor resource usage, and optimize cost."
+  },
+  "instructions": {
+    "subscription": "Subscription and quota are viewed in the SCNet dashboard; sponsor mode gives unlimited usage permanently; the skill does not manage accounts or tokens.",
+    "safe_defaults": [
+      "Check platform compatibility (macOS >= 13) before installing.",
+      "Use sponsor mode only after reviewing the pricing page.",
+      "Do not hardcode credentials in scripts."
+    ],
+    "focus": [
+      "Installation: scnet.sh install / update / status / uninstall",
+      "MCP Connector: configure endpoint in SCNet web console",
+      "Account: register and configure payment on scnet.cn"
+    ]
+  },
+  "notes": [
+    "macOS requires >= 13.0 (enforced by install script)",
+    "Free tier: limited daily usage; sponsor mode unlimited",
+    "Web access at https://www.scnet.cn (no install needed)",
+    "Download URL resolved from official SPA; use SCNET_DOWNLOAD_URL to override if auto-detection fails"
+  ]
+}

@@ -106,7 +106,7 @@ bash java/jdk/switch-java.sh --version 11
 
 ### 🤖 AI 工具链
 
-统一 AI 工具管理入口，包含 124 个工具、41 个 MCP 和 106 个 Skill 配置（不含模板）。分类由目录的编号、英文标识和中文名称推导，CLI、桌面应用（app）和自主智能体统一归入 AI 客户端。详细规则见 [AI Hub 文档](ai/README.md)。
+统一 AI 工具管理入口，包含 125 个工具、41 个 MCP 和 106 个 Skill 配置（不含模板）。分类由目录的编号、英文标识和中文名称推导，CLI、桌面应用（app）和自主智能体统一归入 AI 客户端。详细规则见 [AI Hub 文档](ai/README.md)。
 
 | 目录/文件 | 名称 | 说明 | 状态 |
 |----------|------|------|------|
@@ -126,6 +126,7 @@ bash java/jdk/switch-java.sh --version 11
 | `ai/gateway/sub2api/` | Sub2API 资源 | 保留 compose 与程序资源，通过 `ai/sub2api/sub2api.sh` 调用 | ✅ |
 | `ai/fastgpt/` | FastGPT | 知识库平台，compose 最小组合部署（mongo/pgvector/minio） | ✅ |
 | `freecode/` | freecode 桌面版 App 安装脚本 | macOS/Linux .deb 与 macOS/Windows 桌面包；Web 版任意设备访问 | ⬜ 未安装 |
+| `scnet/` | scnet 桌面版 App 安装脚本 | macOS 13+/Windows/Linux SaaS 算力客户端；Web 端任意设备访问 | ⬜ 未安装 |
 | `ai/maxkb/` | MaxKB | 知识库平台，docker 单容器部署 | ✅ |
 | `ai/ds4/`、`ai/localai/`、`ai/ollama/`、`ai/open-webui/`、`ai/vllm/`、`ai/whichllm/` | 运行时资源 | 原 `runtime/*` 已上移，保留各自文档、Compose 与模型目录 | ✅ |
 
