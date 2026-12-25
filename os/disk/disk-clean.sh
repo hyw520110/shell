@@ -68,6 +68,7 @@ fi
 EARLY_ACTION=""
 EARLY_MODE=""
 EARLY_QUIET=0
+EARLY_JSON=0
 EARLY_SCHEDULE="0 3 * * 0"
 EARLY_CRON_MODE="safe"
 {
@@ -88,6 +89,7 @@ EARLY_CRON_MODE="safe"
             --jenkins-url|--jenkins-jobs|--jenkins-keep|--jenkins-days) ((_i++)) ;;
             --jenkins-generated)      : ;;
             --dry-run)                : ;;
+            --json)                   EARLY_JSON=1 ;;
             --quiet|-q)               EARLY_QUIET=1 ;;
             --schedule)               EARLY_SCHEDULE="${_early_args[_i+1]}"; ((_i++)) ;;
             --mode)                   EARLY_CRON_MODE="${_early_args[_i+1]}"; ((_i++)) ;;
@@ -100,8 +102,8 @@ EARLY_CRON_MODE="safe"
 case "$EARLY_ACTION" in
     help|list-menu|list-cron|remove-cron|install-cron) ;;
     *)
-        if [[ "$EARLY_QUIET" -eq 1 ]]; then
-            # quiet 模式仍需提供函数，避免后续 run_non_interactive 调用未定义
+        if [[ "$EARLY_QUIET" -eq 1 || "$EARLY_JSON" -eq 1 ]]; then
+            # quiet/json 模式仍需提供函数，避免后续 run_non_interactive 调用未定义
             show_disk_usage() { :; }
         else
             # 启动时只打标题；快速命令见 --help，磁盘情况移到扫描完成后再显示
@@ -8542,6 +8544,8 @@ scan_selected_items() {
 BATCH_MODE=0
 # 预演模式（只扫描不删除）
 DRY_RUN=0
+# JSON 摘要输出（仅 stdout 输出单行 JSON，其他输出走 stderr）
+JSON_OUTPUT=0
 # cron 任务唯一标识（用于 install/remove/list 匹配）
 CRON_MARKER="disk-clean.sh-auto"
 
@@ -8579,6 +8583,7 @@ Jenkins 专项（在线 API，不直接删除数据目录；需要管理员权�
   SCAN_ITEM_TIMEOUT=300           单项扫描超时秒数；扫描阶段不弹出 sudo 密码提示
   SCAN_MAX_JOBS=6                 最大并行扫描项数（1-32），避免磁盘 I/O 争用
   SCAN_PROGRESS_INTERVAL=60       扫描心跳间隔秒数，仅在长时间无输出时提示（0 关闭心跳）
+  ./disk-clean.sh --json           stdout 仅输出单行 JSON 摘要；进度/日志输出到 stderr
   ./disk-clean.sh --quiet          静默模式: 减少输出, 仅输出摘要 (配合非交互)
   ./disk-clean.sh --help           显示此帮助
 
@@ -8637,16 +8642,153 @@ collect_selected_items() {
             [[ "$n" =~ ^[0-9]+$ ]] && SELECTED_ITEMS+=("$n")
         done
     fi
+    CLEAN_REQUESTED_MODE="$mode"
+}
+
+json_escape() {
+    local s="${1:-}"
+    s=${s//\\/\\\\}
+    s=${s//\"/\\\"}
+    s=${s//$'\n'/\\n}
+    s=${s//$'\r'/\\r}
+    s=${s//$'\t'/\\t}
+    printf '%s' "$s"
+}
+
+size_to_kb() {
+    local size="${1:-0KB}"
+    echo "$size" | awk '{
+        val=$0
+        sum=0
+        while(match(val, /-?[0-9]+(\.[0-9]+)?(KB|MB|GB|B)/)) {
+            m=substr(val,RSTART,RLENGTH)
+            u=substr(m,match(m,/[A-Z]/))
+            n=substr(m,1,match(m,/[A-Z]/)-1)+0
+            if(u=="GB") sum+=n*1048576
+            else if(u=="MB") sum+=n*1024
+            else if(u=="KB") sum+=n
+            else if(u=="B") sum+=n/1024
+            val=substr(val,RSTART+RLENGTH)
+        }
+        printf "%.0f\n", sum
+    }'
+}
+
+json_mode_name() {
+    local mode="${1:-run}"
+    case "$mode" in
+        safe|default) echo "safe" ;;
+        all) echo "all" ;;
+        auto) echo "auto" ;;
+        *) echo "run" ;;
+    esac
+}
+
+freed_human_from_kb() {
+    local freed_kb="${1:-0}"
+    [[ "$freed_kb" =~ ^-?[0-9]+$ ]] || freed_kb=0
+    if [[ "$freed_kb" -gt 0 ]]; then
+        format_size_kb "$freed_kb"
+    elif [[ "$freed_kb" -lt 0 ]]; then
+        printf '减少 %s' "$(format_size_kb $((-freed_kb)))"
+    else
+        printf '0KB'
+    fi
+}
+
+count_item_statuses() {
+    local item_num idx status
+    COUNT_SUCCESS=0
+    COUNT_FAIL=0
+    COUNT_SKIPPED=0
+    for item_num in "${SELECTED_ITEMS[@]}"; do
+        idx=$(get_scan_index "$item_num")
+        status="${CLEAN_ITEM_STATUS[$idx]:-skip}"
+        case "$status" in
+            success) ((COUNT_SUCCESS++)) ;;
+            fail) ((COUNT_FAIL++)) ;;
+            *) ((COUNT_SKIPPED++)) ;;
+        esac
+    done
+}
+
+output_json_summary() {
+    local success_count="${1:-0}"
+    local fail_count="${2:-0}"
+    local freed_kb="${3:-0}"
+    local skipped_count="${4:-0}"
+    local freed_human
+    local mode dry
+    local json=""
+
+    [[ "$freed_kb" =~ ^-?[0-9]+$ ]] || freed_kb=0
+    freed_human=$(freed_human_from_kb "$freed_kb")
+    mode=$(json_mode_name "${CLEAN_REQUESTED_MODE:-run}")
+    [[ "$DRY_RUN" -eq 1 ]] && dry=true || dry=false
+
+    json="{\"mode\":\"$mode\",\"dry_run\":$dry,\"success\":$success_count,\"fail\":$fail_count,\"skipped\":$skipped_count,\"freed_human\":\"$(json_escape "$freed_human")\",\"freed_kb\":$freed_kb,\"items\":["
+    local item_num idx name size status first=1
+    for item_num in "${SELECTED_ITEMS[@]}"; do
+        idx=$(get_scan_index "$item_num")
+        name="${SCAN_RESULT_NAMES[$idx]}"
+        size="${SCAN_RESULT_SIZES[$idx]}"
+        status="${CLEAN_ITEM_STATUS[$idx]:-skip}"
+        [[ -n "$name" ]] || name="未知项目"
+        [[ -n "$size" ]] || size="0KB"
+        [[ $first -eq 0 ]] && json+=","
+        json+="{\"id\":$item_num,\"name\":\"$(json_escape "$name")\",\"size_human\":\"$(json_escape "$size")\",\"status\":\"$status\"}"
+        first=0
+    done
+    json+="]}"
+    printf '%s\n' "$json"
 }
 
 # 非交互执行核心 (BATCH_MODE=1, 逐项执行, 不进 TUI)
+CLEAN_REQUESTED_MODE=""
+declare -a CLEAN_ITEM_STATUS
+JSON_SUMMARY_EMITTED=0
+
+record_item_status() {
+    local item_num="$1" status="$2" idx
+    idx=$(get_scan_index "$item_num")
+    CLEAN_ITEM_STATUS[$idx]="$status"
+}
+
+emit_json_summary_once() {
+    local success_count="${1:-0}" fail_count="${2:-0}" freed_kb="${3:-0}" skipped_count="${4:-0}"
+    if [[ "${JSON_OUTPUT:-0}" -eq 1 && "${JSON_SUMMARY_EMITTED:-0}" -eq 0 ]]; then
+        JSON_SUMMARY_EMITTED=1
+        if { true >&3; } 2>/dev/null; then
+            output_json_summary "$success_count" "$fail_count" "$freed_kb" "$skipped_count" >&3
+        else
+            output_json_summary "$success_count" "$fail_count" "$freed_kb" "$skipped_count"
+        fi
+    fi
+}
+
 run_non_interactive() {
     if [[ ${#SELECTED_ITEMS[@]} -eq 0 ]]; then
         echo -e "${RED}错误: 没有可执行的清理项${NC}" >&2
+        if [[ "${JSON_OUTPUT:-0}" -eq 1 ]]; then
+            CLEAN_ITEM_STATUS=()
+            emit_json_summary_once 0 0 0 0
+        fi
         return 2
     fi
     # 非交互模式: 精简输出；扫描进度不打印，仅输出选中项与最终摘要
-    scan_selected_items >/dev/null || return 1
+    scan_selected_items >/dev/null || {
+        local scan_rc=$?
+        if [[ "${JSON_OUTPUT:-0}" -eq 1 ]]; then
+            # 扫描失败时，仍按请求的 items 输出 JSON（状态默认 skip）
+            local i
+            for i in "${!SELECTED_ITEMS[@]}"; do
+                record_item_status "${SELECTED_ITEMS[$i]}" "skip"
+            done
+            count_item_statuses
+            emit_json_summary_once "$COUNT_SUCCESS" "$COUNT_FAIL" 0 "$COUNT_SKIPPED"
+        fi
+        return $scan_rc
+    }
     local total_size_str="0 MB"
     local sizes_to_sum=""
     local has_real=0
@@ -8659,6 +8801,7 @@ run_non_interactive() {
         if [[ "$size" != "0KB" && "$size" != "N/A" && "$size" != "0B" ]]; then
             has_real=1
         fi
+        record_item_status "$item_num" "skip"
     done
     if [[ -n "$sizes_to_sum" ]]; then
         total_size_str=$(echo "$sizes_to_sum" | awk '{
@@ -8697,46 +8840,43 @@ run_non_interactive() {
             done
         done
         echo -e "${GREEN}✓ 预演模式, 未执行任何删除操作${NC}"
+        count_item_statuses
+        # 预演不计算实际释放，按 0KB 输出（同源：数值+格式化字符串由同一来源生成）
+        emit_json_summary_once "$COUNT_SUCCESS" "$COUNT_FAIL" 0 "$COUNT_SKIPPED"
         return 0
     fi
 
     echo -e "${YELLOW}开始执行清理...${NC}"
     BATCH_MODE=1
     CLEANUP_CONFIRMED=1   # --run/非交互模式: 用户已通过命令行/模式选择明确授权, 不再逐项重复询问
-    local success_count=0 fail_count=0
     local avail_before
     avail_before=$(df -k / 2>/dev/null | awk 'NR==2{print $4}')
     for item_num in "${SELECTED_ITEMS[@]}"; do
         if [[ "$CLI_QUIET" -eq 1 ]]; then
             execute_single_item "$item_num" >/dev/null 2>&1
-            local item_ret=$?
         else
             execute_single_item "$item_num"
-            local item_ret=$?
         fi
-        if [[ "$item_ret" -eq 0 ]]; then
-            ((success_count++))
-        else
-            ((fail_count++))
-        fi
+        # 记录每项执行状态：仅 status=fail 计入 fail；skip 保持 skip；成功为 success
+        record_item_status "$item_num" "$LAST_ITEM_STATUS"
     done
     BATCH_MODE=0
 
-    # 单行摘要：成功/失败 + 实际释放空间（磁盘波动可能为负，仅提示）
-    local freed_str="0"
+    # 单行摘要：成功/失败/跳过 + 实际释放空间（同源：freed_kb 数值 + format_size_kb）
+    local freed_kb=0
     local avail_after
     avail_after=$(df -k / 2>/dev/null | awk 'NR==2{print $4}')
-    if [[ -n "$avail_before" && -n "$avail_after" ]]; then
-        local freed_kb=$((avail_after - avail_before))
-        if [[ $freed_kb -gt 0 ]]; then
-            freed_str=$(format_size_kb "$freed_kb")
-        elif [[ $freed_kb -lt 0 ]]; then
-            freed_str="减少 $(format_size_kb $((-freed_kb)))"
-        fi
+    if [[ -n "$avail_before" && -n "$avail_after" && "$avail_before" =~ ^[0-9]+$ && "$avail_after" =~ ^[0-9]+$ ]]; then
+        freed_kb=$((avail_after - avail_before))
     fi
-    echo -e "${GREEN}执行完成${NC}: 成功=${success_count}, 失败=${fail_count}；实际释放: ${YELLOW}${freed_str}${NC}"
-    log_action "INFO" "[非交互] mode=$CLI_MODE success=$success_count fail=$fail_count expected=$total_size_str freed=$freed_str"
-    [[ "$fail_count" -eq 0 ]] && return 0 || return 1
+    local freed_str
+    freed_str=$(freed_human_from_kb "$freed_kb")
+
+    count_item_statuses
+    echo -e "${GREEN}执行完成${NC}: 成功=${COUNT_SUCCESS}, 跳过=${COUNT_SKIPPED}, 失败=${COUNT_FAIL}；实际释放: ${YELLOW}${freed_str}${NC}"
+    log_action "INFO" "[非交互] mode=$CLI_MODE success=$COUNT_SUCCESS skip=$COUNT_SKIPPED fail=$COUNT_FAIL expected=$total_size_str freed_kb=$freed_kb freed=$freed_str"
+    emit_json_summary_once "$COUNT_SUCCESS" "$COUNT_FAIL" "$freed_kb" "$COUNT_SKIPPED"
+    [[ "$COUNT_FAIL" -eq 0 ]] && return 0 || return 1
 }
 
 # cron 定时任务管理
@@ -8866,6 +9006,8 @@ parse_cli_args() {
                 JENKINS_CLEAN_GENERATED=1 ;;
             --dry-run)
                 DRY_RUN=1 ;;
+            --json)
+                JSON_OUTPUT=1 ;;
             --quiet|-q)
                 CLI_QUIET=1 ;;
             --install-cron)
@@ -8914,6 +9056,15 @@ if [[ "$cli_ret" -ne 0 ]]; then
     exit "$cli_ret"
 fi
 
+# JSON 模式: stdout 保留给单行 JSON, 人类可读输出全部转到 stderr
+# 仅对实际清理/预演流程生效，避免影响 help/list/install/remove 等管理命令输出。
+if [[ "$JSON_OUTPUT" -eq 1 ]]; then
+    case "$ACTION" in
+        help|list-menu|list-cron|remove-cron|install-cron) ;;
+        *) exec 3>&1; exec 1>&2 ;;
+    esac
+fi
+
 # 按 ACTION 分派: cron 管理 / help / list 等在交互菜单前执行
 case "$ACTION" in
     jenkins)
@@ -8941,22 +9092,30 @@ case "$ACTION" in
 esac
 
 # 执行单个清理项（必须在非交互分支调用前定义）
+LAST_ITEM_STATUS="ok"
 execute_single_item() {
     local choice="$1"
+    LAST_ITEM_STATUS="ok"
 
     for item in "${MENU_ITEMS[@]}"; do
         IFS='|' read -r num name default system func <<< "$item"
         if [[ "$num" == "$choice" ]]; then
             if ! menu_item_available "$system" "$func"; then
                 echo -e "${YELLOW}提示: 选项 $choice ($name) 在当前系统不可用或依赖缺失，已跳过${NC}"
+                LAST_ITEM_STATUS="skip"
                 return 0
             fi
             "$func"
-            return $?
+            local ret=$?
+            if [[ "$ret" -ne 0 ]]; then
+                LAST_ITEM_STATUS="fail"
+            fi
+            return $ret
         fi
     done
 
     echo -e "${RED}无效选择: $choice${NC}"
+    LAST_ITEM_STATUS="fail"
     return 1
 }
 
