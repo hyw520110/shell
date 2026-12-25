@@ -124,6 +124,8 @@ bash java/jdk/switch-java.sh --version 11
 | `ai/<工具名>/` | 工具入口 | Bash 按工具分目录存放，CLI/MCP 共用入口，无独立插件执行层 | ✅ |
 | `ai/lib/` | 公共框架 | 目录发现、JSON 解析、缓存、配置及菜单 | ✅ |
 | `ai/gateway/sub2api/` | Sub2API 资源 | 保留 compose 与程序资源，通过 `ai/sub2api/sub2api.sh` 调用 | ✅ |
+| `ai/fastgpt/` | FastGPT | 知识库平台，compose 最小组合部署（mongo/pgvector/minio） | ✅ |
+| `ai/maxkb/` | MaxKB | 知识库平台，docker 单容器部署 | ✅ |
 | `ai/ds4/`、`ai/localai/`、`ai/ollama/`、`ai/open-webui/`、`ai/vllm/`、`ai/whichllm/` | 运行时资源 | 原 `runtime/*` 已上移，保留各自文档、Compose 与模型目录 | ✅ |
 
 `shell/ide/` 保持原样；AI Hub 通过 `ai/<工具名>/<工具名>.sh` 调用既有安装器。离线静态检查使用 `cd ai && make check`。
