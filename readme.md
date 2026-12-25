@@ -269,7 +269,7 @@ bash java/jdk/switch-java.sh --version 11
 
 | 目录 | 名称 | 说明 | 状态 |
 |-----|------|------|------|
-| `mq/rabbitmq/` | RabbitMQ | RabbitMQ 消息代理 | ✅ |
+| `mq/rabbitmq/` | RabbitMQ | RabbitMQ 消息代理（Docker 部署 + 管理台） | ✅ |
 | `mq/kafka/` | Kafka | Apache Kafka 分布式流处理 | ✅ |
 | `mq/rocketmq/` | RocketMQ | RocketMQ 分布式消息队列 | ✅ |
 | `mq/pulsar/` | Pulsar | Apache Pulsar 云原生消息 | ✅ |
@@ -350,6 +350,10 @@ bash java/jdk/switch-java.sh --version 11
 | `os/bin/` | 入口脚本与公共库 | setup.sh 主入口 + os_common.sh 公共函数库 | ✅ |
 | `os/init/` | 系统初始化 | 审计/内核/安全/时间/用户/YUM 初始化 | ✅ |
 | `os/security/` | 安全加固 | Rootkit 检测、权限管理、安全审计 | ✅ |
+| `os/security/fail2ban/` | Fail2Ban | 入侵封禁：安装、jail.local 配置、封禁状态查询 | ✅ |
+| `os/security/lynis/` | Lynis | 系统安全审计与加固评分 | ✅ |
+| `os/security/nuclei/` | Nuclei | 漏洞扫描器安装与模板更新 | ✅ |
+| `os/security/vault/` | Vault | HashiCorp 密钥管理：安装、启停、状态检查 | ✅ |
 | `os/monitor/` | 监控与性能 | CPU/内存/磁盘/连接监控 | ✅ |
 | `os/disk/` | 磁盘与文件 | 磁盘清理、测速、Swap 配置 | ✅ |
 | `os/backup/` | 备份恢复 | 环境与软件备份、恢复 | ✅ |
@@ -358,6 +362,7 @@ bash java/jdk/switch-java.sh --version 11
 | `os/envs` | 环境变量 | 系统环境变量统一管理 | ✅ |
 | `os/sshm` | SSHM | SSH 连接管理器（交互式） | ✅ |
 | `docker/` | Docker | Docker + Docker Compose 安装管理 | ✅ |
+| `docker/portainer/` | Portainer | Portainer CE 容器管理台（HTTPS 9443） | ✅ |
 | `k8s/` | Kubernetes | Kubernetes 集群部署与管理 | ✅ |
 | `rancher/` | Rancher | Rancher Kubernetes 管理平台 | ✅ |
 
