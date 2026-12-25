@@ -2,7 +2,7 @@
 #
 # 脚本名称: ai/maxkb/maxkb.sh
 # 功能说明: MaxKB 的 Docker 部署、管理脚本
-# 作者: your-name
+# 作者: ops
 # 日期: 2026-12-25
 # 版本: 1.0.0
 #
@@ -23,7 +23,6 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "${SCRIPT_DIR}/lib/utils.sh"
 
 DEFAULT_VERSION="v1.10.3"
 DEFAULT_PORT="8080"
@@ -265,9 +264,9 @@ check() {
     log_info "开始检查 MaxKB 环境..."
 
     if ! command_exists docker; then
-        log_error "Docker 命令未找到。"
+        log_warn "Docker 命令未找到。"
         echo "docker: false"
-        return 1
+        return 0
     fi
     echo "docker: true"
 
