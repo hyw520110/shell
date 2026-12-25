@@ -60,9 +60,6 @@ detect_distro() {
 OS_TYPE=$(detect_os)
 DISTRO=$(detect_distro || echo "unknown")  # 确保即使函数返回非零值也不会导致脚本退出
 SCRIPT_NAME="磁盘清理工具"
-if [[ "$OS_TYPE" == "macOS" ]]; then
-    SCRIPT_NAME="macOS 磁盘清理工具"
-fi
 
 # 早期 CLI 分流: 纯信息/管理类参数 (help/list/list-cron/install/remove) 跳过 banner/df
 EARLY_ACTION=""
@@ -85,7 +82,7 @@ EARLY_CRON_MODE="safe"
             --auto|--default|--safe)    EARLY_MODE="safe" ;;
             --all)                    EARLY_MODE="all" ;;
             --run)                    EARLY_MODE="${_early_args[_i+1]}"; ((_i++)) ;;
-            --jenkins)                EARLY_MODE="23" ;;
+            --jenkins)                EARLY_MODE="jenkins" ;;
             --jenkins-url|--jenkins-jobs|--jenkins-keep|--jenkins-days) ((_i++)) ;;
             --jenkins-generated)      : ;;
             --dry-run)                : ;;
@@ -782,12 +779,18 @@ cleanup_user_cache() {
         fi
         
         # 只删除非隐藏目录/文件以避免删除重要的缓存结构
-        if find "$cache_dir" -mindepth 1 -maxdepth 1 \( -type f -o -type d \) -not -name ".*" -exec rm -rf {} + 2>/dev/null; then
+        local rm_err
+        rm_err=$(find "$cache_dir" -mindepth 1 -maxdepth 1 \( -type f -o -type d \) -not -name ".*" -exec rm -rf {} + 2>&1 >/dev/null | head -n 3)
+        if [[ -z "$rm_err" ]]; then
             local size_after
             size_after=$(get_dir_size "$cache_dir")
             echo -e "  ${GREEN}✓${NC} 已清理 $name: $size_before -> $size_after"
         else
-            echo -e "  ${RED}✗${NC} 清理 $name 时出现错误"
+            echo -e "  ${RED}✗${NC} 清理 $name 未完全成功:"
+            printf '%s\n' "$rm_err" | sed 's/^/    /'
+            if [[ "$rm_err" == *"Operation not permitted"* ]]; then
+                echo -e "    ${YELLOW}提示: 若为 Operation not permitted, 可在 系统设置 → 隐私与安全性 → 完全磁盘访问 中授权所用终端后重试${NC}"
+            fi
         fi
     else
         echo -e "  ${YELLOW}-${NC} 警告: $name 目录不存在，跳过 ($cache_dir)"
@@ -2435,77 +2438,79 @@ OFFICE_CACHE_RULES=(
 PROTECTED_DATA_PATTERNS=("/Data/Documents" "/Documents/" "/Desktop/" "/Downloads/" "/Pictures/" "/Movies/" "/data/backup" "/kccsdkbak")
 
 # 菜单系统 - 支持多选和默认选中
+# 一级分类 (二级菜单默认收起, TUI 中按 →/← 展开或收起)
+# 参考电脑管家类工具的用词: 缓存垃圾 / 系统垃圾 / 深度清理 / 隐私痕迹
+CATEGORIES=("缓存垃圾" "开发缓存" "系统垃圾" "存储整理" "深度清理" "隐私与数据")
+# 每个分类的风险提示 (显示在分类名后, 便于判断是否可直接勾选)
+CATEGORY_HINTS=("可随时重建" "可随时重建" "可随时重建" "删除前请确认" "需重装或重建" "删除后不可恢复")
 
-# 定义菜单项数组（编号 名称 默认选中 适用系统 执行函数）
+# 定义菜单项数组（编号 名称 默认选中 适用系统 执行函数 分类）
 # 适用系统: both/macos/linux
 declare -a MENU_ITEMS=(
-    "1|清理用户缓存|true|both|cleanup_user_cache_menu"
-            "2|清理临时文件 (/tmp)|true|both|cleanup_temp_menu"    "3|清理下载文件夹 ($HOME/Downloads)|false|both|cleanup_downloads"
+    "1|清理用户缓存|true|both|cleanup_user_cache_menu|缓存垃圾"
+    "2|清理临时文件|true|both|cleanup_temp_menu|系统垃圾"
+    "3|清理下载文件夹|false|both|cleanup_downloads|深度清理"
 )
 
 # macOS 专用菜单项
 if [[ "$OS_TYPE" == "macOS" ]]; then
     MENU_ITEMS=(
-        # 一、安全缓存区 (纯缓存/临时文件, 默认全选)
-        "1|清理 IDE 缓存 (JetBrains/IDEA/VS Code/Cursor/TRAE/Eclipse/Sublime)|true|macos|cleanup_ide_caches"
-        "2|清理应用缓存与容器 (Caches/Containers)|true|macos|cleanup_all_app_caches_macos"
-        "3|清理日志、诊断与审计 (应用/系统日志 + diag/audit)|true|macos|cleanup_logs_diagnostics_audit"
-        "4|清理系统临时与部署残留 (/tmp + var/folders + /opt/tmp)|true|macos|cleanup_temp_all"
-        "5|清理开发环境缓存 (Brew/NPM/npx/Docker/VM + ~/.cache)|true|macos|cleanup_dev_caches_all"
-        "6|清理构建工具缓存 (Gradle/Maven/Cargo/Go/NuGet/Composer/Bazel/pnpm)|true|macos|cleanup_build_tool_caches"
-        "7|清理 AI 客户端缓存 (含会话历史等高风险附加项, 单独确认)|true|macos|cleanup_ai_clients"
-        "8|清理过期备份与残留应用数据 (僵尸文件)|true|macos|cleanup_orphans_backups"
-        "9|清理壁纸缓存|true|macos|cleanup_wallpaper_cache"
-        "10|清理浏览器缓存 (Chrome/Edge/Safari/Firefox/Brave/Arc)|true|macos|cleanup_browsers"
-        "11|按配置清理扩展目录/文件 (CLEAN_RULES)|true|macos|cleanup_custom_rules"
-        # 二、应用专项
-        "12|清理办公软件缓存 (WPS/Xmind/Office/Notion/Obsidian)|true|macos|cleanup_office_apps"
-        "13|清理即时通讯软件缓存 (微信/QQ/钉钉/飞书/企业微信等)|true|macos|cleanup_im_apps"
-        "14|清理 Xcode 缓存与组件 (含高风险 CommandLineTools)|false|macos|cleanup_xcode_all"
-        # 三、维护与高风险
-        "15|清理 Git 仓库垃圾 (gc/prune)|true|both|cleanup_git_repos"
-        "16|清理下载目录及浏览历史 [不可逆]|false|both|cleanup_downloads_history"
-        "17|清理空目录|true|both|cleanup_empty_dirs"
-        "18|清理音乐创作软件资源库 (GarageBand/Logic)|false|macos|cleanup_garageband_logic"
-        # 四、分析工具 (不删除, 仅扫描)
-        "19|扫描大文件 (>100MB)|false|both|scan_large_files"
-        "20|检测重复文件|false|both|detect_duplicate_files"
-        # 五、版本管理
-        "22|管理 Python 版本 (升级引用 + 删除旧版本, 高风险)|false|macos|cleanup_python_versions"
-        "23|清理指定 Jenkins 任务历史与闲置目录 [不可逆]|false|both|cleanup_jenkins"
-        "24|清理大型开发缓存 (Playwright/Ollama/Rustup; 废纸篓需单独确认)|false|both|cleanup_trash_dev_caches"
-        "25|清理失效启动器图标及残留数据 (Launchpad)|true|macos|cleanup_launchpad_entries"
-        "26|清理 Hermes 失败安装残留与依赖缓存|false|macos|cleanup_hermes_install_residue"
-        "27|Hermes 安装前空间回收 (仅可重建开发缓存)|false|macos|cleanup_hermes_install_prep"
-        "28|清理更新器下载包与旧版本备份 (ShipIt/.old/.bak/失败残留)|true|macos|cleanup_updater_and_backup_residue"
-        "29|清理可重建依赖与编译产物 (node_modules/target/nccl)|false|macos|cleanup_rebuildable_artifacts"
-        "30|清理旧安装包 (Downloads/Desktop 30天前 dmg/pkg)|false|both|cleanup_old_installers"
+        # 一、应用缓存 (可重建, 默认勾选)
+        "2|清理应用缓存与容器|true|macos|cleanup_app_caches_all_macos|缓存垃圾"
+        "7|清理 AI 客户端缓存|true|macos|cleanup_ai_clients|缓存垃圾"
+        "9|清理浏览器缓存|true|macos|cleanup_browsers|缓存垃圾"
+        "11|清理办公与通讯缓存|true|macos|cleanup_office_im_apps|缓存垃圾"
+        "12|清理其他常用软件缓存|true|macos|cleanup_misc_app_caches|缓存垃圾"
+        # 二、开发缓存 (可重建, 默认勾选)
+        "1|清理 IDE 缓存|true|macos|cleanup_ide_caches|开发缓存"
+        "5|清理开发环境缓存|true|macos|cleanup_dev_caches_all|开发缓存"
+        "6|清理构建工具缓存|true|macos|cleanup_build_tool_caches|开发缓存"
+        # 三、系统清理 (默认勾选)
+        "3|清理日志与诊断|true|macos|cleanup_logs_diagnostics_audit|系统垃圾"
+        "4|清理系统临时与部署残留|true|macos|cleanup_temp_all|系统垃圾"
+        "10|按配置清理扩展目录|true|macos|cleanup_custom_rules|系统垃圾"
+        "15|清理更新器残留与旧版本备份|true|macos|cleanup_updater_and_backup_residue|系统垃圾"
+        # 四、存储整理 (默认勾选)
+        "8|清理过期备份与残留数据|true|macos|cleanup_residue_all_macos|存储整理"
+        "13|清理 Git 仓库垃圾|true|both|cleanup_git_repos|存储整理"
+        "14|清理空目录|true|both|cleanup_empty_dirs|存储整理"
+        "16|清理旧安装包|true|both|cleanup_old_installers|存储整理"
+        "25|扫描大文件与重复文件|false|both|scan_large_and_duplicates|存储整理"
+        # 五、深度清理 (默认不勾选, 需重装/重建)
+        "20|清理大型开发缓存|false|both|cleanup_trash_dev_caches|深度清理"
+        "17|清理 Xcode 缓存与组件|false|macos|cleanup_xcode_all|深度清理"
+        "21|清理项目依赖与编译产物|false|macos|cleanup_rebuildable_artifacts|深度清理"
+        "24|清理开发工具安装残留|false|macos|cleanup_hermes_all|深度清理"
+        "22|清理旧版 Python 运行时|false|macos|cleanup_python_versions|深度清理"
+        # 六、数据与历史 (默认不勾选)
+        "18|清理下载目录与浏览历史|false|both|cleanup_downloads_history|隐私与数据"
+        "19|清理音乐创作资源库|false|macos|cleanup_garageband_logic|隐私与数据"
+        "23|清理 Jenkins 任务历史|false|both|cleanup_jenkins|隐私与数据"
         # 组合操作
-        "21|清理所有 (执行所有清理项目)|false|both|cleanup_all_macos"
-        "0|退出|false|both|exit_script"
+        "26|执行全部清理|false|both|cleanup_all_macos|控制"
+        "0|退出|false|both|exit_script|控制"
     )
 else
     # Linux 专用菜单项（通用名称，按系统/依赖自动隐藏不适用项）
     MENU_ITEMS+=(
-        "4|清理系统缓存 (/var/cache 等)|true|linux|cleanup_linux_system_cache"
-        "5|清理包管理器缓存 (APT/DNF/YUM/Pacman 等)|true|linux|cleanup_package_manager_cache"
-        "6|清理系统日志与崩溃转储 (journald/旧日志/crash)|true|linux|cleanup_linux_logs_crash"
-        "7|清理用户缓存 (缩略图/字体/浏览器/Electron/回收站提示)|true|linux|cleanup_linux_user_caches"
-        "8|清理开发工具缓存 (npm/pnpm/yarn/pip/uv/go/cargo/docker)|true|both|cleanup_npm_docker"
-        "9|清理临时目录 (/var/tmp/临时文件)|true|linux|cleanup_system_tmp_linux"
-        "10|清理应用残留缓存 (IDE/AI 客户端/旧缓存目录)|false|linux|cleanup_linux_app_residue"
-        "11|清理 Snap/Flatpak 残留|false|linux|cleanup_snap_flatpak_residue"
-        "12|扫描大文件 (>100MB)|false|both|scan_large_files"
-        "13|检测重复文件|false|both|detect_duplicate_files"
-        "14|清理空目录|false|both|cleanup_empty_dirs"
-        "15|清理 Git 仓库 (gc/prune)|false|both|cleanup_git_repos"
-        "24|清理回收站与大型开发缓存 (Trash/Playwright/Ollama/Rustup)|false|both|cleanup_trash_dev_caches"
-        "23|清理指定 Jenkins 任务历史与闲置生成目录|false|both|cleanup_jenkins"
-        "16|清理所有 (执行所有清理项目)|false|both|cleanup_all_linux"
-        "17|清理重复/失效启动器入口 (.desktop)|false|linux|cleanup_desktop_entries"
-        "18|清理 Maven 过期失败下载标记 (保留制品)|false|linux|cleanup_maven_old_versions"
-        "30|清理旧安装包 (Downloads/Desktop 30天前 dmg/pkg)|false|both|cleanup_old_installers"
-        "0|退出|false|both|exit_script"
+        "4|清理系统缓存|true|linux|cleanup_linux_system_cache|系统垃圾"
+        "5|清理包管理器缓存|true|linux|cleanup_package_manager_cache|系统垃圾"
+        "6|清理系统日志与崩溃转储|true|linux|cleanup_linux_logs_crash|系统垃圾"
+        "9|清理临时目录|true|linux|cleanup_system_tmp_linux|系统垃圾"
+        "7|清理用户缩略图缓存|true|linux|cleanup_linux_user_caches|缓存垃圾"
+        "8|清理开发工具缓存|true|both|cleanup_npm_docker|缓存垃圾"
+        "10|清理应用残留缓存|false|linux|cleanup_linux_app_residue|缓存垃圾"
+        "18|清理 Maven 过期下载标记|false|linux|cleanup_maven_old_versions|缓存垃圾"
+        "11|清理 Snap/Flatpak 残留|false|linux|cleanup_snap_flatpak_residue|存储整理"
+        "12|扫描大文件与重复文件|false|both|scan_large_and_duplicates|存储整理"
+        "13|清理空目录|false|both|cleanup_empty_dirs|存储整理"
+        "14|清理 Git 仓库垃圾|false|both|cleanup_git_repos|存储整理"
+        "17|清理失效启动器入口|false|linux|cleanup_desktop_entries|存储整理"
+        "19|清理旧安装包|true|both|cleanup_old_installers|存储整理"
+        "15|清理回收站与大型开发缓存|false|both|cleanup_trash_dev_caches|深度清理"
+        "16|清理 Jenkins 任务历史|false|both|cleanup_jenkins|深度清理"
+        "20|执行全部清理|false|both|cleanup_all_linux|控制"
+        "0|退出|false|both|exit_script|控制"
     )
 fi
 
@@ -2554,7 +2559,7 @@ show_menu() {
     
     local idx=0
     for item in "${MENU_ITEMS[@]}"; do
-        IFS='|' read -r num name default system func <<< "$item"
+        IFS='|' read -r num name default system func cat <<< "$item"
         
         # 只显示适用于当前系统且依赖存在的选项
         menu_item_available "$system" "$func" || continue
@@ -2585,7 +2590,7 @@ parse_selection() {
     if [[ -z "$input" ]]; then
         # 空输入，返回所有默认选中的项目
         for item in "${MENU_ITEMS[@]}"; do
-            IFS='|' read -r num name default system func <<< "$item"
+            IFS='|' read -r num name default system func cat <<< "$item"
             menu_item_available "$system" "$func" || continue
             [[ "$default" == "true" ]] && SELECTED_ITEMS+=("$num")
         done
@@ -2595,7 +2600,7 @@ parse_selection() {
     # 处理 all
     if [[ "$input" == "a" || "$input" == "all" ]]; then
         for item in "${MENU_ITEMS[@]}"; do
-            IFS='|' read -r num name default system func <<< "$item"
+            IFS='|' read -r num name default system func cat <<< "$item"
             menu_item_available "$system" "$func" || continue
             [[ "$num" != "0" ]] && SELECTED_ITEMS+=("$num")
         done
@@ -4046,6 +4051,10 @@ ELECTRON_SAFE_SUBS=("Cache" "CachedData" "CachedExtensions" "CachedExtensionVSIX
 IDE_ELECTRON_APPS=("TRAE SOLO CN" "Trae CN" "Code" "Code - Insiders" "Windsurf" "Cursor" "VSCodium")
 # AI 客户端类 (Codex/Comate/ChatGPT/豆包等)
 AI_ELECTRON_APPS=("Codex" "cloud-code" "Comate" "CodeBuddy" "chatglm" "ChatGPT" "Doubao")
+# 其他常用软件 (办公/输入法/网盘/代理/游戏启动器): 只清运行时缓存子目录, 未安装则自动跳过
+MISC_ELECTRON_APPS=("Xmind" "Notion" "Obsidian" "Devin" "Sogou" "com.baidu.BaiduNetdisk-mac" \
+    "io.github.clash-verge-rev.clash-verge-rev" "com.metacubex.ClashX.meta" "Surge" "Tailscale" \
+    "Steam" "Epic Games" "com.epicgames.EpicGamesLauncher")
 
 # 清理指定 Electron 应用的运行时缓存子目录
 # 参数: 标签 IDE/AI 以及应用名列表
@@ -4097,6 +4106,14 @@ cleanup_ai_app_caches() {
     echo -e "\n${YELLOW}正在清理 AI 客户端运行时缓存...${NC}"
     echo -e "  ${BLUE}仅清理引擎缓存/日志, 不触碰会话、模型与登录态${NC}"
     cleanup_electron_app_cache_subs "AI" "${AI_ELECTRON_APPS[@]}"
+}
+
+# 清理其他常用软件 (办公/输入法/网盘/代理/游戏启动器) 的运行时缓存
+# 仅命中 ELECTRON_SAFE_SUBS 白名单子目录, 配置、字典、节点与存档不受影响
+cleanup_misc_app_caches() {
+    echo -e "\n${YELLOW}正在清理其他常用软件运行时缓存...${NC}"
+    echo -e "  ${BLUE}仅清理 Cache/CachedData/GPUCache/logs 等, 不触碰配置、字典、节点与存档${NC}"
+    cleanup_electron_app_cache_subs "其他软件" "${MISC_ELECTRON_APPS[@]}"
 }
 
 # 清理豆包 (Doubao) 电脑版缓存与日志
@@ -6351,15 +6368,37 @@ cleanup_pnpm_store_full() {
 # 单项函数仍然保留, 组合项只做编排, 便于按需拆分/复用
 # 更新器下载包与旧版本备份残留（已完成下载/已废弃的副本，纯垃圾，不触碰正在使用的程序与数据）
 # 每行输出一个候选路径，供扫描估算与执行共用
+# 是否存在"正在安装 / 已下载待安装"的应用更新
+# 更新进行中删除载荷会导致安装失败, App 会反复提示重启并每次重新下载数百 MB
+updater_install_pending() {
+    local installed staged
+    pgrep -x ShipIt >/dev/null 2>&1 && return 0
+    installed=$(defaults read "/Applications/Trae CN.app/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null)
+    [[ -n "$installed" ]] || return 1
+    for staged in "$HOME"/Library/Caches/*.ShipIt/update.*/*.app/Contents/Info.plist; do
+        [[ -f "$staged" ]] || continue
+        # 超过 3 天仍未装成功视为失效残留, 允许清理
+        [[ -n "$(find "$staged" -maxdepth 0 -mtime +3 2>/dev/null)" ]] && continue
+        [[ "$(defaults read "$staged" CFBundleShortVersionString 2>/dev/null)" != "$installed" ]] && return 0
+    done
+    return 1
+}
+
 updater_backup_residue_list() {
     local p tmp_root
     local -a raw=()
     # macOS Sparkle/ShipIt 与 Electron 更新包（下载完成后常驻留数 GB）
-    for p in "$HOME"/Library/Caches/*.ShipIt/update.* \
-             "$HOME"/Library/Caches/*/update.zip \
-             "$HOME"/Library/Caches/*/pending; do
-        [[ -e "$p" || -L "$p" ]] && raw+=("$p")
-    done
+    # 待安装的更新载荷必须保留: 删掉后 ShipIt 无包可装, 重启仍是旧版本并再次提示更新
+    # 无待安装时, 安装状态文件与下载续传目录也一并清理
+    if ! updater_install_pending; then
+        for p in "$HOME"/Library/Caches/*.ShipIt/update.* \
+                 "$HOME"/Library/Caches/*/update.zip \
+                 "$HOME"/Library/Caches/*/pending \
+                 "$HOME/Library/Caches/cn.trae.app.ShipIt/ShipItState.plist" \
+                 "$HOME/Library/Caches/Trae CN/resume"; do
+            [[ -e "$p" || -L "$p" ]] && raw+=("$p")
+        done
+    fi
     # Sparkle/ShipIt 更新日志（频繁更新会持续增长，保留状态文件）
     for p in "$HOME"/Library/Caches/*.ShipIt/ShipIt_*.log \
              "$HOME/Library/Application Support/Google/GoogleUpdater/"*.old; do
@@ -6389,6 +6428,9 @@ updater_backup_residue_list() {
 
 cleanup_updater_and_backup_residue() {
     echo -e "\n${YELLOW}正在清理更新器下载包与旧版本备份...${NC}"
+    if updater_install_pending; then
+        echo -e "  ${YELLOW}-${NC} 检测到待安装的应用更新, 已保留更新载荷 (避免打断安装后反复提示重启)"
+    fi
     local p kb total=0 cleaned=0
     while IFS= read -r p; do
         [[ -n "$p" ]] || continue
@@ -7029,6 +7071,36 @@ composite_scan_size() {
 }
 
 
+# 组合项: 应用缓存与容器 + 壁纸缓存
+cleanup_app_caches_all_macos() {
+    cleanup_all_app_caches_macos
+    cleanup_wallpaper_cache
+}
+
+# 组合项: 办公软件 + 即时通讯缓存
+cleanup_office_im_apps() {
+    cleanup_office_apps
+    cleanup_im_apps
+}
+
+# 组合项: 过期备份/残留应用数据 + 失效启动器图标
+cleanup_residue_all_macos() {
+    cleanup_orphans_backups
+    cleanup_launchpad_entries
+}
+
+# 组合项: Hermes 失败安装残留 + 安装前空间回收
+cleanup_hermes_all() {
+    cleanup_hermes_install_residue
+    cleanup_hermes_install_prep
+}
+
+# 组合项: 大文件扫描 + 重复文件检测 (只扫描不删除)
+scan_large_and_duplicates() {
+    scan_large_files
+    detect_duplicate_files
+}
+
 # 12. macOS: 清理所有 / Linux: (同 10)
 cleanup_all_macos() {
     echo -e "\n${YELLOW}正在执行全部 macOS 清理...${NC}"
@@ -7044,6 +7116,7 @@ cleanup_all_macos() {
         cleanup_ai_clients
         cleanup_office_apps
         cleanup_im_apps
+        cleanup_misc_app_caches
         cleanup_orphans_backups
         cleanup_browsers
         cleanup_downloads_history
@@ -7934,6 +8007,9 @@ scan_item() {
             [[ $ide_kb -gt 0 ]] && ide_sizes+=("$(format_size_kb "$ide_kb")")
             SCAN_RESULT_SIZES[$idx]=$(sum_scan_sizes "${ide_sizes[@]}")
             ;;
+        "cleanup_misc_app_caches")
+            SCAN_RESULT_SIZES[$idx]=$(format_size_kb "$(scan_electron_apps_kb "${MISC_ELECTRON_APPS[@]}")")
+            ;;
         "cleanup_logs_diagnostics_audit")
             SCAN_RESULT_SIZES[$idx]=$(composite_scan_size cleanup_all_logs_states_macos cleanup_system_diagnostics cleanup_audit_logs cleanup_system_var_logs)
             ;;
@@ -8078,6 +8154,21 @@ scan_item() {
             done < <(old_installer_files)
             SCAN_RESULT_SIZES[$idx]=$(format_size_kb "$oi_kb")
             ;;
+        "cleanup_app_caches_all_macos")
+            SCAN_RESULT_SIZES[$idx]=$(composite_scan_size cleanup_all_app_caches_macos cleanup_wallpaper_cache)
+            ;;
+        "cleanup_office_im_apps")
+            SCAN_RESULT_SIZES[$idx]=$(composite_scan_size cleanup_office_apps cleanup_im_apps)
+            ;;
+        "cleanup_residue_all_macos")
+            SCAN_RESULT_SIZES[$idx]=$(composite_scan_size cleanup_orphans_backups cleanup_launchpad_entries)
+            ;;
+        "cleanup_hermes_all")
+            SCAN_RESULT_SIZES[$idx]=$(composite_scan_size cleanup_hermes_install_residue cleanup_hermes_install_prep)
+            ;;
+        "scan_large_and_duplicates")
+            SCAN_RESULT_SIZES[$idx]="执行时扫描"
+            ;;
         "cleanup_desktop_entries")
             local de_count
             de_count=$(desktop_entry_candidates) || return 1
@@ -8101,7 +8192,7 @@ scan_all_items() {
     clean_expired_cache
     
     for item in "${MENU_ITEMS[@]}"; do
-        IFS='|' read -r num name default system func <<< "$item"
+        IFS='|' read -r num name default system func cat <<< "$item"
         [[ "$system" != "both" && "$system" != "$(echo "$OS_TYPE" | tr '[:upper:]' '[:lower:]')" ]] && continue
         [[ "$num" == "0" ]] && continue  # 跳过退出选项
         
@@ -8124,7 +8215,7 @@ scan_items_parallel() {
     
     # 启动并行扫描
     for item in "${items[@]}"; do
-        IFS='|' read -r num name default system func <<< "$item"
+        IFS='|' read -r num name default system func cat <<< "$item"
         [[ "$system" != "both" && "$system" != "$(echo "$OS_TYPE" | tr '[:upper:]' '[:lower:]')" ]] && continue
         [[ "$num" == "0" ]] && continue
         
@@ -8164,7 +8255,7 @@ scan_items_parallel() {
     
     # 收集结果
     for item in "${items[@]}"; do
-        IFS='|' read -r num name default system func <<< "$item"
+        IFS='|' read -r num name default system func cat <<< "$item"
         [[ -f "$tmp_dir/$num" ]] || continue
         
         local result=$(cat "$tmp_dir/$num")
@@ -8232,7 +8323,7 @@ sort_scan_results_by_size() {
     declare -a item_indices
     
     for item in "${MENU_ITEMS[@]}"; do
-        IFS='|' read -r num name default system func <<< "$item"
+        IFS='|' read -r num name default system func cat <<< "$item"
         [[ "$system" != "both" && "$system" != "$(echo "$OS_TYPE" | tr '[:upper:]' '[:lower:]')" ]] && continue
         [[ "$num" == "0" ]] && continue
         
@@ -8330,7 +8421,7 @@ display_scan_results() {
     
     local idx=0
     for item in "${MENU_ITEMS[@]}"; do
-        IFS='|' read -r num name default system func <<< "$item"
+        IFS='|' read -r num name default system func cat <<< "$item"
         [[ "$system" != "both" && "$system" != "$(echo "$OS_TYPE" | tr '[:upper:]' '[:lower:]')" ]] && continue
         [[ "$num" == "0" ]] && continue
         
@@ -8415,7 +8506,7 @@ scan_selected_workers() (
 
     for item_num in "${SELECTED_ITEMS[@]}"; do
         for item in "${MENU_ITEMS[@]}"; do
-            IFS='|' read -r num name default system func <<< "$item"
+            IFS='|' read -r num name default system func cat <<< "$item"
             [[ "$num" == "$item_num" ]] || continue
             numbers+=("$num")
             funcs+=("$func")
@@ -8498,12 +8589,22 @@ scan_selected_workers() (
     done
 )
 
+# 扫描并发度默认值: 按 CPU 核数 (2-8), 可用 SCAN_MAX_JOBS 覆盖
+default_scan_jobs() {
+    local n
+    n=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)
+    [[ "$n" =~ ^[0-9]+$ ]] || n=4
+    (( n < 2 )) && n=2
+    (( n > 8 )) && n=8
+    echo "$n"
+}
+
 scan_selected_items() {
     echo -e "\n${YELLOW}正在扫描选中的项目...${NC}"
     SCAN_RESULT_NAMES=()
     SCAN_RESULT_SIZES=()
 
-    local tmp_dir timeout="${SCAN_ITEM_TIMEOUT:-300}" max_jobs="${SCAN_MAX_JOBS:-6}" scan_rc=0 scan_started=$SECONDS
+    local tmp_dir timeout="${SCAN_ITEM_TIMEOUT:-300}" max_jobs="${SCAN_MAX_JOBS:-$(default_scan_jobs)}" scan_rc=0 scan_started=$SECONDS
     local item_num item num name default system func
     if [[ ! "$timeout" =~ ^[1-9][0-9]{0,5}$ ]]; then
         echo "SCAN_ITEM_TIMEOUT 必须为正整数" >&2
@@ -8527,7 +8628,7 @@ scan_selected_items() {
         # 从 MENU_ITEMS 查找名称
         local item_name=""
         for item in "${MENU_ITEMS[@]}"; do
-            IFS='|' read -r num name default system func <<< "$item"
+            IFS='|' read -r num name default system func cat <<< "$item"
             [[ "$num" == "$item_num" ]] && { item_name="$name"; break; }
         done
         SCAN_RESULT_NAMES[$idx]="$item_name"
@@ -8562,9 +8663,9 @@ show_help() {
   ./disk-clean.sh --all            执行所有菜单项 (含高风险/需提权操作, 不推荐定时使用)
   ./disk-clean.sh --run 1,2,6      按菜单编号执行, 逗号/空格分隔
   ./disk-clean.sh --run 17         清理重复/失效启动器入口 (.desktop)，系统级失效软链自动提权
-  ./disk-clean.sh --run 25         macOS 按规则清理失效 Launchpad 图标及残留数据（应用已卸载的幽灵图标 + 标准位置残留，逐项确认，先备份）
+  ./disk-clean.sh --run 8          macOS 清理过期备份/残留应用数据 + 失效 Launchpad 图标（逐项确认，先备份）
   ./disk-clean.sh --run 18         清理过期 Maven 失败下载标记（保留全部制品与来源元数据）
-  ./disk-clean.sh --run 27         Hermes 安装前回收可重建开发缓存
+  ./disk-clean.sh --run 24         Hermes 失败安装残留与安装前可重建缓存回收
   ./disk-clean.sh --list           列出所有菜单项及编号/风险等级
 
 Jenkins 专项（在线 API，不直接删除数据目录；需要管理员权限和 Python 3）:
@@ -8602,14 +8703,31 @@ EOF
 list_menu_items() {
     echo "菜单项 (${OS_TYPE}):"
     echo "------------------------------------------------------------------"
-    printf " %-3s %-8s %-55s %s\n" "编号" "默认" "名称" "执行函数"
+    printf " %-3s %-6s %-40s %s\n" "编号" "默认" "名称" "分类"
     echo "------------------------------------------------------------------"
+    local c item num name default system func cat ci=0
+    for c in "${CATEGORIES[@]}"; do
+        if [[ -n "${CATEGORY_HINTS[ci]:-}" ]]; then
+            echo " [${c}] · ${CATEGORY_HINTS[ci]}"
+        else
+            echo " [${c}]"
+        fi
+        ci=$((ci + 1))
+        for item in "${MENU_ITEMS[@]}"; do
+            IFS='|' read -r num name default system func cat <<< "$item"
+            menu_item_available "$system" "$func" || continue
+            [[ "$cat" == "$c" ]] || continue
+            local marker=" "
+            [[ "$default" == "true" ]] && marker="*"
+            printf " %-3s %-6s %-40s %s\n" "$num" "$marker" "$name" "$func"
+        done
+    done
+    echo " [控制]"
     for item in "${MENU_ITEMS[@]}"; do
-        IFS='|' read -r num name default system func <<< "$item"
+        IFS='|' read -r num name default system func cat <<< "$item"
+        [[ "$cat" == "控制" ]] || continue
         menu_item_available "$system" "$func" || continue
-        local marker=" "
-        [[ "$default" == "true" ]] && marker="*"
-        printf " %-3s %-8s %-55s %s\n" "$num" "$marker" "$name" "$func"
+        printf " %-3s %-6s %-40s %s\n" "$num" " " "$name" "$func"
     done
     echo "------------------------------------------------------------------"
     echo "带 * 为默认选中项 (--safe 模式执行)"
@@ -8621,14 +8739,14 @@ collect_selected_items() {
     SELECTED_ITEMS=()
     if [[ "$mode" == "safe" || "$mode" == "default" ]]; then
         for item in "${MENU_ITEMS[@]}"; do
-            IFS='|' read -r num name default system func <<< "$item"
+            IFS='|' read -r num name default system func cat <<< "$item"
             menu_item_available "$system" "$func" || continue
             [[ "$num" == "0" ]] && continue
             [[ "$default" == "true" ]] && SELECTED_ITEMS+=("$num")
         done
     elif [[ "$mode" == "all" ]]; then
         for item in "${MENU_ITEMS[@]}"; do
-            IFS='|' read -r num name default system func <<< "$item"
+            IFS='|' read -r num name default system func cat <<< "$item"
             menu_item_available "$system" "$func" || continue
             [[ "$num" == "0" ]] && continue
             # 组合项已包含全部单项，避免 --all 时重复执行
@@ -8636,10 +8754,20 @@ collect_selected_items() {
             SELECTED_ITEMS+=("$num")
         done
     else
-        # 自定义编号: "1,2,6" 或 "1 2 6"
+        # 自定义编号: "1,2,6" 或 "1 2 6"；未知编号仅告警并跳过
         local IFS=', '
+        local item num known=()
+        for item in "${MENU_ITEMS[@]}"; do
+            IFS='|' read -r num _ <<< "$item"
+            known+=("$num")
+        done
         for n in $mode; do
-            [[ "$n" =~ ^[0-9]+$ ]] && SELECTED_ITEMS+=("$n")
+            [[ "$n" =~ ^[0-9]+$ ]] || continue
+            if printf '%s\n' "${known[@]}" | grep -qx -- "$n"; then
+                SELECTED_ITEMS+=("$n")
+            else
+                printf "  ${YELLOW}⚠ 未知编号 %s，已跳过（用 --list 查看可用编号）${NC}\n" "$n" >&2
+            fi
         done
     fi
     CLEAN_REQUESTED_MODE="$mode"
@@ -8804,24 +8932,7 @@ run_non_interactive() {
         record_item_status "$item_num" "skip"
     done
     if [[ -n "$sizes_to_sum" ]]; then
-        total_size_str=$(echo "$sizes_to_sum" | awk '{
-            sum = 0;
-            for(i=1; i<=NF; i++) {
-                val = $i;
-                while(match(val, /[0-9]+(\.[0-9]+)?(KB|MB|GB)/)) {
-                    match_str = substr(val, RSTART, RLENGTH);
-                    num = substr(match_str, 1, match(match_str, /[A-Z]/)-1) + 0;
-                    unit = substr(match_str, match(match_str, /[A-Z]/));
-                    if(unit == "GB") sum += num * 1024;
-                    else if(unit == "MB") sum += num;
-                    else if(unit == "KB") sum += num / 1024;
-                    val = substr(val, RSTART + RLENGTH);
-                }
-            }
-            if (sum >= 1024) printf "%.2f GB", sum/1024;
-            else if (sum > 0) printf "%.2f MB", sum;
-            else printf "0 MB";
-        }')
+        total_size_str=$(sum_scan_sizes $sizes_to_sum)
     fi
     [[ "$has_real" -eq 1 ]] && echo -e "${YELLOW}预计可释放: ${total_size_str}${NC}"
 
@@ -8830,7 +8941,7 @@ run_non_interactive() {
         local item entry num name default system func
         for item in "${SELECTED_ITEMS[@]}"; do
             for entry in "${MENU_ITEMS[@]}"; do
-                IFS='|' read -r num name default system func <<< "$entry"
+                IFS='|' read -r num name default system func cat <<< "$entry"
                 [[ "$num" == "$item" ]] || continue
                 case "$func" in
                     cleanup_desktop_entries|cleanup_maven_old_versions|cleanup_launchpad_entries)
@@ -9098,7 +9209,7 @@ execute_single_item() {
     LAST_ITEM_STATUS="ok"
 
     for item in "${MENU_ITEMS[@]}"; do
-        IFS='|' read -r num name default system func <<< "$item"
+        IFS='|' read -r num name default system func cat <<< "$item"
         if [[ "$num" == "$choice" ]]; then
             if ! menu_item_available "$system" "$func"; then
                 echo -e "${YELLOW}提示: 选项 $choice ($name) 在当前系统不可用或依赖缺失，已跳过${NC}"
@@ -9183,7 +9294,7 @@ selected_items_need_sudo() {
     for choice in "$@"; do
         func=""
         for item in "${MENU_ITEMS[@]}"; do
-            IFS='|' read -r num name default system func <<< "$item"
+            IFS='|' read -r num name default system func cat <<< "$item"
             if [[ "$num" == "$choice" ]]; then break; fi
             func=""
         done
@@ -9244,195 +9355,275 @@ init_log
 
 
 # 交互式 TUI 菜单
+# --- TUI 树形菜单辅助 ---
+# 某分类下当前系统可用的清理项编号
+tui_cat_items() {
+    local cat="$1" item num name default system func icat
+    for item in "${MENU_ITEMS[@]}"; do
+        IFS='|' read -r num name default system func icat <<< "$item"
+        menu_item_available "$system" "$func" || continue
+        [[ "$num" == "0" ]] && continue
+        [[ "$func" == "exit_script" || "$func" == "cleanup_all_macos" || "$func" == "cleanup_all_linux" ]] && continue
+        [[ "$icat" == "$cat" ]] && printf '%s\n' "$num"
+    done
+}
+
+tui_is_selected() {
+    local n="$1" s
+    for s in "${SELECTED_ITEMS[@]}"; do
+        [[ "$s" == "$n" ]] && return 0
+    done
+    return 1
+}
+
+tui_toggle_num() {
+    local n="$1" s out=() found=0
+    for s in "${SELECTED_ITEMS[@]}"; do
+        if [[ "$s" == "$n" ]]; then found=1; else out+=("$s"); fi
+    done
+    (( found )) || out+=("$n")
+    SELECTED_ITEMS=("${out[@]}")
+}
+
+tui_item_name() {
+    local want="$1" item num name default system func icat
+    for item in "${MENU_ITEMS[@]}"; do
+        IFS='|' read -r num name default system func icat <<< "$item"
+        [[ "$num" == "$want" ]] && { printf '%s\n' "$name"; return; }
+    done
+}
+
+tui_cat_index() {
+    local c="$1" i
+    for ((i=0; i<${#TUI_CAT_ORDER[@]}; i++)); do
+        [[ "${TUI_CAT_ORDER[i]}" == "$c" ]] && { echo "$i"; return; }
+    done
+    echo -1
+}
+
+# 构建可见行: 分类行 + 已展开分类的子项 (默认全部收起)
+tui_build_rows() {
+    TUI_ROWS_TYPE=(); TUI_ROWS_NUM=(); TUI_ROWS_NAME=(); TUI_ROWS_MARK=(); TUI_ROWS_CAT=()
+    local c n item cnt sel mark arrow ci
+    for c in "${TUI_CAT_ORDER[@]}"; do
+        cnt=0; sel=0; local -a kids=()
+        while IFS= read -r n; do
+            [[ -n "$n" ]] || continue
+            kids+=("$n"); ((cnt++))
+            tui_is_selected "$n" && ((sel++))
+        done < <(tui_cat_items "$c")
+        (( cnt == 0 )) && continue
+        mark=" "
+        (( sel == cnt )) && mark="*"
+        (( sel > 0 && sel < cnt )) && mark="-"
+        ci=$(tui_cat_index "$c")
+        arrow="▶"
+        [[ $ci -ge 0 && "${TUI_CAT_EXPANDED[ci]}" == "1" ]] && arrow="▼"
+        local hint=""
+        [[ $ci -ge 0 && -n "${CATEGORY_HINTS[ci]:-}" ]] && hint=" · ${CATEGORY_HINTS[ci]}"
+        TUI_ROWS_TYPE+=("cat"); TUI_ROWS_NUM+=(""); TUI_ROWS_CAT+=("$c")
+        TUI_ROWS_MARK+=("$mark"); TUI_ROWS_NAME+=("$arrow $c${hint}")
+        [[ "$arrow" == "▼" ]] || continue
+        for item in "${kids[@]}"; do
+            mark=" "
+            tui_is_selected "$item" && mark="*"
+            TUI_ROWS_TYPE+=("item"); TUI_ROWS_NUM+=("$item"); TUI_ROWS_CAT+=("$c")
+            TUI_ROWS_MARK+=("$mark"); TUI_ROWS_NAME+=("$(tui_item_name "$item")")
+        done
+    done
+}
+
+# 交互式 TUI 菜单 (initial: 二级树; scan_result: 平铺清单)
 interactive_tui_menu() {
     local prompt="$1"
-    local mode="${2:-initial}" # initial 或 scan_result
-    
-    local opt_nums=()
-    local opt_names=()
-    local opt_selected=()
-    local opt_sizes=()
-    
+    local mode="${2:-initial}"
+    local -a opt_sizes=()
+    local i key idx n item_num c total rendered=0 current_idx=0 redraw=1
+    local line num_padded display_size sizes_to_sum sum_str
+
+    TUI_ROWS_TYPE=(); TUI_ROWS_NUM=(); TUI_ROWS_NAME=(); TUI_ROWS_MARK=(); TUI_ROWS_CAT=()
+    TUI_CAT_ORDER=(); TUI_CAT_EXPANDED=()
+
     if [[ "$mode" == "initial" ]]; then
-        for item in "${MENU_ITEMS[@]}"; do
-            IFS='|' read -r num name default system func <<< "$item"
-            menu_item_available "$system" "$func" || continue
-            [[ "$num" == "0" ]] && continue
-            # 退出/清理所有属于控制项，不作为可勾选的清理项混在列表里
-            [[ "$func" == "exit_script" || "$func" == "cleanup_all_macos" || "$func" == "cleanup_all_linux" ]] && continue
-            
-            opt_nums+=("$num")
-            opt_names+=("$name")
-            opt_sizes+=("")
-            
-            local is_sel=0
-            for sel in "${SELECTED_ITEMS[@]}"; do
-                if [[ "$sel" == "$num" ]]; then
-                    is_sel=1
-                    break
-                fi
-            done
-            opt_selected+=($is_sel)
+        for c in "${CATEGORIES[@]}"; do
+            [[ -n "$(tui_cat_items "$c")" ]] || continue
+            TUI_CAT_ORDER+=("$c"); TUI_CAT_EXPANDED+=("0")
         done
+        tui_build_rows
     else
-        # mode == scan_result
         for item_num in "${SELECTED_ITEMS[@]}"; do
             idx=$(get_scan_index "$item_num")
-            local size="${SCAN_RESULT_SIZES[$idx]}"
-            
-            if is_selectable_scan_size "$size"; then
-                opt_nums+=("$item_num")
-                opt_names+=("${SCAN_RESULT_NAMES[$idx]}")
-                opt_sizes+=("$size")
-                opt_selected+=("1") # 默认都选中准备清理
-            fi
+            opt_sizes+=("${SCAN_RESULT_SIZES[$idx]}")
+            TUI_ROWS_TYPE+=("item"); TUI_ROWS_NUM+=("$item_num"); TUI_ROWS_CAT+=("")
+            TUI_ROWS_MARK+=("*"); TUI_ROWS_NAME+=("${SCAN_RESULT_NAMES[$idx]}")
         done
-        if [[ ${#opt_nums[@]} -eq 0 ]]; then
-            return 1 # 没有内容
-        fi
+        [[ ${#TUI_ROWS_TYPE[@]} -eq 0 ]] && return 1
     fi
-    
-    local num_options=${#opt_nums[@]}
-    local current_idx=0
-    
+
     tput civis
     cleanup_tui() {
         tput cnorm
     }
     trap cleanup_tui EXIT INT TERM
-    
+
     echo -e "${YELLOW}${prompt}${NC}"
     echo ""
-    
-    local key
-    local redraw=1
+
     while true; do
+        total=${#TUI_ROWS_TYPE[@]}
         if [[ $redraw -eq 1 ]]; then
-            for ((i=0; i<num_options; i++)); do
-                local marker=" "
-                [[ ${opt_selected[$i]} -eq 1 ]] && marker="*"
-                
-                local display_name="${opt_names[$i]}"
-                local display_size="${opt_sizes[$i]}"
-                local size_str=""
-                if [[ -n "$display_size" ]]; then
-                    size_str=" (${display_size})"
-                fi
-                
-                local num_padded
-                num_padded=$(printf "%2s" "${opt_nums[$i]}")
-                if [[ $i -eq $current_idx ]]; then
-                    echo -e "\r\033[K${BLUE}> [${marker}] ${num_padded}  ${display_name}${size_str}${NC}"
+            (( rendered > 0 )) && printf '\033[%dA\033[J' "$rendered"
+            for ((i=0; i<total; i++)); do
+                if [[ "${TUI_ROWS_TYPE[i]}" == "cat" ]]; then
+                    line="  [${TUI_ROWS_MARK[i]}] ${TUI_ROWS_NAME[i]}"
                 else
-                    echo -e "\r\033[K  [${marker}] ${num_padded}  ${display_name}${YELLOW}${size_str}${NC}"
+                    num_padded=$(printf "%2s" "${TUI_ROWS_NUM[i]}")
+                    display_size=""
+                    [[ ${#opt_sizes[@]} -gt 0 ]] && display_size="${opt_sizes[i]}"
+                    line="      [${TUI_ROWS_MARK[i]}] ${num_padded}  ${TUI_ROWS_NAME[i]}"
+                    [[ -n "$display_size" ]] && line="$line ($display_size)"
+                fi
+                if [[ $i -eq $current_idx ]]; then
+                    echo -e "\r\033[K${BLUE}>${line}${NC}"
+                else
+                    echo -e "\r\033[K ${line}"
                 fi
             done
-            
+            rendered=$total
             if [[ "$mode" == "scan_result" ]]; then
-                local sizes_to_sum=""
-                for ((i=0; i<num_options; i++)); do
-                    if [[ ${opt_selected[$i]} -eq 1 && "${opt_nums[$i]}" != "q" ]]; then
-                        sizes_to_sum+="${opt_sizes[$i]} "
-                    fi
+                sizes_to_sum=""
+                for ((i=0; i<total; i++)); do
+                    [[ "${TUI_ROWS_MARK[i]}" == "*" ]] && sizes_to_sum+="${opt_sizes[i]} "
                 done
-                local sum_str="0MB"
-                if [[ -n "$sizes_to_sum" ]]; then
-                    sum_str=$(echo "$sizes_to_sum" | awk '{
-                        sum = 0;
-                        for(i=1; i<=NF; i++) {
-                            val = $i;
-                            while(match(val, /[0-9]+(\.[0-9]+)?(KB|MB|GB)/)) {
-                                match_str = substr(val, RSTART, RLENGTH);
-                                num = substr(match_str, 1, match(match_str, /[A-Z]/)-1) + 0;
-                                unit = substr(match_str, match(match_str, /[A-Z]/));
-                                if(unit == "GB") sum += num * 1024;
-                                else if(unit == "MB") sum += num;
-                                else if(unit == "KB") sum += num / 1024;
-                                val = substr(val, RSTART + RLENGTH);
-                            }
-                        }
-                        if (sum >= 1024) printf "%.2f GB", sum/1024;
-                        else if (sum > 0) printf "%.2f MB", sum;
-                        else printf "0 MB";
-                    }')
-                fi
+                sum_str=$(sum_scan_sizes $sizes_to_sum)
                 echo -e "\r\033[K----------------------------------------"
                 echo -e "\r\033[K当前已勾选项目总计可清理: ${GREEN}${sum_str}${NC}"
+                rendered=$((rendered + 2))
             fi
-            # 菜单项下方固定显示操作提示，避免列表过长时上方的提示滚出屏幕
-            echo -e "\r\033[K${BLUE}操作: ↑/↓ 移动 · 空格 勾选 · a 全选 · n 全不选 · 回车 ${mode:+确认} · q 退出${NC}"
+            if [[ "$mode" == "initial" ]]; then
+                echo -e "\r\033[K${BLUE}操作: ↑/↓ 移动 · ←/→ 收起/展开 · 空格 勾选 · a 全选 · n 全不选 · 回车 确认 · q 退出${NC}"
+            else
+                echo -e "\r\033[K${BLUE}操作: ↑/↓ 移动 · 空格 勾选 · a 全选 · n 全不选 · 回车 确认 · q 返回${NC}"
+            fi
+            rendered=$((rendered + 1))
             redraw=0
         fi
-        
-        local up_lines=$((num_options + 1))
-        if [[ "$mode" == "scan_result" ]]; then
-            up_lines=$((num_options + 3))
-        fi
-        
+
         IFS= read -rsn1 key
         if [[ "$key" == $'\x1b' ]]; then
             read -rsn2 key
-            if [[ "$key" == "[A" ]]; then
-                ((current_idx--))
-                [[ $current_idx -lt 0 ]] && current_idx=$((num_options - 1))
-                redraw=1
-                tput cuu $up_lines
-            elif [[ "$key" == "[B" ]]; then
-                ((current_idx++))
-                [[ $current_idx -ge $num_options ]] && current_idx=0
-                redraw=1
-                tput cuu $up_lines
-            fi
-        elif [[ "$key" == " " ]]; then
-            if [[ ${opt_selected[$current_idx]} -eq 1 ]]; then
-                opt_selected[$current_idx]=0
-            else
-                opt_selected[$current_idx]=1
-            fi
-            redraw=1
-            tput cuu $up_lines
-        elif [[ "$key" == "a" || "$key" == "A" ]]; then
-            for ((i=0; i<num_options; i++)); do
-                opt_selected[$i]=1
-            done
-            redraw=1
-            tput cuu $up_lines
-        elif [[ "$key" == "n" || "$key" == "N" ]]; then
-            for ((i=0; i<num_options; i++)); do
-                opt_selected[$i]=0
-            done
-            redraw=1
-            tput cuu $up_lines
-        elif [[ "$key" == "" ]]; then
-            break
-        elif [[ "$key" == "q" || "$key" == "Q" ]]; then
-            if [[ "$mode" == "initial" ]]; then
-                cleanup_tui
-                exit 0
-            else
-                break # 在 scan_result 模式按 q 返回
-            fi
+            case "$key" in
+                "[A")
+                    ((current_idx--))
+                    (( current_idx < 0 )) && current_idx=$((total - 1))
+                    redraw=1 ;;
+                "[B")
+                    ((current_idx++))
+                    (( current_idx >= total )) && current_idx=0
+                    redraw=1 ;;
+                "[C")
+                    if [[ "$mode" == "initial" && "${TUI_ROWS_TYPE[current_idx]}" == "cat" ]]; then
+                        idx=$(tui_cat_index "${TUI_ROWS_CAT[current_idx]}")
+                        if [[ $idx -ge 0 && "${TUI_CAT_EXPANDED[idx]}" != "1" ]]; then
+                            TUI_CAT_EXPANDED[idx]=1
+                            tui_build_rows
+                            total=${#TUI_ROWS_TYPE[@]}
+                            redraw=1
+                        fi
+                    fi ;;
+                "[D")
+                    if [[ "$mode" == "initial" ]]; then
+                        if [[ "${TUI_ROWS_TYPE[current_idx]}" == "cat" ]]; then
+                            idx=$(tui_cat_index "${TUI_ROWS_CAT[current_idx]}")
+                            if [[ $idx -ge 0 && "${TUI_CAT_EXPANDED[idx]}" == "1" ]]; then
+                                TUI_CAT_EXPANDED[idx]=0
+                                tui_build_rows
+                                total=${#TUI_ROWS_TYPE[@]}
+                                redraw=1
+                            fi
+                        else
+                            for ((i=current_idx; i>=0; i--)); do
+                                [[ "${TUI_ROWS_TYPE[i]}" == "cat" ]] && { current_idx=$i; break; }
+                            done
+                            redraw=1
+                        fi
+                    fi ;;
+            esac
+            continue
         fi
+
+        case "$key" in
+            " ")
+                if [[ "$mode" == "initial" && "${TUI_ROWS_TYPE[current_idx]}" == "cat" ]]; then
+                    local c2="${TUI_ROWS_CAT[current_idx]}" n2 all=1
+                    while IFS= read -r n2; do
+                        [[ -n "$n2" ]] || continue
+                        tui_is_selected "$n2" || { all=0; break; }
+                    done < <(tui_cat_items "$c2")
+                    while IFS= read -r n2; do
+                        [[ -n "$n2" ]] || continue
+                        if (( all )); then
+                            tui_is_selected "$n2" && tui_toggle_num "$n2"
+                        else
+                            tui_is_selected "$n2" || tui_toggle_num "$n2"
+                        fi
+                    done < <(tui_cat_items "$c2")
+                    tui_build_rows
+                else
+                    local n3="${TUI_ROWS_NUM[current_idx]}"
+                    tui_toggle_num "$n3"
+                    if [[ "$mode" == "initial" ]]; then
+                        tui_build_rows
+                    elif tui_is_selected "$n3"; then
+                        TUI_ROWS_MARK[current_idx]="*"
+                    else
+                        TUI_ROWS_MARK[current_idx]=" "
+                    fi
+                fi
+                total=${#TUI_ROWS_TYPE[@]}
+                redraw=1 ;;
+            "a"|"A")
+                SELECTED_ITEMS=()
+                if [[ "$mode" == "initial" ]]; then
+                    for c in "${TUI_CAT_ORDER[@]}"; do
+                        while IFS= read -r n; do
+                            [[ -n "$n" ]] || continue
+                            tui_is_selected "$n" || SELECTED_ITEMS+=("$n")
+                        done < <(tui_cat_items "$c")
+                    done
+                    tui_build_rows
+                else
+                    for ((i=0; i<total; i++)); do
+                        SELECTED_ITEMS+=("${TUI_ROWS_NUM[i]}"); TUI_ROWS_MARK[i]="*"
+                    done
+                fi
+                total=${#TUI_ROWS_TYPE[@]}
+                redraw=1 ;;
+            "n"|"N")
+                SELECTED_ITEMS=()
+                if [[ "$mode" == "initial" ]]; then
+                    tui_build_rows
+                else
+                    for ((i=0; i<total; i++)); do TUI_ROWS_MARK[i]=" "; done
+                fi
+                total=${#TUI_ROWS_TYPE[@]}
+                redraw=1 ;;
+            "")
+                break ;;
+            "q"|"Q")
+                cleanup_tui
+                trap - EXIT INT TERM
+                if [[ "$mode" == "initial" ]]; then
+                    exit_script
+                else
+                    return 2
+                fi ;;
+        esac
     done
-    
+
     cleanup_tui
     trap - EXIT INT TERM
     echo ""
-    
-    if [[ "$key" == "q" || "$key" == "Q" ]]; then
-        if [[ "$mode" == "initial" ]]; then
-            exit_script
-        else
-            return 2 # 返回主菜单
-        fi
-    fi
-    
-    SELECTED_ITEMS=()
-    for ((i=0; i<num_options; i++)); do
-        if [[ ${opt_selected[$i]} -eq 1 && "${opt_nums[$i]}" != "q" ]]; then
-            SELECTED_ITEMS+=("${opt_nums[$i]}")
-        fi
-    done
     return 0
 }
 
@@ -9441,7 +9632,7 @@ while true; do
     # 初始化推荐选择
     if [[ ${#SELECTED_ITEMS[@]} -eq 0 ]]; then
         for item in "${MENU_ITEMS[@]}"; do
-            IFS='|' read -r num name default system func <<< "$item"
+            IFS='|' read -r num name default system func cat <<< "$item"
             [[ "$system" != "both" && "$system" != "$(echo "$OS_TYPE" | tr '[:upper:]' '[:lower:]')" ]] && continue
             [[ "$num" == "0" ]] && continue
             # 使用 default 字段判断是否默认选中（true=安全自动选中）
@@ -9514,24 +9705,7 @@ while true; do
     done
     total_size_str="0 MB"
     if [[ -n "$sizes_to_sum" ]]; then
-        total_size_str=$(echo "$sizes_to_sum" | awk '{
-            sum = 0;
-            for(i=1; i<=NF; i++) {
-                val = $i;
-                while(match(val, /[0-9]+(\.[0-9]+)?(KB|MB|GB)/)) {
-                    match_str = substr(val, RSTART, RLENGTH);
-                    num = substr(match_str, 1, match(match_str, /[A-Z]/)-1) + 0;
-                    unit = substr(match_str, match(match_str, /[A-Z]/));
-                    if(unit == "GB") sum += num * 1024;
-                    else if(unit == "MB") sum += num;
-                    else if(unit == "KB") sum += num / 1024;
-                    val = substr(val, RSTART + RLENGTH);
-                }
-            }
-            if (sum >= 1024) printf "%.2f GB", sum/1024;
-            else if (sum > 0) printf "%.2f MB", sum;
-            else printf "0 MB";
-        }')
+        total_size_str=$(sum_scan_sizes $sizes_to_sum)
     fi
     
     # 步骤3.5: 执行前确认。清单已列出，提示合并为一行：回车执行、q 取消。
