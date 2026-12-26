@@ -128,6 +128,7 @@ usage() {
   $0 --ls -p openrouter,groq --clients aider,qwen,opencode
   $0 --preset openrouter -k sk-xxx --clients opencode
   $0 --preset agnes -k sk-xxx --clients cyberstrike
+  $0 --preset scnet -k <API_KEY> -b <BASE_URL_FROM_SCNET_CONSOLE> --clients opencode,hermes
   $0 --sync-cyberstrike     # 同步 agnes-ai/teleai/zhipuai-coding-plan 等已有配置
   $0 -p token173 -k sk-xxx -b https://token173.com/v1 -m hermes
   $0 -p nvidia --clients hermes --hermes-provider nvidia \\
@@ -384,6 +385,7 @@ siliconflow|SiliconFlow|https://api.siliconflow.com/v1|Qwen/Qwen2.5-7B-Instruct|
 cloudflare|Cloudflare Workers AI|https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1|@cf/meta/llama-3.1-8b-instruct|aider,qwen,hermes,opencode,cyberstrike|https://dash.cloudflare.com/profile/api-tokens|OpenAI-compatible；需将 <ACCOUNT_ID> 替换为你的账号ID，免费每日额度以 Cloudflare 当前政策为准
 teleai|中国电信天翼AI星辰|https://api-maas.teleai.com.cn/v1|Xing4.1-Preview|aider,qwen,hermes,opencode,cyberstrike|https://www.teleai.com.cn/doc/gWIMlX7SG3URnprakWGF/zBu7z5IBYuEJwcDsFB8g|OpenAI-compatible Chat Completions（无 /responses）；编程与 Agent 推荐 Xing4.1-Preview（预览版），可选 Xing4.0-29B-A4B/TeleChat3-438B-A24B；需订阅对应模型并获取 API Key，实际权限以控制台为准
 agnes|Agnes AI|https://api.agnes-ai.cn/v1|agnes-2.5-flash|aider,qwen,hermes,opencode,cyberstrike|https://agnes-ai.com/|免费多模态聚合 API（文本/图像/视频模型），OpenAI-compatible；编码推荐 agnes-2.5-flash，复杂任务可用 agnes-3.0-pro；模型列表以控制台为准
+scnet|SCNet (超算互联网)|||aider,qwen,hermes,opencode,cyberstrike|https://www.scnet.cn|SaaS 算力平台 Token Plan LLM API；OpenAI-compatible；base URL 与 API Key 需在 SCNet 控制台获取（登录后 → LLM → API 密钥）；免费档位日限约 3 次，sponsor 模式无限；macOS 客户端要求 >= 13.0
 opencode|OpenCode Free|| |opencode|https://opencode.ai/|OpenCode 内置免费模型（opencode/*-free），无需在本脚本写入 provider；使用 opencode models 查看
 PRESETS
 }
@@ -2816,6 +2818,11 @@ main() {
         preset_clients=$(preset_field "$preset_line" 5)
         if [[ "$preset_name" == "opencode" ]]; then
             warn "opencode 预设是 OpenCode 内置免费模型，无需本脚本写入 provider；请用: opencode models"
+            exit 0
+        fi
+        if [[ "$preset_name" == "scnet" && -z "${base_url:-}" ]]; then
+            warn "scnet 预设的 base URL 需登录 SCNet 控制台获取：https://www.scnet.cn → LLM → API 密钥 → 基础地址"
+            warn "用法: $(basename "$0") --preset scnet -k <API_KEY> -b <BASE_URL> --clients opencode,hermes"
             exit 0
         fi
         base_url="${base_url:-$preset_base_url}"
