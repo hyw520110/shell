@@ -1,7 +1,7 @@
 {
   "id": "scnet",
   "name": "SCNet",
-  "description": "SCNet (Supercomputing Internet) desktop client integrates SaaS AI services, HPC, container, and elastic compute. Triggers installation management (install/update/status/uninstall), MCP connector setup, and account configuration guidance through the installed scnet.sh script. macOS >= 13 required; sponsor mode unlimited, free tier limited.",
+  "description": "SCNet（超算互联网）桌面客户端：集成 SaaS AI 服务、HPC 集群、容器、弹性计算。通过已安装的 scnet.sh 脚本触发安装管理（install/update/status/uninstall）、MCP 连接器配置、账号配置引导。macOS >= 13 required；sponsor 模式无限使用，免费档位限用。",
   "category": "team",
   "tags": [
     "AI Service",
@@ -22,28 +22,27 @@
   "homepage": "https://www.scnet.cn",
   "repository": "https://github.com/scnet/scnet",
   "prompts": {
-    "agent-workbench": "Guide agent to orchestrate SCNet MCP connector and AI service tools: configure MCP endpoint, plan compute tasks (AI inference / HCP batch / container orchestration), track resource usage, and coordinate with human review.",
-    "automation": "Design SCNet pipeline: payload parsing -> resource allocation -> task dispatch -> monitoring alerts; remind reviewer to verify payload matches and monitor cost.",
-    "hpc-cluster": "Plan HPC workloads on SCNet: job submission, resource scheduling, data migration, and result retrieval.",
-    "container-management": "Manage SCNet Containers: deploy/scale/terminate containers, monitor resource usage, and optimize cost."
+    "agent-workbench": "引导 Agent 通过 SCNet MCP 连接器与 AI 服务工具编排：配置 MCP 端点、规划计算任务（AI 推理 / HPC 批处理 / 容器编排）、跟踪资源用量、协调人工审批。",
+    "automation": "设计 SCNet 流水线：payload 解析 → 资源分配 → 任务派发 → 监控告警；提醒 reviewer 校验 payload 并监控成本。"
   },
   "instructions": {
-    "subscription": "Subscription and quota are viewed in the SCNet dashboard; sponsor mode gives unlimited usage permanently; the skill does not manage accounts or tokens.",
+    "subscription": "订阅与额度请在 SCNet 控制台查看，sponsor 模式赞助可永久无限使用；本 Skill 不托管账号或 Token。",
     "safe_defaults": [
-      "Check platform compatibility (macOS >= 13) before installing.",
-      "Use sponsor mode only after reviewing the pricing page.",
-      "Do not hardcode credentials in scripts."
+      "macOS >= 13.0（安装脚本强制校验）",
+      "sponsor 模式仅在确认定价页面后使用",
+      "脚本中不硬编码任何凭据"
     ],
     "focus": [
-      "Installation: scnet.sh install / update / status / uninstall",
-      "MCP Connector: configure endpoint in SCNet web console",
-      "Account: register and configure payment on scnet.cn"
+      "安装：scnet.sh install / update / status / uninstall",
+      "MCP 连接器：在 SCNet Web 控制台配置端点",
+      "账号：在 scnet.cn 注册并配置订阅"
     ]
   },
   "notes": [
-    "macOS requires >= 13.0 (enforced by install script)",
-    "Free tier: limited daily usage; sponsor mode unlimited",
-    "Web access at https://www.scnet.cn (no install needed)",
-    "Download URL resolved from official SPA; use SCNET_DOWNLOAD_URL to override if auto-detection fails"
+    "macOS 要求 >= 13.0（安装脚本强制校验，macOS 12.x 不支持，需升级系统或改用 Web 端）",
+    "免费档位日限约 3 次；sponsor 模式赞助可永久无限",
+    "Web 端访问 https://www.scnet.cn（无需安装客户端）",
+    "下载链接从官方 SPA 页面动态解析；解析失败可设 SCNET_DOWNLOAD_URL 覆盖",
+    "当前本机 macOS 12.7.6 不满足要求，建议升级系统或使用 Web 端"
   ]
 }

@@ -21,6 +21,7 @@
 #   SCNET_APP_DIR            安装目录，默认 /Applications
 #   SCNET_VERSION_FILE       版本记录文件，默认 ~/.config/ai-hub/scnet-version
 #   SCNET_VERIFY_SHA256      设为 0 跳过 SHA256 校验，默认 1
+#   SCNET_FORCE_INSTALL      设为 1 绕过 macOS 版本检查（macOS < 13.0），安装后可能无法启动
 
 set -euo pipefail
 
@@ -75,6 +76,7 @@ SCNet 桌面版 App 安装管理（scnet.sh）
   SCNET_APP_DIR            安装目录，默认 /Applications
   SCNET_VERSION_FILE       版本记录文件，默认 ~/.config/ai-hub/scnet-version
   SCNET_VERIFY_SHA256      设为 0 跳过 SHA256 校验，默认 1
+  SCNET_FORCE_INSTALL      设为 1 绕过 macOS 版本检查（macOS < 13.0），安装后可能无法启动
 EOF
 }
 
@@ -191,9 +193,9 @@ resolve_download() {
   fi
   EXPECTED_VERSION="$(version_from_url "$DOWNLOAD_URL" || true)"
   [ -n "$EXPECTED_VERSION" ] || EXPECTED_VERSION="custom"
-warn "could not resolve official download URL; set SCNET_DOWNLOAD_URL to point to real installer"
-ok "official base: ${EXPECTED_VERSION} (${OS}-${ARCH})"
-ok "download URL: $DOWNLOAD_URL (verify file exists, or set SCNET_DOWNLOAD_URL)"
+  warn "官方下载链接未能静态解析，可设 SCNET_DOWNLOAD_URL 指向真实安装包或本地文件"
+  ok "official: ${EXPECTED_VERSION} (${OS}-${ARCH})"
+  ok "download URL: $DOWNLOAD_URL (verify file exists, or set SCNET_DOWNLOAD_URL)"
 }
 
 # 完整性校验：目录存在不算安装，必须能读出版本且可执行、资源齐备
@@ -304,6 +306,24 @@ do_install() {
   resolve_download
   resolve_install_dir
 
+  # macOS 兼容性门禁：不满足 >= 13.0 则拦截，给出替代方案
+  check_macos_compat || {
+    if [ "${SCNET_FORCE_INSTALL:-0}" = "1" ]; then
+      warn "SCNET_FORCE_INSTALL=1 已设置，绕过 macOS 兼容性检查继续安装（安装后可能无法启动）"
+    else
+      echo ""
+      echo "⚠ 当前系统不满足 SCNet 桌面版要求（macOS >= 13.0）"
+      echo "  本机版本: macOS ${SCNET_CURRENT_MAJOR:-?}.${SCNET_CURRENT_MINOR:-?}"
+      echo "  替代方案:"
+      echo "    1. 升级 macOS 至 13.0 以上（推荐）"
+      echo "    2. 使用 Web 端访问 https://www.scnet.cn（无需安装客户端）"
+      echo "    3. 在 Linux / Windows 系统上安装"
+      echo "  如需绕过此检查，可设 SCNET_FORCE_INSTALL=1 继续下载（安装后可能无法启动）"
+      echo ""
+      return 1
+    fi
+  }
+
   # 幂等预检：已安装且版本一致则跳过
   local installed_ver=""
   [ -d "$APP_DIR" ] && installed_ver="$(app_version "$APP_DIR" 2>/dev/null || true)"
@@ -377,12 +397,17 @@ do_install() {
 }
 
 # 检查 macOS 版本是否满足 SCNet 桌面版要求（官方页面声明 macOS 13+）
+# 非 macOS 平台跳过检查。失败时通过 SCNET_CURRENT_MAJOR / SCNET_CURRENT_MINOR 传出当前版本号。
 check_macos_compat() {
-  local major minor
-  major=$(sw_vers -productVersion 2>/dev/null | cut -d. -f1)
-  minor=$(sw_vers -productVersion 2>/dev/null | cut -d. -f2)
-  [ "${major:-0}" -ge 13 ] || {
-    warn "SCNet 桌面版要求 macOS >= 13.0，当前 ${major:-?}.${minor:-?} 不兼容（启动器/访达应用程序中不会显示且无法启动）；如需使用请升级系统或改用 Web 端 https://www.scnet.cn"
+  SCNET_CURRENT_MAJOR=""
+  SCNET_CURRENT_MINOR=""
+  if ! command -v sw_vers >/dev/null 2>&1; then
+    return 0
+  fi
+  SCNET_CURRENT_MAJOR="$(sw_vers -productVersion 2>/dev/null | cut -d. -f1)"
+  SCNET_CURRENT_MINOR="$(sw_vers -productVersion 2>/dev/null | cut -d. -f2)"
+  [ "${SCNET_CURRENT_MAJOR:-0}" -ge 13 ] || {
+    warn "SCNet 桌面版要求 macOS >= 13.0，当前 ${SCNET_CURRENT_MAJOR:-?}.${SCNET_CURRENT_MINOR:-?} 不兼容（启动器/访达应用程序中不会显示且无法启动）；如需使用请升级 macOS 或改用 Web 端 https://www.scnet.cn"
     return 1
   }
   return 0

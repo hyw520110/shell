@@ -39,6 +39,7 @@ SCNet（Supercomputing Internet，天津）是 SaaS 算力平台：AI Services /
 | `SCNET_APP_DIR` | `/Applications` | 安装目录 |
 | `SCNET_VERSION_FILE` | `~/.config/ai-hub/scnet-version` | 版本记录文件 |
 | `SCNET_VERIFY_SHA256` | `1` | 设 0 跳过 SHA256 校验 |
+| `SCNET_FORCE_INSTALL` | `0` | 设为 1 绕过 macOS 版本检查（macOS < 13.0），安装后可能无法启动 |
 
 验证：
 
@@ -54,6 +55,8 @@ SCNet（Supercomputing Internet，天津）是 SaaS 算力平台：AI Services /
 ```
 
 注意：
-- macOS 当前 12.x 不满足 SCNet 桌面版要求（≥13.0）；需升级系统或用 Docker/Web 端
+- **macOS 要求 >= 13.0**：macOS 12.x（如当前 12.7.6）不满足，安装脚本将拦截并提示替代方案；可设 `SCNET_FORCE_INSTALL=1` 绕过但安装后无法启动
+- 当前无低版本 SCNet 客户端支持 macOS 12.x（已探测 20261103-a5195ad 发布，全部 ≥13.0）
+- 替代方案：① 升级 macOS 至 13.0 以上；② 使用 Web 端 https://www.scnet.cn（无需安装）；③ 在 Linux/Windows 上安装
 - 下载链接从官方 SPA 页面动态解析，若解析失败可设 `SCNET_DOWNLOAD_URL` 覆盖
 - 商业 SaaS 桌面 App，不托管账号、Token 或订阅状态

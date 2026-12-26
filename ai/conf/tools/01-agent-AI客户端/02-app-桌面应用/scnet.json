@@ -1,7 +1,7 @@
 {
   "id": "scnet",
   "name": "scnet",
-  "description": "SCNet (Supercomputing Internet) desktop client: SaaS compute platform for AI Services / HPC / Container / Elastic Compute; supports macOS 13+, Windows 10+, Linux; companion web access at scnet.cn. Free tier only, sponsor mode unlimited. No API key needed.",
+  "description": "SCNet（超算互联网）桌面客户端：SaaS 算力平台，覆盖 AI 服务 / HPC 集群 / 容器 / 弹性计算；支持 macOS 13+、Windows 10+、Linux；配套 Web 端任意设备访问。免费档位限用，sponsor 模式永久无限，无需 API key。",
   "sort_order": 9300,
   "tags": [
     "AI Service",
@@ -47,7 +47,7 @@
     "operation": [
       {
         "name": "app-dir",
-        "description": "Change install directory",
+        "description": "更改安装目录",
         "command": "bash \"${SCRIPT_DIR}/../scnet/scnet.sh\" install --force"
       }
     ]
@@ -55,17 +55,15 @@
 
   "scenarios": [
     "agent-workbench",
-    "software-development",
-    "hpc-cluster",
-    "container-management"
+    "automation"
   ],
 
-  "setup_guide": "Install the desktop client via the install command; configure account credentials in the SCNet web console at scnet.cn.",
+  "setup_guide": "通过 install 命令安装桌面客户端；在 SCNet Web 控制台 scnet.cn 配置账号与订阅。",
 
   "notes": [
-    "macOS requires >= 13.0 (enforced by the install script)",
-    "Free tier: limited daily usage (~3 runs); sponsor mode gives unlimited",
-    "Web access at https://www.scnet.cn (no install needed)",
-    "Download URL is resolved from the official SPA page; use SCNET_DOWNLOAD_URL to override if auto-detection fails"
+    "macOS 要求 >= 13.0（安装脚本强制校验，macOS 12.x 不支持，需升级或改用 Web 端）",
+    "免费档位日限约 3 次；sponsor 模式赞助可永久无限使用",
+    "Web 端访问 https://www.scnet.cn（无需安装客户端）",
+    "下载链接从官方 SPA 页面动态解析；解析失败可设 SCNET_DOWNLOAD_URL 覆盖"
   ]
 }
