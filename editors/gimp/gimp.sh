@@ -75,16 +75,17 @@ watermark 参数（均可选，除输入图片）:
   --output <路径>       输出图片（默认 <原名>-watermarked.<扩展名>；支持 jpg/png）
   --text <文本>         水印文本（默认: 仅入职发薪专用）
   --angle <角度>        倾斜角度，单位度，负数向左倾（默认: -25）
-  --count <数量>        目标水印块数量，脚本按画幅自动换算行列（默认: 20）
-  --opacity <百分比>    不透明度 0~100（默认: 20）
-  --font-size <像素>    字号（默认: 96）
-  --color <R,G,B>       水印 RGB 颜色（默认: 120,120,120）
+  --count <数量>        基准水印块数量（默认: 20，按画幅自动均衡换算行列）
+  --spacing <倍率>      间距倍率，调疏密：1.0 均衡，>1 更稀疏，<1 更密集（默认: 1.0）
+  --font-size <像素>    字号，调大小（默认: 64）
+  --opacity <百分比>    不透明度，调深浅 0~100（默认: 18）
+  --color <R,G,B>       水印 RGB 颜色，调深浅（默认: 130,130,130）
   --script-out <路径>   仅生成 Script-Fu 文件（供 GIMP 图形界面控制台 (load "...") 调用）
   --overwrite           允许 --output 与 --input 相同（默认拒绝覆盖原图）
 
 示例:
-  bash gimp.sh watermark ~/Documents/工行.jpg --text "仅入职发薪专用" --angle -30 --count 24
-  bash gimp.sh watermark --input ~/Documents/工行.jpg --opacity 15 --color 150,150,150
+  bash gimp.sh watermark ~/Documents/工行.jpg --font-size 56 --spacing 1.2 --opacity 15
+  bash gimp.sh watermark ~/Documents/工行.jpg --angle -30 --count 24 --spacing 0.8 --color 150,150,150
 
 环境变量:
   GIMP_VERSION   锁定版本（默认 3.2.8）
@@ -392,9 +393,10 @@ WM_OUTPUT=""
 WM_TEXT="仅入职发薪专用"
 WM_ANGLE="-25"
 WM_COUNT="20"
-WM_OPACITY="20"
-WM_FONT_SIZE="96"
-WM_COLOR="120,120,120"
+WM_SPACING="1.0"
+WM_OPACITY="18"
+WM_FONT_SIZE="64"
+WM_COLOR="130,130,130"
 WM_SCRIPT_OUT=""
 WM_OVERWRITE=0
 
@@ -424,13 +426,13 @@ find_gimp_bin() {
     return 1
 }
 
-# 生成参数化 Script-Fu：text angle-deg count opacity font-size color
+# 生成参数化 Script-Fu：text angle-deg count spacing opacity font-size color
 # GIMP 3 的数组型 PDB 返回值形如 (#(id ...))，必须用 wm-first 先解出向量再 vector-ref，
 # 直接对返回值做 cadr/car 会触发 "car: argument 1 must be: pair"
-# write_watermark_scm <scm文件> <文本> <角度> <数量> <不透明度> <字号> <r> <g> <b> [输入转义路径] [输出转义路径]
+# write_watermark_scm <scm文件> <文本> <角度> <数量> <间距倍率> <不透明度> <字号> <r> <g> <b> [输入转义路径] [输出转义路径]
 write_watermark_scm() {
-    local scm_file="$1" text="$2" angle="$3" count="$4" opacity="$5" font_size="$6" \
-          r="$7" g="$8" b="$9" input_esc="${10:-}" output_esc="${11:-}"
+    local scm_file="$1" text="$2" angle="$3" count="$4" spacing="$5" opacity="$6" \
+          font_size="$7" r="$8" g="$9" b="${10}" input_esc="${11:-}" output_esc="${12:-}"
     cat > "$scm_file" <<'SCM'
 ; GIMP 3.2 Script-Fu 参数化倾斜平铺水印
 ; GIMP 3 数组型 PDB 返回值形如 (#(id ...))，用 wm-first 解包避免 car 作用于向量
@@ -439,7 +441,7 @@ write_watermark_scm() {
   (let ((ls (string-length s)) (lp (string-length p)))
     (and (>= ls lp) (string=? (substring s 0 lp) p))))
 
-(define (gimp-tiled-watermark text angle-deg count opacity font-size color)
+(define (gimp-tiled-watermark text angle-deg count spacing opacity font-size color)
   (let* ((img (vector-ref (wm-first (gimp-get-images)) 0))
          (w (wm-first (gimp-image-get-width img)))
          (h (wm-first (gimp-image-get-height img)))
@@ -464,7 +466,7 @@ write_watermark_scm() {
       (gimp-item-transform-rotate base angle TRUE 0.0 0.0)
       (let* ((bw (wm-first (gimp-drawable-get-width base)))
              (bh (wm-first (gimp-drawable-get-height base)))
-             (target (max 1 (inexact->exact (round count))))
+             (target (max 1 (inexact->exact (round (/ count (* spacing spacing))))))
              (cols (max 1 (inexact->exact (round (sqrt (* target (/ (+ w bw) (+ h bh))))))))
              (rows (max 1 (inexact->exact (round (/ target cols)))))
              (pitch-x (/ (+ w (* 0.5 bw)) cols))
@@ -488,8 +490,8 @@ write_watermark_scm() {
         (gimp-displays-flush)
         (list "ok" (* cols rows) bw bh)))))
 SCM
-    printf '(gimp-tiled-watermark "%s" %s %s %s %s (list %s %s %s))\n' \
-        "$text" "$angle" "$count" "$opacity" "$font_size" "$r" "$g" "$b" >> "$scm_file"
+    printf '(gimp-tiled-watermark "%s" %s %s %s %s %s (list %s %s %s))\n' \
+        "$text" "$angle" "$count" "$spacing" "$opacity" "$font_size" "$r" "$g" "$b" >> "$scm_file"
     if [[ -n "$input_esc" ]]; then
         cat >> "$scm_file" <<SCM
 (let* ((img (vector-ref (car (gimp-get-images)) 0))
@@ -509,6 +511,9 @@ do_watermark() {
     # 参数校验
     printf '%s' "$WM_ANGLE" | grep -Eq '^-?[0-9]+([.][0-9]+)?$' || usage_error "倾斜角度必须为数字: ${WM_ANGLE}"
     printf '%s' "$WM_COUNT" | grep -Eq '^[1-9][0-9]*$' || usage_error "水印数量必须为正整数: ${WM_COUNT}"
+    printf '%s' "$WM_SPACING" | grep -Eq '^[0-9]+([.][0-9]+)?$' || usage_error "间距倍率必须为数字: ${WM_SPACING}"
+    awk -v v="$WM_SPACING" 'BEGIN { exit !(v >= 0.2 && v <= 5.0) }' \
+        || usage_error "间距倍率须在 0.2~5.0 之间（越小越密，越大越疏）: ${WM_SPACING}"
     printf '%s' "$WM_FONT_SIZE" | grep -Eq '^[1-9][0-9]*$' || usage_error "字号必须为正整数: ${WM_FONT_SIZE}"
     printf '%s' "$WM_OPACITY" | grep -Eq '^[0-9]+([.][0-9]+)?$' || usage_error "不透明度必须为数字: ${WM_OPACITY}"
     awk -v v="$WM_OPACITY" 'BEGIN { exit !(v > 0 && v <= 100) }' \
@@ -529,7 +534,7 @@ do_watermark() {
     local scm_file="${TMP_DIR}/watermark.scm"
     if [[ -n "$WM_SCRIPT_OUT" ]]; then
         write_watermark_scm "$WM_SCRIPT_OUT" "$WM_TEXT" "$WM_ANGLE" "$WM_COUNT" \
-            "$WM_OPACITY" "$WM_FONT_SIZE" "$r" "$g" "$b" "" ""
+            "$WM_SPACING" "$WM_OPACITY" "$WM_FONT_SIZE" "$r" "$g" "$b" "" ""
         log_info "Script-Fu 已生成: ${WM_SCRIPT_OUT}"
         log_info "在 GIMP 控制台执行: (load \"$(scheme_escape "$WM_SCRIPT_OUT")\")"
         return 0
@@ -565,7 +570,7 @@ do_watermark() {
     out_esc="$(scheme_escape "$WM_OUTPUT")"
     scm_esc="$(scheme_escape "$scm_file")"
     write_watermark_scm "$scm_file" "$WM_TEXT" "$WM_ANGLE" "$WM_COUNT" \
-        "$WM_OPACITY" "$WM_FONT_SIZE" "$r" "$g" "$b" "$in_esc" "$out_esc"
+        "$WM_SPACING" "$WM_OPACITY" "$WM_FONT_SIZE" "$r" "$g" "$b" "$in_esc" "$out_esc"
     driver="${TMP_DIR}/watermark-run.scm"
     driver_esc="$(scheme_escape "$driver")"
     cat > "$driver" <<SCM
@@ -573,7 +578,7 @@ do_watermark() {
 (load "${scm_esc}")
 SCM
 
-    log_info "水印参数: 文本=${WM_TEXT} 角度=${WM_ANGLE}° 数量≈${WM_COUNT} 不透明度=${WM_OPACITY}% 字号=${WM_FONT_SIZE} 颜色=${WM_COLOR}"
+    log_info "水印参数: 文本=${WM_TEXT} 角度=${WM_ANGLE}° 基准数=${WM_COUNT} 间距倍率=${WM_SPACING} 字号=${WM_FONT_SIZE} 不透明度=${WM_OPACITY}% 颜色=${WM_COLOR}"
     log_info "输入: ${WM_INPUT}"
     log_info "输出: ${WM_OUTPUT}"
     "$gimp_bin" -n -i --quit --batch-interpreter=plug-in-script-fu-eval \
@@ -597,7 +602,7 @@ main() {
             install|status|--check) action="$1"; shift ;;
             uninstall) action="uninstall"; shift ;;
             watermark) action="watermark"; shift ;;
-            --input|--output|--text|--angle|--count|--opacity|--font-size|--color|--script-out)
+            --input|--output|--text|--angle|--count|--spacing|--opacity|--font-size|--color|--script-out)
                 [[ $# -ge 2 ]] || usage_error "参数 $1 缺少值"
                 case "$1" in
                     --input) WM_INPUT="$2" ;;
@@ -605,6 +610,7 @@ main() {
                     --text) WM_TEXT="$2" ;;
                     --angle) WM_ANGLE="$2" ;;
                     --count) WM_COUNT="$2" ;;
+                    --spacing) WM_SPACING="$2" ;;
                     --opacity) WM_OPACITY="$2" ;;
                     --font-size) WM_FONT_SIZE="$2" ;;
                     --color) WM_COLOR="$2" ;;

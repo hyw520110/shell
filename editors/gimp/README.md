@@ -31,8 +31,10 @@ bash editors/gimp/gimp.sh uninstall --yes   # 跳过确认直接卸载
 ```bash
 bash editors/gimp/gimp.sh watermark ~/Documents/工行.jpg
 bash editors/gimp/gimp.sh watermark ~/Documents/工行.jpg \
-    --text "仅入职发薪专用" --angle -30 --count 24 --opacity 18 --font-size 90 --color 130,130,130
+    --font-size 56 --spacing 1.2 --opacity 15 --color 150,150,150
 ```
+
+平铺间距默认**等距均衡**：根据画幅与旋转后水印块尺寸自动换算行列数，行列中心均匀分布、相邻行水平错开半格，形成常见的交错斜向平铺；`--spacing` 只按比例缩放疏密，不会破坏均衡。
 
 | 参数 | 说明 | 默认值 |
 | --- | --- | --- |
@@ -40,10 +42,11 @@ bash editors/gimp/gimp.sh watermark ~/Documents/工行.jpg \
 | `--output` | 输出图片，支持 jpg/jpeg/png | `<原名>-watermarked.<扩展名>` |
 | `--text` | 水印文本 | `仅入职发薪专用` |
 | `--angle` | 倾斜角度（度，负数向左倾） | `-25` |
-| `--count` | 目标水印块数量（按画幅自动换算行列） | `20` |
-| `--opacity` | 不透明度百分比（0~100） | `20` |
-| `--font-size` | 字号（像素） | `96` |
-| `--color` | 水印 RGB 颜色 `R,G,B` | `120,120,120` |
+| `--count` | 基准水印块数量（实际块数 ≈ `count / spacing²`） | `20` |
+| `--spacing` | 间距倍率，调疏密：`1.0` 均衡、`>1` 稀疏、`<1` 密集（0.2~5.0） | `1.0` |
+| `--font-size` | 字号（像素），调大小 | `64` |
+| `--opacity` | 不透明度百分比（0~100），调深浅 | `18` |
+| `--color` | 水印 RGB 颜色 `R,G,B`，调深浅 | `130,130,130` |
 | `--script-out <路径>` | 仅生成 Script-Fu 文件，供 GIMP 图形界面控制台 `(load "...")` 加载，作用于当前已打开图像 | — |
 | `--overwrite` | 允许输出与输入同路径（默认拒绝） | 关闭 |
 
