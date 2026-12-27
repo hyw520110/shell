@@ -1,6 +1,6 @@
 # GIMP
 
-一键安装/卸载 GIMP（图像编辑器，官方 3.2 系列发行版），支持 macOS 与 Linux。
+一键安装/卸载 GIMP（图像编辑器，官方 3.2 系列发行版），并为图片生成倾斜平铺水印，支持 macOS 与 Linux。
 
 ## 安装形态
 
@@ -23,6 +23,31 @@ bash editors/gimp/gimp.sh status            # 只读检查安装状态与版本�
 bash editors/gimp/gimp.sh uninstall         # 卸载（交互确认）
 bash editors/gimp/gimp.sh uninstall --yes   # 跳过确认直接卸载
 ```
+
+### 倾斜平铺水印
+
+通过 GIMP 3 Script-Fu 批处理，在图片上交错平铺旋转水印，输出新文件（默认不覆盖原图）：
+
+```bash
+bash editors/gimp/gimp.sh watermark ~/Documents/工行.jpg
+bash editors/gimp/gimp.sh watermark ~/Documents/工行.jpg \
+    --text "仅入职发薪专用" --angle -30 --count 24 --opacity 18 --font-size 90 --color 130,130,130
+```
+
+| 参数 | 说明 | 默认值 |
+| --- | --- | --- |
+| `--input` | 输入图片（也可作为第一个位置参数） | 必填（`--script-out` 除外） |
+| `--output` | 输出图片，支持 jpg/jpeg/png | `<原名>-watermarked.<扩展名>` |
+| `--text` | 水印文本 | `仅入职发薪专用` |
+| `--angle` | 倾斜角度（度，负数向左倾） | `-25` |
+| `--count` | 目标水印块数量（按画幅自动换算行列） | `20` |
+| `--opacity` | 不透明度百分比（0~100） | `20` |
+| `--font-size` | 字号（像素） | `96` |
+| `--color` | 水印 RGB 颜色 `R,G,B` | `120,120,120` |
+| `--script-out <路径>` | 仅生成 Script-Fu 文件，供 GIMP 图形界面控制台 `(load "...")` 加载，作用于当前已打开图像 | — |
+| `--overwrite` | 允许输出与输入同路径（默认拒绝） | 关闭 |
+
+重复执行会先清理此前生成的 `watermark*` 水印图层，再重新平铺，不会叠加旧水印。仅支持 GIMP 3.x（Script-Fu PDB 与 2.x 不兼容）。
 
 环境变量：
 
@@ -48,6 +73,10 @@ open -a Gimp
 
 # Linux
 ~/.local/bin/gimp --version     # 预期: GNU Image Manipulation Program version 3.2.8
+
+# 水印（默认在输入图片同目录生成 <原名>-watermarked.jpg）
+bash editors/gimp/gimp.sh watermark ~/Documents/工行.jpg
+ls -lh ~/Documents/工行-watermarked.jpg
 ```
 
 ## 卸载

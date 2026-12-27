@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 #
 # 脚本名称: gimp.sh
-# 功能说明: 一键安装/卸载 GIMP（官方 3.2 系列发行版）
+# 功能说明: 一键安装/卸载 GIMP（官方 3.2 系列发行版），并为图片批量添加倾斜平铺水印
 #   - macOS: 按 CPU 架构下载分架构 DMG，安装到 /Applications/Gimp.app
 #   - Linux: 下载官方 AppImage，安装到 $INSTALL_DIR/gimp（默认 ~/.local/bin/gimp）
 #   - 下载优先使用 adl（本机可用时），回退 curl / wget；下载后做 SHA256 校验
 #   - 幂等: 已安装且版本与锁定版本一致时直接返回，不重复下载
 #   - 默认下载到用户下载目录 $HOME/Downloads，安装成功后清理安装包
+#   - watermark: 通过 GIMP 3 Script-Fu 批处理生成倾斜平铺水印副本（不覆盖原图）
+#     水印文本、倾斜角度、水印数量、不透明度、字号、颜色均可参数化传入
 #
 # 作者: ops
 # 日期: 2026-12-27
@@ -21,6 +23,7 @@
 #   bash gimp.sh uninstall --yes    # 跳过确认直接卸载
 #   bash gimp.sh status             # 只读检查（与 --check 等价）
 #   bash gimp.sh --check            # 只读检查安装状态与版本漂移
+#   bash gimp.sh watermark <图片> [参数]  # 生成倾斜平铺水印副本
 #   bash gimp.sh --help             # 帮助
 #
 # 环境变量:
@@ -56,15 +59,32 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 
 usage() {
     cat <<'USAGE'
-GIMP 一键安装/卸载脚本（官方 3.2 系列，macOS / Linux）
+GIMP 一键安装/卸载与图片水印脚本（官方 3.2 系列，macOS / Linux）
 
 用法:
-  bash gimp.sh                     安装（默认）
-  bash gimp.sh uninstall          卸载（交互确认）
-  bash gimp.sh uninstall --yes    跳过确认直接卸载
-  bash gimp.sh status              只读检查安装状态（与 --check 等价）
-  bash gimp.sh --check             只读检查安装状态与版本漂移
-  bash gimp.sh --help              本帮助
+  bash gimp.sh                        安装（默认）
+  bash gimp.sh uninstall              卸载（交互确认）
+  bash gimp.sh uninstall --yes        跳过确认直接卸载
+  bash gimp.sh status                 只读检查安装状态（与 --check 等价）
+  bash gimp.sh --check                只读检查安装状态与版本漂移
+  bash gimp.sh watermark <图片>       生成倾斜平铺水印副本（不覆盖原图）
+  bash gimp.sh --help                 本帮助
+
+watermark 参数（均可选，除输入图片）:
+  --input <路径>        输入图片（也可作为第一个位置参数传入）
+  --output <路径>       输出图片（默认 <原名>-watermarked.<扩展名>；支持 jpg/png）
+  --text <文本>         水印文本（默认: 仅入职发薪专用）
+  --angle <角度>        倾斜角度，单位度，负数向左倾（默认: -25）
+  --count <数量>        目标水印块数量，脚本按画幅自动换算行列（默认: 20）
+  --opacity <百分比>    不透明度 0~100（默认: 20）
+  --font-size <像素>    字号（默认: 96）
+  --color <R,G,B>       水印 RGB 颜色（默认: 120,120,120）
+  --script-out <路径>   仅生成 Script-Fu 文件（供 GIMP 图形界面控制台 (load "...") 调用）
+  --overwrite           允许 --output 与 --input 相同（默认拒绝覆盖原图）
+
+示例:
+  bash gimp.sh watermark ~/Documents/工行.jpg --text "仅入职发薪专用" --angle -30 --count 24
+  bash gimp.sh watermark --input ~/Documents/工行.jpg --opacity 15 --color 150,150,150
 
 环境变量:
   GIMP_VERSION   锁定版本（默认 3.2.8）
@@ -364,6 +384,210 @@ do_check() {
     return 0
 }
 
+# ---------- watermark（基于 GIMP 3 Script-Fu 批处理） ----------
+
+# watermark 默认参数
+WM_INPUT=""
+WM_OUTPUT=""
+WM_TEXT="仅入职发薪专用"
+WM_ANGLE="-25"
+WM_COUNT="20"
+WM_OPACITY="20"
+WM_FONT_SIZE="96"
+WM_COLOR="120,120,120"
+WM_SCRIPT_OUT=""
+WM_OVERWRITE=0
+
+usage_error() {
+    log_error "$1"
+    usage
+    exit 2
+}
+
+# 转义 Scheme 字符串中的反斜杠与双引号
+scheme_escape() {
+    printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr '\n' ' '
+}
+
+find_gimp_bin() {
+    local bin
+    if [[ "$OS" == "macos" ]]; then
+        for bin in /Applications/Gimp.app/Contents/MacOS/gimp-3.2 \
+                   /Applications/Gimp.app/Contents/MacOS/gimp; do
+            [[ -x "$bin" ]] && { printf '%s' "$bin"; return 0; }
+        done
+    else
+        for bin in "${INSTALL_DIR%/}/gimp" "$(command -v gimp 2>/dev/null || true)"; do
+            [[ -x "$bin" ]] && { printf '%s' "$bin"; return 0; }
+        done
+    fi
+    return 1
+}
+
+# 生成参数化 Script-Fu：text angle-deg count opacity font-size color
+# GIMP 3 的数组型 PDB 返回值形如 (#(id ...))，必须用 wm-first 先解出向量再 vector-ref，
+# 直接对返回值做 cadr/car 会触发 "car: argument 1 must be: pair"
+# write_watermark_scm <scm文件> <文本> <角度> <数量> <不透明度> <字号> <r> <g> <b> [输入转义路径] [输出转义路径]
+write_watermark_scm() {
+    local scm_file="$1" text="$2" angle="$3" count="$4" opacity="$5" font_size="$6" \
+          r="$7" g="$8" b="$9" input_esc="${10:-}" output_esc="${11:-}"
+    cat > "$scm_file" <<'SCM'
+; GIMP 3.2 Script-Fu 参数化倾斜平铺水印
+; GIMP 3 数组型 PDB 返回值形如 (#(id ...))，用 wm-first 解包避免 car 作用于向量
+(define (wm-first v) (if (pair? v) (car v) v))
+(define (wm-prefix? s p)
+  (let ((ls (string-length s)) (lp (string-length p)))
+    (and (>= ls lp) (string=? (substring s 0 lp) p))))
+
+(define (gimp-tiled-watermark text angle-deg count opacity font-size color)
+  (let* ((img (vector-ref (wm-first (gimp-get-images)) 0))
+         (w (wm-first (gimp-image-get-width img)))
+         (h (wm-first (gimp-image-get-height img)))
+         (angle (* angle-deg (/ 3.141592653589793 180.0)))
+         (font (wm-first (gimp-context-get-font)))
+         (layers (wm-first (gimp-image-get-layers img)))
+         (n (vector-length layers)))
+    ; 清理此前脚本生成的水印图层，保留原始底图
+    (let loop ((i 0))
+      (when (< i n)
+        (let* ((lid (vector-ref layers i))
+               (nm (wm-first (gimp-item-get-name lid))))
+          (when (or (wm-prefix? nm "watermark")
+                    (string=? nm text))
+            (gimp-image-remove-layer img lid)))
+        (loop (+ i 1))))
+    (gimp-context-set-foreground color)
+    (let* ((base (wm-first (gimp-text-layer-new img text font font-size 0))))
+      (gimp-image-insert-layer img base 0 0)
+      (gimp-item-set-name base "watermark-base")
+      (gimp-layer-set-opacity base opacity)
+      (gimp-item-transform-rotate base angle TRUE 0.0 0.0)
+      (let* ((bw (wm-first (gimp-drawable-get-width base)))
+             (bh (wm-first (gimp-drawable-get-height base)))
+             (target (max 1 (inexact->exact (round count))))
+             (cols (max 1 (inexact->exact (round (sqrt (* target (/ (+ w bw) (+ h bh))))))))
+             (rows (max 1 (inexact->exact (round (/ target cols)))))
+             (pitch-x (/ (+ w (* 0.5 bw)) cols))
+             (pitch-y (/ (+ h (* 0.5 bh)) rows)))
+        (let yloop ((r 0))
+          (when (< r rows)
+            (let* ((cy (+ (- (* 0.25 bh)) (* (+ r 0.5) pitch-y)))
+                   (y (inexact->exact (truncate (- cy (/ bh 2)))))
+                   (stagger (if (= (modulo r 2) 1) (/ pitch-x 2) 0)))
+              (let xloop ((c 0))
+                (when (< c cols)
+                  (let* ((cx (+ (- (* 0.25 bw)) (* (+ c 0.5) pitch-x) stagger))
+                         (x (inexact->exact (truncate (- cx (/ bw 2)))))
+                         (copy (wm-first (gimp-layer-copy base TRUE))))
+                    (gimp-image-insert-layer img copy 0 0)
+                    (gimp-item-set-name copy "watermark")
+                    (gimp-layer-set-offsets copy x y))
+                  (xloop (+ c 1)))))
+            (yloop (+ r 1))))
+        (gimp-image-remove-layer img base)
+        (gimp-displays-flush)
+        (list "ok" (* cols rows) bw bh)))))
+SCM
+    printf '(gimp-tiled-watermark "%s" %s %s %s %s (list %s %s %s))\n' \
+        "$text" "$angle" "$count" "$opacity" "$font_size" "$r" "$g" "$b" >> "$scm_file"
+    if [[ -n "$input_esc" ]]; then
+        cat >> "$scm_file" <<SCM
+(let* ((img (vector-ref (car (gimp-get-images)) 0))
+       (flat (car (gimp-image-flatten img))))
+  (gimp-file-save RUN-NONINTERACTIVE img "${output_esc}" flat))
+SCM
+    fi
+}
+
+do_watermark() {
+    [[ -n "$WM_INPUT" || -n "$WM_SCRIPT_OUT" ]] \
+        || usage_error "watermark 需要输入图片（--input 或位置参数），或使用 --script-out 仅生成脚本"
+    if [[ -n "$WM_INPUT" ]]; then
+        [[ -f "$WM_INPUT" ]] || error_exit "输入图片不存在: ${WM_INPUT}"
+    fi
+
+    # 参数校验
+    printf '%s' "$WM_ANGLE" | grep -Eq '^-?[0-9]+([.][0-9]+)?$' || usage_error "倾斜角度必须为数字: ${WM_ANGLE}"
+    printf '%s' "$WM_COUNT" | grep -Eq '^[1-9][0-9]*$' || usage_error "水印数量必须为正整数: ${WM_COUNT}"
+    printf '%s' "$WM_FONT_SIZE" | grep -Eq '^[1-9][0-9]*$' || usage_error "字号必须为正整数: ${WM_FONT_SIZE}"
+    printf '%s' "$WM_OPACITY" | grep -Eq '^[0-9]+([.][0-9]+)?$' || usage_error "不透明度必须为数字: ${WM_OPACITY}"
+    awk -v v="$WM_OPACITY" 'BEGIN { exit !(v > 0 && v <= 100) }' \
+        || usage_error "不透明度须在 (0, 100] 范围内: ${WM_OPACITY}"
+    printf '%s' "$WM_COLOR" | grep -Eq '^[0-9]{1,3},[0-9]{1,3},[0-9]{1,3}$' \
+        || usage_error "颜色格式须为 R,G,B（0~255）: ${WM_COLOR}"
+    local r g b rest v
+    r="${WM_COLOR%%,*}"
+    rest="${WM_COLOR#*,}"
+    g="${rest%%,*}"
+    b="${rest#*,}"
+    for v in "$r" "$g" "$b"; do
+        awk -v v="$v" 'BEGIN { exit !(v >= 0 && v <= 255) }' \
+            || usage_error "颜色分量须在 0~255 之间: ${WM_COLOR}"
+    done
+
+    # 仅生成 Script-Fu 文件（供 GIMP 图形界面控制台加载，作用于当前已打开图像）
+    local scm_file="${TMP_DIR}/watermark.scm"
+    if [[ -n "$WM_SCRIPT_OUT" ]]; then
+        write_watermark_scm "$WM_SCRIPT_OUT" "$WM_TEXT" "$WM_ANGLE" "$WM_COUNT" \
+            "$WM_OPACITY" "$WM_FONT_SIZE" "$r" "$g" "$b" "" ""
+        log_info "Script-Fu 已生成: ${WM_SCRIPT_OUT}"
+        log_info "在 GIMP 控制台执行: (load \"$(scheme_escape "$WM_SCRIPT_OUT")\")"
+        return 0
+    fi
+
+    # 输出路径与格式校验（默认不覆盖原图）
+    local base name out_dir ext
+    base="$(basename "$WM_INPUT")"
+    name="${base%.*}"
+    out_dir="$(dirname "$WM_INPUT")"
+    ext="${base##*.}"
+    [[ -n "$WM_OUTPUT" ]] || WM_OUTPUT="${out_dir}/${name}-watermarked.${ext}"
+    ext="${WM_OUTPUT##*.}"
+    ext="$(printf '%s' "$ext" | tr 'A-Z' 'a-z')"
+    case "$ext" in
+        jpg|jpeg|png) ;;
+        *) error_exit "水印输出仅支持 jpg / jpeg / png: ${WM_OUTPUT}" ;;
+    esac
+    if [[ "$WM_OUTPUT" == "$WM_INPUT" && "$WM_OVERWRITE" -ne 1 ]]; then
+        error_exit "输出与输入相同，默认拒绝覆盖原图；请指定 --output 或显式加 --overwrite"
+    fi
+
+    local gimp_bin ver in_esc out_esc scm_esc driver driver_esc
+    gimp_bin="$(find_gimp_bin 2>/dev/null || true)"
+    [[ -n "$gimp_bin" ]] || error_exit "未找到 GIMP 3 可执行文件，请先运行 bash gimp.sh install"
+    ver="$("$gimp_bin" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1 || true)"
+    case "$ver" in
+        3.*) ;;
+        *) error_exit "水印功能需要 GIMP 3.x（当前: ${ver:-未知}）" ;;
+    esac
+
+    in_esc="$(scheme_escape "$WM_INPUT")"
+    out_esc="$(scheme_escape "$WM_OUTPUT")"
+    scm_esc="$(scheme_escape "$scm_file")"
+    write_watermark_scm "$scm_file" "$WM_TEXT" "$WM_ANGLE" "$WM_COUNT" \
+        "$WM_OPACITY" "$WM_FONT_SIZE" "$r" "$g" "$b" "$in_esc" "$out_esc"
+    driver="${TMP_DIR}/watermark-run.scm"
+    driver_esc="$(scheme_escape "$driver")"
+    cat > "$driver" <<SCM
+(gimp-file-load RUN-NONINTERACTIVE "${in_esc}" "${in_esc}")
+(load "${scm_esc}")
+SCM
+
+    log_info "水印参数: 文本=${WM_TEXT} 角度=${WM_ANGLE}° 数量≈${WM_COUNT} 不透明度=${WM_OPACITY}% 字号=${WM_FONT_SIZE} 颜色=${WM_COLOR}"
+    log_info "输入: ${WM_INPUT}"
+    log_info "输出: ${WM_OUTPUT}"
+    "$gimp_bin" -n -i --quit --batch-interpreter=plug-in-script-fu-eval \
+        -b "(load \"${driver_esc}\")" >"${TMP_DIR}/gimp-batch.log" 2>&1 \
+        || { cat "${TMP_DIR}/gimp-batch.log" >&2; error_exit "GIMP 水印批处理失败"; }
+    if grep -qE 'execution error|Error:' "${TMP_DIR}/gimp-batch.log"; then
+        cat "${TMP_DIR}/gimp-batch.log" >&2
+        error_exit "GIMP Script-Fu 执行报错"
+    fi
+    [[ -s "$WM_OUTPUT" ]] || error_exit "输出图片未生成或为空: ${WM_OUTPUT}"
+    log_info "水印生成完成: ${WM_OUTPUT}"
+    return 0
+}
+
 # ---------- main ----------
 
 main() {
@@ -372,9 +596,30 @@ main() {
         case "$1" in
             install|status|--check) action="$1"; shift ;;
             uninstall) action="uninstall"; shift ;;
+            watermark) action="watermark"; shift ;;
+            --input|--output|--text|--angle|--count|--opacity|--font-size|--color|--script-out)
+                [[ $# -ge 2 ]] || usage_error "参数 $1 缺少值"
+                case "$1" in
+                    --input) WM_INPUT="$2" ;;
+                    --output) WM_OUTPUT="$2" ;;
+                    --text) WM_TEXT="$2" ;;
+                    --angle) WM_ANGLE="$2" ;;
+                    --count) WM_COUNT="$2" ;;
+                    --opacity) WM_OPACITY="$2" ;;
+                    --font-size) WM_FONT_SIZE="$2" ;;
+                    --color) WM_COLOR="$2" ;;
+                    --script-out) WM_SCRIPT_OUT="$2" ;;
+                esac
+                shift 2 ;;
+            --overwrite) WM_OVERWRITE=1; shift ;;
             --yes|-y) assume_yes=1; shift ;;
             --help|-h|help) usage; exit 0 ;;
-            *) log_error "未知参数: $1"; usage; exit 2 ;;
+            *)
+                if [[ "$action" == "watermark" && "$1" != -* && -z "$WM_INPUT" ]]; then
+                    WM_INPUT="$1"; shift
+                else
+                    log_error "未知参数: $1"; usage; exit 2
+                fi ;;
         esac
     done
     case "$action" in
@@ -408,6 +653,9 @@ main() {
             else
                 uninstall_linux
             fi
+            ;;
+        watermark)
+            do_watermark
             ;;
     esac
     exit 0
