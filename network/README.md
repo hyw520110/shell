@@ -73,6 +73,7 @@ cd network/clashx-meta
 默认每 15 秒检查 Google 的 204 响应和 ChatGPT 的 200 响应，均通过才选用该后端。每个请求超时 3 秒，HTTPS 校验证书。可通过 `PROXY_HEALTH_URL` 替换为单个检查目标，`PROXY_HEALTH_STATUS` 指定预期状态码（默认 204）。健康检查不能保证所有业务域名均可访问；切换影响新连接，进行中的请求不会自动重放。
 
 更新 Python 文件后，已有前端进程仍运行加载时的代码。`restart` 会中断现有连接，且执行当前 `stop` 的客户端接管流程；应在可接受断连时执行。`stop` 默认保留一个代理接管 7890，`stop -f` 则退出所有代理客户端，执行前应确认用途。
+`stop -f` 退出后会关闭所有指向本机 7890 的 Web/HTTPS/SOCKS 系统代理，强制恢复直连，不受 7890 是否仍有外部进程监听影响。若手动关闭代理软件后系统代理残留，可执行 `./network/proxy-server.sh sysproxy off`；`sysproxy fix` 仅在代理不可用时自动关闭。
 
 ### 免费代理节点维护
 

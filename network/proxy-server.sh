@@ -18,6 +18,9 @@
 #   ./proxy-server.sh autostart on   # 设置开机自启
 #   ./proxy-server.sh autostart off  # 取消开机自启
 #   ./proxy-server.sh autostart status # 查看自启状态
+#   ./proxy-server.sh sysproxy       # 检查系统代理是否指向未运行的代理（macOS）
+#   ./proxy-server.sh sysproxy fix   # 代理未运行时关闭系统代理，恢复直连
+#   ./proxy-server.sh sysproxy off   # 无条件关闭系统代理，恢复直连（macOS）
 
 set -euo pipefail
 
@@ -66,13 +69,16 @@ YELLOW=$'\033[1;33m'
 BLUE=$'\033[0;34m'
 CYAN=$'\033[0;36m'
 NC=$'\033[0m'
-VERBOSE=0
+# 交互性在 stdin 尚未被 while/read 重定向前判定并缓存：
+# stop_preauth / stop_clashx_meta 等用 <<< 喂 while 循环，循环体内 -t 0 恒为 false，
+# 若在那里实时判断会把真正的终端误判成"定时任务/CI"，导致跳过提权、root 进程杀不掉。
+INTERACTIVE_TTY=0
+[[ -t 0 || -t 1 ]] && INTERACTIVE_TTY=1
 info()    { printf '%b\n' "${BLUE}[INFO]${NC}  $*" >&2; }
 ok()      { printf '%b\n' "${GREEN}[INFO]${NC}  $*" >&2; }
 success() { ok "$@"; }
 warn()    { printf '%b\n' "${YELLOW}[WARN]${NC}  $*" >&2; }
 error()   { printf '%b\n' "${RED}[ERROR]${NC}  $*" >&2; }
-debug()   { [ "$VERBOSE" -eq 1 ] && printf '%b\n' "${CYAN}[DEBUG]${NC}  $*" >&2 || true; }
 
 # 通用工具
 get_current_version() {
@@ -83,19 +89,21 @@ get_current_version() {
     echo ""
 }
 
-# 检测端口是否在监听
+# 端口是否有任意进程监听（不依赖 pid 可见性，root 级监听也能发现）
+# 优先 ss（Linux），再 lsof，最后按系统差异用 netstat 兜底。
 port_listening() {
     local port="$1"
-    if command -v lsof >/dev/null 2>&1; then
-        lsof -nP -a -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1 && return 0
-    fi
     if command -v ss >/dev/null 2>&1; then
-        ss -H -ltn "sport = :$port" 2>/dev/null | grep -q .
-        return $?
+        ss -H -ltn "sport = :$port" 2>/dev/null | grep -q . && return 0
     fi
-    if command -v netstat >/dev/null 2>&1; then
-        netstat -ltn 2>/dev/null | awk -v p=":$port" '$4 ~ p"$" {found=1} END{exit found?0:1}'
-        return $?
+    if command -v lsof >/dev/null 2>&1; then
+        lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1 && return 0
+    fi
+    if $IS_MACOS && command -v netstat >/dev/null 2>&1; then
+        netstat -anv -p tcp 2>/dev/null | awk -v port="$port" \
+            '$1 ~ /^tcp/ && $6 == "LISTEN" && $4 ~ ("[.]" port "$") {found=1} END {exit found ? 0 : 1}' && return 0
+    elif command -v netstat >/dev/null 2>&1; then
+        netstat -ltn 2>/dev/null | awk -v port=":$port" '$4 ~ port"$" && /LISTEN/ {found=1} END {exit found ? 0 : 1}' && return 0
     fi
     return 1
 }
@@ -173,7 +181,7 @@ stop_owned() {
     while IFS= read -r pid; do
         [[ -n "$pid" ]] || continue
         pid_is_owned "$kind" "$pid" || continue
-        kill -TERM "$pid" 2>/dev/null || return 1
+        kill -TERM "$pid" 2>/dev/null || true
         for ((attempt=0; attempt<25; attempt++)); do
             pid_is_owned "$kind" "$pid" || break
             sleep 0.2
@@ -187,6 +195,14 @@ stop_owned() {
 
 probe_proxy() {
     python3 "$FRONT_PROXY" --check 127.0.0.1 "$1"
+}
+
+# 从 detect_* 的 "running:<port>" / "stopped:" 输出解析端口，未运行时输出空
+status_port() {
+    case "$1" in
+        running:*) printf '%s\n' "${1#running:}" ;;
+    esac
+    return 0
 }
 
 # 测试代理延迟（秒），不可达返回空
@@ -215,7 +231,8 @@ stop_clashx_meta() {
     # 杀 root 内核进程
     local kernel_pids pid
     for ((attempt=0; attempt<3; attempt++)); do
-        kernel_pids=$(pgrep -f 'com.metacubex.ClashX\|ProxyConfigHelper.meta' 2>/dev/null || true)
+        # macOS pgrep 使用扩展正则，交替必须写 "|" 而不是 "\|"
+        kernel_pids=$(pgrep -f 'com.metacubex.ClashX|ProxyConfigHelper.meta' 2>/dev/null || true)
         [ -z "$kernel_pids" ] && break
         while IFS= read -r pid; do
             [ -n "$pid" ] || continue
@@ -360,9 +377,9 @@ start_clashx_meta() {
     fi
     status=$(detect_clashx_meta)
     if [[ "$status" == running:* ]]; then
-        local port="${status#running:}"
-        port="${port%\*}"  # 去掉 * 后缀
-        if [ "$port" == '?' ]; then
+        local port
+        port=$(status_port "$status")
+        if [ -z "$port" ] || [ "$port" == '?' ]; then
             info 'ClashX Meta 应用已在运行，未确认其代理端口'
         else
             info "ClashX Meta 已在运行 (端口 ${port})"
@@ -388,7 +405,7 @@ start_clashx_meta() {
     sleep 4
     status=$(detect_clashx_meta)
     if [[ "$status" == running:* ]]; then
-        success "ClashX Meta 已启动 (端口 ${status#running:})"
+        success "ClashX Meta 已启动 (端口 $(status_port "$status"))"
     else
         warn "ClashX Meta 启动失败"
         return 1
@@ -400,9 +417,9 @@ start_verge_rev() {
     local status
     status=$(detect_verge_rev)
     if [[ "$status" == running:* ]]; then
-        local port="${status#running:}"
-        port="${port%\*}"  # 去掉 * 后缀
-        if [ "$port" == '?' ]; then
+        local port
+        port=$(status_port "$status")
+        if [ -z "$port" ] || [ "$port" == '?' ]; then
             info 'Clash Verge Rev 应用已在运行，未确认其代理端口'
         else
             info "Clash Verge Rev 已在运行 (端口 ${port})"
@@ -445,7 +462,7 @@ start_verge_rev() {
         status=$(detect_verge_rev)
     fi
     if [[ "$status" == running:* ]]; then
-        success "Clash Verge Rev 已启动 (端口 ${status#running:})"
+        success "Clash Verge Rev 已启动 (端口 $(status_port "$status"))"
     else
         warn "Clash Verge Rev 启动失败"
         return 1
@@ -605,64 +622,77 @@ sed_i() {
     fi
 }
 
-# 管理员权限 kill（用于 root 进程如 ClashX Meta 内核；免密 sudo 优先，失败则交互提权）
+# 管理员凭据：一次命令内只询问一次密码。
+# 旧实现每杀一个 root 进程就调一次 osascript "with administrator privileges"，
+# stop -f 有 3~4 个 root 内核进程就会连弹 3~4 次图形密码框；另 sysproxy_heal 改系统代理
+# 也要提权。现统一走 sudo 凭据缓存：先 sudo -v 一次，之后全部用 sudo -n 复用，
+# 全程不再有任何二次弹窗/密码提示。非交互环境（定时任务/CI）不等待输入，直接跳过并告警。
+ADMIN_READY=0
+admin_ensure() {
+    [[ "$ADMIN_READY" == "1" ]] && return 0
+    command -v sudo >/dev/null 2>&1 || { warn "未找到 sudo，无法执行需要管理员权限的操作"; return 1; }
+    if sudo -n true >/dev/null 2>&1; then
+        ADMIN_READY=1
+        return 0
+    fi
+    if [[ "$INTERACTIVE_TTY" != "1" ]]; then
+        warn "需要管理员权限，但当前不是交互终端（定时任务/CI），跳过 root 级操作"
+        return 1
+    fi
+    info "本次操作需要管理员权限"
+    # 显式从 /dev/tty 读密码：调用方可能正处在 <<< 重定向的 while 循环里，
+    # 那时 stdin 是 here-string，sudo 会读到错误内容而认证失败。
+    if ! sudo -v < /dev/tty; then
+        warn "未获得管理员权限，root 级进程与系统代理可能不会被处理"
+        return 1
+    fi
+    if ! sudo -n true >/dev/null 2>&1; then
+        warn "sudo 凭据未缓存（可能配置了 timestamp_timeout=0），后续提权操作会失败"
+        return 1
+    fi
+    ADMIN_READY=1
+    return 0
+}
+
+admin_run() {
+    admin_ensure || return 1
+    sudo -n "$@"
+}
+
+ADMIN_FAILED_PIDS=""
 kill_with_admin() {
     local pid="$1"
-    if $IS_MACOS; then
-        osascript -e "do shell script \"kill -9 ${pid}\" with administrator privileges" >/dev/null 2>&1
-    else
-        if command -v sudo >/dev/null 2>&1; then
-            sudo -n kill -9 "$pid" >/dev/null 2>&1 || kill -9 "$pid" >/dev/null 2>&1 \
-                || sudo kill -9 "$pid" >/dev/null 2>&1 || true
-        else
-            kill -9 "$pid" >/dev/null 2>&1 || true
-        fi
+    # 同用户进程直接杀，不涉及提权
+    if kill -9 "$pid" >/dev/null 2>&1; then
+        return 0
     fi
+    if ! admin_run kill -9 "$pid" >/dev/null 2>&1; then
+        # 同一个 PID 在多轮重试里只提示一次，避免刷屏
+        case " ${ADMIN_FAILED_PIDS} " in
+            *" ${pid} "*) ;;
+            *) ADMIN_FAILED_PIDS="${ADMIN_FAILED_PIDS} ${pid}"
+               warn "无法停止进程 ${pid}，请手动执行: sudo kill -9 ${pid}" ;;
+        esac
+    fi
+    return 0
 }
 
-# 将占用 7890 的已知代理软件配置端口改走，避免重启后再次抢占前端端口。
-rehome_proxy_port() {
-    local software="$1"
-    case "$software" in
-        clashx)
-            if ! $IS_MACOS; then return 0; fi
-            info "将 ClashX Meta 代理端口从 ${FRONT_PORT} 调整为 7892..."
-            defaults write "${CLASHX_BUNDLE_ID}" proxyPort 7892 2>/dev/null || true
-            ;;
-        verge)
-            local f changed=false
-            info "将 Clash Verge Rev 代理端口从 ${FRONT_PORT} 调整为 7891..."
-            # config.yaml / clash-verge.yaml 保存配置与运行态，verge.yaml 保存 GUI 的端口设置；
-            # 只改其中一个会在 Verge 重启时被另一个覆盖回 7890。
-            for f in "${VERGE_CONFIG_DIR}/config.yaml" "${VERGE_CONFIG_DIR}/clash-verge.yaml"; do
-                [ -f "$f" ] || continue
-                sed_i "s/^mixed-port:[[:space:]]*[0-9][0-9]*/mixed-port: 7891/" "$f" && changed=true
-            done
-            f="${VERGE_CONFIG_DIR}/verge.yaml"
-            if [ -f "$f" ]; then
-                sed_i "s/^verge_mixed_port:[[:space:]]*[0-9][0-9]*/verge_mixed_port: 7891/" "$f" && changed=true
-            fi
-            [ "$changed" = true ] || warn "未找到 Clash Verge Rev 端口配置，重启后可能仍占用 ${FRONT_PORT}"
-            ;;
-        mihomo)
-            if [ -f "$MIHOMO_CONFIG" ]; then
-                info "将 mihomo 代理端口从 ${FRONT_PORT} 调整为 ${BACKEND_PORT}..."
-                sed_i "s/^mixed-port:[[:space:]]*[0-9][0-9]*/mixed-port: ${BACKEND_PORT}/" "$MIHOMO_CONFIG"
-            fi
-            ;;
-    esac
-}
-
-# 端口是否有任意进程监听（不依赖 pid 可见性，root 级监听也能发现）
-port_listening() {
-    local port="$1"
-    if command -v ss >/dev/null 2>&1; then
-        ss -H -ltn "sport = :$port" 2>/dev/null | grep -q .
-    elif command -v netstat >/dev/null 2>&1; then
-        netstat -ltn 2>/dev/null | grep -qE "[:.]${port}\b.*LISTEN"
-    elif command -v lsof >/dev/null 2>&1; then
-        lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1
+# stop -f 开头预取凭据：判断确实有 root 级活要干（root 内核进程 / 系统代理开启），
+# 有才提示一次密码，让密码输入发生在最前面，而不是清理中途。
+stop_preauth() {
+    local pids pid uid
+    pids=$(pgrep -f 'com.metacubex.ClashX|ProxyConfigHelper.meta|verge-mihomo|clash-verge-service' 2>/dev/null || true)
+    while IFS= read -r pid; do
+        [[ -n "$pid" ]] || continue
+        uid=$(ps -o uid= -p "$pid" 2>/dev/null | tr -d ' ' || true)
+        [[ "$uid" == "0" ]] && { admin_ensure || true; return 0; }
+    done <<< "$pids"
+    # 系统代理仍指向本机时，收尾的 sysproxy 关闭/自愈也要管理员权限，一并预取；
+    # 不判断 7890 是否已停，否则非 root 进程占用 7890 时仍会在收尾阶段二次弹密码
+    if $IS_MACOS && sysproxy_local_on_any; then
+        admin_ensure || true
     fi
+    return 0
 }
 
 # 启动前端代理
@@ -779,15 +809,13 @@ systemd_port_owner() {
     return 0
 }
 
-# 停止占用端口的 systemd 单元：先尝试免密 sudo，失败则交互提权（会提示输入密码）
+# 停止占用端口的 systemd 单元：复用同一次命令已取得的 sudo 凭据，不再二次提权
 stop_systemd_unit() {
     local unit="$1" port="$2" attempt
     info "检测到 ${unit} 占用端口 ${port}，尝试停止..."
-    if ! sudo -n systemctl disable --now "$unit" >/dev/null 2>&1; then
-        sudo systemctl disable --now "$unit" >/dev/null 2>&1 || {
-            error "无法停止 ${unit}（sudo 密码取消或权限不足），请手动执行: sudo systemctl disable --now ${unit}"
-            return 1
-        }
+    if ! admin_run systemctl disable --now "$unit" >/dev/null 2>&1; then
+        error "无法停止 ${unit}（未获得管理员权限或权限不足），请手动执行: sudo systemctl disable --now ${unit}"
+        return 1
     fi
     for ((attempt=0; attempt<15; attempt++)); do
         port_listening "$port" || { success "已停止 ${unit}，端口 ${port} 已释放"; return 0; }
@@ -839,7 +867,8 @@ stop_all() {
     stop_owned mihomo || return 1
 
     if [[ $force_all -eq 1 ]]; then
-        # 全部退出
+        # 全部退出：先一次性取得管理员凭据，后面杀 root 内核、关系统代理都复用
+        stop_preauth
         info "强制停止所有代理软件..."
         stop_clashx_meta
         stop_verge_rev
@@ -856,9 +885,8 @@ stop_all() {
 
     # 测试 ClashX Meta
     if [[ "$cx_status" == running:* ]]; then
-        cx_port="${cx_status#running:}"
-        cx_port="${cx_port%\*}"  # 去掉 * 后缀
-        [[ "$cx_port" != "?" ]] || cx_port=""
+        cx_port=$(status_port "$cx_status")
+        [[ "$cx_port" =~ ^[0-9]+$ ]] || cx_port=""
         if [ -n "$cx_port" ]; then
             local latency
             latency=$(proxy_latency "$cx_port")
@@ -874,9 +902,8 @@ stop_all() {
 
     # 测试 Verge Rev
     if [[ "$vr_status" == running:* ]]; then
-        vr_port="${vr_status#running:}"
-        vr_port="${vr_port%\*}"  # 去掉 * 后缀
-        [[ "$vr_port" != "?" ]] || vr_port=""
+        vr_port=$(status_port "$vr_status")
+        [[ "$vr_port" =~ ^[0-9]+$ ]] || vr_port=""
         if [ -n "$vr_port" ]; then
             local latency
             latency=$(proxy_latency "$vr_port")
@@ -958,20 +985,18 @@ stop_all() {
 
 # 状态
 show_status() {
-    local cx_status cx_port vr_status vr_port mh_status mh_port
+    local cx_status cx_port vr_status vr_port mh_status mh_port fp_status
     cx_status=$(detect_clashx_meta)
-    cx_port="${cx_status#*:}"
-    cx_port="${cx_port%\*}"  # 去掉 * 后缀
-    [[ "$cx_status" == "stopped:" ]] && cx_port="-"
+    cx_port=$(status_port "$cx_status")
+    [[ -n "$cx_port" ]] || cx_port="-"
 
     vr_status=$(detect_verge_rev)
-    vr_port="${vr_status#*:}"
-    vr_port="${vr_port%\*}"  # 去掉 * 后缀
-    [[ "$vr_status" == "stopped:" ]] && vr_port="-"
+    vr_port=$(status_port "$vr_status")
+    [[ -n "$vr_port" ]] || vr_port="-"
 
     mh_status=$(detect_mihomo)
-    mh_port="${mh_status#*:}"
-    [[ "$mh_status" == "stopped:" ]] && mh_port="-"
+    mh_port=$(status_port "$mh_status")
+    [[ -n "$mh_port" ]] || mh_port="-"
 
     fp_status="未运行"
     if [ -n "$(owned_pids front)" ]; then
@@ -981,7 +1006,7 @@ show_status() {
     echo "代理状态"
     echo ""
     _st() { case "$1" in running:*|运行中) printf "${GREEN}%s${NC}" "运行中" ;; stopped:*|未运行) printf "${RED}%s${NC}" "未运行" ;; *) printf "%s" "$2" ;; esac; }
-    printf "  %-22s %-8s " "前端代理" "(7890)"; _st "$fp_status" "$fp_status"; echo ""
+    printf "  %-22s %-8s " "前端代理" "(${FRONT_PORT})"; _st "$fp_status" "$fp_status"; echo ""
     echo ""
     if $IS_MACOS; then
         printf "  %-22s %-8s " "ClashX Meta" "(${cx_port})"; _st "$cx_status" "$cx_status"; echo ""
@@ -998,26 +1023,23 @@ show_status() {
     info "应用请使用端口: ${FRONT_PORT}"
     echo ""
 
-    # 可用性检测
+    # 可用性检测：前端不可用视为异常，后端不可用仅告警
     info "可用性检测:"
-    if probe_proxy "$FRONT_PORT"; then
-        echo -e "  ${GREEN}[INFO]${NC}  7890 → 可用"
+    _probe_line "$FRONT_PORT" "" error
+    [[ "$vr_port" =~ ^[0-9]+$ ]] && _probe_line "$vr_port" " (Verge)" warn
+    [[ "$mh_port" =~ ^[0-9]+$ ]] && _probe_line "$mh_port" " (mihomo)" warn
+    return 0
+}
+
+# 输出单条可用性检测结果，bad_level 取 error / warn
+_probe_line() {
+    local port="$1" label="$2" bad_level="$3"
+    if probe_proxy "$port"; then
+        echo -e "  ${GREEN}[INFO]${NC}  ${port}${label} → 可用"
+    elif [ "$bad_level" = "error" ]; then
+        echo -e "  ${RED}[ERROR]${NC}  ${port}${label} → 不可用"
     else
-        echo -e "  ${RED}[ERROR]${NC}  7890 → 不可用"
-    fi
-    if [[ "$vr_port" =~ ^[0-9]+$ ]]; then
-        if probe_proxy "$vr_port"; then
-            echo -e "  ${GREEN}[INFO]${NC}  ${vr_port} (Verge) → 可用"
-        else
-            echo -e "  ${YELLOW}[WARN]${NC}  ${vr_port} (Verge) → 不可用"
-        fi
-    fi
-    if [[ "$mh_port" =~ ^[0-9]+$ ]]; then
-        if probe_proxy "$mh_port"; then
-            echo -e "  ${GREEN}[INFO]${NC}  ${mh_port} (mihomo) → 可用"
-        else
-            echo -e "  ${YELLOW}[WARN]${NC}  ${mh_port} (mihomo) → 不可用"
-        fi
+        echo -e "  ${YELLOW}[WARN]${NC}  ${port}${label} → 不可用"
     fi
 }
 
@@ -1026,30 +1048,25 @@ detect_only() {
     echo "代理软件检测"
     echo ""
     local status port
+    _detect_row() {
+        local name="$1" st="$2" p
+        p=$(status_port "$st")
+        [[ -n "$p" ]] || p="-"
+        printf "  %-22s %-8s %s\n" "$name" "(${p})" "$st"
+    }
     if $IS_MACOS; then
-        status=$(detect_clashx_meta)
-        port="${status#*:}"
-        port="${port%\*}"  # 去掉 * 后缀
-        [[ "$status" == "stopped:" ]] && port="-"
-        printf "  %-22s %-8s %s\n" "ClashX Meta" "(${port})" "$status"
+        _detect_row "ClashX Meta" "$(detect_clashx_meta)"
     else
         printf "  %-22s %-8s %s\n" "ClashX Meta" "(-)" "macOS only"
     fi
-    status=$(detect_verge_rev)
-    port="${status#*:}"
-    port="${port%\*}"  # 去掉 * 后缀
-    [[ "$status" == "stopped:" ]] && port="-"
-    printf "  %-22s %-8s %s\n" "Clash Verge Rev" "(${port})" "$status"
-    status=$(detect_mihomo)
-    port="${status#*:}"
-    [[ "$status" == "stopped:" ]] && port="-"
-    printf "  %-22s %-8s %s\n" "mihomo" "(${port})" "$status"
+    _detect_row "Clash Verge Rev" "$(detect_verge_rev)"
+    _detect_row "mihomo" "$(detect_mihomo)"
     echo ""
     status="未运行"
     if [ -n "$(owned_pids front)" ]; then
         status="运行中"
     fi
-    printf "  %-22s %-8s %s\n" "前端代理" "(7890)" "$status"
+    printf "  %-22s %-8s %s\n" "前端代理" "(${FRONT_PORT})" "$status"
     echo '  ? 表示尚未确认对应内核的代理监听端口，GUI 控制端口不作为代理端口。'
 }
 
@@ -1125,8 +1142,15 @@ EOF
 
 autostart_disable() {
     if $IS_MACOS; then
-        if [ -f "$AUTOSTART_PLIST" ]; then
+        # 新版 macOS 用 bootstrap 加载的任务 unload 卸不掉，优先 bootout；
+        # 旧版（load 加载的）再回退 unload，避免留下仍被 launchd 持有的僵尸任务。
+        if launchctl print "gui/$(id -u)/${AUTOSTART_LABEL}" >/dev/null 2>&1; then
+            launchctl bootout "gui/$(id -u)/${AUTOSTART_LABEL}" 2>/dev/null \
+                || launchctl unload "$AUTOSTART_PLIST" 2>/dev/null || true
+        elif [ -f "$AUTOSTART_PLIST" ]; then
             launchctl unload "$AUTOSTART_PLIST" 2>/dev/null || true
+        fi
+        if [ -f "$AUTOSTART_PLIST" ]; then
             rm -f "$AUTOSTART_PLIST"
             success "开机自启已取消"
         else
@@ -1150,6 +1174,13 @@ autostart_disable() {
 autostart_status() {
     if $IS_MACOS; then
         if [ -f "$AUTOSTART_PLIST" ]; then
+            local target
+            target=$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:1' "$AUTOSTART_PLIST" 2>/dev/null || true)
+            if [[ -n "$target" && ! -f "$target" ]]; then
+                warn "开机自启: 配置已失效（指向不存在的脚本: ${target}）"
+                warn "执行 $0 autostart off 清理，或 $0 autostart on 重建"
+                return 0
+            fi
             success "开机自启: 已开启"
         else
             warn "开机自启: 未开启"
@@ -1168,6 +1199,135 @@ autostart_status() {
 }
 
 # 主流程
+# 系统代理检查/自愈（仅 macOS）
+# 直接关机时代理软件来不及还原系统代理，开机后 127.0.0.1:7890 无进程监听，
+# 系统代理却仍指向它，表现为"WiFi 已连接但任何网页都打不开"。
+sysproxy_service() {
+    local dev svc
+    dev="$(route -n get default 2>/dev/null | awk '/interface:/{print $2}')"
+    [[ -n "$dev" ]] || { printf 'Wi-Fi\n'; return 0; }
+    svc="$(networksetup -listallhardwareports 2>/dev/null \
+        | awk -v d="$dev" '/Hardware Port:/{p=$0; sub(/Hardware Port: /,"",p)} /Device:/{if ($2==d) print p}' \
+        | head -1)"
+    printf '%s\n' "${svc:-Wi-Fi}"
+}
+
+# 判断某类系统代理是否开启并指向本机前端端口。
+# ClashX Meta 可能写入 Web、HTTPS 或 SOCKS 中任意一项，不能只检查 Web。
+sysproxy_local_config() {
+    local getter="$1" svc="$2" cfg
+    cfg=$(networksetup "$getter" "$svc" 2>/dev/null || true)
+    printf '%s\n' "$cfg" | grep -q '^Enabled: Yes' \
+        && printf '%s\n' "$cfg" | grep -qE '^Server: (127\.0\.0\.1|localhost)$' \
+        && printf '%s\n' "$cfg" | grep -qE "^Port: ${FRONT_PORT}$"
+}
+
+sysproxy_getter() {
+    case "$1" in
+        web)    printf '%s\n' '-getwebproxy' ;;
+        secure) printf '%s\n' '-getsecurewebproxy' ;;
+        socks)  printf '%s\n' '-getsocksfirewallproxy' ;;
+        *) return 2 ;;
+    esac
+}
+
+# 任意网络服务的系统代理是否开启并指向本机前端端口
+sysproxy_local_on_any() {
+    $IS_MACOS || return 1
+    local svc
+    while IFS= read -r svc; do
+        [[ -n "$svc" ]] || continue
+        sysproxy_local_config -getwebproxy "$svc" \
+            || sysproxy_local_config -getsecurewebproxy "$svc" \
+            || sysproxy_local_config -getsocksfirewallproxy "$svc" \
+            || continue
+        return 0
+    done < <(networksetup -listallnetworkservices 2>/dev/null | sed '1d; s/^\*//')
+    return 1
+}
+
+sysproxy_check() {
+    [[ "$IS_MACOS" == "true" ]] || { info "系统代理检查仅支持 macOS"; return 0; }
+    local svc cfg kind getter found=0 proxy_up=0
+    if probe_proxy "$FRONT_PORT"; then
+        proxy_up=1
+        info "代理端口 ${FRONT_PORT}: 监听且代理可用"
+    elif port_listening "$FRONT_PORT"; then
+        info "代理端口 ${FRONT_PORT}: 有进程监听，但代理请求不可用"
+    else
+        info "代理端口 ${FRONT_PORT}: 无进程监听"
+    fi
+    while IFS= read -r svc; do
+        [[ -n "$svc" ]] || continue
+        for kind in web secure socks; do
+            getter=$(sysproxy_getter "$kind")
+            cfg=$(networksetup "$getter" "$svc" 2>/dev/null || true)
+            if sysproxy_local_config "$getter" "$svc"; then
+                info "系统代理(${svc}/${kind}): 指向 127.0.0.1:${FRONT_PORT}"
+                found=1
+            elif printf '%s\n' "$cfg" | grep -q '^Enabled: Yes'; then
+                info "系统代理(${svc}/${kind}): 已开启（非本脚本代理）"
+            fi
+        done
+    done < <(networksetup -listallnetworkservices 2>/dev/null | sed '1d; s/^\*//')
+    if [[ $found -eq 1 && $proxy_up -eq 0 ]]; then
+        warn "系统代理仍指向未运行的 ${FRONT_PORT}，会导致浏览器无法上网；执行: $0 sysproxy fix"
+    elif [[ $found -eq 0 ]]; then
+        info "未发现指向本机 ${FRONT_PORT} 的系统代理"
+    fi
+}
+
+sysproxy_heal() {
+    [[ "$IS_MACOS" == "true" ]] || return 0
+    local svc
+    if probe_proxy "$FRONT_PORT"; then
+        info "代理端口 ${FRONT_PORT} 可用，系统代理保持不变"
+        return 0
+    fi
+    if port_listening "$FRONT_PORT"; then
+        warn "代理端口 ${FRONT_PORT} 虽有监听，但代理请求不可用，按失效代理处理"
+    fi
+    if ! sysproxy_local_on_any; then
+        info "未发现指向本机 ${FRONT_PORT} 的系统代理，无需处理"
+        return 0
+    fi
+    sysproxy_disable_local
+}
+
+# 明确关闭脚本管理的系统代理。stop -f 必须调用此函数，即使 7890 仍有
+# 外部进程监听，也不能让用户继续被锁在一个代理配置上。
+sysproxy_disable_local() {
+    [[ "$IS_MACOS" == "true" ]] || return 0
+    local svc changed=0
+    sysproxy_local_on_any || {
+        info "未发现指向本机 ${FRONT_PORT} 的系统代理，无需处理"
+        return 0
+    }
+    if ! admin_ensure; then
+        warn "未获得管理员权限，无法关闭系统代理，请手动执行: $0 sysproxy off"
+        return 1
+    fi
+    while IFS= read -r svc; do
+        [[ -n "$svc" ]] || continue
+        if sysproxy_local_config -getwebproxy "$svc"; then
+            admin_run networksetup -setwebproxystate "$svc" off \
+                && { info "已关闭 ${svc} 的 Web 代理"; changed=1; } \
+                || warn "关闭 ${svc} 的 Web 代理失败"
+        fi
+        if sysproxy_local_config -getsecurewebproxy "$svc"; then
+            admin_run networksetup -setsecurewebproxystate "$svc" off \
+                && { info "已关闭 ${svc} 的 HTTPS 代理"; changed=1; } \
+                || warn "关闭 ${svc} 的 HTTPS 代理失败"
+        fi
+        if sysproxy_local_config -getsocksfirewallproxy "$svc"; then
+            admin_run networksetup -setsocksfirewallproxystate "$svc" off \
+                && { info "已关闭 ${svc} 的 SOCKS 代理"; changed=1; } \
+                || warn "关闭 ${svc} 的 SOCKS 代理失败"
+        fi
+    done < <(networksetup -listallnetworkservices 2>/dev/null | sed '1d; s/^\*//')
+    [[ $changed -eq 1 ]] && ok "已清理失效的本机代理，恢复直连"
+}
+
 main() {
 case "${1:-}" in
     setup)
@@ -1187,7 +1347,22 @@ case "${1:-}" in
         ensure_all_running
         ;;
     stop)
-        stop_all "${@:2}"
+        rc=0
+        stop_all "${@:2}" || { rc=$?; warn "部分代理进程未能停止（通常是未输入管理员密码）"; }
+        # 全部退出后若系统代理仍指向本机端口，会直接导致无法上网
+        if [[ "${2:-}" == "-f" || "${2:-}" == "--force" ]]; then
+            # -f 的语义是全部退出并恢复直连，不能因为 7890 仍有外部监听就保留系统代理
+            sysproxy_disable_local || true
+        fi
+        return "$rc"
+        ;;
+    sysproxy)
+        case "${2:-check}" in
+            check) sysproxy_check ;;
+            fix)   sysproxy_heal ;;
+            off|disable) sysproxy_disable_local ;;
+            *) echo "用法: $0 sysproxy {check|fix|off}"; return 2 ;;
+        esac
         ;;
     restart)
         stop_all "${@:2}" || return 1
@@ -1219,11 +1394,10 @@ case "${1:-}" in
         info "查看自启状态: $0 autostart status"
         ;;
     -h|--help|help)
-        echo "用法: $0 [start|stop|restart|status|detect|setup|update|autostart {on|off|status}]"
+        echo "用法: $0 [start|stop|restart|status|detect|setup|update|autostart {on|off|status}|sysproxy {check|fix|off}]"
         echo 'start 复用已运行实例；restart 会断开现有代理连接。'
-        echo 'stop 停止冗余保留一个代理；stop -f 全部退出释放资源。'
-        echo '默认检查 Google 204 和 ChatGPT 200；PROXY_HEALTH_URL 可替换为单个检查地址。'
-        echo 'PROXY_HEALTH_STATUS 设置预期 HTTP 状态码，默认 204。'
+        echo 'stop 停止冗余保留一个代理；stop -f 全部退出释放资源并关闭系统代理。'
+        echo 'sysproxy check 检查系统代理状态；sysproxy fix 仅关闭失效代理；sysproxy off 强制恢复直连。'
         ;;
     *) error "未知命令: $1"; return 2 ;;
 esac
