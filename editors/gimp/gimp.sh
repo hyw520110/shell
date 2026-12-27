@@ -76,8 +76,8 @@ watermark 参数（均可选，除输入图片）:
   --text <文本>         水印文本（默认: 仅入职发薪专用）
   --angle <角度>        倾斜角度，单位度，负数向左倾（默认: -25）
   --count <数量>        基准水印块数量（默认: 20，按画幅自动均衡换算行列）
-  --spacing <倍率>      间距倍率，调疏密：1.0 均衡，>1 更稀疏，<1 更密集（默认: 1.0）
-  --font-size <像素>    字号，调大小（默认: 64）
+  --spacing <倍率>      间距倍率，调疏密：1.0 均衡，>1 更稀疏，<1 更密集（默认: 0.75）
+  --font-size <像素>    字号，调大小（默认: 48）
   --opacity <百分比>    不透明度，调深浅 0~100（默认: 18）
   --color <R,G,B>       水印 RGB 颜色，调深浅（默认: 130,130,130）
   --script-out <路径>   仅生成 Script-Fu 文件（供 GIMP 图形界面控制台 (load "...") 调用）
@@ -393,9 +393,9 @@ WM_OUTPUT=""
 WM_TEXT="仅入职发薪专用"
 WM_ANGLE="-25"
 WM_COUNT="20"
-WM_SPACING="1.0"
+WM_SPACING="0.75"
 WM_OPACITY="18"
-WM_FONT_SIZE="64"
+WM_FONT_SIZE="48"
 WM_COLOR="130,130,130"
 WM_SCRIPT_OUT=""
 WM_OVERWRITE=0
