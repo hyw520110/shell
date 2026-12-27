@@ -81,16 +81,18 @@ watermark 参数（均可选，除输入图片）:
   --angle <角度>        倾斜角度，单位度，负数向左倾（默认: -25）
   --count <数量>        基准水印块数量（默认: 20，按画幅自动均衡换算行列）
   --spacing <倍率>      间距倍率，调疏密：1.0 均衡，>1 更稀疏，<1 更密集（默认: 0.6）
-  --font-size <像素>    字号，调大小（默认: 36）
-  --opacity <百分比>    不透明度，调深浅 0~100（默认: 18）
-  --color <R,G,B|#RRGGBB> 水印颜色，调深浅（默认: 130,130,130；支持十六进制如 #808080）
+  --font-size <像素>    字号（>0 时优先；默认 0 表示按画幅自动）
+  --font-ratio <百分比> 自动字号占图片宽度的比例，适配不同分辨率与打印（默认: 3.0）
+  --opacity <百分比>    不透明度，调深浅 0~100（默认: 35，打印可见）
+  --color <R,G,B|#RRGGBB> 水印颜色，调深浅（默认: 90,90,90；支持十六进制如 #5A5A5A）
   --dry-run             仅校验参数并打印输入/输出路径，不调用 GIMP
   --overwrite           允许覆盖已有输出或与输入同路径（默认拒绝，便于对比）
 
 示例:
   bash gimp.sh watermark ~/Documents/photo.jpg --font-size 56 --spacing 1.2 --opacity 15
   bash gimp.sh watermark https://example.com/photo.jpg --output-name protected.jpg
-  bash gimp.sh watermark ~/Documents/photo.jpg --output-name marked-fine.jpg
+  bash gimp.sh watermark ~/Documents/photo.jpg --output-name marked-print.jpg
+  bash gimp.sh watermark ~/Documents/photo.jpg --font-size 36 --opacity 35
 
 环境变量:
   GIMP_VERSION   锁定版本（默认 3.2.8）
@@ -403,9 +405,10 @@ WM_TEXT="仅入职发薪专用"
 WM_ANGLE="-25"
 WM_COUNT="20"
 WM_SPACING="0.6"
-WM_OPACITY="18"
-WM_FONT_SIZE="36"
-WM_COLOR="130,130,130"
+WM_OPACITY="35"
+WM_FONT_SIZE="0"
+WM_FONT_RATIO="3.0"
+WM_COLOR="90,90,90"
 WM_OVERWRITE=0
 WM_DRY_RUN=0
 
@@ -435,13 +438,14 @@ find_gimp_bin() {
     return 1
 }
 
-# 生成参数化 Script-Fu：text angle-deg count spacing opacity font-size color
+# 生成参数化 Script-Fu：text angle-deg count spacing opacity font-size font-ratio color
 # GIMP 3 的数组型 PDB 返回值形如 (#(id ...))，必须用 wm-first 先解出向量再 vector-ref，
 # 直接对返回值做 cadr/car 会触发 "car: argument 1 must be: pair"
-# write_watermark_scm <scm文件> <文本> <角度> <数量> <间距倍率> <不透明度> <字号> <r> <g> <b> <输入转义路径> <输出转义路径>
+# write_watermark_scm <scm文件> <文本> <角度> <数量> <间距倍率> <不透明度> <字号> <字号比例> <r> <g> <b> <输入转义路径> <输出转义路径>
 write_watermark_scm() {
     local scm_file="$1" text="$2" angle="$3" count="$4" spacing="$5" opacity="$6" \
-          font_size="$7" r="$8" g="$9" b="${10}" input_esc="${11}" output_esc="${12}"
+          font_size="$7" font_ratio="$8" r="$9" g="${10}" b="${11}" \
+          input_esc="${12}" output_esc="${13}"
     text="$(scheme_escape "$text")"
     cat > "$scm_file" <<'SCM'
 ; GIMP 3.2 Script-Fu 参数化倾斜平铺水印
@@ -451,10 +455,13 @@ write_watermark_scm() {
   (let ((ls (string-length s)) (lp (string-length p)))
     (and (>= ls lp) (string=? (substring s 0 lp) p))))
 
-(define (gimp-tiled-watermark text angle-deg count spacing opacity font-size color)
+(define (gimp-tiled-watermark text angle-deg count spacing opacity font-size font-ratio color)
   (let* ((img (vector-ref (wm-first (gimp-get-images)) 0))
          (w (wm-first (gimp-image-get-width img)))
          (h (wm-first (gimp-image-get-height img)))
+         (px-size (if (> font-size 0)
+                      font-size
+                      (max 12 (inexact->exact (round (* w (/ font-ratio 100.0)))))))
          (angle (* angle-deg (/ 3.141592653589793 180.0)))
          (font (wm-first (gimp-context-get-font)))
          (layers (wm-first (gimp-image-get-layers img)))
@@ -469,7 +476,7 @@ write_watermark_scm() {
             (gimp-image-remove-layer img lid)))
         (loop (+ i 1))))
     (gimp-context-set-foreground color)
-    (let* ((base (wm-first (gimp-text-layer-new img text font font-size 0))))
+    (let* ((base (wm-first (gimp-text-layer-new img text font px-size 0))))
       (gimp-image-insert-layer img base 0 0)
       (gimp-item-set-name base "watermark-base")
       (gimp-layer-set-opacity base opacity)
@@ -501,7 +508,7 @@ write_watermark_scm() {
         (list "ok" (* cols rows) bw bh)))))
 SCM
     cat >> "$scm_file" <<SCM
-(gimp-tiled-watermark "${text}" ${angle} ${count} ${spacing} ${opacity} ${font_size} (list ${r} ${g} ${b}))
+(gimp-tiled-watermark "${text}" ${angle} ${count} ${spacing} ${opacity} ${font_size} ${font_ratio} (list ${r} ${g} ${b}))
 (let* ((img (vector-ref (car (gimp-get-images)) 0))
        (flat (car (gimp-image-flatten img))))
   (gimp-file-save RUN-NONINTERACTIVE img "${output_esc}" flat))
@@ -558,7 +565,10 @@ do_watermark() {
     printf '%s' "$WM_SPACING" | grep -Eq '^[0-9]+([.][0-9]+)?$' || usage_error "间距倍率必须为数字: ${WM_SPACING}"
     awk -v v="$WM_SPACING" 'BEGIN { exit !(v >= 0.2 && v <= 5.0) }' \
         || usage_error "间距倍率须在 0.2~5.0 之间（越小越密，越大越疏）: ${WM_SPACING}"
-    printf '%s' "$WM_FONT_SIZE" | grep -Eq '^[1-9][0-9]*$' || usage_error "字号必须为正整数: ${WM_FONT_SIZE}"
+    printf '%s' "$WM_FONT_SIZE" | grep -Eq '^(0|[1-9][0-9]*)$' || usage_error "字号必须为非负整数（0=自动）: ${WM_FONT_SIZE}"
+    printf '%s' "$WM_FONT_RATIO" | grep -Eq '^[0-9]+([.][0-9]+)?$' || usage_error "字号比例必须为数字: ${WM_FONT_RATIO}"
+    awk -v v="$WM_FONT_RATIO" 'BEGIN { exit !(v >= 0.5 && v <= 20.0) }' \
+        || usage_error "字号比例须在 0.5~20.0 之间（占图宽百分比）: ${WM_FONT_RATIO}"
     printf '%s' "$WM_OPACITY" | grep -Eq '^[0-9]+([.][0-9]+)?$' || usage_error "不透明度必须为数字: ${WM_OPACITY}"
     awk -v v="$WM_OPACITY" 'BEGIN { exit !(v > 0 && v <= 100) }' \
         || usage_error "不透明度须在 (0, 100] 范围内: ${WM_OPACITY}"
@@ -633,7 +643,13 @@ do_watermark() {
         error_exit "输出文件已存在: ${WM_OUTPUT}；为避免覆盖已有图片请换 --output/--output-name，或显式加 --overwrite"
     fi
 
-    log_info "水印参数: 文本=${WM_TEXT} 角度=${WM_ANGLE}° 基准数=${WM_COUNT} 间距倍率=${WM_SPACING} 字号=${WM_FONT_SIZE} 不透明度=${WM_OPACITY}% 颜色=${WM_COLOR}"
+    local font_desc
+    if [[ "$WM_FONT_SIZE" -gt 0 ]]; then
+        font_desc="${WM_FONT_SIZE}px（固定）"
+    else
+        font_desc="自动 ${WM_FONT_RATIO}% 图宽"
+    fi
+    log_info "水印参数: 文本=${WM_TEXT} 角度=${WM_ANGLE}° 基准数=${WM_COUNT} 间距倍率=${WM_SPACING} 字号=${font_desc} 不透明度=${WM_OPACITY}% 颜色=${WM_COLOR}"
     log_info "输入: ${WM_INPUT}"
     log_info "实际读取: ${WM_SRC_FILE}"
     log_info "输出目录: ${out_dir}"
@@ -660,7 +676,8 @@ do_watermark() {
     out_esc="$(scheme_escape "$out_tmp")"
     scm_esc="$(scheme_escape "$scm_file")"
     write_watermark_scm "$scm_file" "$WM_TEXT" "$WM_ANGLE" "$WM_COUNT" \
-        "$WM_SPACING" "$WM_OPACITY" "$WM_FONT_SIZE" "$r" "$g" "$b" "$in_esc" "$out_esc"
+        "$WM_SPACING" "$WM_OPACITY" "$WM_FONT_SIZE" "$WM_FONT_RATIO" "$r" "$g" "$b" \
+        "$in_esc" "$out_esc"
     driver="${TMP_DIR}/watermark-run.scm"
     driver_esc="$(scheme_escape "$driver")"
     cat > "$driver" <<SCM
@@ -691,7 +708,7 @@ main() {
             install|status|--check) action="$1"; shift ;;
             uninstall) action="uninstall"; shift ;;
             watermark) action="watermark"; shift ;;
-            --input|--output|--output-dir|--output-name|--text|--angle|--count|--spacing|--opacity|--font-size|--color)
+            --input|--output|--output-dir|--output-name|--text|--angle|--count|--spacing|--opacity|--font-size|--font-ratio|--color)
                 [[ $# -ge 2 ]] || usage_error "参数 $1 缺少值"
                 case "$1" in
                     --input) WM_INPUT="$2" ;;
@@ -704,6 +721,7 @@ main() {
                     --spacing) WM_SPACING="$2" ;;
                     --opacity) WM_OPACITY="$2" ;;
                     --font-size) WM_FONT_SIZE="$2" ;;
+                    --font-ratio) WM_FONT_RATIO="$2" ;;
                     --color) WM_COLOR="$2" ;;
                 esac
                 shift 2 ;;
