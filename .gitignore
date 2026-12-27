@@ -70,3 +70,6 @@ network/duck.sh
 **/.report_cache.json
 # Added by code-review-graph
 .code-review-graph/
+
+# Agent 本地工作日志（.workbuddy 记忆目录，不入库）
+.workbuddy/
