@@ -33,7 +33,7 @@ init_default_scope() {
     # status.sh 同时存在于部署根目录和各服务 bin 目录：
     # - ~/webapps/status.sh：默认查看全部服务
     # - ~/webapps/<service>/bin/status.sh：无参数时默认只查看当前服务
-    if [ "$#" -ne 0 ]; then
+    if [ "${CURRENT_DIR##*/}" != bin ]; then
         return
     fi
 
@@ -60,6 +60,9 @@ show_help() {
 用法: $0 [选项] [命令]
 
 选项:
+  -n, --app-name <应用名>   选择应用；项目根目录支持模块路径（list/health）
+  --format=json             list/health 返回 JSON 数组，--watch 每轮一行，不支持排序与详情
+  READY_MODE=process|tcp|http  支持 READY_PORT、READY_URL 或服务 .env 中的同名配置
   -d, --base-dir <目录>      服务基础目录，默认: $HOME/webapps
   --color                    启用彩色输出 (默认)
   --no-color                 禁用彩色输出
@@ -95,6 +98,10 @@ EOF
 }
 
 get_dependency_file() {
+    if [ "${EXPLICIT_SCOPE:-false}" = true ]; then
+        if [ -f "$SERVICES_BASE_DIR/.service-order.conf" ]; then printf '%s\n' "$SERVICES_BASE_DIR/.service-order.conf"; fi
+        return 0
+    fi
     if [ -f "$CURRENT_DIR/.service-order.conf" ]; then
         echo "$CURRENT_DIR/.service-order.conf"
     elif [ -f "${CURRENT_DIR%/*}/.service-order.conf" ]; then
@@ -128,7 +135,59 @@ log_message() {
 }
 
 # 通用服务列表获取函数
+pom_main_class() {
+    awk -v RS='<' -F'>' '
+        $1 ~ /^[A-Za-z_][A-Za-z0-9_.-]*$/ {
+            value=$2; gsub(/[[:space:]]/, "", value)
+            if (value == "") next
+            values[$1]=value
+            if ($1 == "mainClass") main[++count]=value
+        }
+        END {
+            for (i=1; i<=count; i++) {
+                value=main[i]
+                if (value ~ /^\$\{[A-Za-z_][A-Za-z0-9_.-]*\}$/) {
+                    key=substr(value,3,length(value)-3)
+                    if (key in values) value=values[key]
+                }
+                if (!seen[value]++) print value
+            }
+        }
+    ' "$1"
+}
+
+development_pom_dirs() {
+    local module=$1 child directory
+    printf '%s\n' "$module"
+    while IFS= read -r child; do
+        [ -n "$child" ] || continue
+        directory=$(cd "$module/$child" 2>/dev/null && pwd -P) || continue
+        [[ "$directory" == "$module/"* && -f "$directory/pom.xml" ]] || continue
+        development_pom_dirs "$directory"
+    done < <(awk -v RS='<' -F'>' '$1=="module" {gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2}' "$module/pom.xml")
+}
+
+is_development_application() {
+    [ -f "$1/pom.xml" ] && [ -n "$(pom_main_class "$1/pom.xml")" ] &&
+        [ "$(awk -v RS='<' -F'>' '$1 == "packaging" {gsub(/[[:space:]]/, "", $2); print $2; exit}' "$1/pom.xml")" != pom ]
+}
+
+development_output_dirs() {
+    local module=$1 file configured=""
+    printf '%s/target\n' "$module"
+    for file in "$module/build.gradle" "$module/build.gradle.kts"; do
+        [ -f "$file" ] || continue
+        configured=$(sed -nE "s/^[[:space:]]*buildDir[[:space:]]*=[[:space:]]*['\"]([A-Za-z0-9_.-]+)['\"].*/\1/p; s/^[[:space:]]*layout\\.buildDirectory[[:space:]]*=[[:space:]]*file\\(['\"]([A-Za-z0-9_.-]+)['\"]\\).*/\1/p" "$file" | tail -1)
+        configured=${configured:-build}
+        case "$configured" in .|..|target) ;; *) printf '%s/%s\n' "$module" "$configured" ;; esac
+        break
+    done
+}
+
 get_service_list() {
+    if [ "$DEV_STATUS" = true ]; then
+        printf '%s\n' "$DEV_MODULES"; return 0
+    fi
     local service_source=$1
     local service_array=()
 
@@ -389,7 +448,7 @@ get_cpu_usage() {
     fi
 
     if command -v ps >/dev/null 2>&1; then
-        local cpu_usage=$(ps -p "$service_pid" -o %cpu= 2>/dev/null | tr -d ' ')
+        local cpu_usage=$(snapshot_field "$service_pid" 2 | tr -d ' ')
         if [ -n "$cpu_usage" ]; then
             echo "$cpu_usage"
         else
@@ -410,7 +469,7 @@ get_memory_usage() {
 
     if command -v ps >/dev/null 2>&1; then
         # 获取RSS (Resident Set Size) 内存使用量（KB）
-        local memory_kb=$(ps -p "$service_pid" -o rss= 2>/dev/null | tr -d ' ')
+        local memory_kb=$(snapshot_field "$service_pid" 3 | tr -d ' ')
         if [ -n "$memory_kb" ]; then
             # 转换为MB
             local memory_mb=$((memory_kb / 1024))
@@ -453,65 +512,168 @@ die() {
 }
 
 # 获取应用PID（PID 文件优先，进程名匹配备选）
-get_pid() {
-    local service_name="$1" pid command_line state
-    local directory="$SERVICES_BASE_DIR/$service_name"
-    if [ -d "$directory" ]; then directory=$(cd "$directory" && pwd -P); fi
-    local candidates=""
-    if [ -f "$directory/$service_name.pid" ]; then candidates=$(cat "$directory/$service_name.pid"); fi
-    candidates="$candidates"$'\n'"$(pgrep -f java 2>/dev/null || true)"
-    local java_pattern='(^|[ /])java([[:space:]]|$)'
-    while IFS= read -r pid; do
-        [[ "$pid" =~ ^[0-9]+$ && "$pid" -gt 1 ]] || continue
-        command_line=$(ps -p "$pid" -o command= 2>/dev/null || true)
-        state=$(ps -p "$pid" -o stat= 2>/dev/null || true)
-        if [[ -n "$state" && "$state" != *Z* && "$command_line" == *"$directory/"* && "$command_line" =~ $java_pattern ]]; then
-            printf '%s\n' "$pid"; return 0
-        fi
-    done <<< "$candidates"
-    return 0
+# 每轮仅保留 Java 的 PID 与 JAR，避免缓存或输出含凭据的 JVM 参数。
+STATUS_MODULE=""
+STATUS_FORMAT=table
+DEV_STATUS=false
+snapshot_field() {
+    awk -F'|' -v pid="$1" -v col="$2" '$1==pid {print $col; exit}' <<< "$PROCESS_METRICS"
 }
 
-# 获取应用监听的端口
-get_ports() {
-    local service_name=$1
-    local service_pid=$2
-    local ports=""
-
-    if [ -z "$service_pid" ]; then
-        echo ""
-        return
-    fi
-
-    # 优先使用能按 PID 查询监听端口的工具；macOS netstat 不支持 Linux 的 -tnlp。
+refresh_status_snapshot() {
+    local raw
+    raw=$(LC_ALL=C ps -ww -axo pid=,stat=,%cpu=,rss=,lstart=,etime=,args=) || { echo '读取进程快照失败，不能判定服务已停止' >&2; return 1; }
+    PROCESS_METRICS=$(awk '$1>1 && $2 !~ /Z/ && $11 ~ /(^|\/)java$/ {
+        print $1 "|" $3 "|" $4 "|" $5 " " $6 " " $7 " " $8 " " $9 "|" $10
+    }' <<< "$raw")
+    JAVA_ROWS=$(awk '$1>1 && $2 !~ /Z/ && $11 ~ /(^|\/)java$/ && index($0," -jar ") {
+        pid=$1; sub(/^.* -jar /,""); if (match($0,/\.jar([[:space:]]|$)/)) $0=substr($0,1,RSTART+3)
+        if ($0 ~ /\.jar$/) print pid "|" $0
+    }' <<< "$raw")
+    LISTEN_ROWS=""
     if command -v ss >/dev/null 2>&1; then
-        ports=$(ss -tlpn 2>/dev/null | awk -v pid="$service_pid" '$0 ~ ("pid=" pid ",") {print $4}' | sed 's/.*://' | sort -u | tr '\n' ',' | sed 's/,$//')
+        LISTEN_ROWS=$(ss -Htlpn 2>/dev/null | awk '{port=$4; sub(/^.*:/,"",port); while(match($0,/pid=[0-9]+,/)){print substr($0,RSTART+4,RLENGTH-5),port;$0=substr($0,RSTART+RLENGTH)}}' || true)
+    elif command -v lsof >/dev/null 2>&1; then
+        LISTEN_ROWS=$(lsof -nP -iTCP -sTCP:LISTEN -Fpn 2>/dev/null | awk '/^p/{pid=substr($0,2)} /^n/{sub(/^.*:/,"");if($0~/^[0-9]+$/)print pid,$0}' || true)
+    elif command -v netstat >/dev/null 2>&1; then
+        LISTEN_ROWS=$(netstat -tlnp 2>/dev/null | awk '$7~/^[0-9]+\// {sub(/\/.*/,"",$7);sub(/^.*:/,"",$4);print $7,$4}' || true)
     fi
-
-    if [ -z "$ports" ] && command -v lsof >/dev/null 2>&1; then
-        ports=$(lsof -a -p "$service_pid" -iTCP -sTCP:LISTEN -P -n 2>/dev/null | awk 'NR>1 {print $9}' | sed 's/.*://' | grep -E '^[0-9]+$' | sort -u | tr '\n' ',' | sed 's/,$//')
-    fi
-
-    if [ -z "$ports" ] && command -v netstat >/dev/null 2>&1 && [ "$(uname -s 2>/dev/null)" = "Linux" ]; then
-        ports=$(netstat -tlnp 2>/dev/null | awk -v pid="$service_pid" '$0 ~ pid {print $4}' | sed 's/.*://' | sort -u | tr '\n' ',' | sed 's/,$//')
-    fi
-
-    if [ -z "$ports" ]; then
-        # 如果无法通过系统命令获取端口，尝试从日志中获取端口
-        local service_dir="${SERVICES_BASE_DIR}/${service_name}"
-        local log_file="${HOME}/logs/${service_name}.log"
-        if [ -f "$log_file" ]; then
-            # 精确匹配 Spring Boot Tomcat/Netty 启动日志
-            local port=$(grep -oP 'Tomcat started on port\(s\): \K\d+' "$log_file" 2>/dev/null | tail -n1)
-            [ -z "$port" ] && port=$(grep -oP 'Netty started on port\(s\): \K\d+' "$log_file" 2>/dev/null | tail -n1)
-            [ -n "$port" ] && ports="$port"
-        fi
-    fi
-
-    echo "$ports"
 }
 
-# 格式化时间间隔为可读格式
+get_pid() {
+    local service_name=$1 directory="$SERVICES_BASE_DIR/$1" pid jar preferred="" first=""
+    [ ! -d "$directory" ] || directory=$(cd "$directory" && pwd -P)
+    if [ -f "$directory/${directory##*/}.pid" ]; then preferred=$(cat "$directory/${directory##*/}.pid" 2>/dev/null || true); fi
+    while IFS='|' read -r pid jar; do
+        [ -n "$pid" ] || continue
+        if [ "$DEV_STATUS" = true ]; then
+            [[ "$jar" == "$directory/"* ]] || continue
+            local output matched=false
+            while IFS= read -r output; do
+                case "$jar" in "$output/"*)
+                    local relative=${jar#"$output/"}
+                    if [[ "$relative" =~ ^(libs/)?[^/]+\.jar$ ]]; then matched=true; break; fi ;;
+                esac
+            done < <(development_output_dirs "$directory")
+            [ "$matched" = true ] || continue
+        else
+            [[ "$jar" == "$directory/"* ]] || continue
+        fi
+        if [ "$pid" = "$preferred" ]; then printf '%s\n' "$pid"; return 0; fi
+        [ -n "$first" ] || first=$pid
+    done <<< "$JAVA_ROWS"
+    printf '%s\n' "$first"
+}
+
+get_ports() {
+    [ -n "$2" ] || return 0
+    awk -v pid="$2" '$1==pid && $2~/^[0-9]+$/ {print $2}' <<< "$LISTEN_ROWS" | sort -nu | paste -sd, -
+}
+
+# READY_MODE=process|tcp|http；HTTP 对 Actuator 检查顶层 status，普通端点接受 2xx。
+probe_service() {
+    local mode=$1 endpoint=$2 seconds=${3:-3} response code body
+    case "$mode" in
+        process) return 0 ;; # 调用方已验证 PID 归属和存活
+        tcp)
+            command -v nc >/dev/null 2>&1 || { echo 'TCP 探测需要 nc' >&2; return 2; }
+            [[ "$endpoint" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$endpoint" -le 65535 ] || return 2
+            nc -z -w "$seconds" 127.0.0.1 "$endpoint" >/dev/null 2>&1 ;;
+        http)
+            command -v curl >/dev/null 2>&1 || { echo 'HTTP 探测需要 curl' >&2; return 2; }
+            [[ "$endpoint" =~ ^https?://[^[:space:]]+$ ]] || return 2
+            response=$(curl -sS --connect-timeout "$seconds" --max-time "$seconds" -w '\n%{http_code}' "$endpoint" 2>/dev/null) || return 1
+            code=${response##*$'\n'}
+            [[ "$code" =~ ^2[0-9][0-9]$ ]] || return 1
+            body=${response%$'\n'*}
+            case "${endpoint%%\?*}" in
+                */actuator/health|*/actuator/health/*) ;;
+                *) [[ "$body" =~ ^[[:space:]]*\{ ]] || return 0 ;;
+            esac
+            if command -v jq >/dev/null 2>&1; then
+                printf '%s' "$body" | jq -es 'length == 1 and (.[0] | type == "object" and .status == "UP")' >/dev/null 2>&1
+            elif command -v python3 >/dev/null 2>&1; then
+                printf '%s' "$body" | python3 -c 'import sys,json; v=json.load(sys.stdin); sys.exit(not isinstance(v,dict) or v.get("status")!="UP")' 2>/dev/null
+            else
+                echo 'JSON 健康检查需要 jq 或 python3' >&2; return 2
+            fi ;;
+        *) echo 'READY_MODE 仅支持 process、tcp、http' >&2; return 2 ;;
+    esac
+}
+
+# 只读取三个探针配置字面值，不执行其他服务 .env 中的命令。
+read_service_probe() {
+    local file key value
+    for file in "$1/.env" "$1/$2/.env"; do
+        [ -f "$file" ] || continue
+        while IFS='=' read -r key value || [ -n "$key" ]; do
+            value=${value%$'\r'}
+            case "$value" in \"*\"|\'*\') value=${value:1:${#value}-2} ;; esac
+            case "$key" in READY_MODE) mode=$value ;; READY_PORT) port=$value ;; READY_URL) url=$value ;; esac
+        done < "$file"
+    done
+}
+
+service_readiness() {
+    local service=$1 pid=$2 ports=$3 mode=${READY_MODE:-} port=${READY_PORT:-} url=${READY_URL:-}
+    local endpoint
+    [ -n "$pid" ] || { echo STOPPED; return 1; }
+    read_service_probe "$SERVICES_BASE_DIR" "$service"
+    if [ -z "$mode" ]; then
+        if [ -n "$url" ]; then mode=http
+        elif [ -n "$port" ]; then mode=tcp
+        elif [ -z "$ports" ]; then echo PROCESS_ONLY; return 0
+        elif [[ "$ports" == *,* ]]; then echo PORT_REQUIRED; return 1
+        else mode=http; port=$ports; fi
+    fi
+    case "$mode" in
+        process) echo PROCESS_ONLY; return 0 ;;
+        tcp) endpoint=$port ;;
+        http) endpoint=${url:-http://127.0.0.1:$port/actuator/health} ;;
+        *) echo INVALID_CONFIG; return 1 ;;
+    esac
+    if [ -n "$port" ] && [ -n "$ports" ] && [[ ",$ports," != *",$port,"* ]]; then echo PORT_MISMATCH; return 1; fi
+    if probe_service "$mode" "$endpoint" 3; then
+        if [ "$mode" = tcp ]; then echo TCP_UP; else echo UP; fi
+    else echo NOT_READY; return 1; fi
+}
+
+report_services() {
+    local action=$1 services=() service pid ports state check comma="" failed=0
+    refresh_status_snapshot || return 1
+    read -ra services <<< "$(load_ordered_services)"
+    if [ -n "$DEFAULT_SERVICE_SCOPE" ]; then services=("$DEFAULT_SERVICE_SCOPE"); fi
+    local reported=0
+    if [ "$STATUS_FORMAT" = json ]; then printf '['; fi
+    for service in ${services[@]+"${services[@]}"}; do
+        [[ "$service" =~ ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$ && "/$service/" != *"/../"* ]] || { echo '非法服务路径' >&2; return 2; }
+        pid=$(get_pid "$service")
+        if [ -n "$pid" ]; then state=running; else state=stopped; fi
+        [ -z "$FILTER_STATUS" ] || [ "$FILTER_STATUS" = "$state" ] || continue
+        ports=$(get_ports "$service" "$pid")
+        reported=$((reported+1))
+        check=NOT_CHECKED
+        if [ "$action" = health ]; then
+            check=$(service_readiness "$service" "$pid" "$ports") || failed=1
+        fi
+        if [ "$STATUS_FORMAT" = json ]; then
+            printf '%s{"service":"%s","pid":%s,"ports":[%s],"state":"%s","health":"%s"}' "$comma" "$service" "${pid:-null}" "$ports" "$state" "$check"
+            comma=,
+        else
+            printf '  %-20s PID=%s  %s\n' "$service" "${pid:--}" "$check"
+        fi
+    done
+    if [ "$STATUS_FORMAT" = json ]; then printf ']\n'; fi
+    if [ "$action" = health ] && [ "$reported" -eq 0 ]; then return 1; fi
+    return "$failed"
+}
+
+render_services() {
+    if [ "$STATUS_FORMAT" = json ] || [ "$1" = health ]; then report_services "$1"; return $?; fi
+    refresh_status_snapshot || return 1
+    list_services
+}
+
 format_duration() {
     local total_seconds=$1
     local days=0
@@ -602,7 +764,7 @@ get_start_time_and_duration() {
     if command -v ps >/dev/null 2>&1; then
         # 获取进程启动时间
         local start_time_raw
-        start_time_raw=$(LC_ALL=C ps -p "$service_pid" -o lstart= 2>/dev/null | sed 's/^[[:space:]]*//')
+        start_time_raw=$(snapshot_field "$service_pid" 4 | sed 's/^[[:space:]]*//')
         if [ -n "$start_time_raw" ]; then
             local formatted_start_time
             local start_timestamp=""
@@ -639,7 +801,7 @@ get_start_time_and_duration() {
                 echo "$formatted_start_time|$total_seconds|$duration_str"
             else
                 # 如果时间戳转换失败，使用ps的etime作为备选方案
-                local elapsed_time=$(ps -p "$service_pid" -o etime= 2>/dev/null)
+                local elapsed_time=$(snapshot_field "$service_pid" 5)
                 if [ -n "$elapsed_time" ]; then
                     # 解析 elapsed_time 格式 (可能为 dd-hh:mm:ss, hh:mm:ss, mm:ss, 或 dd 天)
                     local days=0
@@ -750,7 +912,7 @@ list_services() {
     # 检查部署目录中实际存在的服务。若已有依赖顺序文件，则以配置为准，
     # 避免历史部署目录（如 admin/gateway/task）污染状态列表。
     local actual_services=()
-    if [ -z "$dependency_file" ] && [ -d "$SERVICES_BASE_DIR" ]; then
+    if [ "$DEV_STATUS" = false ] && [ -z "$dependency_file" ] && [ -d "$SERVICES_BASE_DIR" ]; then
         for item in "$SERVICES_BASE_DIR"/*/; do
             if [ -d "$item" ]; then
                 local service_name=$(basename "$item")
@@ -1111,7 +1273,7 @@ start_services() {
         fi
         
         log_info "启动服务: $service"
-        if run_service_with_timeout 120 "$start_script"; then
+        if run_service_with_timeout 120 "$start_script" </dev/null; then
             log_info "服务 $service 启动命令已发送"
         else
             log_error "服务 $service 启动失败或超时（120s）"
@@ -1187,17 +1349,65 @@ stop_services() {
 }
 
 # 主函数
+# 各脚本独立分发。锁位于服务目录之外，目录切换、强制重启和回滚期间由调用方持有。
+OWNED_SERVICE_LOCKS=()
+release_service_locks() {
+    local path
+    for path in ${OWNED_SERVICE_LOCKS[@]+"${OWNED_SERVICE_LOCKS[@]}"}; do
+        [ "$(cat "$path/pid" 2>/dev/null || true)" = "$$" ] || continue
+        rm -f -- "$path/pid" && rmdir -- "$path" 2>/dev/null || true
+    done
+    OWNED_SERVICE_LOCKS=()
+}
+
+acquire_service_lock() {
+    local root name path owner
+    [ -n "$1" ] && [ "$1" != / ] || return 1
+    root=$(cd "$(dirname "${1%/}")" && pwd -P) || return 1
+    name=${1%/}; name=${name##*/}
+    [[ -n "$name" && "$name" != . && "$name" != .. && "$name" != *$'\n'* ]] || return 1
+    path="$root/.deploy-locks/$name"
+    if [ -n "${SERVICE_LOCK_OWNER:-}" ] && [[ "$SERVICE_LOCK_OWNER" =~ ^[0-9]+$ ]] &&
+        [ "$(cat "$path/pid" 2>/dev/null || true)" = "$SERVICE_LOCK_OWNER" ] && kill -0 "$SERVICE_LOCK_OWNER" 2>/dev/null; then
+        return 0
+    fi
+    [ ! -L "$root/.deploy-locks" ] || { echo '拒绝使用软链接锁目录' >&2; return 1; }
+    mkdir -p "$root/.deploy-locks" || return 1
+    if ! mkdir "$path" 2>/dev/null; then
+        owner=$(cat "$path/pid" 2>/dev/null || true)
+        printf '服务 %s 正在启停或发布，或有遗留锁（PID=%s），请先核实：%s\n' "$name" "${owner:-未知}" "$path" >&2
+        return 1
+    fi
+    if ! printf '%s\n' "$$" > "$path/pid"; then rmdir "$path" 2>/dev/null || true; return 1; fi
+    OWNED_SERVICE_LOCKS+=("$path")
+    export SERVICE_LOCK_OWNER=$$
+}
+
+trap release_service_locks EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 main() {
+    local EXPLICIT_SCOPE=false INITIAL_STATUS_BASE=$SERVICES_BASE_DIR
     init_default_scope "$@"
 
     # 参数解析
     local services_base_dir="$SERVICES_BASE_DIR"
     local command="list"
+    if [ -n "$DEFAULT_SERVICE_SCOPE" ]; then services_base_dir="$SERVICES_BASE_DIR"; fi
     local command_args=()
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
+            -n|--app-name)
+                [[ "$#" -ge 2 && -n "$2" && "$2" != -* ]] || die '缺少应用名'
+                [ -z "$STATUS_MODULE" ] || die "不能重复指定应用名"
+                STATUS_MODULE=$2; shift 2 ;;
+            --format=*) STATUS_FORMAT=${1#*=}; shift ;;
+            --format) [ "$#" -ge 2 ] || die '缺少输出格式'; STATUS_FORMAT=$2; shift 2 ;;
             -d|--base-dir)
+                DEFAULT_SERVICE_SCOPE=""
+                EXPLICIT_SCOPE=true
                 services_base_dir="$2"
                 SERVICES_BASE_DIR="$services_base_dir"
                 shift 2
@@ -1248,18 +1458,50 @@ main() {
     done
     
     # --watch 模式：循环刷新列表
+    case "$STATUS_FORMAT" in table|json) ;; *) die '输出格式仅支持 table 或 json' ;; esac
+    if [ "$STATUS_FORMAT" = json ] && [ "$SHOW_DETAILS" = true ]; then die "JSON 不支持 --details"; fi
+    if [ "$STATUS_FORMAT" = json ]; then SHOW_COLOR=false; fi
+    if [ "$STATUS_FORMAT" = json ] && [ "$SORT_BY" != index ]; then die "JSON 使用服务依赖顺序，不支持 --sort-by"; fi
+    if [ "$command" != list ] && [ "$command" != health ]; then
+        if [ -n "$STATUS_MODULE" ]; then
+            [[ "$STATUS_MODULE" =~ ^[A-Za-z0-9_-][A-Za-z0-9_.-]*$ && ! "$STATUS_MODULE" =~ ^[0-9]+$ ]] || die '启停需要明确的部署服务名'
+            [ "${#command_args[@]}" -eq 0 ] || die '应用名和位置参数不能混用'
+            if [ -f "$CURRENT_DIR/pom.xml" ] && [ "$EXPLICIT_SCOPE" = false ]; then die '开发模式启停请使用 start.sh 或 stop.sh'; fi
+            command_args=("$STATUS_MODULE")
+            STATUS_MODULE=""
+        fi
+        [ -z "$STATUS_MODULE" ] && [ "$STATUS_FORMAT" = table ] && [ -z "$WATCH_INTERVAL" ] || die '模块、JSON 和刷新参数仅适用于 list 或 health'
+    elif [ -f "$CURRENT_DIR/pom.xml" ] && [ "$SERVICES_BASE_DIR" = "$INITIAL_STATUS_BASE" ] && [ "$EXPLICIT_SCOPE" = false ]; then
+        DEV_STATUS=true
+        SERVICES_BASE_DIR=$(cd "$CURRENT_DIR" && pwd -P)
+        local module rel found=()
+        while IFS= read -r module; do
+            is_development_application "$module" || continue
+            rel=${module#"$SERVICES_BASE_DIR"/}
+            [ "$module" != "$SERVICES_BASE_DIR" ] || rel=.
+            [ -z "$STATUS_MODULE" ] || [ "$rel" = "$STATUS_MODULE" ] || [ "${module##*/}" = "$STATUS_MODULE" ] || continue
+            [[ "$rel" =~ ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$ ]] || die '模块路径包含不支持的字符'
+            found+=("$rel")
+        done < <(development_pom_dirs "$SERVICES_BASE_DIR" | awk '!seen[$0]++')
+        [ "${#found[@]}" -gt 0 ] || die '未找到可启动模块'
+        if [ -n "$STATUS_MODULE" ] && [ "${#found[@]}" -ne 1 ]; then die '模块名称不唯一，请指定相对路径'; fi
+        DEV_MODULES="${found[*]}"
+    elif [ -n "$STATUS_MODULE" ]; then
+        [[ "$STATUS_MODULE" =~ ^[A-Za-z0-9_-][A-Za-z0-9_.-]*$ ]] || die '无效应用名'
+        [ -d "$SERVICES_BASE_DIR/$STATUS_MODULE" ] || die '服务目录不存在'
+        DEFAULT_SERVICE_SCOPE="$STATUS_MODULE"
+    fi
     if [ -n "$WATCH_INTERVAL" ]; then
         while true; do
-            clear 2>/dev/null || printf "\n"
-            list_services
+            if [ "$STATUS_FORMAT" != json ]; then clear 2>/dev/null || printf "\n"; fi
+            render_services "$command" || { [ "$command" = health ] || return 1; }
             sleep "$WATCH_INTERVAL"
         done
-        exit 0
     fi
 
     case "$command" in
         list)
-            list_services
+            render_services list
             ;;
         start)
             if [ ! -d "$services_base_dir" ]; then
@@ -1293,40 +1535,16 @@ main() {
             local restart_list
             restart_list=$(parse_service_list "${command_args[@]}")
             log_info "重启服务: $restart_list"
+            local lock_target
+            for lock_target in $restart_list; do
+                [[ "$lock_target" =~ ^[A-Za-z0-9_-][A-Za-z0-9_.-]*$ ]] || die '无效服务名'
+                acquire_service_lock "$SERVICES_BASE_DIR/$lock_target" || return 1
+            done
             stop_services $restart_list
             sleep 2
             start_services $restart_list
             ;;
-        health)
-            local health_ok=true
-            local dependency_file
-            dependency_file=$(get_dependency_file)
-            local service_array=()
-            if [ -n "$dependency_file" ]; then
-                read -ra service_array <<< "$(get_service_list "config")"
-            else
-                read -ra service_array <<< "$(get_service_list "auto")"
-            fi
-            for service in "${service_array[@]+"${service_array[@]}"}"; do
-                local pid=$(get_pid "$service")
-                if [ -z "$pid" ]; then
-                    printf "  ❌ %-20s 未运行\n" "$service"
-                    health_ok=false
-                    continue
-                fi
-                local ports=$(get_ports "$service" "$pid")
-                local port=$(echo "$ports" | cut -d',' -f1)
-                if [ -n "$port" ] && curl -s --max-time 3 "http://localhost:$port/actuator/health" 2>/dev/null | grep -q '"status":"UP"'; then
-                    printf "  ✅ %-20s :%s  UP\n" "$service" "$port"
-                elif [ -n "$port" ]; then
-                    printf "  ⚠️  %-20s :%s  端口可达但健康检查失败\n" "$service" "$port"
-                    health_ok=false
-                else
-                    printf "  ❓ %-20s PID=%s 无端口\n" "$service" "$pid"
-                fi
-            done
-            [ "$health_ok" = true ] && log_info "所有服务健康检查通过" || die "部分服务健康检查未通过"
-            ;;
+        health) render_services health ;;
         *)
             die "未知命令: ${command}。使用 -h 查看帮助。"
             ;;

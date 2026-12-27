@@ -21,14 +21,21 @@ DEVELOPMENT_MODULE=""
 DEVELOPMENT_MODE=false
 BUILD_PROJECT_DIR=""
 DEVELOPMENT_JAR=""
+FOREGROUND=auto
+START_ALL=false
+QUIET_START=false
 SKIP_DEVELOPMENT_SELECTION=false
 resolve_start_directory() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --base-dir) [[ $# -ge 2 ]] || { echo '--base-dir 需要目录' >&2; return 1; }; BASE_DIR="$2"; shift 2 ;;
-            -m|--module) [[ $# -ge 2 ]] || { echo '--module 需要模块名' >&2; return 1; }; DEVELOPMENT_MODULE="$2"; shift 2 ;;
+            -n|--app-name) [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || { echo '--app-name 需要应用名；静默启动请用 -q/--no-startup-log' >&2; return 1; }; [ -z "$DEVELOPMENT_MODULE" ] || { echo "不能重复指定应用名" >&2; return 2; }; DEVELOPMENT_MODULE="$2"; shift 2 ;;
             -j|--jvm-opts|-t|--timeout|-p|--debug-port|--skywalking-backend|--skywalking-log-level|--skywalking-opts|--log-context) [[ $# -ge 2 ]] || return 1; shift 2 ;;
-            --all|-h|--help) SKIP_DEVELOPMENT_SELECTION=true; shift ;;
+            --all) START_ALL=true; SKIP_DEVELOPMENT_SELECTION=true; shift ;;
+            -c|--console) [ "$FOREGROUND" != false ] || { echo '不能同时指定 --console 和 --background' >&2; return 2; }; FOREGROUND=true; shift ;;
+            -b|--background) [ "$FOREGROUND" != true ] || { echo '不能同时指定 --console 和 --background' >&2; return 2; }; FOREGROUND=false; shift ;;
+            -q|--no-startup-log) QUIET_START=true; shift ;;
+            -h|--help) SKIP_DEVELOPMENT_SELECTION=true; shift ;;
             *) shift ;;
         esac
     done
@@ -60,7 +67,7 @@ select_start_candidate() {
     local labels=("$@")
     if [ "$count" -eq 1 ]; then printf '0\n'; return 0; fi
     if [ ! -t 0 ] || [ ! -t 2 ] || [ "${TERM:-dumb}" = dumb ]; then
-        printf '存在多个可启动候选，请使用 -m 指定模块或在交互终端选择：\n' >&2
+        printf '存在多个可启动候选，请使用 -n 指定模块或在交互终端选择：\n' >&2
         printf '  %s\n' "$@" >&2
         return 1
     fi
@@ -184,6 +191,11 @@ resolve_development_module() {
     BASE_DIR=${modules[selected]}; DEVELOPMENT_JAR=${jars[selected]}
 }
 resolve_start_directory "$@"
+if [ "$START_ALL" = true ] && [ -n "$DEVELOPMENT_MODULE" ]; then echo '--all 和 --app-name 不能同时使用' >&2; exit 2; fi
+if [ "$FOREGROUND" = true ] && { [ "$START_ALL" = true ] || [ "$QUIET_START" = true ]; }; then
+    echo '前台启动只支持单个应用，不能与 --all 或 --no-startup-log 同用' >&2
+    exit 2
+fi
 BASE_DIR=$(cd "$BASE_DIR" && pwd -P) || { echo '应用目录不存在' >&2; exit 1; }
 if [ "${CURRENT_DIR##*/}" != bin ] && [ -f "$BASE_DIR/pom.xml" ]; then
     DEVELOPMENT_MODE=true
@@ -191,7 +203,12 @@ if [ "${CURRENT_DIR##*/}" != bin ] && [ -f "$BASE_DIR/pom.xml" ]; then
     # 帮助和批量部署不要求选择开发模块。
     if [ "$SKIP_DEVELOPMENT_SELECTION" = false ]; then resolve_development_module || exit 1; fi
 elif [ -n "$DEVELOPMENT_MODULE" ]; then
-    echo '--module 仅用于存在 pom.xml 的开发模式' >&2; exit 1
+    [[ "$DEVELOPMENT_MODULE" =~ ^[A-Za-z0-9_-][A-Za-z0-9_.-]*$ ]] || { echo '部署应用名无效' >&2; exit 2; }
+    if [ "${BASE_DIR##*/}" != "$DEVELOPMENT_MODULE" ]; then
+        destination="$BASE_DIR/$DEVELOPMENT_MODULE"
+        [ -d "$destination/lib" ] && [ ! -L "$destination" ] || { echo '请使用 --base-dir 指定包含应用的部署根目录' >&2; exit 2; }
+        BASE_DIR=$destination
+    fi
 fi
 if [ -d "$BASE_DIR/lib" ] || [ "$(basename "$CURRENT_DIR")" = bin ]; then
     SERVICES_BASE_DIR="${SERVICES_BASE_DIR:-${BASE_DIR%/*}}"
@@ -223,76 +240,62 @@ if [ -f "${BASE_DIR}/.env" ]; then
     set +a
 fi
 
+if [ "${NO_STARTUP_LOG:-}" = true ]; then QUIET_START=true; fi
+if [ "$FOREGROUND" = true ] && [ "$QUIET_START" = true ]; then
+    echo '前台启动不能关闭启动日志' >&2
+    exit 2
+fi
+if [ "$FOREGROUND" = auto ]; then
+    FOREGROUND=false
+    if [ "$DEVELOPMENT_MODE" = true ] && [ "$START_ALL" = false ] && [ "$QUIET_START" = false ] && [[ -t 0 && -t 1 ]]; then
+        FOREGROUND=true
+    fi
+fi
+
 # --- 文件描述符限制检测与自动提升 ---
 # macOS 默认 256 过低，导致 Dubbo/Nacos/MySQL/WebSocket 等连接密集型服务 FD 耗尽后出现
 # NoRouteToHostException、连接被强制关闭等异常。此处在启动前统一检测并尝试提升。
 readonly DEFAULT_MAX_OPEN_FILES=65536
 readonly MAX_OPEN_FILES="${MAX_OPEN_FILES:-${DEFAULT_MAX_OPEN_FILES}}"
 ensure_file_descriptor_limit() {
-    local current_limit
-    current_limit=$(ulimit -n 2>/dev/null || echo 0)
-
-    # 已经满足要求则直接返回
-    if [ "${current_limit}" -ge "${MAX_OPEN_FILES}" ]; then
+    local soft hard
+    [[ "$MAX_OPEN_FILES" =~ ^[1-9][0-9]{0,9}$ ]] || die 'MAX_OPEN_FILES 必须为正整数（最多 10 位）'
+    soft=$(ulimit -Sn 2>/dev/null || echo unknown)
+    if [ "$soft" = unlimited ] || { [[ "$soft" =~ ^[0-9]+$ ]] && [ "$soft" -ge "$MAX_OPEN_FILES" ]; }; then
         return 0
     fi
 
-    log_warn "当前文件描述符限制 ${current_limit} 低于推荐值 ${MAX_OPEN_FILES}，尝试提升..."
-
-    # 尝试通过 ulimit 提升（用户权限内）
-    if ulimit -n "${MAX_OPEN_FILES}" 2>/dev/null; then
-        local new_limit
-        new_limit=$(ulimit -n 2>/dev/null || echo 0)
-        if [ "${new_limit}" -ge "${MAX_OPEN_FILES}" ]; then
-            log_info "文件描述符限制已提升: ${current_limit} -> ${new_limit}"
-            return 0
-        fi
+    # 只提升当前进程及其子进程的软限制，不降低继承的硬上限，也不修改宿主机。
+    if ulimit -Sn "$MAX_OPEN_FILES" 2>/dev/null; then return 0; fi
+    hard=$(ulimit -Hn 2>/dev/null || echo unknown)
+    if [[ "$hard" =~ ^[0-9]+$ ]] && [ "$hard" -gt 0 ] && [ "$hard" -lt "$MAX_OPEN_FILES" ]; then
+        ulimit -Sn "$hard" 2>/dev/null || true
     fi
-
-    # ulimit 提升失败，可能是 macOS 受 launchctl 硬上限约束
-    local hard_limit
-    hard_limit=$(ulimit -Hn 2>/dev/null || echo 0)
-    if [ "${hard_limit}" -gt 0 ] && [ "${hard_limit}" -lt "${MAX_OPEN_FILES}" ]; then
-        log_warn "系统硬上限为 ${hard_limit}，无法通过 ulimit 提升到 ${MAX_OPEN_FILES}"
-        print_fd_persistent_instructions
-        # 退而求其次，提升到硬上限
-        if ulimit -n "${hard_limit}" 2>/dev/null; then
-            log_warn "已临时提升到硬上限 ${hard_limit}，建议按上述提示永久提升"
-        else
-            log_error "文件描述符提升失败，当前服务可能因 FD 不足而异常退出"
-        fi
-        return 0
-    fi
-
-    # 硬上限足够但 ulimit 仍失败（少见，通常是 PAM/limits.conf 约束软限制）
-    log_error "文件描述符提升失败，当前=${current_limit}，目标=${MAX_OPEN_FILES}，硬上限=${hard_limit}"
-    print_fd_persistent_instructions
+    soft=$(ulimit -Sn 2>/dev/null || echo unknown)
+    log_warn "文件描述符限制未达目标：当前软限制=${soft}，硬限制=${hard}，目标=${MAX_OPEN_FILES}；按现有限制继续启动。"
+    print_fd_persistent_instructions "$hard"
 }
 
-# 输出当前系统对应的文件描述符限制持久化命令
 print_fd_persistent_instructions() {
-    local os_name
-    os_name=$(uname -s)
-    if [[ "${os_name}" == "Darwin" ]]; then
-        log_warn "macOS 可通过以下方式永久提升（需重启终端或重新登录生效）："
-        log_warn "  sudo launchctl limit maxfiles ${MAX_OPEN_FILES} unlimited"
-        log_warn "  并在 /etc/sysctl.conf 添加：kern.maxfiles=${MAX_OPEN_FILES} 和 kern.maxfilesperproc=${MAX_OPEN_FILES}"
-    elif [[ "${os_name}" == "Linux" ]]; then
-        log_warn "Linux 可通过以下方式永久提升（需重新登录或重启服务生效）："
-        log_warn "  1) /etc/security/limits.conf 添加："
-        log_warn "     *  soft  nofile  ${MAX_OPEN_FILES}"
-        log_warn "     *  hard  nofile  ${MAX_OPEN_FILES}"
-        log_warn "  2) /etc/pam.d/login 确保包含：session required pam_limits.so"
-        if command -v systemctl >/dev/null 2>&1 && systemctl list-units --type=service 2>/dev/null | grep -q "${APP_NAME}"; then
-            log_warn "  3) 当前服务以 systemd 管理时，在 service 单元 [Service] 段添加："
-            log_warn "     LimitNOFILE=${MAX_OPEN_FILES}"
-            log_warn "     修改后执行：sudo systemctl daemon-reload && sudo systemctl restart ${APP_NAME}"
-        else
-            log_warn "  3) 若服务由 systemd 管理，在 service 单元 [Service] 段添加：LimitNOFILE=${MAX_OPEN_FILES}"
-        fi
-    else
-        log_warn "未知系统 ${os_name}，请参考系统文档提升文件描述符限制"
-    fi
+    local hard=$1
+    printf '可复制以下命令检查当前终端的软、硬限制：\nulimit -Sn; ulimit -Hn\n' >&2
+    case "$(uname -s)" in
+        Darwin)
+            printf '检查 macOS 会话和内核上限：\nlaunchctl limit maxfiles; sysctl kern.maxfilesperproc kern.maxfiles\n' >&2
+            if [[ "$hard" =~ ^[0-9]+$ ]] && [ "$hard" -lt "$MAX_OPEN_FILES" ]; then
+                printf '仅当 launchd 软硬上限都不足且内核允许时，管理员可临时提升（影响新进程，非永久设置）：\nsudo launchctl limit maxfiles %s %s\n' "$MAX_OPEN_FILES" "$MAX_OPEN_FILES" >&2
+            fi
+            ;;
+        Linux)
+            if [[ "$hard" =~ ^[0-9]+$ ]] && [ "$hard" -lt "$MAX_OPEN_FILES" ]; then
+                printf '若登录硬限制不足，可为当前用户配置 PAM 限制，重新登录后验证：\n' >&2
+                printf 'printf "%%s - nofile %s\\n" "$(id -un)" | sudo tee -a /etc/security/limits.d/90-"$(id -un)"-nofile.conf\n' "$MAX_OPEN_FILES" >&2
+            fi
+            printf 'systemd 服务请单独在服务的 [Service] 中设置 LimitNOFILE=%s。\n' "$MAX_OPEN_FILES" >&2
+            ;;
+    esac
+    printf '硬限制允许时，当前终端执行：\nulimit -Sn %s\n' "$MAX_OPEN_FILES" >&2
+    printf '若需每次打开终端自动生效，可将上一行加入对应的 ~/.zshrc 或 ~/.bashrc。\n' >&2
 }
 
 readonly DEFAULT_STARTUP_TIMEOUT=30
@@ -353,19 +356,23 @@ show_help() {
 用法: $0 [选项]
 
 开发模式：单个可启动应用自动选择；多个应用/JAR 在交互终端显示选择列表。
+交互开发单应用默认前台；部署、批量、非交互或静默启动默认后台。
 
 选项:
   -f, --force                 强制重启（如果应用已在运行，则先停止再启动）
+  -c, --console              单应用前台运行，Ctrl+C 停止，控制台实时输出，不做后台就绪检查
+  READY_MODE=process|tcp|http  后台就绪探测，配合 READY_PORT 或 READY_URL；默认沿用日志与端口判断
+  -b, --background            后台运行，执行启动与稳定性检查
   -j, --jvm-opts <opts>        指定JVM选项，默认"$DEFAULT_JVM_OPTS"
   -t, --timeout <秒>           启动超时时间，默认为${DEFAULT_STARTUP_TIMEOUT}秒
   -p, --debug-port <端口>      调试端口，默认为$DEFAULT_DEBUG_PORT
   --base-dir <目录>            指定当前应用目录
-  -m, --module <模块路径>     开发模式选择含 mainClass 的 Maven 模块
+  -n, --app-name <应用名>     开发模式按应用名或模块路径选择；部署模式选择当前目录下的服务
   --skywalking                 启用 SkyWalking Agent
   --skywalking-backend <地址>   显式指定 SkyWalking 后端，优先于自动探测
   --skywalking-log-level <级别> 指定应用日志上报到 SkyWalking 的级别，默认 OFF
   --skywalking-opts <opts>     追加 SkyWalking/JVM 代理选项
-  --no-startup-log             启动过程中不输出应用日志，只显示等待进度条，但启动失败时仍会输出异常日志
+  -q, --no-startup-log             启动过程中不输出应用日志，只显示等待进度条，但启动失败时仍会输出异常日志
   --log-context <行数>          指定异常日志输出的上下文行数，默认为${DEFAULT_LOG_CONTEXT}
   --debug                      启用调试模式
   -h, --help                   显示此帮助信息
@@ -400,16 +407,43 @@ show_help() {
 EOF
 }
 # 脚本退出时运行的清理函数
-cleanup() {
-    # 由于使用了进程替换，tail -f 会自动终止，这里不需要额外处理
-    # 可以在此添加其他必要的清理逻辑
-    return
+# 各脚本独立分发。锁位于服务目录之外，目录切换、强制重启和回滚期间由调用方持有。
+OWNED_SERVICE_LOCKS=()
+release_service_locks() {
+    local path
+    for path in ${OWNED_SERVICE_LOCKS[@]+"${OWNED_SERVICE_LOCKS[@]}"}; do
+        [ "$(cat "$path/pid" 2>/dev/null || true)" = "$$" ] || continue
+        rm -f -- "$path/pid" && rmdir -- "$path" 2>/dev/null || true
+    done
+    OWNED_SERVICE_LOCKS=()
 }
 
-# 设置信号处理
-trap cleanup EXIT INT TERM
+acquire_service_lock() {
+    local root name path owner
+    [ -n "$1" ] && [ "$1" != / ] || return 1
+    root=$(cd "$(dirname "${1%/}")" && pwd -P) || return 1
+    name=${1%/}; name=${name##*/}
+    [[ -n "$name" && "$name" != . && "$name" != .. && "$name" != *$'\n'* ]] || return 1
+    path="$root/.deploy-locks/$name"
+    if [ -n "${SERVICE_LOCK_OWNER:-}" ] && [[ "$SERVICE_LOCK_OWNER" =~ ^[0-9]+$ ]] &&
+        [ "$(cat "$path/pid" 2>/dev/null || true)" = "$SERVICE_LOCK_OWNER" ] && kill -0 "$SERVICE_LOCK_OWNER" 2>/dev/null; then
+        return 0
+    fi
+    [ ! -L "$root/.deploy-locks" ] || { echo '拒绝使用软链接锁目录' >&2; return 1; }
+    mkdir -p "$root/.deploy-locks" || return 1
+    if ! mkdir "$path" 2>/dev/null; then
+        owner=$(cat "$path/pid" 2>/dev/null || true)
+        printf '服务 %s 正在启停或发布，或有遗留锁（PID=%s），请先核实：%s\n' "$name" "${owner:-未知}" "$path" >&2
+        return 1
+    fi
+    if ! printf '%s\n' "$$" > "$path/pid"; then rmdir "$path" 2>/dev/null || true; return 1; fi
+    OWNED_SERVICE_LOCKS+=("$path")
+    export SERVICE_LOCK_OWNER=$$
+}
 
-# 检查并创建必要目录
+trap release_service_locks EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 setup_directories() {
     if [ ! -d "$LOG_DIR" ]; then
         mkdir -p "$LOG_DIR" || die "无法创建日志目录: $LOG_DIR"
@@ -1053,7 +1087,7 @@ wait_for_startup_stability() {
             new_content=$(tail -c "+$((last_size + 1))" "$LOG_FILE")
 
             if [ "$show_logs" = true ]; then
-                echo -n "$new_content"
+                printf '%s\n' "$new_content"
             fi
 
             local error_line
@@ -1080,11 +1114,47 @@ start_application() {
     local java_bin="${3:-java}"
     local detached_env=(env BUILD_ID=dontKillMe JENKINS_NODE_COOKIE=dontKillMe)
 
-    log_info "启动${APP_NAME}: $java_bin $jvm_opts -jar $jar_file "
-    log_info "日志文件: $LOG_FILE"
-
+    local mode=后台
+    unset SERVICE_LOCK_OWNER
+    [ "$FOREGROUND" != true ] || mode=前台
+    log_info "启动 ${APP_NAME}（${mode}）: ${jar_file#"$BASE_DIR"/}"
+    if [ "${DEBUG_MODE:-}" = debug ] || [ "${debug_mode:-}" = true ]; then
+        # 不回显参数值，兼容密码、带凭据的 URL 和任意自定义代理参数。
+        local flag names=""
+        local -a jvm_flags=()
+        read -r -a jvm_flags <<< "$jvm_opts" || true
+        for flag in ${jvm_flags[@]+"${jvm_flags[@]}"}; do
+            case "$flag" in -D*=*) flag=${flag%%=*}; [[ "$flag" =~ ^-D[A-Za-z0-9_.-]+$ ]] || continue; names="$names $flag=***" ;; esac
+        done
+        log_info "Java: ${java_bin}；仅列出属性名，参数值已隐藏:$names"
+    fi
     # 切换到应用目录
     cd "$BASE_DIR" || die "无法切换到应用目录: $BASE_DIR"
+
+    if [ "$FOREGROUND" = true ]; then
+        log_info "前台运行 ${APP_NAME}，按 Ctrl+C 停止"
+        # 保留终端输入和输出；由脚本等待 JVM，转发信号并回收本次 PID 文件。
+        # shellcheck disable=SC2086
+        "$java_bin" $jvm_opts -jar "$jar_file" <&0 &
+        local app_pid=$! status=0 interrupted=0
+        trap 'interrupted=130; kill -TERM "$app_pid" 2>/dev/null || true' INT
+        trap 'interrupted=143; kill -TERM "$app_pid" 2>/dev/null || true' TERM
+        if ! printf '%s\n' "$app_pid" > "$PID_FILE"; then
+            kill -TERM "$app_pid" 2>/dev/null || true
+            wait "$app_pid" 2>/dev/null || true
+            die "无法记录前台应用 PID"
+        fi
+        release_service_locks
+        wait "$app_pid" || status=$?
+        if [ "$interrupted" -ne 0 ]; then
+            wait "$app_pid" 2>/dev/null || true
+            status=$interrupted
+        fi
+        trap - INT TERM
+        if [ "$(cat "$PID_FILE" 2>/dev/null)" = "$app_pid" ]; then rm -f -- "$PID_FILE"; fi
+        exit "$status"
+    fi
+    log_info "日志文件: $LOG_FILE"
 
     # 启动应用。优先脱离当前会话，避免远程部署 SSH 会话结束时误杀 Java 进程。
     if command -v setsid >/dev/null 2>&1; then
@@ -1108,8 +1178,44 @@ start_application() {
 }
 
 # 检查启动状态
+# READY_MODE=process|tcp|http；HTTP 对 Actuator 检查顶层 status，普通端点接受 2xx。
+probe_service() {
+    local mode=$1 endpoint=$2 seconds=${3:-3} response code body
+    case "$mode" in
+        process) return 0 ;; # 调用方已验证 PID 归属和存活
+        tcp)
+            command -v nc >/dev/null 2>&1 || { echo 'TCP 探测需要 nc' >&2; return 2; }
+            [[ "$endpoint" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$endpoint" -le 65535 ] || return 2
+            nc -z -w "$seconds" 127.0.0.1 "$endpoint" >/dev/null 2>&1 ;;
+        http)
+            command -v curl >/dev/null 2>&1 || { echo 'HTTP 探测需要 curl' >&2; return 2; }
+            [[ "$endpoint" =~ ^https?://[^[:space:]]+$ ]] || return 2
+            response=$(curl -sS --connect-timeout "$seconds" --max-time "$seconds" -w '\n%{http_code}' "$endpoint" 2>/dev/null) || return 1
+            code=${response##*$'\n'}
+            [[ "$code" =~ ^2[0-9][0-9]$ ]] || return 1
+            body=${response%$'\n'*}
+            case "${endpoint%%\?*}" in
+                */actuator/health|*/actuator/health/*) ;;
+                *) [[ "$body" =~ ^[[:space:]]*\{ ]] || return 0 ;;
+            esac
+            if command -v jq >/dev/null 2>&1; then
+                printf '%s' "$body" | jq -es 'length == 1 and (.[0] | type == "object" and .status == "UP")' >/dev/null 2>&1
+            elif command -v python3 >/dev/null 2>&1; then
+                printf '%s' "$body" | python3 -c 'import sys,json; v=json.load(sys.stdin); sys.exit(not isinstance(v,dict) or v.get("status")!="UP")' 2>/dev/null
+            else
+                echo 'JSON 健康检查需要 jq 或 python3' >&2; return 2
+            fi ;;
+        *) echo 'READY_MODE 仅支持 process、tcp、http' >&2; return 2 ;;
+    esac
+}
+
 check_startup_status() {
     local timeout=$1
+    local probe_target=""
+    case "${READY_MODE:-}" in
+        http) probe_target=${READY_URL:-http://127.0.0.1:${READY_PORT:-}/actuator/health} ;;
+        tcp) probe_target=${READY_PORT:-} ;;
+    esac
     local show_logs=$2 # true 显示日志, false 显示进度条
     local log_start_size=${3:-}
 
@@ -1163,7 +1269,7 @@ check_startup_status() {
             new_content=$(tail -c "+$((last_size + 1))" "$LOG_FILE")
             
             if [ "$show_logs" = true ]; then
-                echo -n "$new_content"
+                printf '%s\n' "$new_content"
             fi
 
             # 本次启动窗口内，关键启动错误优先于成功关键字判定，避免 listener/container 失败被误判为启动成功。
@@ -1183,7 +1289,7 @@ check_startup_status() {
             local success_line
             success_line=$(echo "$new_content" | awk -v keywords="$success_keywords" '$0 ~ keywords { print $0; exit; }')
             
-            if [ -n "$success_line" ]; then
+            if [ -z "${READY_MODE:-}" ] && [ -n "$success_line" ]; then
                 if [ "$show_logs" = false ]; then
                     # 结束进度条并换行
                     show_progress "$timeout" "启动成功"
@@ -1202,7 +1308,7 @@ check_startup_status() {
                         return 1
                     fi
                 else
-                    log_warn "未检测到服务监听任何端口，跳过端口检查。" >&2
+                    log_info "未检测到监听端口，仅检查进程与启动日志。" >&2
                     wait_for_startup_stability "$pid" "$current_size" "$log_start_size" "$start_ts" "$show_logs"
                     return $?
                 fi
@@ -1211,11 +1317,23 @@ check_startup_status() {
             last_size=$current_size
         fi
 
+        if [ -n "${READY_MODE:-}" ] && { [ "$READY_MODE" != process ] || [ -n "${success_line:-}" ]; }; then
+            local probe_status=0
+            probe_service "$READY_MODE" "$probe_target" 2 || probe_status=$?
+            if [ "$probe_status" -eq 0 ]; then
+                [ "$show_logs" = true ] || printf '\n' >&2
+                wait_for_startup_stability "$pid" "$current_size" "$log_start_size" "$start_ts" "$show_logs" || return 1
+                kill -0 "$pid" 2>/dev/null && probe_service "$READY_MODE" "$probe_target" 2
+                return $?
+            fi
+            if [ "$probe_status" -eq 2 ]; then log_error '就绪探针配置或工具无效'; return 1; fi
+        fi
         sleep 1
         elapsed=$((elapsed + 1))
     done
 
     if [ "$show_logs" = false ]; then echo >&2; fi 
+    if [ -n "${READY_MODE:-}" ]; then log_error "就绪探测超时: $READY_MODE"; return 1; fi
     log_warn "服务 $APP_NAME 启动日志监听超时 (${timeout}秒)！" >&2
     log_info "将进行最终状态检查 (进程和端口)..." >&2
 
@@ -1355,7 +1473,7 @@ batch_start_all_services() {
             if [ -f "$start_script_path" ]; then
                 log_info "准备启动服务: $service_name"
                 # 调用该服务自己的启动脚本，并传递所有额外参数
-                if ! (cd "$service_dir" && bash "$start_script_path" ${passthrough_args[@]+"${passthrough_args[@]}"}); then
+                if ! (cd "$service_dir" && bash "$start_script_path" --background ${passthrough_args[@]+"${passthrough_args[@]}"}); then
                     log_error "启动服务 $service_name 失败！"
                     overall_status=1
                     # 默认不使用 fail-fast，继续尝试启动其他服务
@@ -1383,18 +1501,10 @@ batch_start_all_services() {
 main() {
     # --- 1. 参数解析 ---
     local all_args=("$@")
-    local batch_mode=false
 
-    # 优先检查批量模式 --all
-    for arg in ${all_args[@]+"${all_args[@]}"}; do
-        if [[ "$arg" == "--all" ]]; then
-            batch_mode=true
-            break
-        fi
-    done
 
     # 如果是批量模式，则委托给批量启动函数
-    if [ "$batch_mode" = true ]; then
+    if [ "$START_ALL" = true ]; then
         if [[ -z ${SERVICE_DEPENDENCY_ORDER+x} ]]; then
             local service_order_file="${BASE_DIR}/.service-order.conf"
             [ -f "$service_order_file" ] || service_order_file="${SERVICES_BASE_DIR}/.service-order.conf"
@@ -1436,8 +1546,9 @@ main() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
             -f|--force) force_restart=true; shift 1 ;;
+            -c|--console|-b|--background) shift ;;
             --base-dir) shift 2 ;;
-            -m|--module) shift 2 ;;
+            -n|--app-name) shift 2 ;;
             -j|--jvm-opts) jvm_opts="$2"; shift 2 ;;
             -t|--timeout) startup_timeout="$2"; shift 2 ;;
             -p|--debug-port) debug_port="$2"; shift 2 ;;
@@ -1445,7 +1556,7 @@ main() {
             --skywalking-backend) export SKYWALKING_ENABLED=true SW_AGENT_COLLECTOR_BACKEND_SERVICES="$2"; shift 2 ;;
             --skywalking-log-level) export SKYWALKING_GRPC_LOG_LEVEL="$(echo "$2" | tr '[:lower:]' '[:upper:]')"; shift 2 ;;
             --skywalking-opts) skywalking_opts="$2"; export SKYWALKING_AGENT_OPTS="$2"; shift 2 ;;
-            -n|--no-startup-log) no_startup_log=true; shift 1 ;;
+            -q|--no-startup-log) no_startup_log=true; shift 1 ;;
             --log-context) context_lines="$2"; shift 2 ;;
             --debug) debug_mode=true; shift 1 ;;
             -h|--help) show_help; exit 0 ;;
@@ -1459,16 +1570,29 @@ main() {
     jar_file=$(find_jar_file) || die '无法确定可启动 JAR'
     ensure_file_descriptor_limit
     setup_directories
+    if [ "$FOREGROUND" = false ]; then
+        case "${READY_MODE:-}" in
+            ""|process) ;;
+            tcp|http)
+                if [ "$READY_MODE" = tcp ] || [ -z "${READY_URL:-}" ]; then
+                    [[ "${READY_PORT:-}" =~ ^[1-9][0-9]{0,4}$ && "$READY_PORT" -le 65535 ]] || die '请指定有效的 READY_PORT'
+                elif [[ ! "$READY_URL" =~ ^https?://[^[:space:]]+$ ]]; then die 'READY_URL 地址无效'; fi
+                if [ "$READY_MODE" = tcp ]; then command -v nc >/dev/null || die 'TCP 探测需要 nc'
+                else command -v curl >/dev/null || die 'HTTP 探测需要 curl'; fi ;;
+            *) die 'READY_MODE 应为 process、tcp 或 http' ;;
+        esac
+    fi
+    acquire_service_lock "$BASE_DIR" || exit 1
     check_if_running "$force_restart"
     # 启动前轮转历史控制台日志，避免跨重启累积成巨文件
-    rotate_log_file "$LOG_FILE"
+    if [ "$FOREGROUND" = false ]; then rotate_log_file "$LOG_FILE"; fi
     local java_bin
     java_bin=$(resolve_java_binary)
 
     local final_jvm_opts
     final_jvm_opts=$(build_jvm_opts "$jvm_opts" "$java_bin") || die '生成 JVM 参数失败'
-    local startup_log_offset
-    startup_log_offset=$(get_file_size "$LOG_FILE")
+    local startup_log_offset=0
+    if [ "$FOREGROUND" = false ]; then startup_log_offset=$(get_file_size "$LOG_FILE"); fi
 
     start_application "$jar_file" "$final_jvm_opts" "$java_bin" || die "启动应用失败"
 
@@ -1489,7 +1613,13 @@ main() {
             die "应用启动后验证失败"
         fi
     else
-        rm -f "$PID_FILE"
+        local launch_pid
+        launch_pid=$(cat "$PID_FILE" 2>/dev/null || true)
+        if [[ "$launch_pid" =~ ^[0-9]+$ ]] && kill -0 "$launch_pid" 2>/dev/null; then
+            log_warn "就绪未确认，进程仍存活，保留 PID 文件避免重复启动: $launch_pid"
+        else
+            rm -f "$PID_FILE"
+        fi
         die "应用启动失败"
     fi
 }

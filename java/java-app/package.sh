@@ -241,7 +241,7 @@ show_help() {
   -v, --verbose       详细输出模式，显示变更模块中的 Git 变更文件（相对路径）及实时构建输出
   -l, --list-modules  列出所有可用模块；配合 --format 输出可部署服务清单
   --gen-deps          扫描全部可部署模块并生成服务依赖顺序文件 (.service-order.conf)
-  --format=<format>   配合 --list-modules 使用，支持 table、tsv
+  --format=<format>   配合 --list-modules 使用，支持 table、tsv、deploy-tsv（末列为制品目录）
   -n, --dry-run       只显示将要执行的命令，不实际执行
   -h, --help         显示此帮助信息
 
@@ -687,8 +687,17 @@ list_available_modules() {
             done
             return $? ;;
         tsv) collect_selected_deployable_module_rows; return $? ;;
+        deploy-tsv)
+            # deploy.sh 使用构建器实际输出目录；普通 tsv 的 Helm 列保持不变。
+            collect_selected_deployable_module_rows | while IFS=$'\t' read -r order module_path service_name helm_key; do
+                local dir
+                dir=$(module_output_dir "$PROJECT_ROOT_DIR/$module_path") || return 1
+                [ "$BUILD_SYSTEM" != gradle ] || dir="$dir/package"
+                printf '%s\t%s\t%s\t%s\n' "$order" "$module_path" "$service_name" "$dir"
+            done
+            return $? ;;
         '') ;;
-        *) die "不支持的输出格式: ${output_format}。支持 table、tsv" ;;
+        *) die "不支持的输出格式: ${output_format}。支持 table、tsv、deploy-tsv" ;;
     esac
     modules=$(discover_modules) || return 1
     log_info "应用服务模块列表:"
@@ -881,12 +890,43 @@ collect_deployable_module_rows() {
 }
 
 # 预览构建命令
+explain_build_request() {
+    local plan_rows order path app helm checked=() affected_apps=()
+    plan_rows=$(collect_selected_deployable_module_rows) || return 1
+    while IFS=$'\t' read -r order path app helm; do
+        [ -n "$app" ] || continue
+        checked+=("$app")
+        if [ -n "$TARGET_MODULE" ] || [ "$BUILD_FORCE" = true ] || [ "$UPDATE_SNAPSHOTS" = true ] || [ "$ALL_SOURCE_MODULES_CHANGED" = true ] ||
+           array_contains "$path" ${DYNAMIC_CHANGED_MODULES[@]+"${DYNAMIC_CHANGED_MODULES[@]}"}; then
+            affected_apps+=("$app")
+        fi
+    done <<< "$plan_rows"
+    if [ "${#checked[@]}" -gt 0 ]; then
+        if [ "$BUILD_SYSTEM" = gradle ] && [ "${#DYNAMIC_CHANGED_MODULES[@]}" -gt 0 ] && [ -z "$TARGET_MODULE" ]; then
+            log_info "直接命中应用: ${affected_apps[*]:-无}；下游由 Gradle 任务图判断"
+        else
+            log_info "源码构建候选应用: ${affected_apps[*]:-无}"
+        fi
+        log_debug "校验归档输入: ${checked[*]}（运行脚本、依赖或资源变化也可能需要重新打包）"
+    fi
+    if [ -z "$TARGET_MODULE" ] && [ "${DYNAMIC_CHANGES_RESULT:-1}" = 0 ] && [ "$BUILD_FORCE" != true ]; then
+        log_debug '无直接变更；仍按部署包输入检查资源和启停脚本'
+    fi
+    [ "$BUILD_FORCE" != true ] || log_info '构建原因: 强制全量或显式清理'
+    [ "$UPDATE_SNAPSHOTS" != true ] || log_info '构建原因: 刷新依赖'
+    [ -z "$TARGET_MODULE" ] || log_info "指定模块: $TARGET_MODULE"
+    [ "$SKIP_TESTS" = true ] || log_info '构建原因: 执行测试'
+    [ "$INSTALL_MODE" != true ] || log_info '构建原因: 显式安装'
+    return 0
+}
+
 perform_dry_run() {
     PREVIEW_MODE=true
     setup_build_environment
     ensure_module_registry || return 1
     prepare_shared_build_switch
     if [ -z "$TARGET_MODULE" ]; then detect_changed_modules || return 1; fi
+    explain_build_request || return 1
     if should_skip_build; then
         log_info "源码无变更，无需构建（预览；部署包按输入签名校验）"
         return 0
@@ -1830,7 +1870,7 @@ detect_source_changes() {
     if [ -f "$BUILD_SNAPSHOT_FILE" ]; then
         while IFS=: read -r m fp; do [ -z "$m" ] || prev_fingerprints["$m"]="$fp"; done < "$BUILD_SNAPSHOT_FILE"
     fi
-    local modules module module_dir configs=() config_rows fingerprint baseline_files changed_path prefix baseline_changed count=0
+    local modules module module_dir m configs=() config_rows fingerprint baseline_files changed_path prefix baseline_changed count=0 first_time=() git_hits=() hash_hits=()
     local verbose_paths="" reported_paths=()
     baseline_files=$(git_baseline_changes) || return 1
     if [ "$VERBOSE_MODE" = true ]; then verbose_paths=$(verbose_changed_paths "$baseline_files") || return 1; fi
@@ -1852,6 +1892,12 @@ detect_source_changes() {
         done <<< "$baseline_files"
         if [ "$baseline_changed" = true ] || [ "${prev_fingerprints[$module]+x}" != x ] || [ "${prev_fingerprints[$module]}" != "$fingerprint" ]; then
             DYNAMIC_CHANGED_MODULES+=("$module")
+            if [ "${prev_fingerprints[$module]+x}" != x ]; then
+                first_time+=("$module")
+            elif [ "${prev_fingerprints[$module]}" != "$fingerprint" ]; then
+                hash_hits+=("$module")
+            fi
+            if [ "$baseline_changed" = true ]; then git_hits+=("$module"); fi
             if [ "$VERBOSE_MODE" = true ]; then
                 while IFS= read -r changed_path; do
                     [ -n "$changed_path" ] || continue
@@ -1865,10 +1911,13 @@ detect_source_changes() {
     for m in "${!prev_fingerprints[@]}"; do [ "${curr_fingerprints[$m]+x}" = x ] || removed=true; done
     if [ "${#DYNAMIC_CHANGED_MODULES[@]}" -eq 0 ] && [ "$removed" = false ]; then DYNAMIC_CHANGES_RESULT=0; return 0; fi
     [ "${#DYNAMIC_CHANGED_MODULES[@]}" -ne "$count" ] || ALL_SOURCE_MODULES_CHANGED=true
-    if [ "${#DYNAMIC_CHANGED_MODULES[@]}" -gt 0 ]; then log_info "变更模块: ${DYNAMIC_CHANGED_MODULES[*]}"; fi
+    if [ "${#DYNAMIC_CHANGED_MODULES[@]}" -gt 0 ]; then log_info "直接变更模块: ${DYNAMIC_CHANGED_MODULES[*]}"; fi
+    [ "${#first_time[@]}" -eq 0 ] || log_info "首次构建或新增模块: ${first_time[*]}"
+    [ "${#git_hits[@]}" -eq 0 ] || log_info "Git 基线命中: ${git_hits[*]}"
+    [ "${#hash_hits[@]}" -eq 0 ] || log_debug "源码或构建配置与成功快照不同: ${hash_hits[*]}"
     if [ "$VERBOSE_MODE" = true ] && [ "${#DYNAMIC_CHANGED_MODULES[@]}" -gt 0 ]; then
         if [ "${#reported_paths[@]}" -gt 0 ]; then
-            log_info '变更文件（Git 路径，与变更模块匹配）:'
+            log_info '变更文件（Git 路径，仅辅助定位，不等同于快照差异）:'
             printf '  %s\n' "${reported_paths[@]}" | sort -u >&2
         else log_debug '模块指纹已变化，但 Git 无对应文件差异可列出（可用 --change-base 指定 Git 基线）'; fi
     fi
@@ -1877,7 +1926,16 @@ detect_source_changes() {
         ALL_SOURCE_MODULES_CHANGED=true; BUILD_FORCE=true; CLEAN_BUILD=true
         DYNAMIC_CHANGED_MODULES=()
     else
+        local direct_modules=(${DYNAMIC_CHANGED_MODULES[@]+"${DYNAMIC_CHANGED_MODULES[@]}"}) affected=()
         expand_maven_changes || return 1
+        if [ "$BUILD_SYSTEM" = maven ]; then
+            for m in ${DYNAMIC_CHANGED_MODULES[@]+"${DYNAMIC_CHANGED_MODULES[@]}"}; do
+                if ! array_contains "$m" ${direct_modules[@]+"${direct_modules[@]}"}; then affected+=("$m"); fi
+            done
+            if [ "${#affected[@]}" -gt 0 ]; then log_info "依赖受影响模块: ${affected[*]}"; fi
+        elif [ "${#direct_modules[@]}" -gt 0 ]; then
+            log_debug 'Gradle 按任务图确定受影响模块，未额外推算依赖'
+        fi
         if [ "$BUILD_SYSTEM" = maven ] && [ "${#DYNAMIC_CHANGED_MODULES[@]}" -eq "$count" ]; then DYNAMIC_CHANGED_MODULES=(); fi
     fi
     DYNAMIC_CHANGES_RESULT=1
@@ -2042,6 +2100,7 @@ execute_build() {
     # 动态变更检测先行：detect_changed_modules 幂等，此处首次调用会真正检测。
     # build_maven_command 内部也会调用（幂等），但这里先调用以便提前判断是否跳过。
     if [ -z "$TARGET_MODULE" ]; then detect_changed_modules || return 1; fi
+    explain_build_request || return 1
     if [ "$BUILD_FORCE" = true ] || [ "$UPDATE_SNAPSHOTS" = true ]; then DYNAMIC_CHANGES_RESULT=1; DYNAMIC_CHANGED_MODULES=(); fi
 
     # 无变更模块（DYNAMIC_CHANGES_RESULT=0 且数组空）→ 跳过 Maven 构建，直接复用现有产物。
@@ -2379,7 +2438,12 @@ create_boot_deploy_package() {
 
     local pending_package; pending_package=$(mktemp "${artifact_dir}/.package.XXXXXX") || { rm -rf "$stage_dir"; return 1; }
     ACTIVE_PACKAGE_FILE="$pending_package"
-    if ! tar -czf "$pending_package" -C "$stage_dir" "$package_name" || ! mv "$pending_package" "$package_file"; then
+    # GNU tar 支持稳定排序和时间戳；BSD tar 保留原格式，由部署端做内容核对。
+    local tar_options=()
+    if tar --version 2>/dev/null | grep -q 'GNU tar'; then
+        tar_options+=(--sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner)
+    fi
+    if ! COPYFILE_DISABLE=1 tar ${tar_options[@]+"${tar_options[@]}"} -czf "$pending_package" -C "$stage_dir" "$package_name" || ! mv "$pending_package" "$package_file"; then
         rm -f "$pending_package"; rm -rf "$stage_dir"; return 1
     fi
     rm -rf "$stage_dir"
@@ -2692,7 +2756,7 @@ write_dependency_file() {
 
 # 主函数
 main() {
-    local script_start_time=$(date +%s)
+    local script_start_time=$SECONDS scan_end build_end
     log_debug "项目根目录: $PROJECT_ROOT_DIR"
 
     # 解析参数
@@ -2705,15 +2769,15 @@ main() {
     prepare_shared_build_switch
 
     # 执行构建
+    scan_end=$SECONDS
     if execute_build; then
+        build_end=$SECONDS
         analyze_build_output || { local status=$?; log_error "解析构建结果失败（退出码: ${status}）"; return "$status"; }
         # 脚本不触发 Maven 重编译，但部署脚本/资源变化仍需按输入签名更新归档。
         create_missing_boot_deploy_packages || { local status=$?; log_error "生成部署包失败（退出码: ${status}）"; df -h "$PROJECT_ROOT_DIR" "${TMPDIR:-/tmp}" >&2 || true; return "$status"; }
         commit_build_snapshot || { log_error "保存构建成功快照失败"; return 1; }
         commit_shared_build_system || { log_error "保存共用构建目录状态失败"; return 1; }
-        local script_end_time=$(date +%s)
-        local script_duration=$((script_end_time - script_start_time))
-        log_debug "总耗时: ${script_duration}s"
+        log_info "构建耗时: 准备 $((scan_end-script_start_time))s，检测与编译 $((build_end-scan_end))s，归档与快照 $((SECONDS-build_end))s"
         exit 0
     else
         exit $?

@@ -11,11 +11,49 @@ if [ "$(basename "$CURRENT_DIR")" = bin ]; then BASE_DIR="${CURRENT_DIR%/*}"; el
 BASE_DIR="${APP_HOME:-$BASE_DIR}"
 EXPLICIT_BASE_DIR=false
 DEVELOPMENT_DISPATCH=false
+# 各脚本独立分发。锁位于服务目录之外，目录切换、强制重启和回滚期间由调用方持有。
+OWNED_SERVICE_LOCKS=()
+release_service_locks() {
+    local path
+    for path in ${OWNED_SERVICE_LOCKS[@]+"${OWNED_SERVICE_LOCKS[@]}"}; do
+        [ "$(cat "$path/pid" 2>/dev/null || true)" = "$$" ] || continue
+        rm -f -- "$path/pid" && rmdir -- "$path" 2>/dev/null || true
+    done
+    OWNED_SERVICE_LOCKS=()
+}
+
+acquire_service_lock() {
+    local root name path owner
+    [ -n "$1" ] && [ "$1" != / ] || return 1
+    root=$(cd "$(dirname "${1%/}")" && pwd -P) || return 1
+    name=${1%/}; name=${name##*/}
+    [[ -n "$name" && "$name" != . && "$name" != .. && "$name" != *$'\n'* ]] || return 1
+    path="$root/.deploy-locks/$name"
+    if [ -n "${SERVICE_LOCK_OWNER:-}" ] && [[ "$SERVICE_LOCK_OWNER" =~ ^[0-9]+$ ]] &&
+        [ "$(cat "$path/pid" 2>/dev/null || true)" = "$SERVICE_LOCK_OWNER" ] && kill -0 "$SERVICE_LOCK_OWNER" 2>/dev/null; then
+        return 0
+    fi
+    [ ! -L "$root/.deploy-locks" ] || { echo '拒绝使用软链接锁目录' >&2; return 1; }
+    mkdir -p "$root/.deploy-locks" || return 1
+    if ! mkdir "$path" 2>/dev/null; then
+        owner=$(cat "$path/pid" 2>/dev/null || true)
+        printf '服务 %s 正在启停或发布，或有遗留锁（PID=%s），请先核实：%s\n' "$name" "${owner:-未知}" "$path" >&2
+        return 1
+    fi
+    if ! printf '%s\n' "$$" > "$path/pid"; then rmdir "$path" 2>/dev/null || true; return 1; fi
+    OWNED_SERVICE_LOCKS+=("$path")
+    export SERVICE_LOCK_OWNER=$$
+}
+
+trap release_service_locks EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+DRY_RUN=false
 resolve_stop_directory() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --base-dir) [[ $# -ge 2 ]] || { echo '--base-dir 需要目录' >&2; return 1; }; BASE_DIR="$2"; EXPLICIT_BASE_DIR=true; shift 2 ;;
-            -n|--app-name|-m|--module) [[ $# -ge 2 ]] || return 1; shift 2 ;;
+            -n|--app-name) [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || return 1; shift 2 ;;
             *) shift ;;
         esac
     done
@@ -70,11 +108,11 @@ show_help() {
 
 选项:
   -f, --force             强制停止（直接发送KILL信号）
+  --dry-run               仅预览停止顺序、PID、JAR 和策略，不注销、不发信号、不删 PID 文件
   -i, --interactive       交互模式（需要用户确认）
   -s, --status            显示应用状态
   -h, --help              显示此帮助信息
-  -n, --app-name <name>   (高级) 指定要停止的应用名称
-  -m, --module <name>     (开发) 指定当前项目的模块名称或路径
+  -n, --app-name <name>   指定应用名，开发模式也可用模块相对路径
   --base-dir <path>       (高级) 指定目标应用的根目录
   --all                   (批量) 开发模式停止当前项目；部署模式停止 '$SERVICES_BASE_DIR' 下的服务
   --log-check             启用日志检测模式进行优雅停止（默认启用）
@@ -87,7 +125,7 @@ show_help() {
   $0 -s                   # 查看当前应用状态
   $0 --all                # 批量停止所有服务（优雅停止）
   $0 --all -f             # 批量强制停止所有服务
-  $0 -m apps              # 开发模式停止指定模块
+  $0 -n apps              # 开发模式停止指定模块
   $0 --app-name myapp --base-dir /path/to/app  # 停止指定应用
   $0 --log-check          # 启用日志检测的优雅停止
   $0 --no-log-check       # 不使用日志检测的优雅停止
@@ -523,18 +561,33 @@ get_application_pid() {
 
 # 停止辅助端口监听进程（Appium、前端 dev server 等）：端口由项目 .env 的
 # APP_PORTS 声明（空格分隔），脚本不硬编码任何项目端口。
+# 端口号不代表归属；辅助进程还须持有监听端口且工作目录属于本服务。
+aux_listener_matches() {
+    local pid=$1 port=$2 cwd
+    [[ "$pid" =~ ^[0-9]+$ && "$pid" -gt 1 && "$pid" != "$$" && "$pid" != "$PPID" ]] || return 1
+    cwd=$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p') || return 1
+    [[ "$cwd" = "$BASE_DIR" || "$cwd" = "$BASE_DIR/"* ]] || return 1
+    lsof -nP -a -p "$pid" -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null | grep -Fxq "$pid"
+}
+
 stop_aux_port_listeners() {
-    [ -n "${APP_PORTS:-}" ] || return 0
-    local port pids
+    [ -n "${APP_PORTS:-}" ] && [ -z "${DEVELOPMENT_STOP_PID:-}" ] || return 0
+    local port pid stamp
     for port in $APP_PORTS; do
-        [[ "$port" =~ ^[0-9]+$ ]] || continue
-        pids=$(lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null | sort -u || true)
-        [ -n "$pids" ] || continue
-        log_info "停止端口 $port 监听进程: PIDs=$pids"
-        kill -TERM $pids 2>/dev/null || true
-        sleep 2
-        kill -KILL $pids 2>/dev/null || true
+        [[ "$port" =~ ^[1-9][0-9]{0,4}$ && "$port" -le 65535 ]] || continue
+        while IFS= read -r pid; do
+            aux_listener_matches "$pid" "$port" || { log_warn "端口 $port 进程归属未确认，跳过 PID=$pid"; continue; }
+            if [ "$DRY_RUN" = true ]; then printf '[预览] %s 辅助端口=%s PID=%s TERM，复核后 KILL\n' "$APP_NAME" "$port" "$pid"; continue; fi
+            stamp=$(ps -p "$pid" -o lstart= 2>/dev/null || true)
+            [ -n "$stamp" ] && aux_listener_matches "$pid" "$port" || continue
+            kill -TERM "$pid" 2>/dev/null || continue
+            sleep 2
+            if [ "$(ps -p "$pid" -o lstart= 2>/dev/null || true)" = "$stamp" ] && aux_listener_matches "$pid" "$port"; then
+                kill -KILL "$pid" 2>/dev/null || true
+            fi
+        done < <(lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null | sort -u || true)
     done
+    return 0
 }
 
 # 主进程停止后收敛残留的应用家族进程：TERM 发送到包装 shell 不会传播到
@@ -634,6 +687,7 @@ log_check_stop() {
     if [ -z "$log_file" ] || [ ! -f "$log_file" ]; then
         log_warn "无法找到日志文件，跳过日志检测，直接发送TERM信号"
         # 直接发送TERM信号然后等待
+        pid_belongs_to_app "$pid" || pid_is_build_wrapper "$pid" || { log_error 'PID 归属发生变化，拒绝发送 TERM'; return 1; }
         kill -TERM "$pid" || {
             log_error "发送TERM信号失败"
             return 1
@@ -676,6 +730,7 @@ log_check_stop() {
                 local log_check_duration
                 log_check_duration=$(echo "$LOG_CHECK_INTERVAL $LOG_UNCHANGED_THRESHOLD" | awk '{print $1 * $2}')
                 log_info "日志在 ${log_check_duration} 秒内没有变化，发送TERM信号"
+                pid_belongs_to_app "$pid" || pid_is_build_wrapper "$pid" || { log_error 'PID 归属发生变化，拒绝发送 TERM'; return 1; }
                 kill -TERM "$pid" || {
                     log_error "发送TERM信号失败"
                     return 1
@@ -695,6 +750,7 @@ log_check_stop() {
     done
 
     log_info "日志检测超时(${LOG_CHECK_TIMEOUT}秒)，发送TERM信号"
+    pid_belongs_to_app "$pid" || pid_is_build_wrapper "$pid" || { log_error 'PID 归属发生变化，拒绝发送 TERM'; return 1; }
     kill -TERM "$pid" || {
         log_error "发送TERM信号失败"
         return 1
@@ -727,6 +783,7 @@ graceful_stop() {
         log_check_stop "$pid"
     else
         # 标准方式：直接发送TERM信号，依赖 Spring Boot 内部 ContextClosedEvent
+        pid_belongs_to_app "$pid" || pid_is_build_wrapper "$pid" || { log_error 'PID 归属发生变化，拒绝发送 TERM'; return 1; }
         kill -TERM "$pid" || {
             log_error "发送TERM信号失败"
             return 1
@@ -1043,6 +1100,7 @@ batch_stop_all_services() {
         directory="$SERVICES_BASE_DIR/$service"
         [ -d "$directory" ] || continue
         local args=(--base-dir "$directory" --app-name "$service")
+        [ "$DRY_RUN" != true ] || args+=(--dry-run)
         [ "$force_mode" != true ] || args+=(-f)
         if ! bash "$CURRENT_DIR/$(basename "${BASH_SOURCE[0]}")" "${args[@]}"; then failed=1; fi
     done
@@ -1065,7 +1123,7 @@ select_stop_candidate() {
     local selected=0 input="" key suffix i count=$# answer matches match
     local labels=("$@")
     if [ ! -t 0 ] || [ ! -t 2 ] || [ "${TERM:-dumb}" = dumb ]; then
-        printf '存在多个运行进程，请使用 -m 指定模块或 --all 批量停止：\n' >&2
+        printf '存在多个运行进程，请使用 -n 指定模块或 --all 批量停止：\n' >&2
         printf '  %s\n' "$@" >&2; return 1
     fi
     printf '请选择要停止的应用（↑↓ 移动，回车确认；也可输入编号或名称）：\n' >&2
@@ -1121,7 +1179,7 @@ dispatch_development_stop() {
         done < <(development_jar_pids "$module" <<< "$snapshot")
     done <<< "$declared"
     if [ "${#pids[@]}" -eq 0 ]; then log_info '当前项目没有匹配的运行中应用'; return 0; fi
-    if [ "$batch" = true ]; then selected=${#pids[@]}
+    if [ "$batch" = true ] || [ "$DRY_RUN" = true ]; then selected=${#pids[@]}
     elif [ "${#pids[@]}" -eq 1 ]; then selected=0
     else
         labels+=('all (全部停止)')
@@ -1142,6 +1200,7 @@ dispatch_development_stop() {
             case " ${indexes[*]:-} " in *" $i "*) ;; *) indexes+=("$i") ;; esac
         done
     else indexes=("$selected"); fi
+    [ "$DRY_RUN" != true ] || args+=(--dry-run)
     [ "$force" != true ] || args+=(-f)
     [ "$interactive" != true ] || args+=(-i)
     [ "$status" != true ] || args+=(-s)
@@ -1166,10 +1225,11 @@ main() {
     while [[ $# -gt 0 ]]; do
         case $1 in
             -f|--force) force_mode=true; shift ;;
+            --dry-run) DRY_RUN=true; shift ;;
             -i|--interactive) interactive=true; shift ;;
             -s|--status) show_status=true; shift ;;
             -h|--help) show_help; exit 0 ;;
-            -n|--app-name|-m|--module) [[ $# -ge 2 && -n "$2" ]] || { log_error '需要应用或模块名称'; return 1; }; target_app_name="$2"; shift 2 ;;
+            -n|--app-name) [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || { log_error '需要应用或模块名称'; return 1; }; target_app_name="$2"; shift 2 ;;
             --base-dir) target_base_dir="$2"; shift 2 ;;
             --all) batch_mode=true; shift ;;
             --log-check) log_check_enabled=true; shift ;;
@@ -1182,6 +1242,8 @@ main() {
         esac
     done
 
+    if [ "$batch_mode" = true ] && [ -n "$target_app_name" ]; then die '--all 与 --app-name 不能混用'; fi
+    if [ "$DRY_RUN" = true ] && [ "$show_status" = true ]; then die '--dry-run 与 --status 不能混用'; fi
     if [ "$DEVELOPMENT_DISPATCH" = true ]; then
         dispatch_development_stop "$target_app_name" "$batch_mode" "$force_mode" "$interactive" "$show_status" "$log_check_enabled"
         exit $?
@@ -1194,6 +1256,7 @@ main() {
     fi
 
     # 如果传递了高级参数，则覆盖默认的应用上下文
+    [[ "$target_app_name" != */* && "$target_app_name" != . && "$target_app_name" != .. ]] || die '无效应用名'
     if [ -n "$target_app_name" ]; then
         APP_NAME="$target_app_name"
     fi
@@ -1215,6 +1278,22 @@ main() {
         exit $?
     fi
 
+    if [ "$DRY_RUN" = true ]; then
+        local info pid jar strategy='TERM，超时复核后 KILL'
+        if ! info=$(get_application_pid); then
+            printf '[预览] %s 未运行\n' "$APP_NAME"
+            stop_aux_port_listeners
+            return 0
+        fi
+        pid=${info%%|*}
+        jar=$(ps -ww -p "$pid" -o command= 2>/dev/null | awk 'index($0, " -jar ") {sub(/^.* -jar /,""); if (match($0,/\.jar([[:space:]]|$)/)) print substr($0,1,RSTART+3); exit}' || true)
+        [ "$force_mode" != true ] || strategy=KILL
+        printf '[预览] %s PID=%s JAR=%s 方式=%s 策略=%s\n' "$APP_NAME" "$pid" "${jar:-非JAR或不可读}" "${info#*|}" "$strategy"
+        stop_aux_port_listeners
+        return 0
+    fi
+    BASE_DIR=$(cd "$BASE_DIR" && pwd -P) || return 1
+    acquire_service_lock "$BASE_DIR" || exit 1
     stop_application "$force_mode" "$interactive"
     exit $?
 }
