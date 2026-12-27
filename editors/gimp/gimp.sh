@@ -78,16 +78,16 @@ watermark 参数（均可选，除输入图片）:
   --text <文本>         水印文本（默认: 仅入职发薪专用）
   --angle <角度>        倾斜角度，单位度，负数向左倾（默认: -25）
   --count <数量>        基准水印块数量（默认: 20，按画幅自动均衡换算行列）
-  --spacing <倍率>      间距倍率，调疏密：1.0 均衡，>1 更稀疏，<1 更密集（默认: 0.75）
-  --font-size <像素>    字号，调大小（默认: 48）
+  --spacing <倍率>      间距倍率，调疏密：1.0 均衡，>1 更稀疏，<1 更密集（默认: 0.6）
+  --font-size <像素>    字号，调大小（默认: 36）
   --opacity <百分比>    不透明度，调深浅 0~100（默认: 18）
   --color <R,G,B>       水印 RGB 颜色，调深浅（默认: 130,130,130）
-  --overwrite           允许 --output 与 --input 相同（默认拒绝覆盖原图）
+  --overwrite           允许覆盖已有输出或与输入同路径（默认拒绝，便于对比）
 
 示例:
   bash gimp.sh watermark ~/Documents/photo.jpg --font-size 56 --spacing 1.2 --opacity 15
   bash gimp.sh watermark https://example.com/photo.jpg --output-name protected.jpg
-  bash gimp.sh watermark ~/Documents/photo.jpg --output-dir ~/Documents/watermarked --output-name contract-marking.png
+  bash gimp.sh watermark ~/Documents/photo.jpg --output-name marked-fine.jpg
 
 环境变量:
   GIMP_VERSION   锁定版本（默认 3.2.8）
@@ -399,9 +399,9 @@ WM_SRC_BASE=""
 WM_TEXT="仅入职发薪专用"
 WM_ANGLE="-25"
 WM_COUNT="20"
-WM_SPACING="0.75"
+WM_SPACING="0.6"
 WM_OPACITY="18"
-WM_FONT_SIZE="48"
+WM_FONT_SIZE="36"
 WM_COLOR="130,130,130"
 WM_OVERWRITE=0
 
@@ -615,7 +615,10 @@ do_watermark() {
         *) error_exit "水印输出仅支持 jpg / jpeg / png: ${WM_OUTPUT}" ;;
     esac
     if [[ "$WM_OUTPUT" == "$WM_SRC_FILE" && "$WM_OVERWRITE" -ne 1 ]]; then
-        error_exit "输出与输入相同，默认拒绝覆盖原图；请指定 --output 或显式加 --overwrite"
+        error_exit "输出与输入相同，默认拒绝覆盖原图；请指定 --output/--output-name 或显式加 --overwrite"
+    fi
+    if [[ -e "$WM_OUTPUT" && "$WM_OVERWRITE" -ne 1 ]]; then
+        error_exit "输出文件已存在: ${WM_OUTPUT}；为避免覆盖已有图片请换 --output/--output-name，或显式加 --overwrite"
     fi
 
     local gimp_bin ver in_esc out_esc scm_esc driver driver_esc
