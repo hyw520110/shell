@@ -89,7 +89,7 @@ watermark 参数（均可选，除输入图片）:
   --overwrite           允许覆盖已有输出或与输入同路径（默认拒绝，便于对比）
 
 示例:
-  bash gimp.sh watermark ~/Documents/photo.jpg --font-size 56 --spacing 1.2 --opacity 15
+  bash gimp.sh watermark ~/Documents/photo.jpg --font-ratio 3.0 --spacing 0.6 --opacity 35
   bash gimp.sh watermark https://example.com/photo.jpg --output-name protected.jpg
   bash gimp.sh watermark ~/Documents/photo.jpg --output-name marked-print.jpg
   bash gimp.sh watermark ~/Documents/photo.jpg --font-size 36 --opacity 35
