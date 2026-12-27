@@ -1,0 +1,59 @@
+# GIMP
+
+一键安装/卸载 GIMP（图像编辑器，官方 3.2 系列发行版），支持 macOS 与 Linux。
+
+## 安装形态
+
+| 系统 | 资源 | 安装位置 |
+| --- | --- | --- |
+| macOS | 官方分架构 DMG（`gimp-<版本>-<arm64\|x86_64>.dmg`） | `/Applications/Gimp.app` |
+| Linux | 官方 AppImage（`GIMP-<版本>-<x86_64\|aarch64>.AppImage`） | `~/.local/bin/gimp`（可用 `INSTALL_DIR` 覆盖） |
+
+## 依赖
+
+- 下载器：`adl`（本机可用时优先使用，自动回退 `curl` → `wget`，至少其一）
+- SHA256 校验：`sha256sum`（Linux）或 `shasum`（macOS），缺失时跳过校验并告警
+- Linux 运行 AppImage 需要 FUSE；无 FUSE 时可用 `gimp --appimage-extract` 解包运行
+
+## 用法
+
+```bash
+bash editors/gimp/gimp.sh                   # 安装（默认动作）
+bash editors/gimp/gimp.sh status            # 只读检查安装状态与版本漂移（= --check）
+bash editors/gimp/gimp.sh uninstall         # 卸载（交互确认）
+bash editors/gimp/gimp.sh uninstall --yes   # 跳过确认直接卸载
+```
+
+环境变量：
+
+```bash
+GIMP_VERSION=3.2.8            # 锁定版本（默认 3.2.8，换 3.3.x 需同步 GIMP_BASE_URL）
+GIMP_BASE_URL=...             # 资源基础 URL（默认按版本自动推导 https://download.gimp.org/gimp/v<major.minor>）
+DOWNLOAD_DIR=$HOME/Downloads  # 下载目录（默认用户下载目录，安装成功后自动清理安装包）
+INSTALL_DIR=$HOME/.local/bin  # 仅 Linux：AppImage 安装目录（root 建议 /usr/local/bin）
+```
+
+行为约定：
+
+- 幂等：已安装且版本与锁定版本一致时直接返回，不重复下载。
+- 版本漂移：已安装版本 ≠ 锁定版本时明确告警并安装锁定版本，不静默升级/降级。
+- 非交互（CI/被其他脚本调用）卸载不等待键盘输入，自动继续并告警。
+
+## 验证
+
+```bash
+# macOS
+ls /Applications/Gimp.app && defaults read /Applications/Gimp.app/Contents/Info CFBundleShortVersionString
+open -a Gimp
+
+# Linux
+~/.local/bin/gimp --version     # 预期: GNU Image Manipulation Program version 3.2.8
+```
+
+## 卸载
+
+```bash
+bash editors/gimp/gimp.sh uninstall --yes
+```
+
+仅删除应用本体（macOS `/Applications/Gimp.app`；Linux `~/.local/bin/gimp`），用户数据保留在 `~/.config/GIMP`（macOS 另有 `~/Library/Application Support/GIMP`），如需彻底清理请手动删除。
