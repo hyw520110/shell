@@ -408,6 +408,72 @@ PLIST
     fi
 }
 
+# 解析符号链接最终目标（兼容 macOS：BSD readlink 不支持 -f）
+resolve_symlink() {
+    local p="$1"
+    while [[ -L "$p" ]]; do
+        local d
+        d=$(cd "$(dirname "$p")" && pwd)
+        p=$(readlink "$p")
+        [[ "$p" != /* ]] && p="$d/$p"
+    done
+    printf '%s' "$p"
+}
+
+# 只读探测：orca CLI 是否已注册且指向本应用包内（供 --check / install 复用）
+orca_cli_registered() {
+    local launcher="$APP_PATH/Contents/Resources/bin/orca"
+    local cur
+    if ! app_installed || [[ ! -x "$launcher" ]]; then
+        return 1
+    fi
+    cur=$(command -v orca 2>/dev/null || true)
+    [[ -n "$cur" ]] || return 1
+    [[ "$(resolve_symlink "$cur")" == "$(resolve_symlink "$launcher")" ]]
+}
+
+# 只读报告 CLI 注册状态（--check 使用；注册动作只在 install 路径发生）
+report_orca_cli() {
+    [[ "$(uname)" == "Darwin" ]] || return 0
+    if orca_cli_registered; then
+        log_info "orca CLI 已注册: $(command -v orca)"
+    else
+        log_info "orca CLI 未注册，执行 install 时会自动注册"
+    fi
+}
+
+# 注册 orca CLI：桌面应用自带启动器（Contents/Resources/bin/orca），
+# 软链到 /usr/local/bin（与 GUI 内建 CLI 安装器同路径），终端与 Agent 即可直接调用 orca 命令。
+ensure_orca_cli() {
+    [[ "$(uname)" == "Darwin" ]] || return 0
+    local launcher="$APP_PATH/Contents/Resources/bin/orca"
+    if ! app_installed || [[ ! -x "$launcher" ]]; then
+        return 0
+    fi
+
+    # 已注册且指向正确则跳过
+    if orca_cli_registered; then
+        log_info "orca CLI 已注册: $(command -v orca)"
+        return 0
+    fi
+
+    local target_dir target
+    if [[ -w /usr/local/bin ]]; then
+        target_dir="/usr/local/bin"
+    else
+        target_dir="$HOME/.local/bin"
+        mkdir -p "$target_dir"
+    fi
+    target="$target_dir/orca"
+    ln -sf "$launcher" "$target"
+    log_success "orca CLI 已注册: $target → $launcher"
+
+    # ~/.local/bin 不在默认 GUI/登录 PATH 时提示
+    if [[ "$target_dir" == "$HOME/.local/bin" ]] && ! command -v orca >/dev/null 2>&1; then
+        log_warn "$target_dir 不在 PATH，终端请执行: export PATH=\"\$HOME/.local/bin:\$PATH\""
+    fi
+}
+
 # ---------- check ----------
 cmd_check() {
     log_info "检查 Orca 安装状态..."
@@ -431,6 +497,7 @@ cmd_check() {
             log_warn "架构不匹配: 系统 $(uname -m)"
         fi
         ensure_gh_ready
+        report_orca_cli
     else
         log_warn "Orca 未安装 ($APP_PATH 不存在)"
     fi
@@ -465,6 +532,13 @@ cmd_uninstall() {
     fi
 
     rm -rf "$APP_PATH" && log_success "Orca 已卸载"
+    # 清理 orca CLI 软链（仅删除指向本应用包内的）
+    local cli_link
+    for cli_link in /usr/local/bin/orca "$HOME/.local/bin/orca"; do
+        if [[ -L "$cli_link" ]] && [[ "$(readlink "$cli_link")" == "$APP_PATH"/* ]]; then
+            rm -f "$cli_link" && log_info "已清理 CLI 软链: $cli_link"
+        fi
+    done
     log_info "如需清除用户数据: rm -rf \"$HOME/Library/Application Support/Orca\""
 
     local launch_agent="$HOME/Library/LaunchAgents/com.stablyai.orca.plist"
@@ -507,6 +581,7 @@ cmd_install() {
         if [[ "$ver" != "latest" && "$old_ver" == "$ver" ]]; then
             log_success "Orca v$old_ver 已安装，无需重复下载"
             ensure_gh_ready
+            ensure_orca_cli
             return 0
         fi
         log_info "已安装 v$old_ver，将更新到目标版本"
@@ -575,6 +650,7 @@ cmd_install() {
     log_success "Orca 安装完成: $APP_PATH"
 
     ensure_gh_ready
+    ensure_orca_cli
 
     # 使用指南
     cat <<GUIDE >&2
@@ -591,6 +667,7 @@ ${BLUE}────────────────────────�
   5. Review & Ship  diff 行内批注反馈，选定后 commit & push
 
   分屏：拖标签到边缘；Design Mode：点浏览器元素发给 Agent
+  终端/Agent 自动化：orca CLI 已注册，如 orca status / orca worktree ls
   文档: https://orca.dev/docs/first-session
 ${BLUE}────────────────────────────────────────────────────────────${NC}
 GUIDE

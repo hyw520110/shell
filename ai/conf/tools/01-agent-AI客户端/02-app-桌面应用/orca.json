@@ -1,0 +1,88 @@
+{
+  "id": "orca",
+  "name": "Orca",
+  "description": "Stably AI 开源的 Agent 开发环境 (ADE)，桌面 Electron 应用；集成 AI 编程智能体、终端、浏览器、Git worktree、代码审查和编排工作台；支持 Claude Code、Codex、Grok、OpenClaw 等 30+ CLI 智能体；209k stars",
+  "sort_order": 35,
+  "sort_key": "Orca",
+  "tags": ["ade", "agent-ide", "ai-agents", "desktop", "orchestration", "worktrees", "terminal", "browser", "open-source"],
+  "scenarios": ["agent-workbench", "development-environment", "multi-agent"],
+  "experimental": false,
+  "optional": true,
+
+  "install": {
+    "methods": [
+      {
+        "name": "自动安装（已安装同版本跳过）",
+        "type": "bash",
+        "command": "bash orca/orca.sh --yes",
+        "check": "[ -d \"/Applications/Orca.app\" ]",
+        "uninstall": [
+          "bash orca/orca.sh --uninstall --yes"
+        ]
+      }
+    ],
+    "default_method": 0
+  },
+
+  "update": {
+    "command": "bash orca/orca.sh --yes",
+    "check": "[ -d \"/Applications/Orca.app\" ]",
+    "pre_update": []
+  },
+
+  "post_install": [],
+
+  "config": {
+    "path": "$HOME/Library/Application Support/orca/",
+    "operations": {
+      "view": "ls -la \"$HOME/Library/Application Support/orca/\" 2>/dev/null | head -20 || echo '数据目录不存在'",
+      "edit": "open -a Orca 2>/dev/null || echo '请先启动 Orca'",
+      "reset": [
+        "cp -R \"$HOME/Library/Application Support/Orca\" \"$HOME/Library/Application Support/Orca.backup.$(date +%Y%m%d_%H%M%S)\" 2>/dev/null || true",
+        "echo '已备份；如需重置请手动删除 ~/Library/Application Support/Orca'"
+      ]
+    }
+  },
+
+  "commands": {
+    "start": "open -a Orca 2>/dev/null || echo 'Orca 未安装'",
+    "version": "defaults read /Applications/Orca.app/Contents/Info.plist CFBundleShortVersionString 2>/dev/null || echo '未安装'",
+    "cli": "orca --version 2>/dev/null || echo 'orca CLI 尚未注册 (首次打开 Orca 桌面应用后自动可用)'",
+    "open_data_dir": "open \"$HOME/Library/Application Support/Orca\" 2>/dev/null || echo '数据目录不存在'"
+  },
+
+  "process_check": "Orca",
+
+  "status_check": [
+    {"name": "检查应用", "command": "if [ -d \"/Applications/Orca.app\" ]; then echo \"已安装 (v$(defaults read /Applications/Orca.app/Contents/Info.plist CFBundleShortVersionString 2>/dev/null || echo '?'))\"; else echo '未安装'; fi"},
+    {"name": "检查 CLI", "command": "command -v orca >/dev/null 2>&1 && echo \"orca CLI: $(command -v orca)\" || echo 'orca CLI 未注册 (需先启动一次桌面应用)'"},
+    {"name": "检查数据目录", "command": "ls -la \"$HOME/Library/Application Support/orca/\" 2>/dev/null | head -5 || echo '数据目录不存在'"},
+    {"name": "检查进程", "command": "pgrep -f 'Orca.app/Contents/MacOS' 2>/dev/null && echo 'Orca 正在运行' || echo 'Orca 未运行'"}
+  ],
+
+  "setup_guide": {
+    "manual": "Orca 是本地 AI 编程智能体工作台，用你自己的 Claude Code / Codex / Cursor CLI 等 30+ 种订阅驱动 Agent（Orca 不提供模型）。每个任务分配独立 git worktree，多个 Agent 可并行竞速、互不干扰；内置终端、浏览器、diff 审查与 commit/push。",
+    "workflows": [
+      {"name": "添加仓库", "example": "侧栏 Add Repo → 选本地 checkout，默认分支自动作为 base ref"},
+      {"name": "开工作区", "example": "点仓库旁 + → 输入任务名、选起始分支 → 启动器选 Agent（或空终端 / Chat UI）"},
+      {"name": "多 Agent 竞速", "example": "重复建多个 worktree，各选不同 Agent，贴同一 prompt 对比三条分支的 diff"},
+      {"name": "监控与跳转", "example": "侧栏状态灯看 工作中/完成/等待你；Cmd-K 跳转任意工作区或标签；拖标签到边缘分屏"},
+      {"name": "审查与交付", "example": "diff 视图逐行批注反馈给 Agent，选定方案后直接在 Orca 内 commit & push，其余 worktree 一键删除"},
+      {"name": "进阶", "example": "Design Mode 点浏览器元素发给 Agent；GitHub/Linear/Jira 任务直接开工作区；Bot + Schedule 定时/事件触发；orca CLI 自动化"}
+    ]
+  },
+
+  "mcp_servers": {},
+
+  "skills": {},
+
+  "references": {
+    "homepage": "https://orca.dev",
+    "github": "https://github.com/stablyai/orca",
+    "download": "https://orca.dev/download",
+    "docs": "https://orca.dev/docs",
+    "install_script": "orca/orca.sh"
+  },
+
+  "notes": "新手完整教程: https://orca.dev/docs/first-session"
+}
