@@ -11,6 +11,13 @@
 | `conda.sh` | Miniconda 安装脚本 | ❌ | ❌ |
 | `pyenv.sh` | pyenv Python版本管理工具安装 | ❌ | ❌ |
 | `uv.sh` | uv 快速包管理器安装 | ✅ | ✅ |
+| `poetry.sh` | Poetry 依赖管理与打包工具安装 | ✅ | ✅ |
+| `pytest.sh` | pytest 测试框架安装 | ✅ | ✅ |
+| `bandit.sh` | Bandit Python 代码安全扫描安装 | ✅ | ✅ |
+| `safety.sh` | Safety Python 依赖漏洞检查安装 | ✅ | ✅ |
+| `black.sh` | black 代码格式化工具安装 | ✅ | ✅ |
+| `flake8.sh` | flake8 代码风格检查工具安装 | ✅ | ✅ |
+| `mypy.sh` | mypy 静态类型检查工具安装 | ✅ | ✅ |
 | `pydf.sh` | pydf 数据分析工具安装 | ❌ | ❌ |
 | `python_process_check.sh` | Python进程检查和监控 | ❌ | ❌ |
 | `uninstall_pip_package.sh` | 批量卸载pip包 | ❌ | ❌ |

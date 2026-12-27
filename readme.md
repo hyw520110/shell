@@ -151,13 +151,27 @@ bash java/jdk/switch-java.sh --version 11
 | `node/yarn/` | Yarn | Yarn 包管理器 | ✅ |
 | `node/pnpm/` | pnpm | pnpm 高效包管理器 | ✅ |
 | `node/nvm/` | nvm | Node.js 版本管理器 | ✅ |
+| `node/typescript/` | TypeScript | tsc 全局安装 | ✅ |
+| `node/eslint/` | ESLint | JS/TS 代码检查全局安装 | ✅ |
+| `node/prettier/` | Prettier | 代码格式化全局安装 | ✅ |
+| `node/vite/` | Vite | 前端构建工具全局安装 | ✅ |
+| `node/webpack/` | Webpack | webpack + webpack-cli 全局安装 | ✅ |
+| `node/rollup/` | Rollup | Rollup 模块打包器全局安装 | ✅ |
+| `node/sass/` | Sass | Dart Sass 编译器全局安装 | ✅ |
+| `node/newman/` | Newman | Postman 集合命令行执行器（接口测试） | ✅ |
 | `node/deno/` | Deno | Deno 运行时 | ✅ |
 | `node/bun/` | Bun | Bun 高性能运行时 | ✅ |
 | **Python 开发** | | | |
 | `python/python/` | Python | Python 3.x 多版本安装 | ✅ |
 | `python/pip/` | pip | pip 包管理器配置 | ✅ |
 | `python/conda/` | Conda | Anaconda/Miniconda 环境管理 | ✅ |
-| `python/poetry/` | Poetry | Poetry 项目依赖管理 | ✅ |
+| `python/poetry.sh` | Poetry | Poetry 项目依赖管理（pipx 优先） | ✅ |
+| `python/pytest.sh` | pytest | Python 测试框架（pipx 优先） | ✅ |
+| `python/bandit.sh` | Bandit | Python 代码安全扫描 | ✅ |
+| `python/safety.sh` | Safety | Python 依赖漏洞检查 | ✅ |
+| `python/black.sh` | black | Python 代码格式化 | ✅ |
+| `python/flake8.sh` | flake8 | Python 代码风格检查 | ✅ |
+| `python/mypy.sh` | mypy | Python 静态类型检查 | ✅ |
 | `python/pipenv/` | Pipenv | Pipenv 虚拟环境管理 | ✅ |
 | `python/pyenv/` | pyenv | Python 版本管理器 | ✅ |
 | `python/venv/` | venv | 虚拟环境管理工具 | ✅ |
@@ -356,7 +370,7 @@ bash java/jdk/switch-java.sh --version 11
 |-----|------|------|------|
 | `os/bin/` | 入口脚本与公共库 | setup.sh 主入口 + os_common.sh 公共函数库 | ✅ |
 | `os/init/` | 系统初始化 | 审计/内核/安全/时间/用户/YUM 初始化 | ✅ |
-| `os/security/` | 安全加固 | Rootkit 检测、权限管理、安全审计 | ✅ |
+| `os/security/` | 安全加固 | Rootkit 检测、权限管理、安全审计、Fail2Ban（`fail2ban.sh`）、ClamAV（`clamav.sh`）、Lynis（`lynis.sh`）、AIDE（`aide.sh`）、OpenSCAP（`openscap.sh`） | ✅ |
 | `os/monitor/` | 监控与性能 | CPU/内存/磁盘/连接监控 | ✅ |
 | `os/disk/` | 磁盘与文件 | 磁盘清理、测速、Swap 配置 | ✅ |
 | `os/backup/` | 备份恢复 | 环境与软件备份、恢复 | ✅ |
@@ -366,6 +380,10 @@ bash java/jdk/switch-java.sh --version 11
 | `os/sshm` | SSHM | SSH 连接管理器（交互式） | ✅ |
 | `docker/` | Docker | Docker + Docker Compose 安装管理 | ✅ |
 | `docker/portainer/` | Portainer | Portainer CE 容器管理台（HTTPS 9443） | ✅ |
+| `docker/mattermost/` | Mattermost | 团队沟通平台（Compose：Postgres + Mattermost） | ✅ |
+| `docker/nextcloud/` | Nextcloud | 私有云盘（Compose 单容器） | ✅ |
+| `docker/yapi/` | YApi | 接口管理平台（Compose：MongoDB + YApi） | ✅ |
+| `middleware/vault/` | Vault | HashiCorp Vault 二进制安装 | ✅ |
 | `k8s/` | Kubernetes | Kubernetes 集群部署与管理 | ✅ |
 | `rancher/` | Rancher | Rancher Kubernetes 管理平台 | ✅ |
 
