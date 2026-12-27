@@ -7,8 +7,9 @@
 #   - 下载优先使用 adl（本机可用时），回退 curl / wget；下载后做 SHA256 校验
 #   - 幂等: 已安装且版本与锁定版本一致时直接返回，不重复下载
 #   - 默认下载到用户下载目录 $HOME/Downloads，安装成功后清理安装包
-#   - watermark: 通过 GIMP 3 Script-Fu 批处理生成倾斜平铺水印副本（不覆盖原图）
+#   - watermark: 通过 GIMP 3 Script-Fu 批处理生成倾斜平铺水印副本（不覆盖原图/已有输出）
 #     支持本地图片与 http/https 网络图片；水印文本、角度、疏密、字号、深浅等均可参数化传入
+#     输出采用同目录临时文件原子落盘，失败不留下半成品；支持 --dry-run 预检参数与路径
 #
 # 作者: ops
 # 日期: 2026-12-27
@@ -55,7 +56,8 @@ trap 'error_exit "脚本执行失败，行号: $LINENO"' ERR
 command_exists() { command -v "$1" >/dev/null 2>&1; }
 
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/gimp-install.XXXXXX")"
-trap 'rm -rf "$TMP_DIR"' EXIT
+WM_TMP_OUTPUT=""
+trap 'rm -rf "$TMP_DIR"; [[ -z "$WM_TMP_OUTPUT" ]] || rm -f "$WM_TMP_OUTPUT"' EXIT
 
 usage() {
     cat <<'USAGE'
@@ -81,7 +83,8 @@ watermark 参数（均可选，除输入图片）:
   --spacing <倍率>      间距倍率，调疏密：1.0 均衡，>1 更稀疏，<1 更密集（默认: 0.6）
   --font-size <像素>    字号，调大小（默认: 36）
   --opacity <百分比>    不透明度，调深浅 0~100（默认: 18）
-  --color <R,G,B>       水印 RGB 颜色，调深浅（默认: 130,130,130）
+  --color <R,G,B|#RRGGBB> 水印颜色，调深浅（默认: 130,130,130；支持十六进制如 #808080）
+  --dry-run             仅校验参数并打印输入/输出路径，不调用 GIMP
   --overwrite           允许覆盖已有输出或与输入同路径（默认拒绝，便于对比）
 
 示例:
@@ -404,6 +407,7 @@ WM_OPACITY="18"
 WM_FONT_SIZE="36"
 WM_COLOR="130,130,130"
 WM_OVERWRITE=0
+WM_DRY_RUN=0
 
 usage_error() {
     log_error "$1"
@@ -411,9 +415,9 @@ usage_error() {
     exit 2
 }
 
-# 转义 Scheme 字符串中的反斜杠与双引号
+# 转义 Scheme 字符串中的反斜杠、双引号与换行，避免水印文本破坏脚本
 scheme_escape() {
-    printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr '\n' ' '
+    printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr '\n\r' '  '
 }
 
 find_gimp_bin() {
@@ -434,10 +438,11 @@ find_gimp_bin() {
 # 生成参数化 Script-Fu：text angle-deg count spacing opacity font-size color
 # GIMP 3 的数组型 PDB 返回值形如 (#(id ...))，必须用 wm-first 先解出向量再 vector-ref，
 # 直接对返回值做 cadr/car 会触发 "car: argument 1 must be: pair"
-# write_watermark_scm <scm文件> <文本> <角度> <数量> <间距倍率> <不透明度> <字号> <r> <g> <b> [输入转义路径] [输出转义路径]
+# write_watermark_scm <scm文件> <文本> <角度> <数量> <间距倍率> <不透明度> <字号> <r> <g> <b> <输入转义路径> <输出转义路径>
 write_watermark_scm() {
     local scm_file="$1" text="$2" angle="$3" count="$4" spacing="$5" opacity="$6" \
-          font_size="$7" r="$8" g="$9" b="${10}" input_esc="${11:-}" output_esc="${12:-}"
+          font_size="$7" r="$8" g="$9" b="${10}" input_esc="${11}" output_esc="${12}"
+    text="$(scheme_escape "$text")"
     cat > "$scm_file" <<'SCM'
 ; GIMP 3.2 Script-Fu 参数化倾斜平铺水印
 ; GIMP 3 数组型 PDB 返回值形如 (#(id ...))，用 wm-first 解包避免 car 作用于向量
@@ -495,15 +500,12 @@ write_watermark_scm() {
         (gimp-displays-flush)
         (list "ok" (* cols rows) bw bh)))))
 SCM
-    printf '(gimp-tiled-watermark "%s" %s %s %s %s %s (list %s %s %s))\n' \
-        "$text" "$angle" "$count" "$spacing" "$opacity" "$font_size" "$r" "$g" "$b" >> "$scm_file"
-    if [[ -n "$input_esc" ]]; then
-        cat >> "$scm_file" <<SCM
+    cat >> "$scm_file" <<SCM
+(gimp-tiled-watermark "${text}" ${angle} ${count} ${spacing} ${opacity} ${font_size} (list ${r} ${g} ${b}))
 (let* ((img (vector-ref (car (gimp-get-images)) 0))
        (flat (car (gimp-image-flatten img))))
   (gimp-file-save RUN-NONINTERACTIVE img "${output_esc}" flat))
 SCM
-    fi
 }
 
 # 准备输入图片：本地文件直接使用；http/https 下载到临时目录（结束时自动清理）
@@ -550,6 +552,8 @@ do_watermark() {
 
     # 参数校验
     printf '%s' "$WM_ANGLE" | grep -Eq '^-?[0-9]+([.][0-9]+)?$' || usage_error "倾斜角度必须为数字: ${WM_ANGLE}"
+    awk -v v="$WM_ANGLE" 'BEGIN { exit !(v >= -360 && v <= 360) }' \
+        || usage_error "倾斜角度须在 -360~360 度之间: ${WM_ANGLE}"
     printf '%s' "$WM_COUNT" | grep -Eq '^[1-9][0-9]*$' || usage_error "水印数量必须为正整数: ${WM_COUNT}"
     printf '%s' "$WM_SPACING" | grep -Eq '^[0-9]+([.][0-9]+)?$' || usage_error "间距倍率必须为数字: ${WM_SPACING}"
     awk -v v="$WM_SPACING" 'BEGIN { exit !(v >= 0.2 && v <= 5.0) }' \
@@ -558,8 +562,17 @@ do_watermark() {
     printf '%s' "$WM_OPACITY" | grep -Eq '^[0-9]+([.][0-9]+)?$' || usage_error "不透明度必须为数字: ${WM_OPACITY}"
     awk -v v="$WM_OPACITY" 'BEGIN { exit !(v > 0 && v <= 100) }' \
         || usage_error "不透明度须在 (0, 100] 范围内: ${WM_OPACITY}"
+    # 颜色支持 R,G,B 或 #RRGGBB / RRGGBB
+    local hex c_r c_g c_b
+    hex="$(printf '%s' "$WM_COLOR" | sed 's/^#//')"
+    if printf '%s' "$hex" | grep -Eq '^[0-9a-fA-F]{6}$'; then
+        c_r="$(printf '%d' "0x${hex%????}")"
+        c_g="$(printf '%d' "0x$(printf '%s' "$hex" | cut -c3-4)")"
+        c_b="$(printf '%d' "0x${hex#????}")"
+        WM_COLOR="${c_r},${c_g},${c_b}"
+    fi
     printf '%s' "$WM_COLOR" | grep -Eq '^[0-9]{1,3},[0-9]{1,3},[0-9]{1,3}$' \
-        || usage_error "颜色格式须为 R,G,B（0~255）: ${WM_COLOR}"
+        || usage_error "颜色格式须为 R,G,B（0~255）或 #RRGGBB: ${WM_COLOR}"
     local r g b rest v
     r="${WM_COLOR%%,*}"
     rest="${WM_COLOR#*,}"
@@ -595,7 +608,6 @@ do_watermark() {
     else
         out_dir="$(dirname "$WM_SRC_FILE")"
     fi
-    mkdir -p "$out_dir" || error_exit "创建输出目录失败: ${out_dir}"
     if [[ -z "$WM_OUTPUT" ]]; then
         if [[ -n "$WM_OUTPUT_NAME" ]]; then
             out_name="$WM_OUTPUT_NAME"
@@ -621,6 +633,20 @@ do_watermark() {
         error_exit "输出文件已存在: ${WM_OUTPUT}；为避免覆盖已有图片请换 --output/--output-name，或显式加 --overwrite"
     fi
 
+    log_info "水印参数: 文本=${WM_TEXT} 角度=${WM_ANGLE}° 基准数=${WM_COUNT} 间距倍率=${WM_SPACING} 字号=${WM_FONT_SIZE} 不透明度=${WM_OPACITY}% 颜色=${WM_COLOR}"
+    log_info "输入: ${WM_INPUT}"
+    log_info "实际读取: ${WM_SRC_FILE}"
+    log_info "输出目录: ${out_dir}"
+    log_info "输出: ${WM_OUTPUT}"
+    if [[ "$WM_DRY_RUN" -eq 1 ]]; then
+        log_info "dry-run: 参数与路径校验通过，未调用 GIMP"
+        return 0
+    fi
+
+    mkdir -p "$out_dir" || error_exit "创建输出目录失败: ${out_dir}"
+    local out_tmp="${out_dir%/}/.${WM_OUTPUT##*/}.$$.${ext}"
+    WM_TMP_OUTPUT="$out_tmp"
+
     local gimp_bin ver in_esc out_esc scm_esc driver driver_esc
     gimp_bin="$(find_gimp_bin 2>/dev/null || true)"
     [[ -n "$gimp_bin" ]] || error_exit "未找到 GIMP 3 可执行文件，请先运行 bash gimp.sh install"
@@ -631,7 +657,7 @@ do_watermark() {
     esac
 
     in_esc="$(scheme_escape "$WM_SRC_FILE")"
-    out_esc="$(scheme_escape "$WM_OUTPUT")"
+    out_esc="$(scheme_escape "$out_tmp")"
     scm_esc="$(scheme_escape "$scm_file")"
     write_watermark_scm "$scm_file" "$WM_TEXT" "$WM_ANGLE" "$WM_COUNT" \
         "$WM_SPACING" "$WM_OPACITY" "$WM_FONT_SIZE" "$r" "$g" "$b" "$in_esc" "$out_esc"
@@ -642,11 +668,6 @@ do_watermark() {
 (load "${scm_esc}")
 SCM
 
-    log_info "水印参数: 文本=${WM_TEXT} 角度=${WM_ANGLE}° 基准数=${WM_COUNT} 间距倍率=${WM_SPACING} 字号=${WM_FONT_SIZE} 不透明度=${WM_OPACITY}% 颜色=${WM_COLOR}"
-    log_info "输入: ${WM_INPUT}"
-    log_info "实际读取: ${WM_SRC_FILE}"
-    log_info "输出目录: ${out_dir}"
-    log_info "输出: ${WM_OUTPUT}"
     "$gimp_bin" -n -i --quit --batch-interpreter=plug-in-script-fu-eval \
         -b "(load \"${driver_esc}\")" >"${TMP_DIR}/gimp-batch.log" 2>&1 \
         || { cat "${TMP_DIR}/gimp-batch.log" >&2; error_exit "GIMP 水印批处理失败"; }
@@ -654,7 +675,9 @@ SCM
         cat "${TMP_DIR}/gimp-batch.log" >&2
         error_exit "GIMP Script-Fu 执行报错"
     fi
-    [[ -s "$WM_OUTPUT" ]] || error_exit "输出图片未生成或为空: ${WM_OUTPUT}"
+    [[ -s "$out_tmp" ]] || error_exit "输出图片未生成或为空: ${WM_OUTPUT}"
+    mv -f "$out_tmp" "$WM_OUTPUT" || error_exit "原子落盘失败: ${WM_OUTPUT}"
+    WM_TMP_OUTPUT=""
     log_info "水印生成完成: ${WM_OUTPUT}"
     return 0
 }
@@ -684,6 +707,7 @@ main() {
                     --color) WM_COLOR="$2" ;;
                 esac
                 shift 2 ;;
+            --dry-run) WM_DRY_RUN=1; shift ;;
             --overwrite) WM_OVERWRITE=1; shift ;;
             --yes|-y) assume_yes=1; shift ;;
             --help|-h|help) usage; exit 0 ;;
