@@ -8,7 +8,7 @@
 #   - 幂等: 已安装且版本与锁定版本一致时直接返回，不重复下载
 #   - 默认下载到用户下载目录 $HOME/Downloads，安装成功后清理安装包
 #   - watermark: 通过 GIMP 3 Script-Fu 批处理生成倾斜平铺水印副本（不覆盖原图）
-#     水印文本、倾斜角度、水印数量、不透明度、字号、颜色均可参数化传入
+#     支持本地图片与 http/https 网络图片；水印文本、角度、疏密、字号、深浅等均可参数化传入
 #
 # 作者: ops
 # 日期: 2026-12-27
@@ -71,8 +71,10 @@ GIMP 一键安装/卸载与图片水印脚本（官方 3.2 系列，macOS / Linu
   bash gimp.sh --help                 本帮助
 
 watermark 参数（均可选，除输入图片）:
-  --input <路径>        输入图片（也可作为第一个位置参数传入）
-  --output <路径>       输出图片（默认 <原名>-watermarked.<扩展名>；支持 jpg/png）
+  --input <路径|URL>    输入图片，支持本地文件与 http/https URL（也可作为位置参数传入）
+  --output <路径>       输出图片完整路径（优先于 --output-name / --output-dir；支持 jpg/png）
+  --output-dir <目录>   输出目录（默认与本地源图同目录；网络源图默认 $HOME/Documents）
+  --output-name <名称>  输出文件名（可不含扩展名，默认 <原名>-watermarked.<扩展名>）
   --text <文本>         水印文本（默认: 仅入职发薪专用）
   --angle <角度>        倾斜角度，单位度，负数向左倾（默认: -25）
   --count <数量>        基准水印块数量（默认: 20，按画幅自动均衡换算行列）
@@ -80,12 +82,12 @@ watermark 参数（均可选，除输入图片）:
   --font-size <像素>    字号，调大小（默认: 48）
   --opacity <百分比>    不透明度，调深浅 0~100（默认: 18）
   --color <R,G,B>       水印 RGB 颜色，调深浅（默认: 130,130,130）
-  --script-out <路径>   仅生成 Script-Fu 文件（供 GIMP 图形界面控制台 (load "...") 调用）
   --overwrite           允许 --output 与 --input 相同（默认拒绝覆盖原图）
 
 示例:
-  bash gimp.sh watermark ~/Documents/工行.jpg --font-size 56 --spacing 1.2 --opacity 15
-  bash gimp.sh watermark ~/Documents/工行.jpg --angle -30 --count 24 --spacing 0.8 --color 150,150,150
+  bash gimp.sh watermark ~/Documents/photo.jpg --font-size 56 --spacing 1.2 --opacity 15
+  bash gimp.sh watermark https://example.com/photo.jpg --output-name protected.jpg
+  bash gimp.sh watermark ~/Documents/photo.jpg --output-dir ~/Documents/watermarked --output-name contract-marking.png
 
 环境变量:
   GIMP_VERSION   锁定版本（默认 3.2.8）
@@ -390,6 +392,10 @@ do_check() {
 # watermark 默认参数
 WM_INPUT=""
 WM_OUTPUT=""
+WM_OUTPUT_DIR=""
+WM_OUTPUT_NAME=""
+WM_SRC_FILE=""
+WM_SRC_BASE=""
 WM_TEXT="仅入职发薪专用"
 WM_ANGLE="-25"
 WM_COUNT="20"
@@ -397,7 +403,6 @@ WM_SPACING="0.75"
 WM_OPACITY="18"
 WM_FONT_SIZE="48"
 WM_COLOR="130,130,130"
-WM_SCRIPT_OUT=""
 WM_OVERWRITE=0
 
 usage_error() {
@@ -501,12 +506,47 @@ SCM
     fi
 }
 
-do_watermark() {
-    [[ -n "$WM_INPUT" || -n "$WM_SCRIPT_OUT" ]] \
-        || usage_error "watermark 需要输入图片（--input 或位置参数），或使用 --script-out 仅生成脚本"
-    if [[ -n "$WM_INPUT" ]]; then
+# 准备输入图片：本地文件直接使用；http/https 下载到临时目录（结束时自动清理）
+# 设置 WM_SRC_FILE（本地路径）与 WM_SRC_BASE（用于推导输出文件名）
+prepare_wm_input() {
+    local url_path base name ext mime dest
+    if [[ "$WM_INPUT" =~ ^https?:// ]]; then
+        url_path="${WM_INPUT%%\?*}"
+        url_path="${url_path%%\#*}"
+        base="$(basename "$url_path")"
+        [[ -n "$base" && "$base" != "/" ]] || base="image.jpg"
+        name="${base%.*}"
+        ext="${base##*.}"
+        if [[ "$ext" == "$base" ]]; then
+            dest="${TMP_DIR}/wm-remote"
+            download_file "$WM_INPUT" "$TMP_DIR" "wm-remote"
+            if command_exists file; then
+                mime="$(file -b --mime-type "$dest" 2>/dev/null || true)"
+                case "$mime" in
+                    image/png) ext="png" ;;
+                    *) ext="jpg" ;;
+                esac
+            else
+                ext="jpg"
+            fi
+            mv "$dest" "${dest}.${ext}" || error_exit "重命名远程图片失败: ${dest}"
+            dest="${dest}.${ext}"
+        else
+            download_file "$WM_INPUT" "$TMP_DIR" "$base"
+            dest="${TMP_DIR}/${base}"
+        fi
+        WM_SRC_FILE="$dest"
+        WM_SRC_BASE="${name}.${ext}"
+        log_info "网络图片已下载: ${WM_INPUT} -> ${WM_SRC_FILE}"
+    else
         [[ -f "$WM_INPUT" ]] || error_exit "输入图片不存在: ${WM_INPUT}"
+        WM_SRC_FILE="$WM_INPUT"
+        WM_SRC_BASE="$(basename "$WM_INPUT")"
     fi
+}
+
+do_watermark() {
+    [[ -n "$WM_INPUT" ]] || usage_error "watermark 需要输入图片（--input 或位置参数）"
 
     # 参数校验
     printf '%s' "$WM_ANGLE" | grep -Eq '^-?[0-9]+([.][0-9]+)?$' || usage_error "倾斜角度必须为数字: ${WM_ANGLE}"
@@ -530,30 +570,51 @@ do_watermark() {
             || usage_error "颜色分量须在 0~255 之间: ${WM_COLOR}"
     done
 
-    # 仅生成 Script-Fu 文件（供 GIMP 图形界面控制台加载，作用于当前已打开图像）
     local scm_file="${TMP_DIR}/watermark.scm"
-    if [[ -n "$WM_SCRIPT_OUT" ]]; then
-        write_watermark_scm "$WM_SCRIPT_OUT" "$WM_TEXT" "$WM_ANGLE" "$WM_COUNT" \
-            "$WM_SPACING" "$WM_OPACITY" "$WM_FONT_SIZE" "$r" "$g" "$b" "" ""
-        log_info "Script-Fu 已生成: ${WM_SCRIPT_OUT}"
-        log_info "在 GIMP 控制台执行: (load \"$(scheme_escape "$WM_SCRIPT_OUT")\")"
-        return 0
-    fi
+    prepare_wm_input
 
     # 输出路径与格式校验（默认不覆盖原图）
-    local base name out_dir ext
-    base="$(basename "$WM_INPUT")"
+    local base name out_dir ext out_name
+    base="$WM_SRC_BASE"
     name="${base%.*}"
-    out_dir="$(dirname "$WM_INPUT")"
     ext="${base##*.}"
-    [[ -n "$WM_OUTPUT" ]] || WM_OUTPUT="${out_dir}/${name}-watermarked.${ext}"
+    ext="$(printf '%s' "$ext" | tr 'A-Z' 'a-z')"
+    case "$ext" in
+        jpg|jpeg|png) ;;
+        *) ext="jpg" ;;
+    esac
+    if [[ -n "$WM_OUTPUT_NAME" && "$WM_OUTPUT_NAME" == */* ]]; then
+        usage_error "输出文件名不能包含路径分隔符，请改用 --output-dir 指定目录"
+    fi
+    if [[ -n "$WM_OUTPUT" ]]; then
+        out_dir="$(dirname "$WM_OUTPUT")"
+    elif [[ -n "$WM_OUTPUT_DIR" ]]; then
+        out_dir="$WM_OUTPUT_DIR"
+    elif [[ "$WM_INPUT" =~ ^https?:// ]]; then
+        out_dir="${HOME}/Documents"
+    else
+        out_dir="$(dirname "$WM_SRC_FILE")"
+    fi
+    mkdir -p "$out_dir" || error_exit "创建输出目录失败: ${out_dir}"
+    if [[ -z "$WM_OUTPUT" ]]; then
+        if [[ -n "$WM_OUTPUT_NAME" ]]; then
+            out_name="$WM_OUTPUT_NAME"
+            case "$out_name" in
+                *.*) ;;
+                *) out_name="${out_name}.${ext}" ;;
+            esac
+        else
+            out_name="${name}-watermarked.${ext}"
+        fi
+        WM_OUTPUT="${out_dir%/}/${out_name}"
+    fi
     ext="${WM_OUTPUT##*.}"
     ext="$(printf '%s' "$ext" | tr 'A-Z' 'a-z')"
     case "$ext" in
         jpg|jpeg|png) ;;
         *) error_exit "水印输出仅支持 jpg / jpeg / png: ${WM_OUTPUT}" ;;
     esac
-    if [[ "$WM_OUTPUT" == "$WM_INPUT" && "$WM_OVERWRITE" -ne 1 ]]; then
+    if [[ "$WM_OUTPUT" == "$WM_SRC_FILE" && "$WM_OVERWRITE" -ne 1 ]]; then
         error_exit "输出与输入相同，默认拒绝覆盖原图；请指定 --output 或显式加 --overwrite"
     fi
 
@@ -566,7 +627,7 @@ do_watermark() {
         *) error_exit "水印功能需要 GIMP 3.x（当前: ${ver:-未知}）" ;;
     esac
 
-    in_esc="$(scheme_escape "$WM_INPUT")"
+    in_esc="$(scheme_escape "$WM_SRC_FILE")"
     out_esc="$(scheme_escape "$WM_OUTPUT")"
     scm_esc="$(scheme_escape "$scm_file")"
     write_watermark_scm "$scm_file" "$WM_TEXT" "$WM_ANGLE" "$WM_COUNT" \
@@ -580,6 +641,8 @@ SCM
 
     log_info "水印参数: 文本=${WM_TEXT} 角度=${WM_ANGLE}° 基准数=${WM_COUNT} 间距倍率=${WM_SPACING} 字号=${WM_FONT_SIZE} 不透明度=${WM_OPACITY}% 颜色=${WM_COLOR}"
     log_info "输入: ${WM_INPUT}"
+    log_info "实际读取: ${WM_SRC_FILE}"
+    log_info "输出目录: ${out_dir}"
     log_info "输出: ${WM_OUTPUT}"
     "$gimp_bin" -n -i --quit --batch-interpreter=plug-in-script-fu-eval \
         -b "(load \"${driver_esc}\")" >"${TMP_DIR}/gimp-batch.log" 2>&1 \
@@ -602,11 +665,13 @@ main() {
             install|status|--check) action="$1"; shift ;;
             uninstall) action="uninstall"; shift ;;
             watermark) action="watermark"; shift ;;
-            --input|--output|--text|--angle|--count|--spacing|--opacity|--font-size|--color|--script-out)
+            --input|--output|--output-dir|--output-name|--text|--angle|--count|--spacing|--opacity|--font-size|--color)
                 [[ $# -ge 2 ]] || usage_error "参数 $1 缺少值"
                 case "$1" in
                     --input) WM_INPUT="$2" ;;
                     --output) WM_OUTPUT="$2" ;;
+                    --output-dir) WM_OUTPUT_DIR="$2" ;;
+                    --output-name) WM_OUTPUT_NAME="$2" ;;
                     --text) WM_TEXT="$2" ;;
                     --angle) WM_ANGLE="$2" ;;
                     --count) WM_COUNT="$2" ;;
@@ -614,7 +679,6 @@ main() {
                     --opacity) WM_OPACITY="$2" ;;
                     --font-size) WM_FONT_SIZE="$2" ;;
                     --color) WM_COLOR="$2" ;;
-                    --script-out) WM_SCRIPT_OUT="$2" ;;
                 esac
                 shift 2 ;;
             --overwrite) WM_OVERWRITE=1; shift ;;

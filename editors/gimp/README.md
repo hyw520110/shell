@@ -29,17 +29,22 @@ bash editors/gimp/gimp.sh uninstall --yes   # 跳过确认直接卸载
 通过 GIMP 3 Script-Fu 批处理，在图片上交错平铺旋转水印，输出新文件（默认不覆盖原图）：
 
 ```bash
-bash editors/gimp/gimp.sh watermark ~/Documents/工行.jpg
-bash editors/gimp/gimp.sh watermark ~/Documents/工行.jpg \
+bash editors/gimp/gimp.sh watermark ~/Documents/photo.jpg
+bash editors/gimp/gimp.sh watermark ~/Documents/photo.jpg \
     --font-size 56 --spacing 1.2 --opacity 15 --color 150,150,150
+bash editors/gimp/gimp.sh watermark https://example.com/photo.jpg --output-name protected.jpg
 ```
+
+输入支持本地路径与 `http/https` 网络图片（网络图片下载到临时目录，运行结束后自动清理；Scheme 批处理文件也由脚本在临时目录自生成自清理，无需外部 `.scm` 文件）。输出目录默认与本地源图同目录；网络源图默认 `~/Documents`。输出文件名可通过 `--output-name` 或 `--output` 指定，未指定时按 `<原名>-watermarked.<扩展名>` 自动生成。
 
 平铺间距默认**等距均衡**：根据画幅与旋转后水印块尺寸自动换算行列数，行列中心均匀分布、相邻行水平错开半格，形成常见的交错斜向平铺；`--spacing` 只按比例缩放疏密，不会破坏均衡。
 
 | 参数 | 说明 | 默认值 |
 | --- | --- | --- |
-| `--input` | 输入图片（也可作为第一个位置参数） | 必填（`--script-out` 除外） |
-| `--output` | 输出图片，支持 jpg/jpeg/png | `<原名>-watermarked.<扩展名>` |
+| `--input` | 输入图片，本地路径或 `http/https` URL（也可作为第一个位置参数） | 必填 |
+| `--output` | 输出图片完整路径，支持 jpg/jpeg/png（最高优先级） | `<输出目录>/<输出文件名>` |
+| `--output-dir` | 输出目录（不存在时自动创建） | 本地源图目录；网络源图为 `~/Documents` |
+| `--output-name` | 输出文件名（不含 `/`；省略扩展名时按源图格式补全） | `<原名>-watermarked.<扩展名>`；源图非 jpg/png 时默认 `jpg` |
 | `--text` | 水印文本 | `仅入职发薪专用` |
 | `--angle` | 倾斜角度（度，负数向左倾） | `-25` |
 | `--count` | 基准水印块数量（实际块数 ≈ `count / spacing²`） | `20` |
@@ -47,7 +52,6 @@ bash editors/gimp/gimp.sh watermark ~/Documents/工行.jpg \
 | `--font-size` | 字号（像素），调大小 | `48` |
 | `--opacity` | 不透明度百分比（0~100），调深浅 | `18` |
 | `--color` | 水印 RGB 颜色 `R,G,B`，调深浅 | `130,130,130` |
-| `--script-out <路径>` | 仅生成 Script-Fu 文件，供 GIMP 图形界面控制台 `(load "...")` 加载，作用于当前已打开图像 | — |
 | `--overwrite` | 允许输出与输入同路径（默认拒绝） | 关闭 |
 
 重复执行会先清理此前生成的 `watermark*` 水印图层，再重新平铺，不会叠加旧水印。仅支持 GIMP 3.x（Script-Fu PDB 与 2.x 不兼容）。
@@ -77,9 +81,9 @@ open -a Gimp
 # Linux
 ~/.local/bin/gimp --version     # 预期: GNU Image Manipulation Program version 3.2.8
 
-# 水印（默认在输入图片同目录生成 <原名>-watermarked.jpg）
-bash editors/gimp/gimp.sh watermark ~/Documents/工行.jpg
-ls -lh ~/Documents/工行-watermarked.jpg
+# 水印（默认在输入图片同目录生成 <原名>-watermarked.jpg，也可指定输出名）
+bash editors/gimp/gimp.sh watermark ~/Documents/photo.jpg --output-name marked.jpg
+ls -lh ~/Documents/photo.jpg ~/Documents/marked.jpg
 ```
 
 ## 卸载
