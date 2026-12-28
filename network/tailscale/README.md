@@ -1,6 +1,6 @@
 # Tailscale
 
-安装/卸载/检查 [Tailscale](https://tailscale.com/)（基于 WireGuard 的虚拟组网），用于**公司局域网与回家网络都能直连开发机**，无需公网 IP。
+安装/更新/卸载/检查 [Tailscale](https://tailscale.com/)（基于 WireGuard 的虚拟组网），用于**公司局域网与回家网络都能直连开发机**，无需公网 IP。
 
 ## 适用场景（对应本次需求）
 
@@ -14,14 +14,19 @@
 
 | 系统 | 安装方式 |
 | --- | --- |
-| macOS | `brew install --cask tailscale` |
+| macOS 13+ | `brew install --cask tailscale` |
+| macOS 12 | 官方 .pkg 下载（自动锁定 `1.102.4`，最后一个兼容 12 的版本） |
 | Linux | 官方脚本 `https://tailscale.com/install.sh`（可关闭）或 apt/dnf/yum |
+
+> macOS 12 (Monterey) 无法安装当前 Tailscale（要求 macOS 13+）。脚本检测到 macOS 12 时自动改用官方 .pkg 并锁定到 `MACOS12_PIN`（默认 `1.102.4`）。
 
 ## 用法
 
 ```bash
 bash network/tailscale/tailscale.sh                # 安装（默认）
-bash network/tailscale/tailscale.sh --check        # 只读检查（状态/版本/IP）
+bash network/tailscale/tailscale.sh install         # 安装
+bash network/tailscale/tailscale.sh update          # 更新（未安装则安装）
+bash network/tailscale/tailscale.sh --check         # 只读检查（状态/版本/IP/锁定版本对比）
 bash network/tailscale/tailscale.sh uninstall       # 卸载（交互确认）
 bash network/tailscale/tailscale.sh uninstall --yes # 卸载（非交互需 --yes）
 ```
@@ -30,6 +35,7 @@ bash network/tailscale/tailscale.sh uninstall --yes # 卸载（非交互需 --ye
 
 ```bash
 TAILSCALE_ALLOW_INSTALL_SCRIPT=0  # Linux 下禁用官方 install.sh，仅用系统包管理器
+TAILSCALE_VERSION=1.106.6         # 可选版本锁定；默认跟随官方滚动更新，设置后 --check 提示版本漂移
 ```
 
 ## 安装后必须手动登录（脚本不会代执行）

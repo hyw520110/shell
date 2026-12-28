@@ -11,6 +11,8 @@
 - `bootstrap.ps1`：**单文件引导**（先打通 SSH/RDP 临时通道，Win10 上只需下载这一个）
 - `setup-remote-access.ps1`：完整配置（status/install/uninstall，含 WSL2/Tailscale）
 - `install-ssh-key.ps1`：Windows OpenSSH 公钥安装与 ACL 修复（由 Mac 侧管道调用）
+- `config-ssh-shell.ps1`：切换/查询 Windows OpenSSH 默认登录 Shell（`cmd.exe` ↔ `PowerShell`）
+- `install-wsl-tools.sh`：在 WSL(Ubuntu) 内安装 `libarchive-tools`（提供 `bsdtar`，对齐 Windows/macOS 的 ZIP 能力）
 
 ## 适用前提
 
@@ -104,6 +106,58 @@ ssh -o BatchMode=yes -p 2222 ubuntu@<Win10局域网IP> echo OK
 ```
 
 > 免密验证成功前**不要**关闭密码登录；验证通过后在 Windows `C:\ProgramData\ssh\sshd_config` 与 WSL `/etc/ssh/sshd_config` 设置 `PasswordAuthentication no` 并重启 sshd。
+
+## Windows 默认 SSH Shell 切换（cmd ↔ PowerShell）
+
+Windows OpenSSH 登录后默认进入 `cmd.exe`，Linux 风格命令（`ls`/`pwd`/`cat`/`cp`/`mv`）不可用。`config-ssh-shell.ps1` 通过注册表
+`HKLM:\SOFTWARE\OpenSSH` 的 `DefaultShell`/`DefaultShellArguments` 切换默认 Shell，并把原始值一次性备份到
+`HKLM:\SOFTWARE\OpenSSH\shell-bak`；改动后调度一次延迟 `Restart-Service sshd`（约 1 秒），当前会话不会中途断开。
+
+Mac 侧一条管道推送并执行（脚本刻意只用 ASCII，原因同 `install-ssh-key.ps1`）：
+
+```bash
+cat os/windows/remote-access/config-ssh-shell.ps1 | \
+  ssh win10 "powershell -NoProfile -Command \"\$i=[Console]::In.ReadToEnd(); Set-Content C:\\Windows\\Temp\\config-ssh-shell.ps1 -Value \$i\""
+
+# 查询当前默认 Shell（只读）
+ssh win10 "powershell -NoProfile -File C:\Windows\Temp\config-ssh-shell.ps1 -Action status"
+
+# 切到 PowerShell（幂等；非交互必须 -Yes）
+ssh win10 "powershell -NoProfile -File C:\Windows\Temp\config-ssh-shell.ps1 -Action powershell -Yes"
+
+# 切回 cmd（删除注册表覆盖项）
+ssh win10 "powershell -NoProfile -File C:\Windows\Temp\config-ssh-shell.ps1 -Action cmd -Yes"
+```
+
+验证（新开一次连接）：
+
+```bash
+ssh win10 ls     # PowerShell 下可用
+ssh win10 pwd     # 输出 C:\Users\Administrator
+```
+
+> 只影响 OpenSSH 的登录 Shell；`setup-remote-access.ps1`、`install-ssh-key.ps1` 等按 `-File` 显式调用，不受默认 Shell 影响。
+
+## WSL 工具补齐（bsdtar / ZIP 能力）
+
+WSL 的 Ubuntu 自带 GNU tar（无 ZIP 支持），而本仓库 `java/java-app/deploy.sh` 的 ZIP 部署依赖 `bsdtar`。
+`install-wsl-tools.sh`（apt 模式）在 WSL 内安装 `libarchive-tools`，幂等且支持非交互：
+
+```bash
+# 在 Mac 上通过 WSL SSH 别名执行（SUDO_PASSWORD 仅在运行时注入，不写仓库）
+export SUDO_PASSWORD=<ubuntu密码>
+cat os/windows/remote-access/install-wsl-tools.sh | \
+  ssh win10-wsl "bash -s install --yes"
+unset SUDO_PASSWORD
+
+# 只读检查
+ssh win10-wsl "bash -s check" < os/windows/remote-access/install-wsl-tools.sh
+
+# 验证
+ssh win10-wsl "bsdtar --version && bsdtar -a -cf /tmp/t.zip /etc/hostname && bsdtar -tf /tmp/t.zip && rm -f /tmp/t.zip"
+```
+
+> `SUDO_PASSWORD` 只用于本次运行时注入，严禁写入脚本、仓库或文档。
 
 ## 验证
 
