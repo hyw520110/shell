@@ -1,5 +1,7 @@
 #!/bin/bash
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 # 公共变量定义
 TARGET_IP=""
 TARGET_USER="root"
@@ -13,6 +15,7 @@ USER_EXPLICIT=false   # 用户是否显式指定了用户名
 PORT_EXPLICIT=false  # 用户是否显式指定了端口
 PORT_AUTO_DETECTED=false
 SHOW_PUB=false       # 仅生成并输出公钥，不连接/不推送（用于手动追加到目标服务器 authorized_keys）
+SSH_ALIAS=""         # 可选：写入 ~/.ssh/config 的 Host 别名（同一 IP 多端口时区分 Windows 与 WSL2）
 
 # 检查是否有nc命令（用于连接测试）
 if command -v nc >/dev/null 2>&1; then
@@ -34,6 +37,7 @@ usage() {
     echo "  -t, --key-type <类型>     SSH密钥类型 (ed25519, rsa, ecdsa) (可选，默认为$KEY_TYPE)"
     echo "  -P, --password <密码>     目标主机的SSH密码 (用于非交互式设置)"
     echo "  --no-connect              设置密钥后不自动连接SSH"
+    echo "  --alias <别名>            写入 ~/.ssh/config 的 Host 别名（默认用目标 IP/主机名；同一 IP 多端口时建议区分）"
     echo "  --show-pub                仅生成并输出本机公钥，不连接/不推送（用于手动追加到目标服务器 authorized_keys）"
     echo "  -d, --debug               启用调试模式"
     echo "  -i, --interactive         使用交互式输入模式"
@@ -42,6 +46,8 @@ usage() {
     echo "示例:"
     echo "  $0 -h example.com -u myuser -p 2222"
     echo "  $0 example.com myuser 2222"
+    echo "  $0 -h 192.168.1.40 -u Administrator --alias win10"
+    echo "  $0 -h 192.168.1.40 -u ubuntu -p 2222 --alias win10-wsl"
     echo "  $0 -h example.com --no-connect"
     echo "  $0 -i"
     exit 1
@@ -56,6 +62,10 @@ log_debug() {
     if [ "$DEBUG_MODE" = true ]; then
         echo "[调试] $1"
     fi
+}
+
+log_warn() {
+    echo "[WARN]  $1" >&2
 }
 
 log_error() {
@@ -262,18 +272,25 @@ fix_local_ssh_permissions() {
     log_debug "本地 .ssh 权限已修复"
 }
 
-# 添加主机到SSH配置
+# 添加主机到SSH配置（host 为别名时通过 hostname 参数写入 HostName 指向真实 IP）
 add_to_ssh_config() {
     local host="$1"
     local user="$2"
     local port="$3"
+    local hostname="${4:-}"
 
     # 创建SSH配置文件（如果不存在）
     mkdir -p "$(dirname "$SSH_CONFIG_FILE")"
 
+    local hostname_line=""
+    if [ -n "$hostname" ] && [ "$hostname" != "$host" ]; then
+        hostname_line="    HostName $hostname"
+    fi
+
     if [ ! -f "$SSH_CONFIG_FILE" ]; then
         {
             echo "Host $host"
+            [ -n "$hostname_line" ] && echo "$hostname_line"
             echo "    User $user"
             echo "    Port $port"
             echo "    StrictHostKeyChecking no"
@@ -281,13 +298,15 @@ add_to_ssh_config() {
         log_info "已将主机 $host 添加到SSH配置文件"
     elif grep -Eq "^[[:space:]]*Host[[:space:]]+([^#]*[[:space:]])?$host([[:space:]]|$)" "$SSH_CONFIG_FILE" 2>/dev/null; then
         # OpenSSH 对同一 Host 块采用“先出现的值优先”，不能简单在文件末尾追加覆盖块。
-        # 因此更新已有块中的 User/Port，并保留其它配置。
+        # 因此更新已有块中的 User/Port/HostName，并保留其它配置。
         local tmp backup
         tmp=$(mktemp)
         backup="${SSH_CONFIG_FILE}.bak.$(date +%Y%m%d%H%M%S)"
-        if awk -v target="$host" -v new_user="$user" -v new_port="$port" '
+        if awk -v target="$host" -v new_user="$user" -v new_port="$port" -v new_hostname="$hostname" '
             function flush_target() {
                 if (in_target) {
+                    if (new_hostname != "" && new_hostname != target && !hostname_seen)
+                        print "    HostName " new_hostname
                     if (!user_seen) print "    User " new_user
                     if (!port_seen) print "    Port " new_port
                 }
@@ -297,10 +316,21 @@ add_to_ssh_config() {
                 in_target = 0
                 user_seen = 0
                 port_seen = 0
+                hostname_seen = 0
                 for (i = 2; i <= NF; i++) {
                     if ($i == target) in_target = 1
                 }
                 print
+                next
+            }
+            in_target && tolower($1) == "hostname" {
+                if (new_hostname != "" && new_hostname != target) {
+                    print "    HostName " new_hostname
+                    hostname_seen = 1
+                } else {
+                    print
+                    hostname_seen = 1
+                }
                 next
             }
             in_target && tolower($1) == "user" {
@@ -329,6 +359,7 @@ add_to_ssh_config() {
         {
             echo ""
             echo "Host $host"
+            [ -n "$hostname_line" ] && echo "$hostname_line"
             echo "    User $user"
             echo "    Port $port"
             echo "    StrictHostKeyChecking no"
@@ -409,6 +440,75 @@ fix_remote_ssh_permissions() {
             log_error "  ls -lad /data /home/\$(whoami)  # 检查路径权限链"
         }
     }
+}
+
+# 尝试通过 PowerShell 为 Windows OpenSSH 安装公钥（一次连接完成系统识别 + 安装 + ACL 修复，避免多次输入密码）
+# 管理员账号必须使用 ProgramData 下的 administrators_authorized_keys，并通过 icacls 去掉继承权限。
+# 返回 0 = Windows 安装成功；1 = Windows 但安装失败（应终止）；2 = 非 Windows（继续 Linux 流程）
+try_windows_pubkey() {
+    local host="$1" user="$2" port="$3" pub_key_path="$4"
+    local installer="${SCRIPT_DIR}/../os/windows/remote-access/install-ssh-key.ps1"
+    local pub_line payload out rc=0 remote_cmd
+    [[ -f "$installer" ]] || { log_debug "未找到 Windows 公钥安装脚本: ${installer}"; return 2; }
+    # 仅保留可打印 ASCII 并转义单引号：Windows PowerShell 5.1 通过 stdin 读取时按控制台代码页解码，
+    # 使用单引号字符串可避免公钥注释中的 $ 等字符被 PowerShell 插值。
+    pub_line="$(LC_ALL=C tr -cd ' -~' < "$pub_key_path" | sed "s/'/''/g")"
+    payload="$(mktemp)"
+    {
+        printf "\$pub = '%s'\n" "$pub_line"
+        cat "$installer"
+        # Windows PowerShell 5.1 通过 "-Command -" 从 stdin 逐行解析时，
+        # 末尾的 try{}catch{} 块若无空行/新语句收尾，读到 EOF 会被静默丢弃（退出码仍为 0）。
+        printf '\n'
+    } > "$payload"
+    remote_cmd='powershell -NoProfile -ExecutionPolicy Bypass -Command -'
+
+    if [ -n "$TARGET_PASSWORD" ]; then
+        if ! command -v expect >/dev/null 2>&1; then
+            rm -f "$payload"
+            log_error "未找到 expect 命令，无法使用 -P 非交互密码模式，请先安装 expect 或改用交互式输入。"
+            exit 1
+        fi
+        local expect_script
+        expect_script="$(mktemp)"
+        cat > "$expect_script" << EOF
+set timeout 30
+spawn sh -c "cat '$payload' | ssh -p $port -o StrictHostKeyChecking=accept-new $user@$host '$remote_cmd'"
+expect {
+    "*(yes/no*)?" { send "yes\r"; exp_continue }
+    "*assword:" { send "$TARGET_PASSWORD\r"; exp_continue }
+    eof
+}
+catch wait result
+exit [lindex \$result 3]
+EOF
+        out="$(expect "$expect_script" 2>&1)" || rc=$?
+        rm -f "$expect_script"
+    else
+        out="$(ssh -p "$port" -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new \
+            "$user@$host" "$remote_cmd" < "$payload" 2>&1)" || rc=$?
+    fi
+    rm -f "$payload"
+
+    WINDOWS_INSTALL_OUT="$out"
+    case "$out" in
+        *WIN_POWERSHELL_OK*)
+            if [ "$rc" -eq 0 ]; then
+                log_info "Windows OpenSSH 公钥已安装并修复 ACL。"
+                log_debug "远端 PowerShell 输出:"
+                [ "$DEBUG_MODE" = true ] && printf '%s\n' "$out" | sed 's/^/  /' >&2
+                return 0
+            fi
+            log_error "Windows 公钥安装失败（PowerShell 已执行但报错）:"
+            printf '%s\n' "$out" | tail -20 >&2
+            return 1 ;;
+        *"Permission denied"*|*"Authentication failed"*|*"Authentication error"*)
+            log_error "SSH 认证失败，请确认用户名与密码（Windows 建议使用管理员账户）。"
+            return 1 ;;
+        *)
+            log_debug "目标非 Windows OpenSSH 或 powershell 不可用，改用标准 ssh-copy-id 流程。"
+            return 2 ;;
+    esac
 }
 
 # 生成SSH密钥对
@@ -557,6 +657,15 @@ while [[ $# -gt 0 ]]; do
         --no-connect)
             NO_CONNECT=true
             shift
+            ;;
+        --alias)
+            if [ -n "${2:-}" ] && [[ "$2" =~ ^[A-Za-z0-9._-]+$ ]]; then
+                SSH_ALIAS="$2"
+                shift 2
+            else
+                log_error "错误: --alias 需要合法的 Host 别名（字母/数字/点/短横线/下划线）"
+                usage
+            fi
             ;;
         --show-pub|--show-public-key)
             SHOW_PUB=true
@@ -707,13 +816,45 @@ fix_local_ssh_permissions
 # 尝试进行SSH公钥复制，使用指定端口
 log_info "正在设置 $target_user@$target_ip:$target_port 的免密登录..."
 setup_success=false
+is_windows_target=false
+WINDOWS_INSTALL_OUT=""
 
-if [ -n "$TARGET_PASSWORD" ]; then
-    log_info "使用提供的密码进行非交互式免密配置..."
-    if command -v expect >/dev/null 2>&1; then
-        # 生成一个临时的 expect 脚本避免转义问题
-        expect_script=$(mktemp)
-        cat > "$expect_script" << EOF
+if ssh -p "$target_port" -o BatchMode=yes -o ConnectTimeout=8 "$target_user@$target_ip" echo OK >/dev/null 2>&1; then
+    log_info "已可免密登录，跳过公钥推送。"
+    setup_success=true
+else
+    # 交互式模式（未提供 -P）：只询问一次密码，后续系统检测与公钥推送全部复用，
+    # 避免 "Windows 检测 ssh + ssh-copy-id" 两个环节各弹一次密码
+    if [ -z "$TARGET_PASSWORD" ] && [ -t 0 ]; then
+        log_info "需要 SSH 密码: $target_user@$target_ip:${target_port}（仅本次运行使用，直接回车可跳过，回退到逐个交互输入）"
+        read -rs TARGET_PASSWORD
+        echo
+        pw_read_interactively=true
+    fi
+
+    # 先尝试 Windows PowerShell 通道：一次连接即可识别系统并安装公钥/修复 ACL，避免多次密码输入
+    log_info "正在检测目标系统并推送公钥..."
+    try_windows_pubkey "$target_ip" "$target_user" "$target_port" "$pub_key_path"
+    win_rc=$?
+    if [ "$win_rc" -eq 0 ]; then
+        is_windows_target=true
+        if ssh -p "$target_port" -o BatchMode=yes -o ConnectTimeout=8 "$target_user@$target_ip" echo OK >/dev/null 2>&1; then
+            setup_success=true
+        else
+            log_error "Windows 公钥已写入但免密验证失败，请检查 C:\\ProgramData\\ssh\\sshd_config 与 sshd 日志。"
+            if [ -n "${WINDOWS_INSTALL_OUT:-}" ]; then
+                log_error "远端 PowerShell 安装输出（含 icacls）:"
+                printf '%s\n' "$WINDOWS_INSTALL_OUT" | tail -30 >&2
+            fi
+        fi
+    elif [ "$win_rc" -eq 2 ]; then
+        # 非 Windows：回到标准 Linux/macOS ssh-copy-id 流程
+        if [ -n "$TARGET_PASSWORD" ]; then
+            log_info "使用提供的密码进行非交互式免密配置..."
+            if command -v expect >/dev/null 2>&1; then
+                # 生成一个临时的 expect 脚本避免转义问题
+                expect_script=$(mktemp)
+                cat > "$expect_script" << EOF
 spawn ssh-copy-id -i $pub_key_path -p $target_port -o StrictHostKeyChecking=no $target_user@$target_ip
 expect {
     "*(yes/no*)?" {
@@ -729,40 +870,72 @@ expect {
 catch wait result
 exit [lindex \$result 3]
 EOF
-        expect "$expect_script"
-        result=$?
-        rm -f "$expect_script"
+                expect "$expect_script"
+                result=$?
+                rm -f "$expect_script"
 
-        if [ $result -eq 0 ]; then
-            setup_success=true
+                if [ $result -eq 0 ]; then
+                    setup_success=true
+                else
+                    log_error "无法设置免密登录 (expect 执行失败，可能是密码错误)。"
+                fi
+            else
+                log_error "未找到 expect 命令，无法使用非交互式模式，请先安装 expect 或者移除 -P 参数。"
+                exit 1
+            fi
         else
-            log_error "无法设置免密登录 (expect 执行失败，可能是密码错误)。"
+            # 交互式复制 (accept-new: 首次连接自动接受新主机密钥, 已清理过旧记录时无需人工确认)
+            if ssh-copy-id -i "$pub_key_path" -p "$target_port" -o StrictHostKeyChecking=accept-new "$target_user@$target_ip"; then
+                setup_success=true
+            else
+                log_error "无法设置 $target_ip:$target_port 的免密登录。"
+            fi
         fi
-    else
-        log_error "未找到 expect 命令，无法使用非交互式模式，请先安装 expect 或者移除 -P 参数。"
-        exit 1
     fi
-else
-    # 交互式复制 (accept-new: 首次连接自动接受新主机密钥, 已清理过旧记录时无需人工确认)
-    if ssh-copy-id -i "$pub_key_path" -p "$target_port" -o StrictHostKeyChecking=accept-new "$target_user@$target_ip"; then
-        setup_success=true
-    else
-        log_error "无法设置 $target_ip:$target_port 的免密登录。"
-    fi
+fi
+
+# 清理交互式读取的密码，避免在后续自动连接等步骤中残留
+if [ "${pw_read_interactively:-false}" = "true" ]; then
+    unset TARGET_PASSWORD
 fi
 
 if [ "$setup_success" = true ]; then
     log_info "成功设置 $target_ip:$target_port 的免密登录。"
 
-    # 修复目标机器 SSH 权限（symlink home / StrictModes / 路径遍历等问题）
-    fix_remote_ssh_permissions "$target_ip" "$target_user" "$target_port"
+    # 修复目标机器 SSH 权限（symlink home / StrictModes / 路径遍历等问题；Windows 已在 PowerShell 脚本中处理 ACL）
+    if [ "$is_windows_target" = false ]; then
+        remote_os="$(ssh -p "$target_port" -o BatchMode=yes -o ConnectTimeout=8 "$target_user@$target_ip" \
+            'cmd /c ver 2>nul || uname -s' 2>/dev/null || true)"
+        if printf '%s' "$remote_os" | grep -qi 'Windows'; then
+            log_debug "目标为 Windows OpenSSH，跳过 Linux 权限修复。"
+        else
+            fix_remote_ssh_permissions "$target_ip" "$target_user" "$target_port"
+        fi
+    fi
 
-    # 添加主机到SSH配置文件
-    add_to_ssh_config "$target_ip" "$target_user" "$target_port"
+    # 添加主机到SSH配置文件（使用别名可区分同一 IP 上的 Windows 与 WSL2）
+    ssh_host="${SSH_ALIAS:-$target_ip}"
+    add_to_ssh_config "$ssh_host" "$target_user" "$target_port" "$target_ip"
+
+    # 同一 IP 上有多个 SSH 服务时，提示裸 IP 的旧配置可能导致连错端口
+    if [ -n "$SSH_ALIAS" ] && [ -f "$SSH_CONFIG_FILE" ]; then
+        bare_port="$(awk -v target="$target_ip" '
+            /^[[:space:]]*[Hh][Oo][Ss][Tt][[:space:]]/ {
+                in_target = 0
+                for (i = 2; i <= NF; i++) if ($i == target) in_target = 1
+                next
+            }
+            in_target && tolower($1) == "port" { print $2; exit }
+        ' "$SSH_CONFIG_FILE")"
+        if [ -n "$bare_port" ] && [ "$bare_port" != "$target_port" ]; then
+            log_warn "~/.ssh/config 中 Host $target_ip 的端口为 $bare_port，与本次 $target_port 不同。"
+            log_warn "直接 ssh <用户>@$target_ip 会走 $bare_port；请使用别名 ssh $ssh_host，或调整该 Host 块。"
+        fi
+    fi
 
     # 如果不需要自动连接，则退出
     if [ "$NO_CONNECT" = true ]; then
-        log_info "密钥设置完成，不自动连接。"
+        log_info "密钥设置完成，不自动连接（可用别名: ssh $ssh_host）。"
         exit 0
     fi
 

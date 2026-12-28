@@ -10,6 +10,7 @@
 脚本：
 - `bootstrap.ps1`：**单文件引导**（先打通 SSH/RDP 临时通道，Win10 上只需下载这一个）
 - `setup-remote-access.ps1`：完整配置（status/install/uninstall，含 WSL2/Tailscale）
+- `install-ssh-key.ps1`：Windows OpenSSH 公钥安装与 ACL 修复（由 Mac 侧管道调用）
 
 ## 适用前提
 
@@ -68,6 +69,41 @@ powershell -ExecutionPolicy Bypass -File .\setup-remote-access.ps1 -Action unins
 | `-InstallTailscale` | 安装 Tailscale（`winget` 优先，回退官方 MSI） | 关闭 |
 | `-AllowFrom` | 限制 22/3389 防火墙来源 CIDR，逗号分隔 | 不限制 |
 | `-Yes` | 跳过确认（非交互自动生效） | 关闭 |
+
+## Windows SSH 免密登录（Mac 侧一键配置）
+
+Windows OpenSSH 默认 Shell 是 `cmd.exe`，且管理员账号的公钥必须写入 `C:\ProgramData\ssh\administrators_authorized_keys` 并修正 ACL，因此**不能用 `ssh-copy-id` 直接推 Windows**。请用本目录的 `install-ssh-key.ps1`（Mac 侧一条管道即可）：
+
+```bash
+{
+  printf "\$pub = '%s'\n" "$(LC_ALL=C tr -cd ' -~' < ~/.ssh/id_ed25519.pub | sed "s/'/''/g")"
+  cat /Users/mac/workspace/shell/os/windows/remote-access/install-ssh-key.ps1
+  printf '\n'   # Windows PowerShell 5.1 从 stdin 读取时，末尾空行用于触发最后一个 try 块执行
+} | ssh Administrator@<Win10局域网IP> "powershell -NoProfile -ExecutionPolicy Bypass -Command -"
+
+# 验证（不再要求密码）
+ssh -o BatchMode=yes Administrator@<Win10局域网IP> echo OK
+```
+
+> `install-ssh-key.ps1` 刻意只用 ASCII：Windows PowerShell 5.1 通过 stdin 执行脚本时按控制台代码页解码，UTF-8 中文会乱码甚至破坏引号；中文说明统一放在本文档。
+
+仓库的 `network/ssh-key-setup.sh` 已兼容 Windows OpenSSH（自动识别并走上述 PowerShell 流程，单次连接完成推送，非 Windows 目标仍用 `ssh-copy-id`）。同一台机器上的 Windows(22) 与 WSL2(2222) 建议用 `--alias` 区分 `~/.ssh/config` 条目：
+
+```bash
+bash network/ssh-key-setup.sh -h 192.168.1.40 -u Administrator -p 22 --alias win10 --no-connect
+bash network/ssh-key-setup.sh -h 192.168.1.40 -u ubuntu -p 2222 --alias win10-wsl --no-connect
+ssh win10 echo OK
+ssh win10-wsl echo OK
+```
+
+WSL2 Ubuntu（Linux sshd，通常 2222 端口）也可按标准方式：
+
+```bash
+ssh-copy-id -p 2222 ubuntu@<Win10局域网IP>
+ssh -o BatchMode=yes -p 2222 ubuntu@<Win10局域网IP> echo OK
+```
+
+> 免密验证成功前**不要**关闭密码登录；验证通过后在 Windows `C:\ProgramData\ssh\sshd_config` 与 WSL `/etc/ssh/sshd_config` 设置 `PasswordAuthentication no` 并重启 sshd。
 
 ## 验证
 

@@ -223,6 +223,8 @@ cd network
 `ssh-key-setup.sh` 的交互式端口探测顺序为：先检查 22 端口；22 不通时确认主机在线，再检查 2222；两个端口都不可用时提示输入自定义端口。命令行显式传入 `-p/--port` 时，以指定端口为准。
 如果 `~/.ssh/config` 中已经存在同名 Host，脚本会备份并更新该 Host 的用户名和端口，不会继续沿用旧配置。
 
+兼容 Windows OpenSSH（Win10 专业版，管理员账号）：脚本会先尝试通过 `powershell` 单次连接识别系统并安装公钥到 `C:\ProgramData\ssh\administrators_authorized_keys`（同时写入用户 `.ssh\authorized_keys`）并用 `icacls` 修正 ACL，避免 `ssh-copy-id` 在 `cmd.exe` 下执行 POSIX 命令失败；非 Windows 目标仍走标准 `ssh-copy-id`。WSL2 Ubuntu 的 sshd（如 2222 端口）按标准 Linux 流程处理。同一 IP 上同时配置 Windows(22) 和 WSL2(2222) 时用 `--alias` 区分 `~/.ssh/config` 条目，例如 `./ssh-key-setup.sh -h 192.168.1.40 -u Administrator --alias win10`。配套 PowerShell 脚本见 `os/windows/remote-access/install-ssh-key.ps1`。配套 PowerShell 脚本见 `os/windows/remote-access/install-ssh-key.ps1`。
+
 ## 🔧 详细说明
 
 ### 1. FRP - 反向代理工具

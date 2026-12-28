@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Windows 10 专业版远程开发配套主机一键配置（SSH / RDP / WSL2 / Tailscale）
 
