@@ -1054,6 +1054,68 @@ EOF
 }
 
 # 主流程
+# 仅用于本机 SSH 发布回归；不复用用户登录密钥或公开业务端口。
+deploy_test() (
+    set -euo pipefail
+    umask 077
+    local dir="$HOME/.kiri/deploy-test" name=kiri-deploy-test port=2222
+    local image=kiri-deploy-test:21 base=docker.m.daocloud.io/library/eclipse-temurin:21-jre-alpine
+    d() { docker --context kiri "$@"; }
+    owned() { [ "$(d inspect -f '{{index .Config.Labels "kiri.deploy-test"}}' "$name")" = sandbox ]; }
+    case ${1:-status} in
+        status) owned && d inspect -f '{{.State.Status}}' "$name" || { echo '测试容器不可用'; return 1; }; return ;;
+        stop) owned && d stop "$name"; return ;;
+        remove)
+            owned && d rm -f "$name" || return 1
+            rm -f "$dir/id" "$dir/id.pub" "$dir/hosts"
+            return ;;
+        start) ;;
+        *) echo "deploy-test start|status|stop|remove" >&2; return 2 ;;
+    esac
+    mkdir -p "$dir"
+    [ -f "$dir/id" ] || ssh-keygen -q -t ed25519 -N '' -f "$dir/id"
+    if d container inspect "$name" >/dev/null 2>&1; then
+        owned || return 1
+        d start "$name" >/dev/null
+    else
+        if ! d image inspect "$image" >/dev/null 2>&1; then
+            d image inspect "$base" >/dev/null
+            # 只用 Kiri 已有镜像，避免独立 buildx 再拉取基础层。生成主机密钥前固化依赖。
+            local builder
+            builder=$(d create --pull=never --entrypoint /bin/sh "$base" -ec '
+                sed -i "s|dl-cdn.alpinelinux.org|mirrors.ustc.edu.cn|g" /etc/apk/repositories
+                apk add --no-cache openssh-server bash rsync tar gzip coreutils procps gawk grep sed curl jq iproute2 libarchive-tools lsof netcat-openbsd libstdc++ gcompat
+                adduser -D -s /bin/bash deploy
+                passwd -d deploy
+                mkdir -p /run/sshd
+                install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
+                ln -sf "$JAVA_HOME/bin/java" /usr/bin/java
+            ')
+            trap 'd rm -f "$builder" >/dev/null' EXIT
+            d start -a "$builder"
+            [ "$(d inspect -f '{{.State.ExitCode}}' "$builder")" = 0 ] || return 1
+            d commit --change 'ENV APP_SCHEDULING_ENABLED=false APP_SCHEDULING_STARTUP_ENABLED=false' \
+                --change 'ENTRYPOINT ["/bin/sh","-ec","ssh-keygen -A; exec /usr/sbin/sshd -D -e -o AuthenticationMethods=publickey -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o PermitRootLogin=no -o AllowUsers=deploy -o DisableForwarding=yes"]' \
+                --change 'CMD []' "$builder" "$image" >/dev/null
+            d rm "$builder" >/dev/null
+            trap - EXIT
+        fi
+        d run -d --name "$name" --label kiri.deploy-test=sandbox --memory 1152m --cpus 2 --pids-limit 312 -p "127.0.0.1:$port:22" "$image" >/dev/null
+    fi
+    d exec -i "$name" sh -ec 'umask 077; cat > /home/deploy/.ssh/authorized_keys; chown deploy:deploy /home/deploy/.ssh/authorized_keys' < "$dir/id.pub"
+    for i in {1..20}; do
+        if d exec "$name" test -s /etc/ssh/ssh_host_ed25519_key.pub; then
+            d exec "$name" cat /etc/ssh/ssh_host_ed25519_key.pub | awk '$1=="ssh-ed25519"{print "[127.0.0.1]:2222",$1,$2}' > "$dir/hosts"
+            if ssh -F /dev/null -o StrictHostKeyChecking=yes -o BatchMode=yes -o IdentitiesOnly=yes -o UserKnownHostsFile="$dir/hosts" -p "$port" -i "$dir/id" deploy@127.0.0.1 'java -version' 2>/dev/null; then
+                echo 'DEPLOY_SSH_PORT=2222 DEPLOY_SSH_KEY="$HOME/.kiri/deploy-test/id" DEPLOY_KNOWN_HOSTS="$HOME/.kiri/deploy-test/hosts" ./deploy.sh -r deploy@127.0.0.1'
+                return 0
+            fi
+        fi
+        sleep 1
+    done
+    echo '测试容器 SSH 未就绪' >&2; return 1
+)
+
 ACTION=""
 KILL_VM=0
 CLEAN_YES=0
@@ -1062,6 +1124,7 @@ ver=""
 IMAGE_ARGS=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        deploy-test) shift; deploy_test "$@"; exit $? ;;
         install)   ACTION="install" ; shift ;;
         update)    ACTION="update" ; shift ;;
         uninstall) ACTION="uninstall" ; shift ;;

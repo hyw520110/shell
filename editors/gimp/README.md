@@ -12,27 +12,39 @@
 ## 依赖
 
 - 下载器：`adl`（本机可用时优先使用，自动回退 `curl` → `wget`，至少其一）
-- SHA256 校验：`sha256sum`（Linux）或 `shasum`（macOS），缺失时跳过校验并告警
+- SHA256 校验：`sha256sum`（Linux）或 `shasum`（macOS），缺失时默认直接失败；确认要跳过须显式加 `--skip-checksum`
 - Linux 运行 AppImage 需要 FUSE；无 FUSE 时可用 `gimp --appimage-extract` 解包运行
 
 ## 用法
 
 ```bash
-bash editors/gimp/gimp.sh                   # 安装（默认动作）
+bash editors/gimp/gimp.sh                   # 未安装则安装；已安装则选择更新或卸载
+bash editors/gimp/gimp.sh install           # 安装
+bash editors/gimp/gimp.sh update            # 强制更新锁定版本
 bash editors/gimp/gimp.sh status            # 只读检查安装状态与版本漂移（= --check）
-bash editors/gimp/gimp.sh uninstall         # 卸载（交互确认）
+bash editors/gimp/gimp.sh status --json     # 单行 JSON 状态
+bash editors/gimp/gimp.sh install --dry-run # 预演安装步骤（不下载/不安装）
 bash editors/gimp/gimp.sh uninstall --yes   # 跳过确认直接卸载
+bash editors/gimp/gimp.sh uninstall --yes --purge  # 同时清理用户配置与缓存
 ```
+
+通用选项：`--reinstall`、`--skip-checksum`、`--force`（非交互环境强制处理运行中的 GIMP）、`--purge`（卸载时删用户数据）、`--json`（status 输出单行 JSON）、`--dry-run`（install 预演）。
 
 ### 倾斜平铺水印
 
 通过 GIMP 3 Script-Fu 批处理，在图片上交错平铺旋转水印，输出新文件（默认不覆盖原图）：
 
+最简用法只需通过选项提供源图和水印文本，其他参数自动使用默认值：
+
 ```bash
-bash editors/gimp/gimp.sh watermark ~/Documents/photo.jpg
-bash editors/gimp/gimp.sh watermark ~/Documents/photo.jpg \
+bash editors/gimp/gimp.sh watermark -i ~/Documents/photo.jpg -t "仅供内部使用"
+```
+
+```bash
+bash editors/gimp/gimp.sh watermark -i ~/Documents/photo.jpg
+bash editors/gimp/gimp.sh watermark -i ~/Documents/photo.jpg \
     --font-size 56 --spacing 1.2 --opacity 15 --color 150,150,150
-bash editors/gimp/gimp.sh watermark https://example.com/photo.jpg --output-name protected.jpg
+bash editors/gimp/gimp.sh watermark -i https://example.com/photo.jpg --output-name protected.jpg
 ```
 
 输入支持本地路径与 `http/https` 网络图片（网络图片下载到临时目录，运行结束后自动清理；Scheme 批处理文件也由脚本在临时目录自生成自清理，无需外部 `.scm` 文件）。输出目录默认与本地源图同目录；网络源图默认 `~/Documents`。输出文件名可通过 `--output-name` 或 `--output` 指定，未指定时按 `<原名>-watermarked.<扩展名>` 自动生成。
@@ -43,7 +55,7 @@ bash editors/gimp/gimp.sh watermark https://example.com/photo.jpg --output-name 
 
 | 参数 | 说明 | 默认值 |
 | --- | --- | --- |
-| `--input` | 输入图片，本地路径或 `http/https` URL（也可作为第一个位置参数） | 必填 |
+| `-i` / `--input` | 输入图片，本地路径或 `http/https` URL | 必填 |
 | `--output` | 输出图片完整路径，支持 jpg/jpeg/png（最高优先级） | `<输出目录>/<输出文件名>` |
 | `--output-dir` | 输出目录（不存在时自动创建） | 本地源图目录；网络源图为 `~/Documents` |
 | `--output-name` | 输出文件名（不含 `/`；省略扩展名时按源图格式补全） | `<原名>-watermarked.<扩展名>`；源图非 jpg/png 时默认 `jpg` |
@@ -73,7 +85,11 @@ INSTALL_DIR=$HOME/.local/bin  # 仅 Linux：AppImage 安装目录（root 建议 
 
 - 幂等：已安装且版本与锁定版本一致时直接返回，不重复下载。
 - 版本漂移：已安装版本 ≠ 锁定版本时明确告警并安装锁定版本，不静默升级/降级。
-- 非交互（CI/被其他脚本调用）卸载不等待键盘输入，自动继续并告警。
+- 非交互（CI/被其他脚本调用）卸载必须显式 `--yes`，否则直接中止。
+- macOS 升级可回滚：挂载 → 复制到临时 App → 校验结构与版本 → 旧版本改名为 `.bak.<时间戳>` → 原子替换 → 校验新版本，失败自动恢复旧版本。
+- Linux 安装带旁车文件 `~/.local/bin/gimp.version` 与 `gimp.sha256`；无 FUSE 无法探测版本时仍能识别已安装版本与校验值。`status` 会区分“已安装且版本确认”“已安装但版本未知”“`SHA256` 与记录不一致”。
+- 安装/卸载前检测 GIMP 是否运行；交互时可询问退出，非交互需 `--force`。
+- 水印批处理默认 300 秒超时（环境变量 `GIMP_WM_TIMEOUT` 可调），超时先 TERM 后 KILL，失败日志保留在输出目录 `gimp-watermark.log`。
 
 ## 验证
 
@@ -86,7 +102,7 @@ open -a Gimp
 ~/.local/bin/gimp --version     # 预期: GNU Image Manipulation Program version 3.2.8
 
 # 水印（默认在输入图片同目录生成 <原名>-watermarked.jpg，也可指定输出名）
-bash editors/gimp/gimp.sh watermark ~/Documents/photo.jpg --output-name marked.jpg
+bash editors/gimp/gimp.sh watermark -i ~/Documents/photo.jpg --output-name marked.jpg
 ls -lh ~/Documents/photo.jpg ~/Documents/marked.jpg
 ```
 
@@ -96,4 +112,4 @@ ls -lh ~/Documents/photo.jpg ~/Documents/marked.jpg
 bash editors/gimp/gimp.sh uninstall --yes
 ```
 
-仅删除应用本体（macOS `/Applications/Gimp.app`；Linux `~/.local/bin/gimp`），用户数据保留在 `~/.config/GIMP`（macOS 另有 `~/Library/Application Support/GIMP`），如需彻底清理请手动删除。
+仅删除应用本体（macOS `/Applications/Gimp.app`；Linux `~/.local/bin/gimp`）及 Linux 旁车文件；用户数据默认保留在 `~/.config/GIMP`（macOS 另有 `~/Library/Application Support/GIMP`），加 `--purge` 可一并清理。

@@ -1,0 +1,115 @@
+# Windows 10 远程开发配套主机（SSH / RDP / WSL2 / Tailscale）
+
+面向公司局域网 **Windows 10 专业版** 开发配套机的一键配置脚本，开启：
+
+- **命令行**：OpenSSH Server（`ssh` / `scp` / `sftp`，默认 22）
+- **图形**：Windows 远程桌面 RDP（默认 3389，启用 NLA）
+- **Linux 测试环境（可选）**：WSL2 + 指定发行版（默认 Ubuntu）
+- **跨网远程（可选）**：Tailscale（公司/回家同一方式直连，推荐）
+
+脚本：
+- `bootstrap.ps1`：**单文件引导**（先打通 SSH/RDP 临时通道，Win10 上只需下载这一个）
+- `setup-remote-access.ps1`：完整配置（status/install/uninstall，含 WSL2/Tailscale）
+
+## 适用前提
+
+- Windows 10 专业版/企业版/教育版，建议 2004 (19041) 及以上
+- `install/uninstall` 必须**以管理员身份运行 PowerShell**
+- 回家访问推荐 Tailscale；若使用 frp，需要一台公网 VPS（见下文）
+
+## 最简方式（推荐：先连上，再配置）
+
+### A. Win10 上只下载 1 个脚本并执行（临时通道）
+管理员 PowerShell 执行（任选其一）：
+
+```powershell
+# 方式1：仓库已推送后，一行下载+执行（推荐）
+irm https://raw.githubusercontent.com/hyw520110/shell/main/os/windows/remote-access/bootstrap.ps1 -OutFile $env:TEMP\b.ps1; powershell -ExecutionPolicy Bypass -File $env:TEMP\b.ps1
+
+# 方式2：已拿到文件时本地执行
+powershell -ExecutionPolicy Bypass -File .\bootstrap.ps1
+```
+
+`bootstrap.ps1` 只做最小动作：开启 SSH(22) + RDP(3389) + 防火墙放行，并打印可直接复制的 `ssh` 命令。
+
+### B. Mac 侧连上后再传完整脚本继续配置
+```bash
+# 1) 先连通
+ssh <Windows用户名>@<Win10局域网IP>
+
+# 2) 传完整配置脚本
+scp /Users/mac/workspace/shell/os/windows/remote-access/setup-remote-access.ps1 <Windows用户名>@<Win10局域网IP>:~/
+```
+
+```powershell
+# 3) 在 Win10（管理员 PowerShell）继续
+powershell -ExecutionPolicy Bypass -File .\setup-remote-access.ps1 -Action status
+powershell -ExecutionPolicy Bypass -File .\setup-remote-access.ps1 -Action install -EnableWSL -InstallTailscale -Yes
+# 需要重启（首次开 WSL2）则重启后再跑一次上面 install 命令
+```
+
+## `setup-remote-access.ps1` 用法
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\setup-remote-access.ps1 -Action status
+powershell -ExecutionPolicy Bypass -File .\setup-remote-access.ps1 -Action install -Yes
+powershell -ExecutionPolicy Bypass -File .\setup-remote-access.ps1 -Action install -EnableWSL -InstallTailscale -Yes
+powershell -ExecutionPolicy Bypass -File .\setup-remote-access.ps1 -Action install -EnableWSL -InstallTailscale -AllowFrom "100.64.0.0/10,192.168.0.0/16" -Yes
+powershell -ExecutionPolicy Bypass -File .\setup-remote-access.ps1 -Action uninstall -Yes
+```
+
+参数：
+
+| 参数 | 说明 | 默认值 |
+| --- | --- | --- |
+| `-Action` | `install` / `uninstall` / `status` | `status` |
+| `-EnableWSL` | 启用 WSL2 并安装发行版（可能需要重启后再跑一次） | 关闭 |
+| `-Distro` | WSL 发行版 | `Ubuntu` |
+| `-InstallTailscale` | 安装 Tailscale（`winget` 优先，回退官方 MSI） | 关闭 |
+| `-AllowFrom` | 限制 22/3389 防火墙来源 CIDR，逗号分隔 | 不限制 |
+| `-Yes` | 跳过确认（非交互自动生效） | 关闭 |
+
+## 验证
+
+```powershell
+# Windows 本机
+Get-Service sshd,TermService | Format-Table Name,Status,StartType
+Get-NetTCPConnection -State Listen -LocalPort 22,3389 | Format-Table LocalPort,OwningProcess
+wsl -l -v
+tailscale status
+```
+
+macOS（当前主机）侧：
+
+```bash
+# 公司内网直连用局域网 IP；回家用 Tailscale IP（100.x.y.z）
+ssh <Windows用户名>@<目标IP>
+
+# 图形：Microsoft Remote Desktop 连接 <目标IP>:3389
+```
+
+## 推荐落地顺序（Win10 专业版）
+
+1. 在 Win10 管理员 PowerShell 执行：`setup-remote-access.ps1 -Action install -EnableWSL -InstallTailscale -Yes`
+2. 若提示重启（首次启用 WSL2），重启后再执行一次同样命令完成发行版安装
+3. 在 Win10 与 Mac 上分别登录同一 Tailscale 账号（`tailscale up` / 托盘登录）
+4. Mac 侧用 Tailscale IP 验证：`ssh` + Microsoft Remote Desktop 各连一次
+5. 公司内网与家里网络各验证一次；确认 sshd/TermService/Tailscale 开机自启
+
+## 安全建议（必须做）
+
+- 不要把 **22/3389 裸露到公网**；回家访问优先用 Tailscale/ZeroTier 虚拟组网
+- 使用 `-AllowFrom` 将 22/3389 限制为 `100.64.0.0/10`（Tailscale）+ 公司内网段
+- SSH 建议仅密钥登录（在 `C:\ProgramData\ssh\sshd_config` 配置 `PasswordAuthentication no`，并放置 `administrators_authorized_keys` / 用户 `authorized_keys`）
+- RDP 已启用 NLA；使用强密码并开启账户锁定策略
+- 如必须自建 frp：把 22/3389 映射到 VPS 高位端口，启用 `tls_enable`/`token`，VPS 侧配合防火墙白名单；仓库内 frp 服务端脚本见 `network/frp/install.sh`
+
+## 卸载 / 回滚
+
+- 本脚本 `uninstall` 仅禁用 SSH/RDP 并关闭防火墙规则，**不删除** WSL2 发行版与 Tailscale（避免误删数据）
+- 彻底移除 OpenSSH Server：设置 → 应用 → 可选功能 → 卸载“OpenSSH 服务器”
+- 彻底移除 WSL：`wsl --unregister <Distro>` 后在可选功能中关闭 WSL/虚拟机平台
+
+## 与本仓库的关系
+
+- 本脚本放在 `os/windows/remote-access/`，面向 Windows 配套机初始化；本仓库其余自动化脚本主要面向 Linux/macOS，在 Win10 上建议通过 WSL2 执行与验证。

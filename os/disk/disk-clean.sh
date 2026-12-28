@@ -2482,6 +2482,7 @@ if [[ "$OS_TYPE" == "macOS" ]]; then
         "21|清理项目依赖与编译产物|false|macos|cleanup_rebuildable_artifacts|深度清理"
         "24|清理开发工具安装残留|false|macos|cleanup_hermes_all|深度清理"
         "22|清理旧版 Python 运行时|false|macos|cleanup_python_versions|深度清理"
+        "27|清理孤儿 IDE 配置残留|false|macos|cleanup_orphan_ide_configs|深度清理"
         # 六、数据与历史 (默认不勾选)
         "18|清理下载目录与浏览历史|false|both|cleanup_downloads_history|隐私与数据"
         "19|清理音乐创作资源库|false|macos|cleanup_garageband_logic|隐私与数据"
@@ -6551,6 +6552,96 @@ cleanup_rebuildable_artifacts() {
     return 0
 }
 
+# 用户目录下已卸载 IDE/编辑器的孤儿配置残留（规则化识别，不写死任何目录名）
+# 判定规则（需全部满足，避免误删活跃工具的配置）：
+#   1) 结构: $HOME 下一级隐藏目录，argv.json 含 VS Code 系标识，或有 extensions/extensions.json
+#   2) 空扩展: extensions.json 为空数组 []（或不存在）
+#   3) 体积小: 总大小 <= ORPHAN_IDE_MAX_KB（默认 1024 KB）
+#   4) 长期未用: 目录内没有近 ORPHAN_IDE_IDLE_DAYS（默认 90）天修改过的文件
+#   5) 无对应应用: 由目录名推导关键字，在 /Applications、~/Applications、应用支持目录均找不到
+# 只读输出候选目录的绝对路径，每行一个。
+orphan_ide_config_dirs() {
+    local max_kb="${ORPHAN_IDE_MAX_KB:-1024}" idle_days="${ORPHAN_IDE_IDLE_DAYS:-90}"
+    [[ "$max_kb" =~ ^[0-9]+$ ]] || max_kb=1024
+    [[ "$idle_days" =~ ^[0-9]+$ ]] || idle_days=90
+    local dir argv ext key short app_root kb
+    shopt -s nullglob
+    for dir in "$HOME"/.*; do
+        [[ -d "$dir" && ! -L "$dir" ]] || continue
+        argv="${dir}/argv.json"; ext="${dir}/extensions/extensions.json"
+        # 规则 1: VS Code 系 IDE 用户目录骨架
+        if [[ -f "$argv" ]] && grep -q -E 'crash-reporter-id|VS Code' "$argv" 2>/dev/null; then
+            :
+        elif [[ -f "$ext" ]]; then
+            :
+        else
+            continue
+        fi
+        # 规则 2: 没有已安装扩展
+        if [[ -f "$ext" ]] && [[ "$(tr -d '[:space:]' < "$ext" 2>/dev/null)" != "[]" ]]; then
+            continue
+        fi
+        # 规则 3: 体积上限
+        kb=$(du -sk "$dir" 2>/dev/null | cut -f1)
+        [[ "$kb" =~ ^[0-9]+$ ]] || continue
+        (( kb <= max_kb )) || continue
+        # 规则 4: 近 idle_days 天无写入
+        [[ -z "$(find "$dir" -type f -mtime -"$idle_days" -print -quit 2>/dev/null)" ]] || continue
+        # 规则 5: 由目录名推导应用关键字（不写死具体应用名）
+        key="${dir##*/}"; key="${key#.}"
+        [[ ${#key} -ge 3 ]] || continue
+        short="${key:0:5}"
+        for app_root in "/Applications" "$HOME/Applications" "$HOME/Library/Application Support"; do
+            [[ -d "$app_root" ]] || continue
+            if [[ -n "$(find "$app_root" -maxdepth 1 -iname "*${short}*" -print -quit 2>/dev/null)" ]]; then
+                continue 2
+            fi
+        done
+        printf '%s\n' "$dir"
+    done
+    shopt -u nullglob
+}
+
+cleanup_orphan_ide_configs() {
+    echo -e "\n${YELLOW}正在按规则清理孤儿 IDE 配置残留...${NC}"
+    echo -e "  ${BLUE}规则: VS Code 系骨架 + 空扩展 + 小于 ${ORPHAN_IDE_MAX_KB:-1024}KB + ${ORPHAN_IDE_IDLE_DAYS:-90} 天未写入 + 无对应应用${NC}"
+    local p kb total_kb=0 total=0 cleaned=0
+    local -a dirs=()
+    while IFS= read -r p; do
+        [[ -n "$p" ]] && dirs+=("$p")
+    done < <(orphan_ide_config_dirs)
+    if (( ${#dirs[@]} == 0 )); then
+        echo -e "  ${YELLOW}-${NC} 未发现孤儿 IDE 配置目录"
+        return 0
+    fi
+    for p in "${dirs[@]}"; do
+        kb=$(du -sk "$p" 2>/dev/null | cut -f1)
+        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
+        total_kb=$((total_kb + kb))
+        echo -e "  - 候选: ${p/#$HOME/~} ($(format_size_kb "$kb"))"
+    done
+    if [[ "$DRY_RUN" == true ]]; then
+        echo -e "  ${YELLOW}[DRY-RUN]${NC} 仅列出候选，未删除"
+        return 0
+    fi
+    if [[ $BATCH_MODE -eq 0 ]] && ! confirm_action "删除上述 ${#dirs[@]} 个孤儿 IDE 配置目录" "$(format_size_kb "$total_kb")"; then
+        echo -e "  ${YELLOW}-${NC} 已跳过"
+        return 0
+    fi
+    for p in "${dirs[@]}"; do
+        kb=$(du -sk "$p" 2>/dev/null | cut -f1)
+        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
+        if rm -rf -- "$p" 2>/dev/null; then
+            echo -e "  ${GREEN}✓${NC} 已清理 ${p/#$HOME/~} ($(format_size_kb "$kb"))"
+            total=$((total + kb)); cleaned=$((cleaned + 1))
+        else
+            echo -e "  ${RED}✗${NC} 清理失败: ${p/#$HOME/~}"
+        fi
+    done
+    echo -e "  ${GREEN}✓${NC} 共清理 ${cleaned}/${#dirs[@]} 个目录（$(format_size_kb "$total")）"
+    log_action "SUCCESS" "清理孤儿 IDE 配置残留: ${cleaned} 个 ($(format_size_kb "$total"))"
+}
+
 cleanup_ide_caches() {
     # VS Code/Cursor/TRAE 的 CachedExtensionVSIXs 已由 Electron 白名单覆盖, 不再单独调用, 避免重复统计
     cleanup_electron_app_caches
@@ -8145,6 +8236,14 @@ scan_item() {
                 [[ "$ra_item_kb" =~ ^[0-9]+$ ]] && ra_kb=$((ra_kb + ra_item_kb))
             done < <(rebuildable_artifacts_list)
             SCAN_RESULT_SIZES[$idx]=$(format_size_kb "$ra_kb")
+            ;;
+        "cleanup_orphan_ide_configs")
+            local oc_kb=0 oc_p oc_item_kb
+            while IFS= read -r oc_p; do
+                oc_item_kb=$(du -sk "$oc_p" 2>/dev/null | cut -f1)
+                [[ "$oc_item_kb" =~ ^[0-9]+$ ]] && oc_kb=$((oc_kb + oc_item_kb))
+            done < <(orphan_ide_config_dirs)
+            SCAN_RESULT_SIZES[$idx]=$(format_size_kb "$oc_kb")
             ;;
         "cleanup_old_installers")
             local oi_kb=0 oi_p oi_item_kb

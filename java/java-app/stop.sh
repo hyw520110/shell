@@ -485,10 +485,18 @@ development_jar_pids() {
     awk -v dirs="$directories" '
         BEGIN { count=split(dirs, roots, "\n") }
         $1 ~ /^[0-9]+$/ && $1>1 && $2 !~ /Z/ && $3 ~ /(^|\/)java$/ {
+            cp=index($0," -cp ")
+            if (cp) {
+                for (i=1;i<=count;i++) {
+                    prefix=" -cp " roots[i] "/classes"
+                    if (substr($0,cp,length(prefix))==prefix && substr($0,cp+length(prefix)) ~ /^(\/(java|kotlin)\/main)?(:|[[:space:]])/) { print $1; break }
+                }
+                next
+            }
             pos=index($0," -jar "); if (!pos) next
             for (i=1;i<=count;i++) {
                 prefix=" -jar " roots[i] "/"
-                if (substr($0,pos,length(prefix))==prefix && substr($0,pos+length(prefix)) ~ /^(libs\/)?[^\/]+\.jar([[:space:]]|$)/) { print $1; break }
+                if (substr($0,pos,length(prefix))==prefix && substr($0,pos+length(prefix)) ~ /^(libs\/|([a-zA-Z0-9_.-]+\/)?\.launch\/[a-f0-9]+\/(payload\/)?lib\/)?[^\/]+\.jar([[:space:]]|$)/) { print $1; break }
             }
         }
     '

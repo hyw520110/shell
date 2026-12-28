@@ -135,27 +135,6 @@ log_message() {
 }
 
 # 通用服务列表获取函数
-pom_main_class() {
-    awk -v RS='<' -F'>' '
-        $1 ~ /^[A-Za-z_][A-Za-z0-9_.-]*$/ {
-            value=$2; gsub(/[[:space:]]/, "", value)
-            if (value == "") next
-            values[$1]=value
-            if ($1 == "mainClass") main[++count]=value
-        }
-        END {
-            for (i=1; i<=count; i++) {
-                value=main[i]
-                if (value ~ /^\$\{[A-Za-z_][A-Za-z0-9_.-]*\}$/) {
-                    key=substr(value,3,length(value)-3)
-                    if (key in values) value=values[key]
-                }
-                if (!seen[value]++) print value
-            }
-        }
-    ' "$1"
-}
-
 development_pom_dirs() {
     local module=$1 child directory
     printf '%s\n' "$module"
@@ -168,7 +147,7 @@ development_pom_dirs() {
 }
 
 is_development_application() {
-    [ -f "$1/pom.xml" ] && [ -n "$(pom_main_class "$1/pom.xml")" ] &&
+    [ -f "$1/pom.xml" ] &&
         [ "$(awk -v RS='<' -F'>' '$1 == "packaging" {gsub(/[[:space:]]/, "", $2); print $2; exit}' "$1/pom.xml")" != pom ]
 }
 
@@ -526,7 +505,13 @@ refresh_status_snapshot() {
     PROCESS_METRICS=$(awk '$1>1 && $2 !~ /Z/ && $11 ~ /(^|\/)java$/ {
         print $1 "|" $3 "|" $4 "|" $5 " " $6 " " $7 " " $8 " " $9 "|" $10
     }' <<< "$raw")
-    JAVA_ROWS=$(awk '$1>1 && $2 !~ /Z/ && $11 ~ /(^|\/)java$/ && index($0," -jar ") {
+    JAVA_ROWS=$(awk '$1>1 && $2 !~ /Z/ && $11 ~ /(^|\/)java$/ {
+        if (index($0," -cp ")) {
+            pid=$1; sub(/^.* -cp /,"")
+            if (match($0,/\/classes(\/(java|kotlin)\/main)?(:|[[:space:]])/)) print pid "|" substr($0,1,RSTART+RLENGTH-2)
+            next
+        }
+        if (!index($0," -jar ")) next
         pid=$1; sub(/^.* -jar /,""); if (match($0,/\.jar([[:space:]]|$)/)) $0=substr($0,1,RSTART+3)
         if ($0 ~ /\.jar$/) print pid "|" $0
     }' <<< "$raw")
@@ -552,7 +537,7 @@ get_pid() {
             while IFS= read -r output; do
                 case "$jar" in "$output/"*)
                     local relative=${jar#"$output/"}
-                    if [[ "$relative" =~ ^(libs/)?[^/]+\.jar$ ]]; then matched=true; break; fi ;;
+                    if [[ "$relative" =~ ^((libs/|([A-Za-z0-9_.-]+/)?\.launch/[a-f0-9]+/(payload/)?lib/)?[^/]+\.jar|classes(/(java|kotlin)/main)?)$ ]]; then matched=true; break; fi ;;
                 esac
             done < <(development_output_dirs "$directory")
             [ "$matched" = true ] || continue
@@ -592,10 +577,8 @@ probe_service() {
             esac
             if command -v jq >/dev/null 2>&1; then
                 printf '%s' "$body" | jq -es 'length == 1 and (.[0] | type == "object" and .status == "UP")' >/dev/null 2>&1
-            elif command -v python3 >/dev/null 2>&1; then
-                printf '%s' "$body" | python3 -c 'import sys,json; v=json.load(sys.stdin); sys.exit(not isinstance(v,dict) or v.get("status")!="UP")' 2>/dev/null
             else
-                echo 'JSON 健康检查需要 jq 或 python3' >&2; return 2
+                echo 'JSON 健康检查需要 jq' >&2; return 2
             fi ;;
         *) echo 'READY_MODE 仅支持 process、tcp、http' >&2; return 2 ;;
     esac

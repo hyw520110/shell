@@ -277,7 +277,8 @@ bash java/jdk/switch-java.sh --version 11
 | `middleware/gateway/shenyu/` | ShenYu | Apache ShenYu 网关 | ✅ |
 | `middleware/gateway/apisix/` | APISIX | Apache APISIX 网关 | ✅ |
 | **搜索引擎** | | | |
-| `middleware/elasticsearch/` | Elasticsearch | Elasticsearch 搜索引擎 | ✅ |
+| `middleware/es/` | Elasticsearch | Elasticsearch 搜索引擎 | ✅ |
+| `middleware/elk/` | ELK | Elasticsearch + Logstash + Kibana 日志平台 | ✅ |
 | `middleware/solr/` | Solr | Apache Solr 搜索平台 | ✅ |
 | **分布式事务** | | | |
 | `middleware/seata/` | Seata | Seata 分布式事务 | ✅ |
@@ -320,7 +321,7 @@ bash java/jdk/switch-java.sh --version 11
 
 | 目录 | 名称 | 说明 | 状态 |
 |-----|------|------|------|
-| `storage/minio/` | MinIO | MinIO 对象存储 | ✅ |
+| `middleware/minio/` | MinIO | MinIO 对象存储 | ✅ |
 | `storage/fastdfs/` | FastDFS | FastDFS 分布式文件存储 | ✅ |
 | `storage/ceph/` | Ceph | Ceph 分布式存储 | ✅ |
 | `storage/glusterfs/` | GlusterFS | GlusterFS 分布式文件系统 | ✅ |

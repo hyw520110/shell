@@ -261,7 +261,7 @@ python3 "$JENKINS_HELPER_DIR/ci/archive_services.py" --workspace "$WORKSPACE" --
             withEnv(deployEnvironment + ["WORKSPACE=${pwd()}"]) {
                 sh """#!/usr/bin/env bash
 set -euo pipefail
-bash ./deploy.sh --skip-build --src-dir "\$WORKSPACE/.ci-artifacts/\$BUILD_NUMBER" ${failFastArg}
+bash ./deploy.sh --package-dir "\$WORKSPACE/.ci-artifacts/\$BUILD_NUMBER" ${failFastArg}
 """
                 checkRollingHealth()
             }
@@ -282,7 +282,7 @@ bash ./deploy.sh --skip-build --src-dir "\$WORKSPACE/.ci-artifacts/\$BUILD_NUMBE
                             withEnv(deployEnvironment + ["WORKSPACE=${pwd()}"]) {
                                 sh """#!/usr/bin/env bash
 set -euo pipefail
-bash ./deploy.sh --skip-build --src-dir "\$WORKSPACE/.ci-artifacts/\$BUILD_NUMBER" ${failFastArg}
+bash ./deploy.sh --package-dir "\$WORKSPACE/.ci-artifacts/\$BUILD_NUMBER" ${failFastArg}
 """
                                 checkRollingHealth()
                             }

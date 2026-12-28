@@ -181,7 +181,7 @@ entry=deploy.sh
 [[ -f "$entry" ]] || { echo '项目缺少 deploy.sh'; exit 1; }
 target="$TARGET_REMOTE"
 [[ "$PUBLISH_LOCAL" != true ]] || target=localhost
-args=(--project-dir "$PWD" --skip-build --src-dir "$PWD/.ci-artifacts/$BUILD_NUMBER" --profile "$BUILD_PROFILE" --remotes "$target")
+args=(--project-dir "$PWD" --package-dir "$PWD/.ci-artifacts/$BUILD_NUMBER" --profile "$BUILD_PROFILE" --remotes "$target")
 [[ -z "$BUILD_SERVICES" ]] || args+=(--services "$BUILD_SERVICES")
 [[ -z "$TARGET_DIRECTORY" ]] || args+=(--deploy-dir "$TARGET_DIRECTORY")
 [[ "$FAILURE_POLICY" == continue ]] || args+=(--fail-fast)

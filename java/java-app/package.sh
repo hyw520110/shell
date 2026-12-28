@@ -64,7 +64,7 @@ COMMON_MODULES_TO_INSTALL=()
 MAVEN_MODULES_TO_BUILD=()
 MAVEN_ROOT_COORDINATE=""
 MAVEN_ROOT_INSTALL_REQUIRED=true
-# 本次是否真正执行了 Maven 构建（false=跳过构建复用产物）
+# 本次是否真正执行了 Maven 构建（false=跳过构建复用构建结果）
 BUILD_EXECUTED=false
 FULL_BUILD=false
 BUILD_FORCE=false
@@ -182,7 +182,7 @@ gradle_module_dirs() {
         }
         END { if (bad || active) exit 1 }
     ' "$settings"); then
-        log_error "无法静态解析 Gradle 模块声明（动态 include、自定义 projectDir 或 includeFlat 需显式适配）: $settings"
+        log_error "无法静态解析 Gradle 模块声明（动态 include、自定义 projectDir 或 includeFlat 需要单独配置）: $settings"
         return 1
     fi
     while IFS= read -r rel; do
@@ -229,19 +229,19 @@ show_help() {
   -P, --profile=<profile>  指定 Maven profile（默认: dev）
   -o, --offline       离线构建模式
   --update-snapshots  强制检查依赖更新并重新构建（不能与 --offline 同用）
-  --clean             强制清理构建产物后构建（默认增量）
+  --clean             清理旧文件后重新构建（默认只构建有变化的模块）
   --no-clean          不执行清理阶段
   --with-tests        执行测试
   --install           所选模块均使用 install；默认先安装内部依赖，再打包其余模块
-  -f, --force-build   忽略成功快照，重新执行全量构建
-  --change-base COMMIT 将指定 Git 基线后的变更纳入构建计划
+  -f, --force-build   忽略上次的构建记录，重新构建全部模块
+  --change-base COMMIT 构建时也考虑从指定 Git 提交开始的变化
   -s, --settings FILE 指定 Maven settings.xml
   -b, --builder=<gradle|mvnd|mvn> 选择构建工具（默认 gradle > mvnd > mvn；均不可用则报错）
-  -t, --threads=<num> 并行线程数（默认: 1C，显式参数优先生效）
+  -t, --threads=<num> 并行线程数（默认: 1C，优先使用指定值）
   -v, --verbose       详细输出模式，显示变更模块中的 Git 变更文件（相对路径）及实时构建输出
   -l, --list-modules  列出所有可用模块；配合 --format 输出可部署服务清单
   --gen-deps          扫描全部可部署模块并生成服务依赖顺序文件 (.service-order.conf)
-  --format=<format>   配合 --list-modules 使用，支持 table、tsv、deploy-tsv（末列为制品目录）
+  --format=<format>   配合 --list-modules 使用，支持 table、tsv、deploy-tsv（末列为部署包目录）
   -n, --dry-run       只显示将要执行的命令，不实际执行
   -h, --help         显示此帮助信息
 
@@ -903,20 +903,20 @@ explain_build_request() {
     done <<< "$plan_rows"
     if [ "${#checked[@]}" -gt 0 ]; then
         if [ "$BUILD_SYSTEM" = gradle ] && [ "${#DYNAMIC_CHANGED_MODULES[@]}" -gt 0 ] && [ -z "$TARGET_MODULE" ]; then
-            log_info "直接命中应用: ${affected_apps[*]:-无}；下游由 Gradle 任务图判断"
+            log_debug "直接修改的应用: ${affected_apps[*]:-无}；依赖它的模块由 Gradle 判断是否重建"
         else
-            log_info "源码构建候选应用: ${affected_apps[*]:-无}"
+            log_debug "源码构建候选应用: ${affected_apps[*]:-无}"
         fi
-        log_debug "校验归档输入: ${checked[*]}（运行脚本、依赖或资源变化也可能需要重新打包）"
+        log_debug "检查是否需要重新打包: ${checked[*]}（运行脚本、依赖或资源变化也可能需要重新打包）"
     fi
     if [ -z "$TARGET_MODULE" ] && [ "${DYNAMIC_CHANGES_RESULT:-1}" = 0 ] && [ "$BUILD_FORCE" != true ]; then
         log_debug '无直接变更；仍按部署包输入检查资源和启停脚本'
     fi
-    [ "$BUILD_FORCE" != true ] || log_info '构建原因: 强制全量或显式清理'
+    [ "$BUILD_FORCE" != true ] || log_info '构建原因: 已要求重新构建或清理旧文件'
     [ "$UPDATE_SNAPSHOTS" != true ] || log_info '构建原因: 刷新依赖'
     [ -z "$TARGET_MODULE" ] || log_info "指定模块: $TARGET_MODULE"
     [ "$SKIP_TESTS" = true ] || log_info '构建原因: 执行测试'
-    [ "$INSTALL_MODE" != true ] || log_info '构建原因: 显式安装'
+    [ "$INSTALL_MODE" != true ] || log_info '构建原因: 已指定安装到本地依赖库'
     return 0
 }
 
@@ -928,7 +928,7 @@ perform_dry_run() {
     if [ -z "$TARGET_MODULE" ]; then detect_changed_modules || return 1; fi
     explain_build_request || return 1
     if should_skip_build; then
-        log_info "源码无变更，无需构建（预览；部署包按输入签名校验）"
+        log_info "源码未变，跳过编译（预览；还会检查部署包是否需要更新）"
         return 0
     fi
     build_maven_command > /dev/null || return $?
@@ -1085,7 +1085,7 @@ check_java_version() {
 setup_maven_daemon() {
     log_debug "配置 Maven 构建工具..."
 
-    # --builder 显式指定时跳过自动探测
+    # --builder 指定时跳过自动探测
     if [ -n "$BUILDER_CHOICE" ]; then
         case "$BUILDER_CHOICE" in
             mvnd)
@@ -1123,23 +1123,6 @@ has_assembly_plugin() {
     grep -q "<artifactId>maven-assembly-plugin</artifactId>" "$pom_file"
 }
 
-# 检查插件
-has_spring_boot_plugin() {
-    local pom_file=$1
-    if [ ! -f "$pom_file" ]; then
-        return 1
-    fi
-    grep -q "<artifactId>spring-boot-maven-plugin</artifactId>" "$pom_file"
-}
-
-has_main_class_config() {
-    local pom_file=$1
-    if [ ! -f "$pom_file" ]; then
-        return 1
-    fi
-    grep -q "<mainClass>" "$pom_file"
-}
-
 has_application_entrypoint() {
     local module_dir=$1
     if [ ! -d "$module_dir/$MAIN_SOURCE_PATH/java" ]; then
@@ -1169,9 +1152,9 @@ is_deployable_module() {
     local module_dir=$1
     if [ "$BUILD_SYSTEM" = gradle ]; then
         local gradle_file; gradle_file=$(gradle_build_file "$module_dir") || return 1
-        # 可部署判定：产出可执行 jar（Main-Class 或 bootJar 任务），且存在源码目录。
+        # 依据 Gradle 归档任务和源码结构识别应用，入口配置交给开发者。
         # 不能用 org.springframework.boot 字样判断：普通模块也会声明 BOM 或 starter。
-        grep -q 'Main-Class' "$gradle_file" 2>/dev/null || [ "$(gradle_archive_task "$module_dir")" = bootJar ] || return 1
+        grep -Eq '(^|[^[:alnum:]_])(application|manifest)[[:space:]]*[{(]' "$gradle_file" 2>/dev/null || [ "$(gradle_archive_task "$module_dir")" = bootJar ] || return 1
         [ -d "$module_dir/$MAIN_SOURCE_PATH/java" ] || [ -d "$module_dir/$MAIN_SOURCE_PATH/kotlin" ] || return 1
         return 0
     fi
@@ -1185,9 +1168,6 @@ is_deployable_module() {
     fi
     if has_assembly_plugin "$pom_file"; then
         return 0
-    fi
-    if ! has_main_class_config "$pom_file" && ! has_spring_boot_plugin "$pom_file"; then
-        return 1
     fi
     has_application_entrypoint "$module_dir"
 }
@@ -1211,7 +1191,7 @@ module_resource_dir() {
     if [ "$BUILD_SYSTEM" = gradle ]; then printf '%s/resources/main\n' "$output"; else printf '%s/classes\n' "$output"; fi
 }
 
-# 共用 target/ 时，两套构建器不能复用对方产物；仅切换构建系统才强制全量 clean。
+# 共用 target/ 时，两套构建器不能复用对方构建结果；仅切换构建系统才强制全量 clean。
 prepare_shared_build_switch() {
     [ -f "$ROOT_POM" ] && has_gradle_config || return 0
     local rel dir output previous="" opposite=false shared=false candidate modules
@@ -1234,7 +1214,7 @@ prepare_shared_build_switch() {
     if [ -f "$SHARED_BUILD_SYSTEM_MARKER" ]; then previous=$(cat "$SHARED_BUILD_SYSTEM_MARKER"); fi
     if { [ -n "$previous" ] && [ "$previous" != "$BUILD_SYSTEM" ]; } || [ "$opposite" = true ]; then
         [ -z "$TARGET_MODULE" ] || die "共用 target 切换构建系统需先执行全量构建（不指定 -m）"
-        log_info "检测构建工具切换（${previous:-旧产物} -> ${BUILD_SYSTEM}），执行全量 clean 构建"
+        log_info "构建工具已切换（${previous:-旧构建结果} -> ${BUILD_SYSTEM}），清理后重新构建全部模块"
         CLEAN_BUILD=true
         BUILD_FORCE=true
         if [ "$PREVIEW_MODE" = true ]; then DYNAMIC_CHANGES_DETECTED=true; DYNAMIC_CHANGED_MODULES=(); DYNAMIC_CHANGES_RESULT=1; fi
@@ -1303,7 +1283,7 @@ maven_local_repository() {
 }
 
 # 直接核对实际安装的父 POM，而非 Git 状态或子模块是否需要重编译。
-# 无本地制品、坐标未解析或仓库位置不确定时仍 install -N，避免子模块解析到失效父 POM。
+# 无本地部署包、坐标未解析或仓库位置不确定时仍 install -N，避免子模块解析到失效父 POM。
 root_pom_is_installed() {
     local pom="$ROOT_POM" group artifact version repository installed
     group=$(pom_module_group_id "$pom")
@@ -1580,7 +1560,7 @@ build_maven_command() {
         modules_to_build=$(find_matching_modules "$TARGET_MODULE") || return 1
         [ -n "$modules_to_build" ] || { log_error '所选模块为空'; return 1; }
     else
-        # 动态变更模块检测：仅当未显式指定模块时启用。
+        # 动态变更模块检测：仅当未指定模块时启用。
         # detect_changed_modules 幂等，可安全调用；结果为全局 DYNAMIC_CHANGED_MODULES。
         detect_changed_modules || return 1
         local m
@@ -1611,7 +1591,7 @@ build_maven_command() {
     fi
     if [[ "$INSTALL_MODE" == true ]]; then
         maven_args+=("install")
-        log_debug "使用 install goal（产物同时刷新 ~/.m2）"
+        log_debug "执行 Maven install，同时更新本地依赖库"
     else
         maven_args+=("package")
     fi
@@ -1699,7 +1679,7 @@ setup_build_environment() {
     # 检查 Java 环境
     check_java_version
     if [ -n "$CHANGE_BASE" ]; then
-        git -C "$PROJECT_ROOT_DIR" rev-parse --verify "${CHANGE_BASE}^{commit}" >/dev/null 2>&1 || die "无效 Git 构建基线: $CHANGE_BASE"
+        git -C "$PROJECT_ROOT_DIR" rev-parse --verify "${CHANGE_BASE}^{commit}" >/dev/null 2>&1 || die "找不到用于比较的 Git 提交: $CHANGE_BASE"
     fi
     # 重新获取CPU核心数以确保准确性
     cpu_cores=$(get_cpu_cores)
@@ -1757,7 +1737,7 @@ print_reactor_summary() {
     fi
 }
 
-# 构建计划只读检测；成功构建和制品校验后才提交快照。
+# 预览时只检查；构建和部署包校验成功后才保存记录。
 detect_changed_modules() {
     [ "$DYNAMIC_CHANGES_DETECTED" != true ] || return 0
     DYNAMIC_CHANGES_DETECTED=true
@@ -1913,13 +1893,13 @@ detect_source_changes() {
     [ "${#DYNAMIC_CHANGED_MODULES[@]}" -ne "$count" ] || ALL_SOURCE_MODULES_CHANGED=true
     if [ "${#DYNAMIC_CHANGED_MODULES[@]}" -gt 0 ]; then log_info "直接变更模块: ${DYNAMIC_CHANGED_MODULES[*]}"; fi
     [ "${#first_time[@]}" -eq 0 ] || log_info "首次构建或新增模块: ${first_time[*]}"
-    [ "${#git_hits[@]}" -eq 0 ] || log_info "Git 基线命中: ${git_hits[*]}"
-    [ "${#hash_hits[@]}" -eq 0 ] || log_debug "源码或构建配置与成功快照不同: ${hash_hits[*]}"
+    [ "${#git_hits[@]}" -eq 0 ] || log_info "与指定 Git 版本相比有变化的模块: ${git_hits[*]}"
+    [ "${#hash_hits[@]}" -eq 0 ] || log_debug "与上次成功构建相比，源码或构建配置有变化的模块: ${hash_hits[*]}"
     if [ "$VERBOSE_MODE" = true ] && [ "${#DYNAMIC_CHANGED_MODULES[@]}" -gt 0 ]; then
         if [ "${#reported_paths[@]}" -gt 0 ]; then
-            log_info '变更文件（Git 路径，仅辅助定位，不等同于快照差异）:'
+            log_info 'Git 变更文件（仅供参考，与上次构建的变化可能不同）:'
             printf '  %s\n' "${reported_paths[@]}" | sort -u >&2
-        else log_debug '模块指纹已变化，但 Git 无对应文件差异可列出（可用 --change-base 指定 Git 基线）'; fi
+        else log_debug '模块内容已变化，但 Git 未列出对应文件。可用 --change-base 指定比较版本'; fi
     fi
     if [ "$removed" = true ]; then
         log_info '检测到模块结构变化，执行全量 clean 构建'
@@ -1945,7 +1925,7 @@ detect_source_changes() {
     fi
 }
 
-# 仅确认构建产物存在；依赖解析和编译由构建工具负责。
+# 仅确认构建文件存在；依赖解析和编译由构建工具负责。
 build_artifacts_present() {
     local rel module_dir service jar modules
     modules=$(discover_modules) || return 1
@@ -1957,7 +1937,7 @@ build_artifacts_present() {
         if [ "$BUILD_SYSTEM" = maven ] && has_assembly_plugin "$module_dir/$POM_NAME"; then continue; fi
         service=$(get_artifact_id_from_pom "$module_dir/$POM_NAME") || return 1
         if ! jar=$(find_boot_jar_for_module "$module_dir" "$service" 2>/dev/null) || [ ! -f "$jar" ]; then
-            log_info "模块 $rel 产物缺失或不可读，需要构建"
+            log_info "模块 $rel 缺少构建文件或无法读取，需要构建"
             return 1
         fi
     done <<< "$modules"
@@ -2103,12 +2083,12 @@ execute_build() {
     explain_build_request || return 1
     if [ "$BUILD_FORCE" = true ] || [ "$UPDATE_SNAPSHOTS" = true ]; then DYNAMIC_CHANGES_RESULT=1; DYNAMIC_CHANGED_MODULES=(); fi
 
-    # 无变更模块（DYNAMIC_CHANGES_RESULT=0 且数组空）→ 跳过 Maven 构建，直接复用现有产物。
+    # 无变更模块（DYNAMIC_CHANGES_RESULT=0 且数组空）→ 跳过 Maven 构建，直接复用现有构建结果。
     # 首次运行（DYNAMIC_CHANGES_RESULT=1）或变更模块存在时正常构建。
     if should_skip_build; then
-        # Gradle 分支额外要求产物存在：跳过构建前必须确认 build/libs 已有可部署 jar。
+        # Gradle 分支额外要求构建结果存在：跳过构建前必须确认 build/libs 已有可部署 jar。
         # 显式 --install 是安装动作，即使内容未变也不能据此断言仓库已同步。
-        log_info "源码无变更，无需构建"
+        log_info "源码未变，跳过编译"
         return 0
     fi
 
@@ -2178,7 +2158,7 @@ execute_build() {
 }
 
 # 部署包输入签名：jar 内容 + .env + classes 资源 + mapper/字体/图片目录，
-# 与 python 版语义一致（路径\0内容\0 逐文件哈希），bash shasum 实现。
+# 逐文件计算路径及内容签名，bash shasum 实现。
 compute_input_signature() {
     local jar_file=$1 module_dir=$2
     shift 2
@@ -2258,19 +2238,18 @@ find_boot_jar_for_module() {
             case "${candidate##*/}" in *-sources.jar|*-javadoc.jar|*-tests.jar) continue ;; esac
             if [ "$archive_task" = bootJar ]; then
                 case "${candidate##*/}" in *-plain.jar) continue ;; esac
-                unzip -p "$candidate" META-INF/MANIFEST.MF 2>/dev/null | grep -qE '^Main-Class: org\.springframework\.boot\.loader\.' || continue
             fi
             candidates+=("$candidate")
         done
         if [ "${#candidates[@]}" -eq 0 ]; then
-            log_error "未找到 $artifact_id 的 JAR（$output/libs），请检查 Gradle 产物或执行干净构建"
+            log_error "未找到 $artifact_id 的 JAR（$output/libs），请检查 Gradle 构建结果或清理后重新构建"
             return 1
         fi
         if [ "${#candidates[@]}" -eq 1 ]; then
             printf '%s\n' "${candidates[0]}"
             return 0
         fi
-        log_error "$output/libs 存在多个 JAR 候选，无法唯一确认 ${artifact_id}，请执行干净构建"
+        log_error "$output/libs 存在多个 JAR 候选，无法唯一确认 ${artifact_id}，请清理后重新构建"
         return 1
     fi
 
@@ -2295,7 +2274,7 @@ find_boot_jar_for_module() {
             return 0
         fi
     fi
-    log_error "无法唯一确认 $artifact_id 的当前 JAR，请检查 Maven 产物或执行干净构建"
+    log_error "无法唯一确认 $artifact_id 的当前 JAR，请检查 Maven 构建结果或清理后重新构建"
     return 1
 }
 
@@ -2361,6 +2340,9 @@ create_boot_deploy_package() {
     manifest_classpath=$(jar_manifest_classpath "$jar_file") || { log_error "无法读取 JAR 主清单: $jar_file"; return 1; }
     local manifest_entries=()
     IFS=' ' read -r -a manifest_entries <<< "$manifest_classpath"
+    # 同一主 JAR 的所有依赖共用目录，避免每个依赖都启动一次 dirname。
+    local jar_dir
+    jar_dir=$(dirname "$jar_file") || return 1
     for entry in "${manifest_entries[@]}"; do
         case "$entry" in
             lib/*.jar|../lib/*.jar) ;;
@@ -2368,7 +2350,7 @@ create_boot_deploy_package() {
         esac
         dependency="${entry##*/}"
         if [ "$entry" != "lib/$dependency" ] && [ "$entry" != "../lib/$dependency" ]; then log_error "不安全的 Class-Path 条目: $entry"; return 1; fi
-        local dep_source="$(dirname "$jar_file")/$entry"
+        local dep_source="$jar_dir/$entry"
         dep_sources+=("$dep_source")
         # 主 JAR 在部署包 lib/；保留 Manifest 约定的相对路径。
         case "$entry" in lib/*) dep_destinations+=("lib/lib/$dependency") ;; *) dep_destinations+=("lib/$dependency") ;; esac
@@ -2380,7 +2362,7 @@ create_boot_deploy_package() {
     done
     input_signature=$(compute_input_signature "$jar_file" "$module_dir" "${runtime_inputs[@]+"${runtime_inputs[@]}"}") || { log_error "无法校验部署包输入: $service_name"; return 1; }
     if [ -f "$package_file" ] && [ -f "$receipt" ] && [ "$(cat "$receipt")" = "$input_signature" ]; then
-        log_debug "部署包输入未变化，复用现有产物: ${package_file#"$PROJECT_ROOT_DIR"/}"
+        log_debug "沿用现有部署包: ${package_file#"$PROJECT_ROOT_DIR"/}"
         return 0
     fi
 
@@ -2391,7 +2373,7 @@ create_boot_deploy_package() {
     done
     ensure_archive_space "$artifact_dir" "${space_inputs[@]}" || return 1
 
-    # 暂存目录与构建产物同一文件系统；JAR 使用硬链接暂存，避免重复占用磁盘。
+    # 暂存目录与构建文件同一文件系统；JAR 使用硬链接暂存，避免重复占用磁盘。
     stage_dir=$(mktemp -d "${artifact_dir}/.stage.XXXXXX") || return 1
     ACTIVE_STAGE_DIR="$stage_dir"
     package_root="${stage_dir}/${package_name}"
@@ -2443,7 +2425,9 @@ create_boot_deploy_package() {
     if tar --version 2>/dev/null | grep -q 'GNU tar'; then
         tar_options+=(--sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner)
     fi
-    if ! COPYFILE_DISABLE=1 tar ${tar_options[@]+"${tar_options[@]}"} -czf "$pending_package" -C "$stage_dir" "$package_name" || ! mv "$pending_package" "$package_file"; then
+    # 依赖 JAR 已压缩，快速压缩减少重复归档耗时；pipefail 保证 tar 失败时不替换旧包。
+    if ! COPYFILE_DISABLE=1 tar ${tar_options[@]+"${tar_options[@]}"} -cf - -C "$stage_dir" "$package_name" | gzip -1 > "$pending_package" ||
+            ! mv "$pending_package" "$package_file"; then
         rm -f "$pending_package"; rm -rf "$stage_dir"; return 1
     fi
     rm -rf "$stage_dir"
@@ -2694,7 +2678,7 @@ create_missing_boot_deploy_packages() {
         if [ "$boot_candidates" -eq 0 ] && [ "$DEPLOY_ASSEMBLY_SKIPPED" -gt 0 ]; then
             log_debug "无需额外生成部署包"
         elif [ "$boot_candidates" -gt 0 ]; then
-            log_debug "部署包输入未变化，复用现有产物，无需重新打包"
+            log_debug "部署包内容未变，无需重新打包"
         else
             log_debug "未发现需要生成部署包的可部署模块，跳过"
         fi
@@ -2775,9 +2759,11 @@ main() {
         analyze_build_output || { local status=$?; log_error "解析构建结果失败（退出码: ${status}）"; return "$status"; }
         # 脚本不触发 Maven 重编译，但部署脚本/资源变化仍需按输入签名更新归档。
         create_missing_boot_deploy_packages || { local status=$?; log_error "生成部署包失败（退出码: ${status}）"; df -h "$PROJECT_ROOT_DIR" "${TMPDIR:-/tmp}" >&2 || true; return "$status"; }
-        commit_build_snapshot || { log_error "保存构建成功快照失败"; return 1; }
+        commit_build_snapshot || { log_error "无法保存本次构建记录"; return 1; }
         commit_shared_build_system || { log_error "保存共用构建目录状态失败"; return 1; }
-        log_info "构建耗时: 准备 $((scan_end-script_start_time))s，检测与编译 $((build_end-scan_end))s，归档与快照 $((SECONDS-build_end))s"
+        local timing_logger=log_info
+        if [ "$BUILD_EXECUTED" != true ] && [ "$DEPLOY_PACKAGE_CREATED" -eq 0 ]; then timing_logger=log_debug; fi
+        "$timing_logger" "构建耗时: 准备 $((scan_end-script_start_time))s，检测与编译 $((build_end-scan_end))s，打包与保存记录 $((SECONDS-build_end))s"
         exit 0
     else
         exit $?

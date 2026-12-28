@@ -14,7 +14,7 @@
 ### 使用 Docker 部署
 
 ```bash
-cd cosyVoice
+cd tts/cosyvoice
 docker-compose up -d
 ```
 

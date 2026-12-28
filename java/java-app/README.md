@@ -53,7 +53,7 @@ readonly SERVICE_MODULE_PATHS=("base" "order" "gateway")
 
 存在覆盖文件时优先采用（优先于结构指纹判断，新增或修改后无需 `--gen-deps` 也会生效），并在生成的 `.service-order.conf` 头部注明来源；`.service-order.conf` 本身由脚本生成，请勿手动编辑。采用前会校验：服务名必须是当前可部署服务、不能重复、`SERVICE_MODULE_PATHS` 数量需与服务数一致且目录存在；未知服务或重复项直接报错并保留原文件，漏写服务或路径异常只告警。覆盖内容未变化时不会重写文件。两个文件名都会被自动加入 `.gitignore`。
 
-显式选择模块时展开聚合模块的声明子模块，只打包所选范围内的服务。JAR 优先使用 Maven 生成的 `target/maven-archiver/pom.properties` 坐标确定；自定义文件名可通过 JAR 内的坐标元数据确认，多候选无法确认时返回失败。发布包同样按构建坐标筛选，不根据版本字符串或修改时间猜测。运行脚本、配置或 JAR 变化会重新打包；输入相同时复用压缩包，每个压缩包有 `.inputs.sha256` 回执。没有实际产出时会说明原因（模块由 Maven assembly 打包，或输入未变化复用现有包），不会只剩一行「跳过 Maven 构建」而无后续输出。发布固定版本时使用只含目标制品的 `--src-dir`。
+显式选择模块时展开聚合模块的声明子模块，只打包所选范围内的服务。JAR 优先使用 Maven 生成的 `target/maven-archiver/pom.properties` 坐标确定；自定义文件名可通过 JAR 内的坐标元数据确认，多候选无法确认时返回失败。发布包同样按构建坐标筛选，不根据版本字符串或修改时间猜测。运行脚本、配置或 JAR 变化会重新打包；输入相同时复用压缩包，每个压缩包有 `.inputs.sha256` 回执。没有实际产出时会说明原因（模块由 Maven assembly 打包，或输入未变化复用现有包），不会只剩一行「跳过 Maven 构建」而无后续输出。发布固定版本时使用只含目标制品的 `--package-dir`。
 
 ## 发布
 
@@ -63,7 +63,7 @@ readonly SERVICE_MODULE_PATHS=("base" "order" "gateway")
 bash java/java-app/deploy.sh --project-dir /path/to/project --services user-service --profile dev
 
 # 发布已有压缩包；服务目录名称由 --services 或项目 .service-order.conf 提供
-bash java/java-app/deploy.sh --src-dir ~/packages --services user-service --deploy-dir ~/webapps --profile prod --rollback
+bash java/java-app/deploy.sh --package-dir ~/packages --services user-service --deploy-dir ~/webapps --profile prod --rollback
 
 # 单 JAR 转为 lib/bin/conf 服务布局，启停复用同目录配套脚本
 bash java/java-app/deploy.sh --jar ~/packages/user-service.jar --services user-service --deploy-dir ~/webapps --profile prod --rollback --health-url http://127.0.0.1:8080/actuator/health --health-timeout 60
@@ -100,20 +100,43 @@ JAR 文件名支持字母、数字、下划线、点和连字符，必须指定�
 
 构建系统迁移用独立工具 `build-convert.sh`（不与 package.sh 混在一起）：`--to gradle` / `--to maven` 转换单模块与一级多模块项目，覆盖坐标、依赖 scope 映射（compile→implementation、provided→compileOnly、test→testImplementation 等）、Spring Boot 插件、编译版本与属性。默认 dry-run 预览，--apply 写入并将源 pom.xml/settings.gradle 留档到 `.build-convert-backup/`。profiles、assembly、flatten、BOM、version catalog、Kotlin DSL 等不支持项明确列入"需人工核对"清单，不静默丢弃。
 
-分发部署入口时同时分发 `start.sh`、`stop.sh`、`status.sh` 和需要的 Agent 辅助脚本，保持同一项目版本的参数约定。CI 使用已构建产物和 `--src-dir`，应用顺序通过 `.service-order.conf` 提供，不在通用脚本中固化项目名称。
+分发部署入口时同时分发 `start.sh`、`stop.sh`、`status.sh` 和需要的 Agent 辅助脚本，保持同一项目版本的参数约定。CI 使用已构建产物和 `--package-dir`，应用顺序通过 `.service-order.conf` 提供，不在通用脚本中固化项目名称。
 
 同步前逐项比较已有功能、参数与配套调用，只合并需要的改动，保留独立业务入口和本地修改。构建与运行配套建议放在源码根目录；已有专用入口时，可放在独立子目录，通过相对路径调用。
 
 容器发布单独使用 `container.sh`，通用副本位于 `docker/container.sh`；Java 主机发布使用 `deploy.sh`。两者不互相推断参数。`container.sh` 支持单容器及 Compose、健康检查、失败恢复旧容器；普通停止保留卷，`--purge` 才删除当前 Compose 项目的卷。可用 `bash docker/container.sh run --image example.invalid/app:ci --dry-run` 检查参数；实际发布需要可用 Docker 引擎。
 
-`blue-green.sh` 仅在运维仓库维护和执行，不复制到项目。配置、状态、部署和切流命令必须显式提供 `BLUE_REMOTE`、`GREEN_REMOTE`、`BLUE_IP`、`GREEN_IP`；切流还需 `LB_REMOTE` 和 Nginx 路径配置。可用 `REMOTE_DEPLOY_DIR`、`DEPLOY_PROFILE`、`GATEWAY_PORT` 覆盖环境。先执行 `--dry-run prepare` 或 `--dry-run switch blue` 检查计划，不预设项目 IP、账号或 Nginx 安装目录。
+从项目根目录执行 `./deploy.sh`，普通发布不依赖蓝绿脚本。蓝绿策略 `blue-green.sh` 只在运维仓库维护，不复制到各项目。使用蓝绿时，通过 `DEPLOY_STRATEGY_DIR` 指定受信任的策略目录；未指定时只检查入口同目录，不搜索其他仓库。找不到策略或不支持的发布方式会直接报错，不会改为普通部署。
 
-构建使用项目 `package.sh`，蓝绿入口只编排节点配置、状态、部署和切流。分发、依赖顺序和批量启停分别复用现有配套；部署成功后显式执行切流，构建或发布失败不会自动切流。
+```bash
+# 在包含项目 deploy.sh 的目录运行；路径按实际运维仓库位置设置。
+export DEPLOY_STRATEGY_DIR="$HOME/workspace/shell/java/java-app"
+./deploy.sh blue-green --help
+./deploy.sh blue-green --dry-run prepare
+./deploy.sh blue-green --dry-run status
+./deploy.sh blue-green --dry-run deploy green --package-dir ./web-service/target/package --services web-service
+./deploy.sh blue-green --dry-run switch green
+```
+
+配置、状态、部署和切流命令必须显式提供 `BLUE_REMOTE`、`GREEN_REMOTE`、`BLUE_IP`、`GREEN_IP`；切流还需 `LB_REMOTE` 和 Nginx 路径配置。可用 `REMOTE_DEPLOY_DIR`、`DEPLOY_PROFILE`、`GATEWAY_PORT` 覆盖环境。先执行 `./deploy.sh blue-green --dry-run prepare` 或 `./deploy.sh blue-green --dry-run switch blue` 检查计划，不预设项目 IP、账号或 Nginx 安装目录。
+
+普通选项仍由当前项目的 `deploy.sh` 处理。蓝绿的 `prepare` 写入节点配置，`status` 检查端口和当前颜色，`deploy green` 只选绿节点并交给当前项目的发布流程，`switch green` 才切流。策略不调用发布脚本。删除旧调用中的 `DEPLOY_SCRIPT`，将 `blue-green.sh deploy green` 改成 `./deploy.sh blue-green deploy green`。使用 `DEPLOY_PROFILE` 和 `REMOTE_DEPLOY_DIR` 设置环境和目录，不要用额外参数覆盖目标节点、颜色、分组或目录。灰度发布尚未开放。
+
+`REMOTE_DEPLOY_DIR` 默认是 `webapps`。`prepare` 和 `deploy` 都按目标节点登录账号的主目录解释相对路径和 `~/`；绝对路径保持不变。不要用双引号让本机提前展开 `$HOME`。预览不会连接节点查询主目录。远程部署仍由 `deploy.sh` 自动选择整包或按文件发送，`deploy green -f` 强制整包重发并重启绿色节点，不切流。
+
+`status` 的 UP/DOWN 只表示端口是否可连。执行 `switch green` 时，先检查绿色节点端口，再从负载均衡机直接访问绿色节点的就绪地址。默认要求 HTTP 200，且响应 JSON 顶层的 `status` 为 `UP`。负载均衡机需要 `curl` 和 `jq`。非 Actuator 服务可使用专用就绪接口，只有就绪才返回 200 时才选择 `http` 模式：
+
+```bash
+GATEWAY_HEALTH_PATH=/ready GATEWAY_HEALTH_MODE=http GATEWAY_HEALTH_TIMEOUT=5 \
+  ./deploy.sh blue-green --dry-run switch green
+```
+
+去掉 `--dry-run` 才实际切流。切流期间使用独占目录锁。替换上游配置后执行 `nginx -t` 和重载，再检查目标应用；全部通过后才更新颜色。应用复查失败或重载失败会恢复原配置并尝试重载旧版本。若恢复时重载也失败，必须人工确认实际流量，不能只看颜色文件。检查针对目标节点，不代表外部入口已完成切换。
 
 ```bash
 bash ./package.sh --dry-run --change-base HEAD~1
 bash ./package.sh --module user-service --with-tests
-bash /path/to/shell/java/java-app/blue-green.sh --dry-run deploy green --src-dir /path/to/artifacts --services user-service
+./deploy.sh blue-green --dry-run deploy green --package-dir /path/to/packages --services user-service
 ```
 
 ## 验证
