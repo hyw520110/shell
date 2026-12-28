@@ -376,6 +376,7 @@ bash java/jdk/switch-java.sh --version 11
 | `os/disk/` | 磁盘与文件 | 磁盘清理、测速、Swap 配置 | ✅ |
 | `os/backup/` | 备份恢复 | 环境与软件备份、恢复 | ✅ |
 | `os/utils/` | 实用工具 | 日志清理、缓存管理、部署等 | ✅ |
+| `os/utils/bsdtar.zh` | bsdtar | Debian/Ubuntu（含 WSL）安装、更新、检查和卸载 ZIP 解压工具，不替换系统 tar | ✅ |
 | `os/centos/` | CentOS 专用 | CentOS 初始化与安全加固 | ✅ |
 | `os/envs` | 环境变量 | 系统环境变量统一管理 | ✅ |
 | `os/sshm` | SSHM | SSH 连接管理器（交互式） | ✅ |
