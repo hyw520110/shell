@@ -36,6 +36,25 @@ parse_tool_data() {
     [[ "$order_value" =~ ^[0-9]+$ ]] || order_value=5000
     printf -v "$order_var" '%s' "$order_value"
 
+    # 布尔 check 兼容：配置里写 "check": true 只表示「需要预检」，不是可执行命令。
+    # 旧逻辑把 true 原样交给 bash -c，恒为成功，导致这批工具（20+ 个）永远被判定为
+    # 「已安装」，既跳过真实安装，也在状态列表里显示错误的已安装状态。
+    # 这里统一做一次归一化：true → 按命令名探测；false → 不做预检。
+    local check_var="${prefix}_check"
+    local check_value="${!check_var:-}"
+    if [[ "$check_value" == "true" || "$check_value" == "false" ]]; then
+        local derived_check=""
+        if [[ "$check_value" == "true" ]]; then
+            local cmd_var="${prefix}_cmd"
+            local id_var="${prefix}_id"
+            local base_cmd="${!cmd_var:-}"
+            [[ -n "$base_cmd" ]] || base_cmd="${!id_var}"
+            base_cmd="${base_cmd%% *}"
+            [[ -n "$base_cmd" ]] && derived_check="command -v ${base_cmd}"
+        fi
+        printf -v "$check_var" '%s' "$derived_check"
+    fi
+
     local sort_key_var="${prefix}_sort_key"
     local sort_key_value="${!sort_key_var:-}"
     local name_var="${prefix}_name"

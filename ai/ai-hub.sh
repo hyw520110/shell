@@ -215,6 +215,17 @@ operate_tool() {
     if [[ "$op" == "install" && -n "$OP_file" && -f "$OP_file" ]]; then
         local installed_check
         installed_check=$(jq -r '.install.methods[0].check // empty' "$OP_file" 2>/dev/null)
+        # 兼容布尔写法：配置里 check=true 只表示「需要预检」，不是可直接执行的命令。
+        # 旧逻辑会把 true 原样交给 bash -c，恒为成功，导致所有这类工具都被误判为
+        # 「已安装」而跳过真正的安装（opencode/codex 等 20+ 个工具受影响）。
+        case "$installed_check" in
+            true)
+                local _ck_bin="${OP_cmd%% *}"
+                [[ -n "$_ck_bin" ]] || _ck_bin="$OP_id"
+                installed_check="command -v ${_ck_bin}"
+                ;;
+            false) installed_check="" ;;
+        esac
         if [[ -n "$installed_check" ]] && bash -c "$(expand_vars "$installed_check")" >/dev/null 2>&1; then
             success_msg "$OP_name 已安装"
             show_tool_usage_guide "$OP_file" "$OP_name" "$op"
