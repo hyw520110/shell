@@ -78,7 +78,12 @@ mas_ensure() {
     if command_exists brew; then
         log_warn "未检测到 mas，将通过 Homebrew 安装（可能需要数分钟）..."
         if ! brew install mas; then
-            error_exit "brew install mas 失败，请检查网络或手动安装: brew install mas"
+            log_error "brew install mas 失败（macOS 12 / Intel 等 Tier 3 平台无法源码构建 mas）。"
+            echo ""
+            echo "手动方案（任选其一）:"
+            echo "  1) 直接打开 Mac App Store，搜索安装: Microsoft Remote Desktop"
+            echo "  2) 升级系统到 macOS 13+ 后重试: brew install mas && mas install ${MAS_APP_ID}"
+            exit 1
         fi
         export PATH="$(brew --prefix)/bin:${PATH}"
         command_exists mas || error_exit "mas 安装后不在 PATH 中，请重试"

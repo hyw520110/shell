@@ -8,6 +8,7 @@ macOS 上安装 / 卸载 / 检查 **Microsoft Remote Desktop**（Mac App Store �
 - macOS 10.15+
 - `mas` CLI：缺失时脚本自动经 Homebrew 安装（需已有 `brew`）
 - App Store 已登录 Apple ID；首次使用 `mas` 若提示登录，请在终端手动执行一次 `mas install 1122081212`
+- **注意**：macOS 12 / Intel（Homebrew Tier 3 平台）无法源码构建 mas，`brew install mas` 会失败；此场景请直接打开 Mac App Store 手动安装 Microsoft Remote Desktop，脚本 `check` 仍可验证
 
 ## 用法
 
