@@ -338,6 +338,7 @@ bash java/jdk/switch-java.sh --version 11
 | `network/openvpn/` | OpenVPN | OpenVPN 服务端（Docker 部署） | ✅ |
 | `network/shadowsocks/` | Shadowsocks | Shadowsocks 代理安装 | ✅ |
 | `network/teamview/` | TeamViewer | TeamViewer 远程桌面安装/更新/卸载 | ✅ |
+| `network/rdp/` | Microsoft Remote Desktop | macOS RDP 客户端（App Store 版，经 mas 安装） | ✅ |
 | `network/tools/` | 网络工具集 | 测速、扫描、代理、DNS、TCP 调优等 | ✅ |
 | `network/tools/rustdesk.sh` | RustDesk | 自建 ID/中继服务端与客户端安装、配置、卸载 | ✅ |
 | `network/clashx-meta.sh` | ClashX Meta | macOS 代理客户端安装、更新、卸载 | ✅ |
@@ -706,7 +707,7 @@ chore:    构建/工具链更新
 - 卸载脚本命名为 `uninstall-{name}.sh`
 - 配置脚本命名为 `config-{name}.sh`
 - 例外（以目录内既有风格为准）：目录里其他脚本已是无前缀名时，安装脚本跟随该风格——
-  - 工具集合目录（`ide/`、`brew/`、`network/`、`network/tools/`、`tts/`、`ai/vllm/`）以及「目录内仅此一个脚本」的单文件工具目录（`sqlfluff/`、`browser/`、`playwright/`、`go/`、`gh-proxy/`、`os/ime/`、`mq/`、`bigdata/*/`、`web-server/*/`、`tts/*/`、`cicd/*/bin/`、`java/build-tools/gradle/`、`java/sentinel-dashboard/` 等）统一用 `<name>.sh`；
+  - 工具集合目录（`ide/`、`brew/`、`network/`、`network/tools/`、`network/rdp/`、`tts/`、`ai/vllm/`）以及「目录内仅此一个脚本」的单文件工具目录（`sqlfluff/`、`browser/`、`playwright/`、`go/`、`gh-proxy/`、`os/ime/`、`mq/`、`bigdata/*/`、`web-server/*/`、`tts/*/`、`cicd/*/bin/`、`java/build-tools/gradle/`、`java/sentinel-dashboard/` 等）统一用 `<name>.sh`；
   - 动词名集合目录（`database/tidb/` 的 backup/export/import/startup/stop…）用 `install.sh`；
   - 与 `start.sh`/`stop.sh`/`startup.sh` 并列的服务部署目录，以及 `install-<name>.sh` / `uninstall-<name>.sh` 成对的部署目录（如 `docker/harbor/bin/`、`java/xxl-job/`、`java/zookeeper/`、`sonarqube/bin/`），安装与运行分属两个层级，`install-<name>.sh` 语义清晰，保持前缀不变。
 - 每个工具目录下必须包含 `README.md` 说明文档
