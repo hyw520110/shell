@@ -166,6 +166,8 @@ show_help() {
   --remote-health-path <路径>   可选 HTTP 健康路径；留空仅做 TCP 检查。
   --remote-health-timeout <秒>  单台远端健康检查超时，默认 60 秒。
   --health-url <URL>       每个服务启动后检查 HTTP/HTTPS 地址；失败时本次发布失败。
+                           普通接口要求 2xx；Actuator 健康路径还要求 status=UP。
+                           缺少 jq 时在停服前提示手动安装，不自动提权或安装。
   --health-port <端口>      本机 TCP 就绪探测（与 --health-url 互斥），默认复核服务进程。
   --health-timeout <秒>    HTTP 健康检查总超时，默认 60 秒。
   -h, --help               显示此帮助信息。
@@ -575,6 +577,28 @@ acquire_service_lock() {
     export SERVICE_LOCK_OWNER=$$
 }
 
+is_actuator_health() {
+    local path=${1%%[?#]*}
+    [[ "$path" == */actuator/health || "$path" == */actuator/health/* ]]
+}
+
+prepare_http_probe() {
+    local endpoint=$1 install_cmd='请使用系统包管理器安装 jq'
+    command -v curl >/dev/null || { log_error 'HTTP 探测需要 curl'; return 1; }
+    is_actuator_health "$endpoint" || return 0
+    if ! command -v jq >/dev/null; then
+        if command -v apt-get >/dev/null; then install_cmd='sudo apt-get install jq'
+        elif command -v dnf >/dev/null; then install_cmd='sudo dnf install jq'
+        elif command -v yum >/dev/null; then install_cmd='sudo yum install jq'
+        elif command -v brew >/dev/null; then install_cmd='brew install jq'
+        fi
+        if (( EUID == 0 )); then install_cmd=${install_cmd#sudo }; fi
+        log_error "Actuator 健康检查缺少 jq，请在目标机手动安装后重试：$install_cmd"
+        return 1
+    fi
+    jq -ne 'true' >/dev/null || { log_error 'jq 不可用，请检查安装'; return 1; }
+}
+
 # READY_MODE=process|tcp|http；HTTP 对 Actuator 检查顶层 status，普通端点接受 2xx。
 probe_service() {
     local mode=$1 endpoint=$2 seconds=${3:-3} response code body
@@ -591,10 +615,7 @@ probe_service() {
             code=${response##*$'\n'}
             [[ "$code" =~ ^2[0-9][0-9]$ ]] || return 1
             body=${response%$'\n'*}
-            case "${endpoint%%\?*}" in
-                */actuator/health|*/actuator/health/*) ;;
-                *) [[ "$body" =~ ^[[:space:]]*\{ ]] || return 0 ;;
-            esac
+            is_actuator_health "$endpoint" || return 0
             if command -v jq >/dev/null 2>&1; then
                 printf '%s' "$body" | jq -es 'length == 1 and (.[0] | type == "object" and .status == "UP")' >/dev/null 2>&1
             else
@@ -1057,6 +1078,10 @@ preflight_deployment() {
         validate_deploy_directory "$dir" >/dev/null || return 1
         mode=${READY_MODE:-}; url=${READY_URL:-}; port=${READY_PORT:-}; endpoint=""
         resolve_probe "$name" || return 1
+        if [ "$mode" = http ]; then prepare_http_probe "$endpoint" || return 1; fi
+        if [ -n "$REMOTE_HEALTH_PORT" ] && [ -n "$REMOTE_HEALTH_PATH" ]; then
+            prepare_http_probe "http://127.0.0.1:$REMOTE_HEALTH_PORT$REMOTE_HEALTH_PATH" || return 1
+        fi
         if [ -e "$dir/${RUNTIME_BIN}/stop.sh" ] || service_is_running "$name"; then
             [ -x "$dir/${RUNTIME_BIN}/stop.sh" ] && bash -n "$dir/${RUNTIME_BIN}/stop.sh" || { log_error "$name 缺少可用停止脚本"; return 1; }
         fi
@@ -1145,7 +1170,7 @@ plan_release() {
 
 execute_deployment_plan() {
     local list=$1; local start=$(get_now_ms); local succ=0; local fail=0; local skip=0
-    local deferred_services=()
+    local deferred_services=() keep_previous previous_receipt
     local updated_services=() restored_services=()
     local failed_services=()
     local skipped_services=()
@@ -1210,10 +1235,22 @@ execute_deployment_plan() {
                 mv "$new_m.next" "$new_m" || return 1
             fi
         else
-            if [ "$unchanged" != true ]; then
+            # 自动回滚启动并通过健康检查后，只保留与旧清单完全匹配的发布记录。
+            # 不能写入失败包的摘要；下次发旧包时仍由 plan_release 复核文件和配置。
+            keep_previous=false
+            if [ -f "$DEPLOY_BASE_DIR/.deploy-locks/$s/restored" ]; then
+                restored_services+=("$s")
+                # 新旧包名可能因版本号或压缩格式不同，按服务查找唯一的旧记录。
+                previous_receipt=$(awk -v svc="$s" '$3 == svc {n++; if ($5=="receipt-v1") hash=$6} END {if (n==1) print hash}' "$new_m") || return 1
+                if [ -n "$previous_receipt" ] && verify_install_receipt "$dir" "$previous_receipt"; then
+                    keep_previous=true
+                else
+                    log_warn "$s 回滚后无法核实旧版文件，下次发布将重新安装"
+                fi
+            fi
+            if [ "$unchanged" != true ] && [ "$keep_previous" != true ]; then
                 awk -v service="$s" '$3 != service' "$new_m" > "$new_m.next" && mv "$new_m.next" "$new_m" || return 1
             fi
-            if [ -f "$DEPLOY_BASE_DIR/.deploy-locks/$s/restored" ]; then restored_services+=("$s"); fi
             ((fail+=1)); failed_services+=("$s")
             [ "$FAIL_FAST" != true ] || break
         fi
@@ -1234,7 +1271,7 @@ execute_deployment_plan() {
     if [ "$skip" -eq "${#input[@]}" ]; then
         log_info "部署完成: ${skip} 个服务均运行正常，无需更新（${scope}耗时 $(format_duration_ms "$elapsed")）"
     else
-        log_info "部署结果: 成功 ${succ}，失败 ${fail}，跳过 ${skip}（${scope}耗时 $(format_duration_ms "$elapsed")）"
+        log_info "部署结果: 成功 ${succ}，失败 ${fail}，跳过 ${skip}，未执行 ${#deferred_services[@]}（${scope}耗时 $(format_duration_ms "$elapsed")）"
     fi
     [ ${#failed_services[@]} -gt 0 ] && log_warn "失败服务: ${failed_services[*]}"
     [ ${#skipped_services[@]} -gt 0 ] && log_debug "跳过服务: ${skipped_services[*]}"
@@ -1439,6 +1476,7 @@ distribute_to_remote() (
         "DEV_MODE_BACKUP=${DEV_MODE_BACKUP:-false}"
         "NO_STARTUP_LOG=$NO_STARTUP_LOG" "DRY_RUN_CLEANUP=$DRY_RUN_CLEANUP" "HEALTH_URL=$HEALTH_URL" "HEALTH_TIMEOUT=$HEALTH_TIMEOUT" "HEALTH_PORT=${HEALTH_PORT:-}"
         "NACOS_DISCOVERY_GROUP=$NACOS_DISCOVERY_GROUP" "NACOS_DISCOVERY_IP=$NACOS_DISCOVERY_IP" "DEPLOY_COLOR=$DEPLOY_COLOR"
+        "REMOTE_HEALTH_PATH=$REMOTE_HEALTH_PATH" "REMOTE_HEALTH_PORT=$REMOTE_HEALTH_PORT"
         "DEPLOY_CHECKSUM_FILE=$checksum_name"
         "DEPLOY_BRANCH_NAMESPACE=$git_branch"
     )
@@ -1543,9 +1581,8 @@ distribute_to_remote() (
     fi
 )
 
-verify_remote_health() {
-    local remote="$1"
-    [ -n "$REMOTE_HEALTH_PORT" ] || return 0
+validate_remote_health() {
+    [ -n "$REMOTE_HEALTH_PORT" ] || { [ -z "$REMOTE_HEALTH_PATH" ] || { log_error '远端健康路径需要 --remote-health-port'; return 1; }; return 0; }
 
     case "$REMOTE_HEALTH_PORT" in
         ''|*[!0-9]*) log_error "无效的远端健康检查端口: $REMOTE_HEALTH_PORT"; return 1 ;;
@@ -1562,15 +1599,23 @@ verify_remote_health() {
         return 1
     fi
 
+}
+
+verify_remote_health() {
+    local remote="$1"
+    [ -n "$REMOTE_HEALTH_PORT" ] || return 0
     log_info "等待 $remote 节点健康（端口: $REMOTE_HEALTH_PORT${REMOTE_HEALTH_PATH:+, 路径: $REMOTE_HEALTH_PATH}）"
     local check_cmd=""
     if [ -n "$REMOTE_HEALTH_PATH" ]; then
-        check_cmd="curl -fsS --max-time 5 http://127.0.0.1:${REMOTE_HEALTH_PORT}${REMOTE_HEALTH_PATH} >/dev/null"
+        check_cmd="probe_service http http://127.0.0.1:${REMOTE_HEALTH_PORT}${REMOTE_HEALTH_PATH} 5"
     else
         check_cmd="timeout 3 bash -c '</dev/tcp/127.0.0.1/${REMOTE_HEALTH_PORT}'"
     fi
 
-    if ! run_ssh "$remote" "deadline=\$((SECONDS + $REMOTE_HEALTH_TIMEOUT)); until $check_cmd; do if (( SECONDS >= deadline )); then exit 1; fi; sleep 2; done"; then
+    local definitions=""
+    if [ -n "$REMOTE_HEALTH_PATH" ]; then definitions=$(declare -f is_actuator_health probe_service) || return 1; fi
+    if ! run_ssh "$remote" "$definitions
+deadline=\$((SECONDS + $REMOTE_HEALTH_TIMEOUT)); until $check_cmd; do if (( SECONDS >= deadline )); then exit 1; fi; sleep 2; done"; then
         log_error "$remote 节点健康检查超时，停止后续主机发布"
         return 1
     fi
@@ -1662,23 +1707,9 @@ apply_deploy_failure_policy() {
     esac
 }
 
-# 通过发布所用的非交互 SSH 会话检查。只读，不创建锁、安装目录或测试文件。
-check_deploy_host() {
-    local node=$1 base tmp backup="''" code=0 report health_tool=""
-    if [ -n "$REMOTE_HEALTH_PORT" ]; then
-        if [ -n "$REMOTE_HEALTH_PATH" ]; then health_tool=curl; else health_tool=timeout; fi
-    fi
-    base=$(remote_directory_expression "$REMOTE_DEPLOY_BASE_DIR") || return 1
-    tmp=$(remote_directory_expression "$REMOTE_TMP_ROOT") || return 1
-    if [ -n "$REMOTE_CUSTOM_BACKUP_DIR" ]; then
-        backup=$(remote_directory_expression "$REMOTE_CUSTOM_BACKUP_DIR") || return 1
-    fi
-    log_info "$node: 检查远程发布环境"
-    # 将路径作为 Bash 位置参数通过标准输入传入，不让 Windows 登录终端解释路径。
-    report=$(
-        {
-            printf 'set -- %s %s %q %q %q %s\n' "$base" "$tmp" "${HEALTH_PORT:+nc}" "${HEALTH_URL:+curl}" "$health_tool" "$backup"
-            cat <<'CHECK_HOST'
+# Bash 3.2 在命令替换中会误解析 here-doc 中的 case 分支。
+print_host_check() {
+    cat <<'CHECK_HOST'
 set -eo pipefail
 exec 3>&1 1>&2
 export LC_ALL=C
@@ -1691,7 +1722,7 @@ case "$OSTYPE" in
     *) echo '需要 Linux、WSL 或 macOS，不能直接使用 Windows 原生终端' >&2; exit 2 ;;
 esac
 printf '  系统：%s，Bash：%s\n' "$system" "$BASH_VERSION"
-for tool in tar grep awk sed cmp find sort mktemp chmod cp mv df du "$3" "$4" "$5"; do
+for tool in tar grep awk sed cmp find sort mktemp chmod cp mv df du "$3" "$4" "$5" "$7"; do
     [[ -z "$tool" ]] || command -v "$tool" >/dev/null || problem "找不到 $tool"
 done
 if ! command -v sha256sum >/dev/null && ! command -v shasum >/dev/null; then problem '需要 sha256sum 或 shasum'; fi
@@ -1720,6 +1751,28 @@ fi
 if [ "$failed" = 0 ]; then echo DEPLOY_HOST_OK >&3; fi
 exit "$failed"
 CHECK_HOST
+}
+
+# 通过发布所用的非交互 SSH 会话检查。只读，不创建锁、安装目录或测试文件。
+check_deploy_host() {
+    local node=$1 base tmp backup="''" code=0 report health_tool=""
+    if [ -n "$REMOTE_HEALTH_PORT" ]; then
+        if [ -n "$REMOTE_HEALTH_PATH" ]; then health_tool=curl; else health_tool=timeout; fi
+    fi
+    base=$(remote_directory_expression "$REMOTE_DEPLOY_BASE_DIR") || return 1
+    tmp=$(remote_directory_expression "$REMOTE_TMP_ROOT") || return 1
+    if [ -n "$REMOTE_CUSTOM_BACKUP_DIR" ]; then
+        backup=$(remote_directory_expression "$REMOTE_CUSTOM_BACKUP_DIR") || return 1
+    fi
+    log_info "$node: 检查远程发布环境"
+    # 将路径作为 Bash 位置参数通过标准输入传入，不让 Windows 登录终端解释路径。
+    report=$(
+        {
+            local json_tool=""
+            if is_actuator_health "$HEALTH_URL" || is_actuator_health "$REMOTE_HEALTH_PATH"; then json_tool=jq; fi
+            printf 'set -- %s %s %q %q %q %s %q\n' "$base" "$tmp" "${HEALTH_PORT:+nc}" "${HEALTH_URL:+curl}" "$health_tool" "$backup" "$json_tool"
+            print_host_check
+
         } | run_ssh "$node" 'command -v bash >/dev/null && exec bash -s'
     ) || code=$?
     # 有的非交互登录终端会吞掉命令并返回 0，必须收到检查脚本自己的结果。
@@ -1770,6 +1823,7 @@ main() {
     if [ "$ARTIFACT_INPUT" = true ] && { [ "$FORCE_BUILD" = true ] || [ -n "$DEPLOY_BUILDER" ]; }; then
         die '使用已有部署包时不能指定 --builder 或 --force-build'
     fi
+    validate_remote_health || return 1
     CURRENT_DIR=$(cd "$CURRENT_DIR" && pwd -P) || die '项目目录不存在'
     PROJECT_NAME="${PROJECT_NAME:-$(basename "$CURRENT_DIR")}"
     if [ "$IS_REMOTE_EXECUTION" != true ] && [ "$ARTIFACT_INPUT" != true ]; then
