@@ -98,6 +98,7 @@ FORCE_BUILD="${FORCE_BUILD:-false}"
 ARTIFACT_INPUT=false
 DEPLOY_BUILDER=""
 DRY_RUN=false
+CHECK_REMOTE=false
 NO_STARTUP_LOG="${NO_STARTUP_LOG:-false}"
 DRY_RUN_CLEANUP="${DRY_RUN_CLEANUP:-false}"
 IS_DEV_MODE=false
@@ -141,6 +142,8 @@ show_help() {
   --backup-dir <目录>      指定备份目录，远程部署时传递给目标机。
   --keep-backups <数量>    保留的备份数量 (默认: 5)。
   --dry-run-cleanup       仅显示备份清理信息而不实际删除。
+  --check-remote          只检查远端环境，例如 ./deploy.sh --check-remote -r deploy@win-wsl
+                          与 --dry-run 同用时仅列出计划，不连接 SSH。
   --dry-run               预览构建与部署决策，不构建、不传输、不修改目录。
   -v, --verbose           显示变更路径及部署诊断。
   开发环境 dev/local/development 默认不备份、不自动回滚；DEV_MODE_BACKUP=true 可启用备份。
@@ -1604,6 +1607,7 @@ parse_args() {
             --keep-backups) KEEP_BACKUPS="$2"; shift 2 ;;
             --dry-run-cleanup) DRY_RUN_CLEANUP=true; shift ;;
             -v|--verbose) LOG_LEVEL=DEBUG; shift ;;
+            --check-remote) CHECK_REMOTE=true; shift ;;
             --dry-run) DRY_RUN=true; shift ;;
             --probe-transfer) [ "$#" -ge 4 ] || return 1; PROBE_SERVICE=$2; PROBE_LEAF=$3; PROBE_HASH=$4; shift 4 ;;
             --wait) STARTUP_TIMEOUT="$2"; shift 2 ;;
@@ -1658,6 +1662,102 @@ apply_deploy_failure_policy() {
     esac
 }
 
+# 通过发布所用的非交互 SSH 会话检查。只读，不创建锁、安装目录或测试文件。
+check_deploy_host() {
+    local node=$1 base tmp backup="''" code=0 report health_tool=""
+    if [ -n "$REMOTE_HEALTH_PORT" ]; then
+        if [ -n "$REMOTE_HEALTH_PATH" ]; then health_tool=curl; else health_tool=timeout; fi
+    fi
+    base=$(remote_directory_expression "$REMOTE_DEPLOY_BASE_DIR") || return 1
+    tmp=$(remote_directory_expression "$REMOTE_TMP_ROOT") || return 1
+    if [ -n "$REMOTE_CUSTOM_BACKUP_DIR" ]; then
+        backup=$(remote_directory_expression "$REMOTE_CUSTOM_BACKUP_DIR") || return 1
+    fi
+    log_info "$node: 检查远程发布环境"
+    # 将路径作为 Bash 位置参数通过标准输入传入，不让 Windows 登录终端解释路径。
+    report=$(
+        {
+            printf 'set -- %s %s %q %q %q %s\n' "$base" "$tmp" "${HEALTH_PORT:+nc}" "${HEALTH_URL:+curl}" "$health_tool" "$backup"
+            cat <<'CHECK_HOST'
+set -eo pipefail
+exec 3>&1 1>&2
+export LC_ALL=C
+failed=0
+problem() { printf '  [缺少条件] %s\n' "$*" >&2; failed=1; }
+case "$OSTYPE" in
+    linux*) system=Linux
+        if [[ -r /proc/sys/kernel/osrelease ]] && grep -qi microsoft /proc/sys/kernel/osrelease; then system=WSL; fi ;;
+    darwin*) system=macOS ;;
+    *) echo '需要 Linux、WSL 或 macOS，不能直接使用 Windows 原生终端' >&2; exit 2 ;;
+esac
+printf '  系统：%s，Bash：%s\n' "$system" "$BASH_VERSION"
+for tool in tar grep awk sed cmp find sort mktemp chmod cp mv df du "$3" "$4" "$5"; do
+    [[ -z "$tool" ]] || command -v "$tool" >/dev/null || problem "找不到 $tool"
+done
+if ! command -v sha256sum >/dev/null && ! command -v shasum >/dev/null; then problem '需要 sha256sum 或 shasum'; fi
+if ! ps -axo command= >/dev/null 2>&1 || ! ps -p "$$" -o command= -o stat= >/dev/null 2>&1; then
+    problem 'ps 不支持查询服务进程，Linux 请安装 procps 或 procps-ng'
+fi
+java_bin=${JAVA_BIN:-${JAVA_HOME:+$JAVA_HOME/bin/java}}
+# 与 start.sh 一样，先尊重显式指定的 Java，再检查非交互 PATH 和用户安装目录。
+if [[ -z "$java_bin" ]] && ! command -v java >/dev/null; then
+    for candidate in "$HOME"/jdk/*/bin/java "$HOME"/.jdk/*/bin/java "$HOME"/.sdkman/candidates/java/current/bin/java /opt/jdk/*/bin/java; do
+        if [[ -x "$candidate" && -f "$candidate" ]]; then java_bin=$candidate; break; fi
+    done
+fi
+version=$("${java_bin:-java}" -version 2>&1 | awk -F'"' '/^(openjdk|java) version "/ {print $2}') || version=""
+if [[ "$version" =~ ^[0-9][A-Za-z0-9._+-]*$ ]]; then printf '  Java：%s（请与项目版本核对）\n' "$version"
+else problem '无法运行 Java，请检查非交互 SSH 会话的 JAVA_BIN、JAVA_HOME 或 PATH'; fi
+for path in "$1" "$2" "$6"; do
+    [[ -n "$path" ]] || continue
+    [[ "$path" == /* ]] || path="$HOME/$path"
+    while [[ ! -e "$path" && ! -L "$path" && "$path" != / ]]; do path=${path%/*}; path=${path:-/}; done
+    [[ -d "$path" && -x "$path" && -w "$path" ]] || problem "目录或上级目录无法写入：$path"
+done
+if ! command -v bsdtar >/dev/null && ! tar --version 2>/dev/null | grep -qi bsdtar; then
+    echo '  提示：远端解压 ZIP 需要 bsdtar；使用 tar.gz 不受影响。'
+fi
+if [ "$failed" = 0 ]; then echo DEPLOY_HOST_OK >&3; fi
+exit "$failed"
+CHECK_HOST
+        } | run_ssh "$node" 'command -v bash >/dev/null && exec bash -s'
+    ) || code=$?
+    # 有的非交互登录终端会吞掉命令并返回 0，必须收到检查脚本自己的结果。
+    if [ "$code" = 0 ] && [ "$report" != DEPLOY_HOST_OK ]; then code=2; fi
+    case "$code" in
+        0)
+            # rsync 由 SSH 默认终端直接运行，不能只看 bash -s 内的 PATH。
+            if ! run_ssh "$node" 'rsync --version' </dev/null 2>/dev/null |
+                    LC_ALL=C awk 'NR == 1 && /^(rsync |openrsync:).*protocol version/ {ok=1} END {exit !ok}'; then
+                log_error "$node: SSH 直接运行 rsync 失败，请检查非交互 PATH 和登录时多余的输出"
+                return 1
+            fi
+            log_info "$node: 远程基础环境检查通过" ;;
+        255) log_error "$node: SSH 连接失败，请检查地址、端口、账号、密钥和主机指纹"; return 1 ;;
+        *) log_error "$node: 检查未通过。若登录后是 PowerShell 或 CMD，请改用 WSL 内的 SSH 服务"; return 1 ;;
+    esac
+}
+
+check_remote_hosts() {
+    [ -n "$REMOTES_STR" ] && [ "$LOCAL_DEPLOY_REQUESTED" != true ] && [ "$IS_REMOTE_EXECUTION" != true ] ||
+        die '--check-remote 需要 -r 指定远程主机，不能包含本机部署'
+    local target_dir
+    for target_dir in "$REMOTE_DEPLOY_BASE_DIR" "$REMOTE_TMP_ROOT" "$REMOTE_CUSTOM_BACKUP_DIR"; do
+        [[ "$target_dir" != *\\* && ! "$target_dir" =~ ^[A-Za-z]: ]] || die '请使用 Linux 目录，例如 /home/deploy/webapps，不要使用 Windows 盘符'
+    done
+    local node nodes=() result=0
+    IFS=',' read -r -a nodes <<< "$REMOTES_STR"
+    if [ "$DRY_RUN" = true ]; then
+        printf '仅预览，不连接：%s。将检查 Bash、rsync、Java、进程查询、文件校验和目录权限。\n' "$REMOTES_STR"
+        return 0
+    fi
+    check_command ssh rsync
+    for node in "${nodes[@]}"; do
+        check_deploy_host "$node" || result=1
+    done
+    return "$result"
+}
+
 main() {
     parse_args "$@"
     case "$DEPLOY_TMP_DIR" in
@@ -1685,6 +1785,13 @@ main() {
     if [ -n "$REMOTES_STR" ]; then
         REMOTE_DEPLOY_BASE_DIR=$(validate_remote_directory_input "$DEPLOY_BASE_DIR") || return 1
         if [ -n "$CUSTOM_BACKUP_DIR" ]; then REMOTE_CUSTOM_BACKUP_DIR=$(validate_remote_directory_input "$CUSTOM_BACKUP_DIR") || return 1; fi
+    fi
+    if [ "$CHECK_REMOTE" = true ]; then
+        if [ "$ARTIFACT_INPUT" = true ] || [ "$FORCE_BUILD" = true ] || [ "$FORCE_DEPLOYMENT" = true ] || [ "$ROLLBACK_ONLY" = true ] || [ -n "$PROBE_SERVICE" ]; then
+            die '--check-remote 只做检查，不可同时指定部署包、强制构建、强制发布或回滚操作'
+        fi
+        check_remote_hosts
+        return $?
     fi
     if [ "$IS_REMOTE_EXECUTION" = true ] || [ "$LOCAL_DEPLOY_REQUESTED" = true ] || [ -z "$REMOTES_STR" ]; then
         DEPLOY_BASE_DIR=$(validate_deploy_directory "$DEPLOY_BASE_DIR") || return 1

@@ -8,6 +8,8 @@
 |------|------|------|
 | `frp/` | FRP 反向代理 | 内网穿透、远程访问 |
 | `openvpn/` | OpenVPN | 安全 VPN 连接 |
+| [tailscale](tailscale/README.md) | 虚拟组网 | SSH 与远程桌面 |
+| [zerotier](zerotier/README.md) | 备用组网 | 安装、检查、更新与卸载 |
 | `shadowsocks/` | Shadowsocks | 科学上网代理 |
 | `tools/` | 网络工具集 | 测速、扫描、代理、DNS、TCP 调优等 |
 | `tools/net_proxy.sh` | 代理环境变量 | 设置/取消 shell 的 `HTTP(S)_PROXY`，并把 `NO_PROXY` 直连例外（默认值 + `~/.net_proxy/no_proxy`）写进 `~/.zshrc` |

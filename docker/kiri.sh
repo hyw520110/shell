@@ -53,6 +53,8 @@ INSTALL_DIR="$HOME/.kiri"
 KIRI_BIN="$APP_PATH/Contents/MacOS/kiri"
 # 精确 pgrep 模式（避免误匹配含 "kiri daemon" 的其他进程）
 DAEMON_PATTERN="/Applications/Kiri.app/Contents/MacOS/kiri daemon"
+LAUNCHD_LABEL="dev.kiri.daemon"
+LAUNCHD_PLIST="$HOME/Library/LaunchAgents/${LAUNCHD_LABEL}.plist"
 # 国内镜像加速（Docker Hub 直连国内不可达）
 REGISTRY_MIRROR="${KIRI_REGISTRY_MIRROR:-docker.m.daocloud.io}"
 
@@ -364,7 +366,7 @@ start_daemon() {
         sleep 1
     done
     # 兜底：尝试 launchctl
-    local la="$HOME/Library/LaunchAgents/dev.kiri.daemon.plist"
+    local la="$LAUNCHD_PLIST"
     if [[ -f "$la" ]]; then
         launchctl bootstrap "gui/$(id -u)" "$la" 2>/dev/null || true
         sleep 3
@@ -510,7 +512,7 @@ action_install() {
     install_from_dmg "$dmg" || return 1
     [[ "$KEEP_PACKAGE" == "1" ]] || rm -f "$dmg"
     # 配置（若未配置过）—— setup --use 会保持前台卡住，改为后台运行 + 轮询配置完成标志
-    if [[ ! -f "$HOME/Library/LaunchAgents/dev.kiri.daemon.plist" ]]; then
+    if [[ ! -f "$LAUNCHD_PLIST" ]]; then
         print_info "配置 kiri（docker context / LaunchAgent / PATH）..."
         "$KIRI_BIN" setup --use >/dev/null 2>&1 &
         local setup_pid=$!
@@ -522,7 +524,7 @@ action_install() {
         configured=0
         for i in $(seq 1 60); do
             if "$kiri_docker" context ls 2>/dev/null | grep -q "kiri" \
-               && [[ -f "$HOME/Library/LaunchAgents/dev.kiri.daemon.plist" ]]; then
+               && [[ -f "$LAUNCHD_PLIST" ]]; then
                 configured=1
                 break
             fi
@@ -662,9 +664,55 @@ action_clean() {
     return 0
 }
 
+# 卸载前彻底停止 daemon：先注销 launchd 服务（只删 plist 不会卸载已 bootstrap 的服务），
+# 再 TERM -> 等待 -> KILL -> 复查，确认进程真的退出后才返回成功。
+# 旧实现只发一次 pkill(TERM) 就打印「已停止」，daemon 尚未退出时后续验证必然误报残留。
+# $1=1 静默模式（不打印成功信息，用于删除 app 后的二次复查）
+stop_daemon_for_uninstall() {
+    local silent="${1:-0}" pid pids="" i rc=0
+    local domain="gui/$(id -u)"
+    # 1) 注销 launchd 服务，杜绝任何触发路径在卸载过程中再拉起 daemon
+    if launchctl print "$domain/$LAUNCHD_LABEL" >/dev/null 2>&1; then
+        if launchctl bootout "$domain/$LAUNCHD_LABEL" >/dev/null 2>&1 \
+           || launchctl unload "$LAUNCHD_PLIST" >/dev/null 2>&1; then
+            print_info "LaunchAgent 服务已注销: $LAUNCHD_LABEL"
+        else
+            print_warn "无法注销 LaunchAgent 服务（可能需在本机终端执行），继续尝试结束进程"
+        fi
+    fi
+    # 2) TERM 后轮询等待退出，不就绪再 KILL
+    pids=$(pgrep -f "$DAEMON_PATTERN" 2>/dev/null || true)
+    if [[ -n "$pids" ]]; then
+        print_info "正在停止 kiri daemon（PID: $(printf '%s' "$pids" | tr '\n' ' ')）"
+        for pid in $pids; do kill -TERM "$pid" 2>/dev/null || true; done
+        for i in $(seq 1 50); do   # 最多约 10 秒
+            pids=$(pgrep -f "$DAEMON_PATTERN" 2>/dev/null || true)
+            [[ -n "$pids" ]] || break
+            sleep 0.2
+        done
+        if [[ -n "$pids" ]]; then
+            print_warn "TERM 未使 daemon 退出，改用 KILL"
+            for pid in $pids; do kill -KILL "$pid" 2>/dev/null || true; done
+            for i in $(seq 1 15); do
+                pids=$(pgrep -f "$DAEMON_PATTERN" 2>/dev/null || true)
+                [[ -n "$pids" ]] || break
+                sleep 0.2
+            done
+        fi
+    fi
+    pids=$(pgrep -f "$DAEMON_PATTERN" 2>/dev/null || true)
+    if [[ -n "$pids" ]]; then
+        print_error "kiri daemon 仍未退出（PID: $(printf '%s' "$pids" | tr '\n' ' ')），请手动执行: sudo kill -9 $(printf '%s' "$pids" | tr '\n' ' ')"
+        rc=1
+    elif [[ "$silent" != "1" ]]; then
+        print_info "Kiri daemon 已停止"
+    fi
+    return "$rc"
+}
+
 # 卸载后验证：逐项确认清理结果与 PATH 环境变量清理是否正确（统一日志格式，无 emoji/分割线）
 verify_uninstall() {
-    local ok=1 rc found_context=0
+    local ok=1 rc found_context=""
     print_info "卸载验证"
     if [[ -e "$APP_PATH" ]]; then
         print_error "Kiri 仍存在: $APP_PATH"; ok=0
@@ -679,27 +727,34 @@ verify_uninstall() {
     else
         print_info "数据目录已删除: ~/.kiri、~/Library/Application Support/Kiri"
     fi
-    if pgrep -f "$DAEMON_PATTERN" >/dev/null 2>&1; then
-        print_error "Kiri daemon 仍在运行"; ok=0
+    local daemon_pids=""
+    daemon_pids=$(pgrep -f "$DAEMON_PATTERN" 2>/dev/null || true)
+    if [[ -n "$daemon_pids" ]]; then
+        print_error "Kiri daemon 仍在运行（PID: $(printf '%s' "$daemon_pids" | tr '\n' ' ')），可执行: sudo kill -9 $(printf '%s' "$daemon_pids" | tr '\n' ' ')"
+        ok=0
     else
         print_info "Kiri daemon 已停止"
     fi
-    if [[ -f "$HOME/Library/LaunchAgents/dev.kiri.daemon.plist" ]]; then
-        print_warn "LaunchAgent 仍存在: $HOME/Library/LaunchAgents/dev.kiri.daemon.plist"
+    # LaunchAgent 要文件与 launchd 注册状态一起查：删掉 plist 并不会注销已加载的服务
+    if [[ -f "$LAUNCHD_PLIST" ]]; then
+        print_error "LaunchAgent plist 仍存在: $LAUNCHD_PLIST"; ok=0
+    elif launchctl print "gui/$(id -u)/$LAUNCHD_LABEL" >/dev/null 2>&1; then
+        print_error "LaunchAgent 服务仍注册在 launchd: gui/$(id -u)/$LAUNCHD_LABEL，可执行: launchctl bootout gui/$(id -u)/$LAUNCHD_LABEL"
+        ok=0
     else
-        print_info "LaunchAgent plist 已清理: ~/Library/LaunchAgents/dev.kiri.daemon.plist"
+        print_info "LaunchAgent 已清理: plist 与 launchd 服务均无残留"
     fi
     # 环境变量（PATH）清理验证：rc 文件不应再含 .kiri/bin
     local path_ok=1 rc
     for rc in "$HOME/.zshrc" "$HOME/.bash_profile"; do
         if [[ -f "$rc" ]] && grep -q '\.kiri/bin' "$rc" 2>/dev/null; then
-            print_warn "$rc 仍含 .kiri/bin PATH 条目（未清理干净）"; path_ok=0
+            print_warn "$rc 仍含 .kiri/bin PATH 条目（未清理干净）"; path_ok=0; ok=0
         fi
     done
     (( path_ok == 1 )) && print_info "PATH 配置已移除: ~/.zshrc 与 ~/.bash_profile 无 .kiri/bin 残留"
     # docker context 由 Kiri setup 创建，卸载时保留无害，仅提示
     if command -v docker >/dev/null 2>&1 && docker context ls 2>/dev/null | grep -qw "kiri"; then
-        print_info "docker context "kiri" 仍存在（如不再使用 Kiri，可执行: docker context rm kiri）"
+        print_info 'docker context kiri 仍存在（如不再使用 Kiri，可执行: docker context rm kiri）'
         found_context=1
     fi
     if (( ok == 1 )); then
@@ -719,11 +774,9 @@ action_uninstall() {
     # CLI 需要 daemon 运行，是唯一可行时机）；默认不询问——停止 daemon 后
     # 镜像无法再清理，改为卸载完成后的最终检测确认。
     (( UNINSTALL_CLEAN == 1 )) && clean_images_containers 1
-    # 停止 daemon
-    if pgrep -f "$DAEMON_PATTERN" >/dev/null 2>&1; then
-        pkill -f "$DAEMON_PATTERN" 2>/dev/null || true
-        print_info "Kiri daemon 已停止"
-    fi
+    # 停止 daemon（注销 launchd 服务 + TERM/KILL + 确认退出，避免验证阶段误报残留）
+    local stop_failed=0 verify_failed=0
+    stop_daemon_for_uninstall || stop_failed=1
     # Kiri 自带清理命令会挂起, 改为跳过: PATH 残留指向已删目录无害, LaunchAgent 由下方统一清理
     print_warn "跳过 kiri setup --uninstall (该命令会挂起), 直接清理 PATH 与残留"
     for rc in "$HOME/.zshrc" "$HOME/.bash_profile"; do
@@ -743,10 +796,12 @@ action_uninstall() {
     else
         print_warn "KEEP_DATA=1，保留 ~/.kiri 与 ~/Library/Application Support/Kiri"
     fi
-    # 清理 LaunchAgent 文件（保险）
-    rm -f "$HOME/Library/LaunchAgents/dev.kiri.daemon.plist" 2>/dev/null || true
+    # 清理 LaunchAgent 文件（保险，服务已由 stop_daemon_for_uninstall 注销）
+    rm -f "$LAUNCHD_PLIST" 2>/dev/null || true
+    # 删除可执行文件后再确认一次进程状态：TERM 窗口期内可能有进程被拉起或尚未退出
+    stop_daemon_for_uninstall 1 || stop_failed=1
     # 统一验证：清理结果与 PATH 环境变量逐项确认
-    verify_uninstall || true
+    verify_uninstall || verify_failed=1
     # 镜像/容器最终检测（卸载完成后）：daemon 已停止，无法经 docker CLI
     # 枚举/清理。镜像与容器数据存放在 VM 磁盘内，VM 磁盘随数据目录删除而
     # 释放：数据目录已删 → 无残留；数据保留（KEEP_DATA=1）→ 镜像仍占用
@@ -765,6 +820,10 @@ action_uninstall() {
         fi
     else
         print_info "镜像/容器: 无残留（数据目录已删除，VM 磁盘空间已释放）"
+    fi
+    if (( stop_failed == 1 || verify_failed == 1 )); then
+        print_error "Kiri 卸载未完全通过验证，请按上方 ERROR 项处理后重新执行 uninstall"
+        return 1
     fi
     print_info "Kiri 卸载完成"
 }

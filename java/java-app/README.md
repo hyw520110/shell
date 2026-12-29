@@ -76,6 +76,22 @@ JAR 文件名支持字母、数字、下划线、点和连字符，必须指定�
 
 远程发布支持 SSH 别名或 `user@host`，使用 SSH 配置和主机指纹验证；`DEPLOY_SSH_KEY` 指定私钥，`DEPLOY_KNOWN_HOSTS` 指定主机指纹文件。临时分发目录按项目和本次任务隔离。CI 制品目录中的 `SHA256SUMS` 在发布前检查，远程分发另行生成校验清单并在停止服务前校验。
 
+### 首次远程部署前先检查环境
+
+```bash
+# win-wsl 是自己配置的 SSH 别名。第一条不连接，第二条才连接。
+./deploy.sh --check-remote --dry-run -r win-wsl
+./deploy.sh --check-remote -r win-wsl
+# 若没有配置别名，换成实际用户、主机及 Linux SSH 端口。
+DEPLOY_SSH_PORT=2222 ./deploy.sh --check-remote -r deploy@host
+```
+
+Windows 10 的远程桌面、Windows OpenSSH 和 WSL 内的 SSH 是不同入口。请选择能直接执行 Linux 命令的 SSH 账号，推荐使用 WSL 内的 sshd。端口以实际配置为准，不要把 Windows 登录端口当作 WSL 的端口。部署目录建议放在 WSL 用户主目录下，不用 Windows 盘符。
+
+检查使用发布时的 SSH 参数，核对非交互 Bash、启动 Java 的版本、进程查询、校验工具、临时目录和部署目录的写入条件。另用 SSH 直接执行 `rsync --version`，防止只有进入 Bash 后才找到 rsync。可用 `-d`、`--deploy-tmp-dir`、`--backup-dir` 指定目录；不存在的目录检查最近的已有上级目录。多节点用逗号分隔，任意一台失败则整次检查返回非零。
+
+这条命令不执行构建、不传部署包、不创建测试目录、不启停服务。它不尝试写文件，不验证端口是否可用或应用能否启动，Java 版本需与项目要求核对。
+
 远端部署目录和备份目录由目标机解析、校验，保留 `/home/...` 等目标系统路径；客户端用户主目录前缀按远端 `$HOME` 解释。目录校验通过后才写入环境配置。发布前检查压缩包是否可读取；停止命令及强制停止均失败时中止替换，保留当前服务。`GRACEFUL_TIMEOUT`、`FORCE_TIMEOUT` 等停止参数可通过应用或全局 `.env` 配置。
 
 运行脚本支持应用根目录和 `bin/` 两种位置，`--base-dir` 可明确应用目录。进程发现兼容多种 pid 文件约定（`<应用名>.pid`、`logs/<应用名>.pid`、`logs/java.pid`、`logs/*.pid`），并兜底扫描命令行引用项目目录的构建包装进程（spring-boot:run / bootJar），同时排除调用方终端自身，避免调试命令误匹配。辅助端口进程（Appium、前端 dev server 等）由项目 `.env` 的 `APP_PORTS`（空格分隔端口）声明停止，脚本不硬编码任何项目端口。

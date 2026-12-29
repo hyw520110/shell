@@ -2,6 +2,18 @@
 
 安装/更新/卸载/检查 [Tailscale](https://tailscale.com/)（基于 WireGuard 的虚拟组网），用于**公司局域网与回家网络都能直连开发机**，无需公网 IP。
 
+## 公司与家中连接检查
+
+Mac 执行安装后运行 `bash network/tailscale/tailscale.sh --connect`，批准系统网络扩展并登录。即使 PATH 中没有 CLI，也可用脚本 --check 检查应用内置 CLI。Linux 默认仅使用已配置的软件源，显式设置 TAILSCALE_ALLOW_INSTALL_SCRIPT=1 才下载执行官方脚本。
+
+公司 Win10 在本机检查 Tailscale 登录、设备地址和服务，确认公司允许远程访问。管理员 PowerShell：
+
+    tailscale ip -4
+    Get-Service Tailscale,sshd,TermService
+    Get-NetTCPConnection -State Listen -LocalPort 22,3389
+
+核对 win10-home 对应的地址。公司内先验证 sshm win10，再用手机热点断开公司 Wi-Fi 验证 sshm win10-home 和 Windows App 远程桌面。两种连接分别用局域网地址和组网地址保存。接电时避免睡眠，并在重启后复测。仅授权指定设备访问必要端口，保留网络级身份验证，不开放公网端口。
+
 ## 适用场景（对应本次需求）
 
 - Win10 专业版开发配套机已开启 SSH(22) / RDP(3389)
@@ -61,7 +73,7 @@ ssh <Windows用户名>@100.x.y.z
 ## 安全建议
 
 - 两端登录同一 tailnet，启用 MFA；按需配置 ACL
-- Win10 侧防火墙将 22/3389 限制为 `100.64.0.0/10`（Tailscale 网段）+ 公司内网段（见 `os/windows/remote-access/setup-remote-access.ps1 -AllowFrom`）
+- Win10 防火墙仅允许获批的 Mac 组网地址及必要的公司内网来源，不默认放行整个组网地址段。
 - 不要把 RDP/SSH 裸露公网
 
 ## 卸载

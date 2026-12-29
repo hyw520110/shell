@@ -21,10 +21,12 @@
 #   bash tailscale.sh uninstall       # 卸载（交互确认）
 #   bash tailscale.sh uninstall --yes # 跳过确认
 #   bash tailscale.sh status          # 只读检查（= --check）
+#   bash tailscale.sh --connect        打开客户端登录或连接 Linux 服务
+#   bash tailscale.sh --dry-run        预览操作
 #   bash tailscale.sh --help
 #
 # 环境变量:
-#   TAILSCALE_ALLOW_INSTALL_SCRIPT=1  Linux 下允许使用官方 install.sh（默认 1；设为 0 则仅用系统包管理器）
+#   TAILSCALE_ALLOW_INSTALL_SCRIPT=1  Linux 下允许使用官方 install.sh（默认 0；设为 0 则仅用系统包管理器）
 #   TAILSCALE_VERSION                 可选版本锁定（如 1.106.6）；默认空=跟随官方滚动更新，
 #                                     设置后 --check 会比较已安装版本与锁定版本并提示版本漂移
 #   MACOS12_PIN=1.102.4               macOS 12 下自动锁定的 Tailscale 版本（最后一个兼容 12 的官方 .pkg）
@@ -34,7 +36,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TAILSCALE_ALLOW_INSTALL_SCRIPT="${TAILSCALE_ALLOW_INSTALL_SCRIPT:-1}"
+TAILSCALE_ALLOW_INSTALL_SCRIPT="${TAILSCALE_ALLOW_INSTALL_SCRIPT:-0}"
 TAILSCALE_VERSION="${TAILSCALE_VERSION:-}"
 # macOS 12 (Monterey) 无法安装当前 Tailscale（要求 macOS 13+）；自动锁定到最后一个兼容的官方 .pkg 版本。
 # 官方已下架 1.102.5，故默认用 1.102.4（仍可从 https://pkgs.tailscale.com/stable 下载）。
@@ -60,10 +62,12 @@ Tailscale 安装/卸载/状态检查（macOS / Linux）
   bash tailscale.sh uninstall --yes   跳过确认
   bash tailscale.sh status            只读检查（与 --check 等价）
   bash tailscale.sh --check           只读检查
+  bash tailscale.sh --connect        打开客户端登录或连接 Linux 服务
+  bash tailscale.sh --dry-run        预览操作
   bash tailscale.sh --help            帮助
 
 环境变量:
-  TAILSCALE_ALLOW_INSTALL_SCRIPT=1    Linux 允许使用官方 https://tailscale.com/install.sh（默认 1）
+  TAILSCALE_ALLOW_INSTALL_SCRIPT=1    Linux 允许使用官方 https://tailscale.com/install.sh（默认 0）
                                       设为 0 则仅使用系统包管理器（apt/dnf/yum）
 
   TAILSCALE_VERSION                   可选版本锁定；默认空=跟随官方滚动更新，设置后 --check 提示版本漂移
@@ -87,6 +91,10 @@ detect_os() {
         *) error_exit "不支持的操作系统: $(uname -s)" ;;
     esac
 }
+
+if ! command_exists tailscale && [[ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ]]; then
+    tailscale() { /Applications/Tailscale.app/Contents/MacOS/Tailscale "$@"; }
+fi
 
 tailscale_version() {
     if command_exists tailscale; then
@@ -151,26 +159,21 @@ install_macos_pkg() {
     # 通过官方 .pkg 下载并安装指定版本（用于 macOS 12 锁定版本场景）
     local ver="$1" pkg tmpdir v2
     command_exists curl || error_exit "需要 curl 以下载 Tailscale .pkg"
-    tmpdir="$(mktemp -d)" || error_exit "无法创建临时目录"
+    [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || error_exit "版本格式错误"
+    tmpdir="$(mktemp -d /tmp/ts-pkg.XXXXXXXX)" || error_exit "无法创建临时目录"
+    TS_TMP="$tmpdir"
+    trap 'rm -rf "${TS_TMP:?}"' EXIT
     pkg="${tmpdir}/Tailscale-${ver}-macos.pkg"
     log_info "下载 Tailscale ${ver} 官方 .pkg..."
-    if ! curl -fL --retry 2 -o "$pkg" "https://pkgs.tailscale.com/stable/Tailscale-${ver}-macos.pkg"; then
+    if ! curl --proto "=https" --max-time 180 -fL --retry 2 -o "$pkg" "https://pkgs.tailscale.com/stable/Tailscale-${ver}-macos.pkg"; then
         log_error "下载失败: Tailscale-${ver}-macos.pkg（该版本可能已从官方下架，请调整 TAILSCALE_VERSION）"
         rm -rf "$tmpdir"
         return 1
     fi
-    log_info "安装包已下载到: $pkg"
-    if command_exists sudo && sudo -n true 2>/dev/null; then
-        log_info "以 sudo 安装 ..."
-        if ! sudo installer -pkg "$pkg" -target /; then
-            log_error "installer 安装失败"
-            return 1
-        fi
-    else
-        log_warn "当前非免密 sudo 环境：请在终端手动执行 -> sudo installer -pkg '$pkg' -target /"
-        log_warn "（或直接以 sudo 运行本脚本：sudo bash tailscale.sh install）"
-        return 0
+    if ! /usr/sbin/pkgutil --check-signature "$pkg" | grep -F 'Developer ID Installer: Tailscale Inc.' >/dev/null; then
+        error_exit "无法确认安装包签名，取消安装"
     fi
+    sudo /usr/sbin/installer -pkg "$pkg" -target /
     v2="$(tailscale_version || true)"
     if ! command_exists tailscale && [[ ! -d "/Applications/Tailscale.app" ]]; then
         log_error "安装后未检测到 Tailscale（.app 或 CLI 均缺失）"
@@ -238,7 +241,11 @@ install_linux() {
         command_exists curl || error_exit "需要 curl 以使用官方安装脚本（或设置 TAILSCALE_ALLOW_INSTALL_SCRIPT=0 改用包管理器）"
         log_info "使用 Tailscale 官方安装脚本（会配置官方仓库并安装）..."
         log_warn "将从 https://tailscale.com/install.sh 下载并执行官方安装脚本；如不允许请设置 TAILSCALE_ALLOW_INSTALL_SCRIPT=0"
-        curl -fsSL https://tailscale.com/install.sh | sh
+        ( tmp="$(mktemp /tmp/ts-install.XXXXXXXX)"
+          trap 'rm -f "${tmp:?}"' EXIT
+          curl --proto '=https' -fsSL --retry 2 --max-time 90 https://tailscale.com/install.sh -o "$tmp"
+          sh "$tmp"
+        )
     else
         log_info "TAILSCALE_ALLOW_INSTALL_SCRIPT=0，仅尝试系统包管理器..."
         if command_exists apt-get; then
@@ -317,7 +324,11 @@ update_linux() {
         sudo yum update -y tailscale
     elif [[ "$TAILSCALE_ALLOW_INSTALL_SCRIPT" == "1" ]]; then
         log_info "未识别到系统包，改用官方安装脚本更新"
-        curl -fsSL https://tailscale.com/install.sh | sh
+        ( tmp="$(mktemp /tmp/ts-install.XXXXXXXX)"
+          trap 'rm -f "${tmp:?}"' EXIT
+          curl --proto '=https' -fsSL --retry 2 --max-time 90 https://tailscale.com/install.sh -o "$tmp"
+          sh "$tmp"
+        )
     else
         error_exit "未找到可更新的包管理器，且已禁用官方安装脚本"
     fi
@@ -346,17 +357,9 @@ uninstall_macos() {
     if command_exists brew && brew list --cask tailscale >/dev/null 2>&1; then
         brew uninstall --cask tailscale
     elif [[ -d "/Applications/Tailscale.app" ]]; then
-        log_info "检测到官方 .pkg / App Store 安装，执行手动卸载（需管理员权限）..."
-        osascript -e 'quit app "Tailscale"' 2>/dev/null || true
-        if command_exists sudo && sudo -n true 2>/dev/null; then
-            sudo rm -rf "/Applications/Tailscale.app" "/Library/PrivilegedHelperTools/com.tailscale.control.app" "/Library/LaunchDaemons/com.tailscale.tailscaled.plist" 2>/dev/null || true
-            [ -n "${ASSUME_YES:-0}" ] && [[ "${ASSUME_YES}" -eq 1 ]] && { sudo rm -rf /Library/Tailscale /var/db/com.tailscale.tailscaled 2>/dev/null || true; }
-            log_info "已移除 Tailscale.app 及系统组件（如需彻底清理登录状态，加 --yes 运行可删除 /Library/Tailscale 与 /var/db/com.tailscale.tailscaled）"
-        else
-            log_warn "非免密 sudo 环境：请手动执行 -> sudo rm -rf /Applications/Tailscale.app /Library/PrivilegedHelperTools/com.tailscale.control.app /Library/LaunchDaemons/com.tailscale.tailscaled.plist"
-        fi
+        error_exit "请按原安装渠道卸载 Tailscale.app，不自动删除设备身份"
     else
-        log_warn "未检测到 brew cask 安装记录；如为 App Store/手动安装请自行拖拽卸载 Tailscale.app"
+        error_exit "无法确定安装渠道"
     fi
     log_info "已卸载 Tailscale（用户登录状态/钥匙串数据可能保留）"
     return 0
@@ -393,12 +396,14 @@ uninstall_linux() {
 }
 
 main() {
-    local action="install"
+    local action="install" dry=0
     ASSUME_YES=0
     while [[ $# -gt 0 ]]; do
         case "$1" in
             install|update|status) action="$1"; shift ;;
             uninstall) action="uninstall"; shift ;;
+            --connect) action=connect; shift ;;
+            --dry-run) dry=1; shift ;;
             --check) action="status"; shift ;;
             --yes|-y) ASSUME_YES=1; shift ;;
             --help|-h|help) usage; exit 0 ;;
@@ -407,8 +412,12 @@ main() {
     done
 
     detect_os
+    if [[ "$dry" == 1 ]]; then log_info "$OS: $action（预览）"; return 0; fi
 
     case "$action" in
+        connect)
+            tailscale_installed || error_exit "请先安装 Tailscale"
+            if [[ "$OS" == macos ]]; then open -a Tailscale; else sudo tailscale up; fi ;;
         status) do_check ;;
         install)
             if [[ "$OS" == "macos" ]]; then install_macos; else install_linux; fi
