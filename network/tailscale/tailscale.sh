@@ -97,8 +97,13 @@ if ! command_exists tailscale && [[ -x /Applications/Tailscale.app/Contents/MacO
 fi
 
 tailscale_version() {
+    local detected
+    if [[ "${OS:-}" == macos && -d /Applications/Tailscale.app ]]; then
+        detected=$(/usr/bin/defaults read /Applications/Tailscale.app/Contents/Info CFBundleShortVersionString 2>/dev/null || true)
+        if [[ -n "$detected" ]]; then printf '%s\n' "$detected"; return 0; fi
+    fi
     if command_exists tailscale; then
-        tailscale version 2>/dev/null | head -1 | tr -d '[:space:]' || true
+        tailscale version 2>/dev/null | awk 'NR==1 && $1 ~ /^[0-9]+[.][0-9]+[.][0-9]+/ {print $1}' || true
         return 0
     fi
     if [[ "${OS:-}" == "macos" ]] && [[ -d "/Applications/Tailscale.app" ]]; then
@@ -174,13 +179,14 @@ install_macos_pkg() {
         error_exit "无法确认安装包签名，取消安装"
     fi
     sudo /usr/sbin/installer -pkg "$pkg" -target /
-    v2="$(tailscale_version || true)"
     if ! command_exists tailscale && [[ ! -d "/Applications/Tailscale.app" ]]; then
         log_error "安装后未检测到 Tailscale（.app 或 CLI 均缺失）"
         return 1
     fi
     rm -rf "$tmpdir"
-    log_info "安装完成: Tailscale ${v2:-已安装}"
+    v2=$(/usr/bin/defaults read /Applications/Tailscale.app/Contents/Info CFBundleShortVersionString 2>/dev/null || true)
+    [[ "$v2" == "$ver" ]] || error_exit "安装后版本不符：期望 $ver，实际 ${v2:-未知}"
+    log_info "安装完成: Tailscale $v2"
     log_info "下一步（需人工确认登录）: sudo tailscale up 或在 Tailscale.app 中登录同一 tailnet"
     return 0
 }
@@ -280,11 +286,21 @@ update_macos() {
         return $?
     fi
     before="$(tailscale_version || true)"
-    # macOS 12 或显式指定版本 → 用官方 .pkg 重装到目标版本；否则走 Homebrew 升级
-    if [ -n "$TAILSCALE_VERSION" ] || [ "$major" = "12" ]; then
-        if [ -z "$TAILSCALE_VERSION" ]; then TAILSCALE_VERSION="$MACOS12_PIN"; fi
-        log_info "通过官方 .pkg 更新/重装 Tailscale ${TAILSCALE_VERSION}（当前 ${before:-未知}）..."
-        install_macos_pkg "$TAILSCALE_VERSION"
+    local target="${TAILSCALE_VERSION:-}" app=/Applications/Tailscale.app
+    if [[ "$major" == 12 && -z "$target" ]]; then target="$MACOS12_PIN"; fi
+    if [[ -n "$target" ]]; then
+        [[ "$target" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || error_exit "版本格式错误"
+        before=$(/usr/bin/defaults read "$app/Contents/Info" CFBundleShortVersionString 2>/dev/null || true)
+        [[ "$before" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || error_exit "无法识别应用版本，停止自动更新"
+        if [[ "$before" == "$target" ]]; then log_info "已是目标版本 $target"; return 0; fi
+        if ! awk -v a="$before" -v b="$target" 'BEGIN{split(a,x,"[.]");split(b,y,"[.]");for(i=1;i<=3;i++)if(x[i]+0!=y[i]+0)exit(x[i]+0>y[i]+0);exit 1}'; then
+            error_exit "拒绝降级：$before -> $target"
+        fi
+        if [[ -e "$app/Contents/_MASReceipt/receipt" ]] || { command_exists brew && brew list --cask tailscale >/dev/null 2>&1; }; then
+            error_exit "请通过原安装渠道更新，不使用 pkg 覆盖"
+        fi
+        /usr/sbin/pkgutil --file-info "$app/Contents/MacOS/Tailscale" | grep -E '^pkgid: (io|com)\.tailscale[.]' >/dev/null || error_exit "无法确定官方 pkg 来源，请手动核对"
+        install_macos_pkg "$target"
         return $?
     fi
     if command_exists brew && brew list --cask tailscale >/dev/null 2>&1; then
@@ -396,23 +412,41 @@ uninstall_linux() {
 }
 
 main() {
-    local action="install" dry=0
+    local action="" dry=0
     ASSUME_YES=0
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            install|update|status) action="$1"; shift ;;
-            uninstall) action="uninstall"; shift ;;
-            --connect) action=connect; shift ;;
+            install|update|status|uninstall|--connect|--check)
+                [[ -z "$action" ]] || { log_error "只能指定一个操作"; exit 2; }
+                action="${1#--}"
+                if [[ "$action" == check ]]; then action=status; fi
+                shift ;;
             --dry-run) dry=1; shift ;;
-            --check) action="status"; shift ;;
             --yes|-y) ASSUME_YES=1; shift ;;
             --help|-h|help) usage; exit 0 ;;
             *) log_error "未知参数: $1"; usage; exit 2 ;;
         esac
     done
 
+    action=${action:-install}
     detect_os
-    if [[ "$dry" == 1 ]]; then log_info "$OS: $action（预览）"; return 0; fi
+    if [[ "$OS" == linux && -n "$TAILSCALE_VERSION" && ( "$action" == update || "$action" == install ) ]]; then
+        error_exit "Linux 未实现精确版本锁定，请通过发行版包管理器指定版本"
+    fi
+    if [[ "$dry" == 1 && ( "$action" == install || "$action" == update ) ]]; then
+        local channel=系统软件源 target="${TAILSCALE_VERSION:-未指定}"
+        if [[ "$OS" == macos ]]; then
+            if [[ "$(macos_major)" == 12 && -z "$TAILSCALE_VERSION" ]]; then target="$MACOS12_PIN"; fi
+            if [[ -e /Applications/Tailscale.app/Contents/_MASReceipt/receipt ]]; then channel="App Store（手动）"
+            elif command_exists brew && brew list --cask tailscale >/dev/null 2>&1; then channel="brew cask"
+            elif tailscale_installed; then channel="需核对安装来源"
+            elif [[ "$target" != 未指定 ]]; then channel="官方 pkg"
+            else channel="brew cask"; fi
+        elif [[ "$TAILSCALE_ALLOW_INSTALL_SCRIPT" == 1 ]]; then channel="系统软件源或官方脚本"; fi
+        log_info "$OS: $action（预览） 渠道: $channel 当前版本: $(tailscale_version || echo 未安装) 目标版本: $target"
+        return 0
+    fi
+    if [[ "$dry" == 1 ]]; then log_info "$OS: $action（仅预览，不执行）"; return 0; fi
 
     case "$action" in
         connect)

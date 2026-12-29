@@ -27,7 +27,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-MAS_APP_ID="${MAS_APP_ID:-1122081212}"
+[[ "${MAS_APP_ID:-1122081212}" == 1122081212 ]] || { echo "不允许覆盖应用 ID" >&2; exit 2; }
+MAS_APP_ID=1122081212
 APP_NAME="Microsoft Remote Desktop"
 APP_PATH="/Applications/${APP_NAME}.app"
 
@@ -64,7 +65,19 @@ check_os() {
     fi
 }
 
-app_installed() { [[ -d "$APP_PATH" ]]; }
+app_installed() {
+    local path
+    for path in "/Applications/Microsoft Remote Desktop.app" "/Applications/Windows App.app"; do
+        if [[ -d "$path" && ! -L "$path" ]]; then
+            APP_PATH="$path"
+            return 0
+        fi
+    done
+    return 1
+}
+registered() {
+    command_exists mas && mas list | awk -v id="$MAS_APP_ID" '$1==id {seen=1} END {exit !seen}'
+}
 
 app_version() {
     defaults read "${APP_PATH}/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null || printf '未知'
@@ -78,11 +91,7 @@ mas_ensure() {
     if command_exists brew; then
         log_warn "未检测到 mas，将通过 Homebrew 安装（可能需要数分钟）..."
         if ! brew install mas; then
-            log_error "brew install mas 失败（macOS 12 / Intel 等 Tier 3 平台无法源码构建 mas）。"
-            echo ""
-            echo "手动方案（任选其一）:"
-            echo "  1) 直接打开 Mac App Store，搜索安装: Microsoft Remote Desktop"
-            echo "  2) 升级系统到 macOS 13+ 后重试: brew install mas && mas install ${MAS_APP_ID}"
+            log_error "brew install mas 失败，请查看上方错误或在 App Store 按 ID ${MAS_APP_ID} 手动安装。"
             exit 1
         fi
         export PATH="$(brew --prefix)/bin:${PATH}"
@@ -97,7 +106,7 @@ do_check() {
     log_info "检查 Microsoft Remote Desktop（${APP_PATH}）..."
     if app_installed; then
         log_info "已安装 Microsoft Remote Desktop，版本: $(app_version)"
-        mas list "${MAS_APP_ID}" >/dev/null 2>&1 && log_info "mas 登记: 已安装（ID ${MAS_APP_ID}）" || log_warn "mas 未登记该应用（可能经 App Store 手动安装），不影响使用"
+        registered && log_info "mas 登记: 已安装（ID ${MAS_APP_ID}）" || log_warn "mas 未登记该应用（可能经 App Store 手动安装），不影响使用"
     else
         log_warn "未安装 Microsoft Remote Desktop。安装: bash $(basename "$0") install"
     fi
@@ -155,32 +164,27 @@ do_uninstall() {
             return 0
         fi
     fi
-    if command_exists mas; then
-        log_info "卸载 Microsoft Remote Desktop（mas uninstall ${MAS_APP_ID}）..."
-        mas uninstall "${MAS_APP_ID}" || log_warn "mas 卸载失败（可能非 mas 安装），改为直接删除应用目录"
-    else
-        log_warn "未检测到 mas，直接删除应用目录"
-    fi
-    if app_installed; then
-        log_warn "删除应用目录: ${APP_PATH}"
-        rm -rf "${APP_PATH}"
-    fi
+    registered || error_exit "无法确认 App Store 安装记录，请手动卸载"
+    mas uninstall "$MAS_APP_ID" || error_exit "卸载失败，未直接删除应用"
+    if app_installed; then error_exit "仍检测到应用，请手动检查"; fi
     log_info "卸载完成"
 }
 
 # ---- 参数解析 ----
-action="install"
+action=""
 USE_YES="false"
 for arg in "$@"; do
     case "$arg" in
-        install|uninstall|check|status) action="$arg" ;;
-        --yes) USE_YES="true" ;;
+        --check|install|uninstall|check|status)
+            [[ -z "$action" ]] || { log_error "只能指定一个操作"; exit 2; }
+            action="${arg#--}" ;;
+        --yes|-y) USE_YES="true" ;;
         --help|-h) usage; exit 0 ;;
         *) usage; exit 2 ;;
     esac
 done
 
-case "$action" in
+case "${action:-install}" in
     install)   do_install ;;
     uninstall) do_uninstall "$USE_YES" ;;
     check|status) do_check ;;

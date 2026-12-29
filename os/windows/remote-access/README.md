@@ -111,7 +111,7 @@ ssh -o BatchMode=yes -p 2222 ubuntu@<Win10局域网IP> echo OK
 
 Windows OpenSSH 登录后默认进入 `cmd.exe`，Linux 风格命令（`ls`/`pwd`/`cat`/`cp`/`mv`）不可用。`config-ssh-shell.ps1` 通过注册表
 `HKLM:\SOFTWARE\OpenSSH` 的 `DefaultShell`/`DefaultShellArguments` 切换默认 Shell，并把原始值一次性备份到
-`HKLM:\SOFTWARE\OpenSSH\shell-bak`；改动后调度一次延迟 `Restart-Service sshd`（约 1 秒），当前会话不会中途断开。
+`HKLM:\SOFTWARE\OpenSSH\shell-bak`。默认不重启。使用 `-Action restore -Yes` 恢复首次备份；旧版备份需人工核实原值后显式添加 `-AcceptLegacyBackup`。仅在有本地控制台或备用通道时加 `-Restart`，再验证新连接、远程命令及文件传输。
 
 Mac 侧一条管道推送并执行（脚本刻意只用 ASCII，原因同 `install-ssh-key.ps1`）：
 
@@ -144,14 +144,9 @@ WSL 的 Ubuntu 自带 GNU tar（无 ZIP 支持），而本仓库 `java/java-app/
 `install-wsl-tools.sh`（apt 模式）在 WSL 内安装 `libarchive-tools`，幂等且支持非交互：
 
 ```bash
-# 在 Mac 上通过 WSL SSH 别名执行（SUDO_PASSWORD 仅在运行时注入，不写仓库）
-export SUDO_PASSWORD=<ubuntu密码>
-cat os/windows/remote-access/install-wsl-tools.sh | \
-  ssh win10-wsl "bash -s install --yes"
-unset SUDO_PASSWORD
-
-# 只读检查
-ssh win10-wsl "bash -s check" < os/windows/remote-access/install-wsl-tools.sh
+# 先将仓库同步到 WSL，再在仓库根运行（保留相对目录）
+bash os/windows/remote-access/install-wsl-tools.sh --check
+bash os/windows/remote-access/install-wsl-tools.sh install --yes
 
 # 验证
 ssh win10-wsl "bsdtar --version && bsdtar -a -cf /tmp/t.zip /etc/hostname && bsdtar -tf /tmp/t.zip && rm -f /tmp/t.zip"

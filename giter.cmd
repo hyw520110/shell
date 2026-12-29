@@ -1,5 +1,6 @@
 @echo off
 chcp 65001 >nul
-cd /d "%~dp0"
-call "%~dp0sh.cmd" "%~dp0git\giter.sh" %*
-exit /b %ERRORLEVEL%
+setlocal DisableDelayedExpansion
+cd /d "%~dp0" || exit /b 1
+rem Avoid CALL argument re-expansion.
+"%~dp0sh.cmd" "%~dp0git\giter.sh" %*

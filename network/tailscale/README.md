@@ -83,3 +83,5 @@ bash network/tailscale/tailscale.sh uninstall --yes
 ```
 
 Linux 卸载不会自动删除 `/var/lib/tailscale`（登录状态），需彻底清理请手动删除。macOS cask 卸载后钥匙串/登录数据可能保留。
+
+指定版本时只允许已核实来源的官方 pkg 原渠道升级，不自动降级。Linux 显式锁定版本将拒绝执行，请使用发行版包管理器。预览：bash tailscale.sh update --dry-run。

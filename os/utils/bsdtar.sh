@@ -154,7 +154,8 @@ main() {
     if [ "$scope" = auto ]; then
         if [ "$EUID" = 0 ]; then scope=system; else scope=user; fi
     fi
-    if [ "$scope" = user ] && managed; then executable="$link"
+    if [ "$scope" = system ]; then executable=/usr/bin/bsdtar
+    elif managed; then executable="$link"
     else executable=$(command -v bsdtar || true); fi
     if [ "$action" = check ]; then
         check_tool "$executable" || error_exit '没有找到可用的 bsdtar'
@@ -181,7 +182,7 @@ main() {
         log_info '已卸载 bsdtar'
         return
     fi
-    if [ "$action" = install ] && check_tool "$executable"; then log_info '已安装 bsdtar';return;fi
+    if [ "$action" = install ] && [ -z "${BSDTAR_VERSION:-}" ] && check_tool "$executable"; then log_info '已安装 bsdtar';return;fi
     if [ "$scope" = system ]; then apt-get update;fi
     version=${BSDTAR_VERSION:-$(apt-cache policy "$pkg" | awk '/Candidate:/ {print $2}')}
     [[ "$version" =~ ^[0-9][A-Za-z0-9._:+~-]*$ ]] || error_exit '找不到候选版本，请先更新 APT 索引'

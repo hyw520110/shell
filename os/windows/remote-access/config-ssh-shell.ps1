@@ -12,11 +12,10 @@
 
   - Idempotent, and backs up the original values under HKLM:\SOFTWARE\OpenSSH\shell-bak
     (written once, so repeated runs do not clobber the first backup).
-  - Applies by scheduling a delayed `Restart-Service sshd` so the calling SSH
-    session is not dropped mid-command.
+  - No restart unless -Restart is supplied. Use restore for the first backup.
 
 .PARAMETER Action
-  status (read-only) | powershell | cmd
+  status (read-only) | powershell | cmd | restore
 
 .PARAMETER PSShellArgs
   Argument string for powershell.exe when Action=powershell (default -NoProfile).
@@ -38,8 +37,10 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('status', 'powershell', 'cmd')][string]$Action = 'status',
+    [ValidateSet('status', 'powershell', 'cmd', 'restore')][string]$Action = 'status',
     [string]$PSShellArgs = '-NoProfile',
+    [switch]$AcceptLegacyBackup,
+    [switch]$Restart,
     [switch]$Yes
 )
 $ErrorActionPreference = 'Stop'
@@ -64,11 +65,13 @@ if ($Action -eq 'status') {
         Info "DefaultShellArguments = $([string]$c.Args)"
         if ("$($c.Shell)" -match 'powershell') {
             Ok "default shell is PowerShell (ls/pwd/cat available after login)"
+        } elseif ($c.Shell -match 'cmd\.exe$|^<unset') {
+            Warn "default shell is cmd"
         } else {
-            Warn "default shell is cmd (Linux-style commands unavailable; run -Action powershell -Yes to switch)"
+            Info "custom default shell"
         }
     }
-    elseif ($Action -in 'powershell', 'cmd') {
+    elseif ($Action -in 'powershell', 'cmd', 'restore') {
         if (-not $Yes) {
             if ([Environment]::UserInteractive) {
                 Write-Host "Set default OpenSSH shell to '$Action'? (y/N)"
@@ -81,14 +84,35 @@ if ($Action -eq 'status') {
         }
 
         $c = Read-Cur
-        if (-not (Test-Path "$reg\shell-bak")) {
-            New-Item -Path "$reg\shell-bak" -Force | Out-Null
-            if ($c.Shell) { Set-ItemProperty -Path "$reg\shell-bak" -Name DefaultShell -Value $c.Shell -Type String }
-            if ($null -ne $c.Args) { Set-ItemProperty -Path "$reg\shell-bak" -Name DefaultShellArguments -Value $c.Args -Type String }
-            Info "original values backed up to $reg\shell-bak"
+        $backup = "$reg\shell-bak"
+        if (-not (Test-Path $reg)) { throw 'OpenSSH registry key not found' }
+        if ($Action -eq 'restore' -and -not (Test-Path $backup)) { throw 'No backup available' }
+        if (-not (Test-Path $backup)) {
+            New-Item -Path $backup -ErrorAction Stop | Out-Null
+            try {
+                if ($null -ne $c.Shell) { New-ItemProperty $backup -Name DefaultShell -Value $c.Shell -PropertyType String | Out-Null }
+                if ($null -ne $c.Args) { New-ItemProperty $backup -Name DefaultShellArguments -Value $c.Args -PropertyType String | Out-Null }
+                New-ItemProperty $backup -Name Complete -Value 1 -PropertyType DWord | Out-Null
+            } catch {
+                Remove-Item -LiteralPath $backup -Force
+                throw
+            }
         }
-
-        if ($Action -eq 'powershell') {
+        $saved = Get-Item -LiteralPath $backup
+        if ($saved.GetValue('Complete') -ne 1) {
+            if (-not $AcceptLegacyBackup) { throw 'Verify legacy backup values before supplying -AcceptLegacyBackup' }
+            if ($saved.GetValueNames() -contains 'Complete') { throw 'Invalid backup marker' }
+            New-ItemProperty $backup -Name Complete -Value 1 -PropertyType DWord | Out-Null
+        }
+        if ($Action -eq 'restore') {
+            foreach ($key in 'DefaultShell','DefaultShellArguments') {
+                if ($saved.GetValueNames() -contains $key) {
+                    Set-ItemProperty -Path $reg -Name $key -Value $saved.GetValue($key) -Type String
+                } elseif ((Get-Item $reg).GetValueNames() -contains $key) {
+                    Remove-ItemProperty -Path $reg -Name $key
+                }
+            }
+        } elseif ($Action -eq 'powershell') {
             $exe = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
             Set-ItemProperty -Path $reg -Name DefaultShell -Value $exe -Type String
             Set-ItemProperty -Path $reg -Name DefaultShellArguments -Value $PSShellArgs -Type String
@@ -99,9 +123,10 @@ if ($Action -eq 'status') {
             Info "overrides removed (OpenSSH default shell = cmd.exe)"
         }
 
-        # Apply on the next connection; schedule a delayed restart so this session survives.
-        Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden `
-            -ArgumentList @('-NoProfile', '-Command', 'Start-Sleep 1; Restart-Service sshd -Force') | Out-Null
-        Ok "registry updated; sshd will restart in ~1s to apply. Verify next connection: ssh user@winbox 'ls'"
+        if ($Restart) {
+            Warn "Restarting sshd may disconnect remote sessions."
+            Restart-Service sshd -ErrorAction Stop
+        }
+        Ok "Registry updated. Verify interactive login, remote commands and file transfer in a second session."
     }
 exit 0

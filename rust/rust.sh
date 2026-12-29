@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Rust 一键安装 / 更新 / 卸载脚本
+# Rust 一键安装 / 更新 / 卸载脚本（rustup）
 # 基于官方 rustup (https://rustup.rs)，兼容 macOS 与 Linux
 # 官方安装: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 # 官方卸载: rustup self uninstall

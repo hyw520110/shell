@@ -83,8 +83,8 @@ USAGE
 }
 
 bsdtar_version() {
-    command_exists bsdtar || return 1
-    bsdtar --version 2>/dev/null | head -1 | awk '{print $2}' || true
+    [ -x /usr/bin/bsdtar ] || return 1
+    /usr/bin/bsdtar --version | awk 'NR==1 {print $2}'
 }
 
 check_status() {
@@ -117,9 +117,10 @@ install_bsdtar() {
         return 0
     fi
     log_info "安装 libarchive-tools（提供 bsdtar）..."
-    # apt 需要 root；更新索引 + 安装
-    run_as_root apt-get update -y
-    run_as_root apt-get install -y libarchive-tools
+    local helper
+    helper="$(cd "$(dirname "${BASH_SOURCE[0]:?请从仓库文件运行}")/../../utils" && pwd)/bsdtar.sh"
+    [ -f "$helper" ] || error_exit "请保留仓库目录结构，缺少 bsdtar.sh"
+    run_as_root bash "$helper" update --system
     ver="$(bsdtar_version || true)"
     if [ -n "$ver" ] && version_ge "$ver" "$BSDTAR_MIN_VERSION"; then
         log_info "安装完成: bsdtar ${ver}"
@@ -140,7 +141,7 @@ main() {
         case "$1" in
             install|check) action="$1"; shift ;;
             --check) do_check=1; action="check"; shift ;;
-            --yes) assume_yes=1; shift ;;
+            --yes|-y) assume_yes=1; shift ;;
             -h|--help) usage; exit 0 ;;
             *) error_exit "未知参数: $1（见 --help）" ;;
         esac

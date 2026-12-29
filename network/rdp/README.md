@@ -8,7 +8,7 @@ macOS 上安装 / 卸载 / 检查 **Microsoft Remote Desktop**（Mac App Store �
 - macOS 10.15+
 - `mas` CLI：缺失时脚本自动经 Homebrew 安装（需已有 `brew`）
 - App Store 已登录 Apple ID；首次使用 `mas` 若提示登录，请在终端手动执行一次 `mas install 1122081212`
-- **注意**：macOS 12 / Intel（Homebrew Tier 3 平台）无法源码构建 mas，`brew install mas` 会失败；此场景请直接打开 Mac App Store 手动安装 Microsoft Remote Desktop，脚本 `check` 仍可验证
+- 若安装 mas 失败，查看 Homebrew 原始错误或在 App Store 按应用 ID 手动安装。
 
 ## 用法
 
@@ -21,7 +21,7 @@ bash rdp.sh check              # 只读状态检查（status 同义）
 bash rdp.sh --help             # 帮助
 ```
 
-环境变量：`MAS_APP_ID`（默认 `1122081212`，一般无需修改）。
+仅管理固定 ID 1122081212，识别 Microsoft Remote Desktop 和 Windows App；无法核对安装记录时请手动卸载。
 
 ## 验证
 

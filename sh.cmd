@@ -1,12 +1,12 @@
 @echo off
-setlocal enabledelayedexpansion
+setlocal DisableDelayedExpansion
 if "%~1"=="" (
   echo Usage: sh.cmd ^<script.sh^> [args...]
   exit /b 1
 )
 set "SCRIPT=%~f1"
-if not exist "!SCRIPT!" (
-  echo [sh] script not found: !SCRIPT!
+if not exist "%SCRIPT%" (
+  echo [sh] script not found: "%SCRIPT%"
   exit /b 1
 )
 set "BASH_EXE="
@@ -22,14 +22,6 @@ if not defined BASH_EXE (
   echo [sh] Git Bash not found. Set GIT_BASH to bash.exe path.
   exit /b 1
 )
-shift
-set "ARGS="
-:collect
-if "%~1"=="" goto run
-set "ARGS=!ARGS! "%~1""
-shift
-goto collect
-:run
-set "SCRIPT_U=!SCRIPT:\=/!"
-"%BASH_EXE%" "!SCRIPT_U!" !ARGS!
+rem SHIFT does not affect %*. Forward the script and all arguments once.
+"%BASH_EXE%" -- %*
 exit /b %ERRORLEVEL%
