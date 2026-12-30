@@ -1,5 +1,19 @@
 #!/bin/bash
 
+# 只读检测：不执行安装逻辑，不启动服务。
+if [ "${1:-}" = --check ]; then
+    root="${2:-$HOME/trae}"
+    marker=""
+    marker=$(type -P trae) || marker=""
+    for file in "/Applications/Trae.app" "/Applications/TRAE.app" "$HOME/.local/share/trae/trae"; do
+        if { [ -f "$file" ] && [ -s "$file" ]; } || [ -d "$file/Contents/MacOS" ]; then marker="$file"; break; fi
+    done
+    if [ -z "$marker" ]; then echo "未检测到安装 | 不适用"; exit 1; fi
+    state="工具，无需常驻"
+    printf '已安装：%s | %s\n' "$marker" "$state"
+    exit 0
+fi
+
 # Trae 一键安装配置脚本 (字节跳动 AI IDE)
 # Trae 是字节跳动推出的一款自适应 AI IDE
 

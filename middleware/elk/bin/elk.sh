@@ -1,5 +1,25 @@
 #!/bin/bash
 
+# 只读检测：不执行安装逻辑，不启动服务。
+if [ "${1:-}" = --check ]; then
+    root="${2:-$HOME/elk}"
+    marker=""
+    for file in "$root"/bin/elasticsearch "$root"/elasticsearch/bin/elasticsearch "$root"/*/bin/elasticsearch; do
+        if { [ -f "$file" ] && [ -s "$file" ]; } || [ -d "$file/Contents/MacOS" ]; then marker="$file"; break; fi
+    done
+    if [ -z "$marker" ]; then echo "未检测到安装 | 不适用"; exit 1; fi
+    state="无法确认"
+    if output=$(ps -ww -A -o comm= -o args= 2>/dev/null); then
+        if printf '%s\n' "$output" | awk '$1 ~ /(^|\/)java$/ && index($0,"org.elasticsearch.bootstrap.Elasticsearch") {ok=1} END {exit !ok}'; then
+            state="已启动（主机进程）"
+        else
+            state="未启动"
+        fi
+    fi
+    printf '已安装：%s | %s\n' "$marker" "$state"
+    exit 0
+fi
+
 # ELK Stack 一键安装配置脚本
 # ELK 是 Elasticsearch、Logstash、Kibana 的简称，用于日志收集、分析和可视化
 # 可选组件：Filebeat（轻量级日志采集器）、Metricbeat（指标采集器）

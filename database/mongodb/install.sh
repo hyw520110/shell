@@ -1,4 +1,19 @@
 #!/bin/bash
+
+# 只读检测：不执行安装逻辑，不启动服务。
+if [ "${1:-}" = --check ]; then
+    root="${2:-$HOME/mongodb}"
+    marker=""
+    marker=$(type -P mongod) || marker=""
+    for file in "$root"/mongo/bin/mongod "$root"/bin/mongod "$root"/*/bin/mongod; do
+        if { [ -f "$file" ] && [ -s "$file" ]; } || [ -d "$file/Contents/MacOS" ]; then marker="$file"; break; fi
+    done
+    if [ -z "$marker" ]; then echo "未检测到安装 | 不适用"; exit 1; fi
+    state="无法确认"
+    if pgrep -x mongod >/dev/null 2>&1; then state="已启动（主机进程）"; elif [ "$?" = 1 ]; then state="未启动"; fi
+    printf '已安装：%s | %s\n' "$marker" "$state"
+    exit 0
+fi
 # 脚本名称：MongoDB安装脚本（主机模式，Linux）
 # https://www.mongodb.com/zh-cn/docs/database-tools/installation/installation-linux/
 # https://downloads.mongodb.com/compass/mongodb-mongosh_2.3.3_amd64.deb

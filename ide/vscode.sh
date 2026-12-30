@@ -1,5 +1,19 @@
 #!/bin/bash
 
+# 只读检测：不执行安装逻辑，不启动服务。
+if [ "${1:-}" = --check ]; then
+    root="${2:-$HOME/vscode}"
+    marker=""
+    marker=$(type -P code) || marker=""
+    for file in "$HOME/.local/share/vscode/bin/code" "/Applications/Visual Studio Code.app"; do
+        if { [ -f "$file" ] && [ -s "$file" ]; } || [ -d "$file/Contents/MacOS" ]; then marker="$file"; break; fi
+    done
+    if [ -z "$marker" ]; then echo "未检测到安装 | 不适用"; exit 1; fi
+    state="工具，无需常驻"
+    printf '已安装：%s | %s\n' "$marker" "$state"
+    exit 0
+fi
+
 # Visual Studio Code 一键安装配置脚本
 # 支持检测、安装、配置 VS Code
 
@@ -297,7 +311,37 @@ configure_vscode() {
 }
 
 # 卸载 Visual Studio Code（应用 + CLI 符号链接；用户数据默认保留，--purge 才删）
+uninstall_vscode_linux() {
+    local app="$HOME/.local/share/vscode" cli="$HOME/.local/bin/code"
+    local desktop="$HOME/.local/share/applications/code.desktop"
+    if [[ "$HOME" != /* || "$HOME" == / || -L "$app" ]]; then
+        log_error "用户目录无效或程序目录是符号链接，停止卸载"
+        return 1
+    fi
+    if [ -d "$app" ]; then
+        if [ ! -f "$app/bin/code" ] || [ ! -f "$app/resources/app/product.json" ]; then
+            log_error "无法确认是脚本安装的 VS Code，保留目录: $app"
+            return 1
+        fi
+        rm -rf -- "$app"
+    fi
+    if [ -L "$cli" ] && [ "$(readlink "$cli")" = "$app/bin/code" ]; then
+        rm -f -- "$cli"
+    fi
+    if [ -f "$desktop" ] && grep -Fxq "Exec=$app/bin/code %F" "$desktop"; then
+        rm -f -- "$desktop"
+    fi
+    if [ "${PURGE_USER_DATA:-0}" = 1 ]; then
+        rm -rf -- "$HOME/.vscode" "$HOME/.config/Code" "$HOME/.cache/Code"
+    fi
+    log_info "用户目录版 VS Code 清理完成，不处理系统软件包"
+}
+
 uninstall_vscode() {
+    if [ "$(uname -s)" = Linux ]; then
+        uninstall_vscode_linux
+        return
+    fi
     local app="/Applications/Visual Studio Code.app"
     local cli="/usr/local/bin/code"
     local userdata="$HOME/.vscode"

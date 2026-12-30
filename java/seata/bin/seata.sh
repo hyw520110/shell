@@ -4,12 +4,41 @@
 # 兼容主流 Linux 和 macOS 系统
 # 支持指定安装目录、卸载、自动启动服务和下载目录
 
+
+# 只读探测必须先于依赖初始化、下载、提权和交互。
+if [ "${1:-}" = --check ]; then
+    root="${2:-$HOME/seata}"
+    state="无法确认"
+    if processes=$(ps -ww -A -o comm= -o args= 2>/dev/null); then
+        if printf '%s\n' "$processes" | awk -v home="$root/" '
+            $1 ~ /(^|\/)java$/ && index($0,home) && index($0,"seata-server") { seen=1 }
+            END { exit !seen }'; then
+            state="已启动"
+        else
+            state="未启动"
+        fi
+    fi
+    for marker in "$root"/bin/seata-server.sh "$root"/target/seata-server.jar "$root"/lib/seata-server.jar; do
+        if [ -f "$marker" ] && [ -s "$marker" ]; then
+            printf '已安装：%s | %s\n' "$marker" "$state"
+            exit 0
+        fi
+    done
+    if [[ "$state" == 已启动* ]]; then
+        printf '安装位置待核实 | %s\n' "$state"
+        exit 3
+    fi
+    state="不适用"
+    printf '未检测到安装：%s | %s\n' "$root" "$state"
+    exit 1
+fi
 set -euo pipefail  # 启用严格模式：错误退出、管道失败退出、未声明变量报错
 
 # 导入公共函数库
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"  # 项目根目录
 if [ -f "$SCRIPT_DIR/common.sh" ]; then
+    DEBUG_MODE=false
     source "$SCRIPT_DIR/common.sh"
 else
     echo -e "\033[0;31m[ERROR]\033[0m 找不到公共函数库 $SCRIPT_DIR/common.sh" >&2

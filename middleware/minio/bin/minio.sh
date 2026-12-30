@@ -1,5 +1,20 @@
 #!/bin/bash
 
+# 只读检测：不执行安装逻辑，不启动服务。
+if [ "${1:-}" = --check ]; then
+    root="${2:-$HOME/minio}"
+    marker=""
+    marker=$(type -P minio) || marker=""
+    for file in "$root"/minio "$root"/bin/minio; do
+        if { [ -f "$file" ] && [ -s "$file" ]; } || [ -d "$file/Contents/MacOS" ]; then marker="$file"; break; fi
+    done
+    if [ -z "$marker" ]; then echo "未检测到安装 | 不适用"; exit 1; fi
+    state="无法确认"
+    if pgrep -x minio >/dev/null 2>&1; then state="已启动（主机进程）"; elif [ "$?" = 1 ]; then state="未启动"; fi
+    printf '已安装：%s | %s\n' "$marker" "$state"
+    exit 0
+fi
+
 # MinIO 一键安装/卸载/管理脚本
 # 支持主流 Linux 发行版和 macOS
 # 支持多线程断点续传下载

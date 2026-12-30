@@ -1,5 +1,25 @@
 #!/bin/bash
 
+# 只读检测：不执行安装逻辑，不启动服务。
+if [ "${1:-}" = --check ]; then
+    root="${2:-$HOME/sonarqube}"
+    marker=""
+    for file in "$root"/bin/*/sonar.sh "$root"/*/bin/*/sonar.sh; do
+        if { [ -f "$file" ] && [ -s "$file" ]; } || [ -d "$file/Contents/MacOS" ]; then marker="$file"; break; fi
+    done
+    if [ -z "$marker" ]; then echo "未检测到安装 | 不适用"; exit 1; fi
+    state="无法确认"
+    if output=$(ps -ww -A -o comm= -o args= 2>/dev/null); then
+        if printf '%s\n' "$output" | awk '$1 ~ /(^|\/)java$/ && index($0,"org.sonar.application.App") {ok=1} END {exit !ok}'; then
+            state="已启动（主机进程）"
+        else
+            state="未启动"
+        fi
+    fi
+    printf '已安装：%s | %s\n' "$marker" "$state"
+    exit 0
+fi
+
 # SonarQube一键安装配置脚本
 # 代码质量检测平台
 # 支持自动检测、避免重复安装、自动更新、自动配置

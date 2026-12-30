@@ -3,6 +3,20 @@
 # Arthas一键安装配置脚本
 # Java诊断工具，支持在线诊断和问题排查
 
+
+# 只读探测必须先于依赖初始化、下载、提权和交互。
+if [ "${1:-}" = --check ]; then
+    root="${2:-$HOME/arthas}"
+    state="工具，无需常驻"
+    for marker in "$root"/arthas-boot.jar; do
+        if [ -f "$marker" ] && [ -s "$marker" ]; then
+            printf '已安装：%s | %s\n' "$marker" "$state"
+            exit 0
+        fi
+    done
+    printf '未检测到安装：%s | %s\n' "$root" "$state"
+    exit 1
+fi
 set -e
 
 # 获取脚本所在目录
@@ -280,20 +294,8 @@ load_java_env() {
         return 0
     fi
 
-    local rc
-    for rc in "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.profile"; do
-        if [ -f "$rc" ]; then
-            # shellcheck disable=SC1090
-            . "$rc" >/dev/null 2>&1 || true
-            if command -v java &> /dev/null; then
-                hash -r 2>/dev/null || true
-                return 0
-            fi
-        fi
-    done
-
-    if [ -x "$HOME/jdk/current/bin/java" ]; then
-        export JAVA_HOME="$HOME/jdk/current"
+    if [ -x "${JAVA_HOME:-$HOME/jdk/current}/bin/java" ]; then
+        export JAVA_HOME="${JAVA_HOME:-$HOME/jdk/current}"
         case ":$PATH:" in
             *":$JAVA_HOME/bin:"*) ;;
             *) export PATH="$JAVA_HOME/bin:$PATH" ;;

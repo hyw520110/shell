@@ -1,4 +1,18 @@
 #!/bin/bash
+
+# 只读检测：不执行安装逻辑，不启动服务。
+if [ "${1:-}" = --check ]; then
+    root="${2:-$HOME/cursor}"
+    marker=""
+    marker=$(type -P cursor) || marker=""
+    for file in "/Applications/Cursor.app" "$HOME"/Applications/*ursor*.AppImage; do
+        if { [ -f "$file" ] && [ -s "$file" ]; } || [ -d "$file/Contents/MacOS" ]; then marker="$file"; break; fi
+    done
+    if [ -z "$marker" ]; then echo "未检测到安装 | 不适用"; exit 1; fi
+    state="工具，无需常驻"
+    printf '已安装：%s | %s\n' "$marker" "$state"
+    exit 0
+fi
 set -e
 
 # 显示帮助信息

@@ -3,6 +3,34 @@
 # 功能: 自动下载、安装、配置MySQL数据库
 # 支持: MySQL 5.7 和 8.0, Linux 和 macOS
 
+
+# 只读探测必须先于依赖初始化、下载、提权和交互。
+if [ "${1:-}" = --check ]; then
+    root="${2:-$HOME/mysql}"
+    state="无法确认"
+    if pgrep -x mysqld >/dev/null 2>&1; then
+        state="已启动（主机进程）"
+    elif [ "$?" -eq 1 ]; then
+        state="未启动"
+    fi
+    for marker in "$root"/bin/mysqld; do
+        if [ -f "$marker" ] && [ -x "$marker" ]; then
+            printf '已安装：%s | %s\n' "$marker" "$state"
+            exit 0
+        fi
+    done
+    if marker=$(type -P mysqld); then
+        printf '已安装（PATH）：%s | %s\n' "$marker" "$state"
+        exit 0
+    fi
+    if [[ "$state" == 已启动* ]]; then
+        printf '安装位置待核实 | %s\n' "$state"
+        exit 3
+    fi
+    state="不适用"
+    printf '未检测到安装：%s | %s\n' "$root" "$state"
+    exit 1
+fi
 set -euo pipefail
 
 # 错误处理：捕获错误并输出详细信息

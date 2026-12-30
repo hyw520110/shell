@@ -4,6 +4,24 @@
 # 支持: 安装指定版本 / check 检测已装版本与最新构建 / update 更新到最新构建
 # update 成功后自动清理同主版本的旧构建 (不影响其他主版本)
 
+
+# 只读探测必须先于依赖初始化、下载、提权和交互。
+if [ "${1:-}" = --check ]; then
+    root="${2:-$HOME/jdk}"
+    state="工具，无需常驻"
+    for marker in "$root"/bin/javac "$root"/current/bin/javac "$root"/jdk-*/bin/javac; do
+        if [ -f "$marker" ] && [ -x "$marker" ]; then
+            printf '已安装：%s | %s\n' "$marker" "$state"
+            exit 0
+        fi
+    done
+    if marker=$(type -P javac) && { [ "$marker" != /usr/bin/javac ] || [ "$(uname -s)" != Darwin ] || /usr/libexec/java_home >/dev/null 2>&1; }; then
+        printf '已安装（PATH）：%s | %s\n' "$marker" "$state"
+        exit 0
+    fi
+    printf '未检测到安装：%s | %s\n' "$root" "$state"
+    exit 1
+fi
 set -e
 
 # 获取脚本所在目录

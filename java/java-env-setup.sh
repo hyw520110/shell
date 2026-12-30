@@ -14,21 +14,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads}"
 
 # ------------------------------------------------------------------
-# Java 环境自举：主脚本通常由非交互 shell 启动，自身不读取 ~/.bashrc，
-# 导致后续以 `bash sub.sh` 启动的子脚本进程拿不到 JAVA_HOME/PATH
-# （典型表现：Arthas 报"未检测到Java环境"）。
-# 通过导出 BASH_ENV 让所有非交互子 bash 自动加载 shell 配置，
-# 并在安装间隙把已写入的新环境回灌到当前进程。
-# ------------------------------------------------------------------
+# 仅传递工具路径，避免反复执行用户启动文件。
 bootstrap_java_env() {
-    local rc_file="${HOME}/.bashrc"
-    if [ -f "$rc_file" ]; then
-        export BASH_ENV="$rc_file"
-        set +e
-        . "$rc_file" >/dev/null 2>&1
-        set -e
-    fi
-    # 兜底：即使没有 shell 配置文件，也使用仓库约定的用户级安装路径
     if [ -z "${JAVA_HOME:-}" ] && [ -x "$HOME/jdk/current/bin/java" ]; then
         export JAVA_HOME="$HOME/jdk/current"
     fi
@@ -42,12 +29,11 @@ bootstrap_java_env() {
         export MVND_HOME="$HOME/mvnd"
     fi
     local p
-    for p in "$JAVA_HOME/bin" "$MAVEN_HOME/bin" "$GRADLE_HOME/bin" "$MVND_HOME/bin" "$HOME/.local/bin"; do
-        [ -n "$p" ] || continue
-        [ -d "$p" ] || continue
+    for p in "${JAVA_HOME:-}" "${MAVEN_HOME:-}" "${GRADLE_HOME:-}" "${MVND_HOME:-}" "$HOME/.local"; do
+        [ -n "$p" ] && [ -d "$p/bin" ] || continue
         case ":$PATH:" in
-            *":$p:"*) ;;
-            *) PATH="$p:$PATH" ;;
+            *":$p/bin:"*) ;;
+            *) PATH="$p/bin:$PATH" ;;
         esac
     done
     export PATH
@@ -56,13 +42,7 @@ bootstrap_java_env() {
 
 # 子脚本安装完成或卸载后刷新当前进程环境（新装的 JDK/Maven 等立即对后续子进程可见）
 refresh_java_env() {
-    local rc_file="${HOME}/.bashrc"
-    if [ -f "$rc_file" ]; then
-        set +e
-        . "$rc_file" >/dev/null 2>&1
-        set -e
-    fi
-    bootstrap_java_env >/dev/null 2>&1 || true
+    bootstrap_java_env
 }
 
 bootstrap_java_env
@@ -683,6 +663,10 @@ show_help() {
     echo ""
     echo -e "${YELLOW}选项:${NC}"
     echo "    --dev          安装Java开发环境"
+    echo "    --check        只读检测安装和启动状态，不下载、不写配置、不启停服务"
+    echo "    示例：bash java/java-env-setup.sh --dev-server --check"
+    echo "          bash java/java-env-setup.sh --check --apps MySQL,Redis,Nacos"
+    echo "    --dev-server   开发服务器基础组合：JDK、Maven、Arthas、MySQL、Redis、Nacos、Seata"
     echo "    --server       安装Java服务器环境"
     echo "    --auto         自动安装模式（跳过确认）"
     echo "    --apps LIST    指定要安装的软件列表（逗号分隔），例如: --apps \"JDK,Maven,MySQL\""
@@ -718,6 +702,16 @@ show_help() {
 parse_args() {
     while [[ $# -gt 0 ]]; do
         case $1 in
+            --check)
+                CHECK_ONLY=true
+                shift
+                ;;
+            --dev-server)
+                DEV_SERVER_PROFILE=true
+                ENV_TYPE="server"
+                APPS_LIST="JDK,Maven,Arthas,MySQL,Redis,Nacos,Seata"
+                shift
+                ;;
             --dev)
                 ENV_TYPE="dev"
                 shift
@@ -731,6 +725,7 @@ parse_args() {
                 shift
                 ;;
             --apps)
+                [ -n "${2:-}" ] || { echo "--apps 需要组件列表" >&2; exit 2; }
                 APPS_LIST="$2"
                 shift 2
                 ;;
@@ -807,6 +802,18 @@ get_install_child_name() {
         "Dubbo Admin") echo "dubbo-admin" ;;
         "Dependency Track") echo "dependency-track" ;;
         "ELK") echo "elk" ;;
+        "Git") echo "git" ;;
+        "IntelliJ IDEA") echo "idea" ;;
+        "Eclipse") echo "eclipse" ;;
+        "VS Code") echo "vscode" ;;
+        "Cursor") echo "cursor" ;;
+        "Trae") echo "trae" ;;
+        "Devin Desktop") echo "devin" ;;
+        "SkyWalking") echo "skywalking" ;;
+        "Jenkins") echo "jenkins" ;;
+        "Spug") echo "spug" ;;
+        "MongoDB") echo "mongodb" ;;
+        "PostgreSQL") echo "postgresql" ;;
         *) echo "" ;;
     esac
 }
@@ -836,23 +843,18 @@ get_software_version() {
     local install_child=""
     local app_install_dir=""
 
-    # 优先从记录中获取是否安装
-    local cached_version
-    cached_version="$(get_cached_version "$name")"
-    if [ -n "$cached_version" ]; then
-        if [ "$cached_version" != "FAILED" ]; then
-            echo "$cached_version"
-            return
-        fi
-        # 如果是 FAILED，重新检测，不直接返回
-    fi
-
+    local probe_path="$SCRIPT_DIR/$script" probe_text
     install_child="$(get_install_child_name "$name")"
-    if [ -n "$install_child" ]; then
-        app_install_dir="$(normalize_install_dir "$INSTALL_PARENT_DIR" "$install_child")"
+    if [ -n "$install_child" ]; then app_install_dir="$(normalize_install_dir "$INSTALL_PARENT_DIR" "$install_child")"; fi
+    if [ -f "$probe_path" ] && grep -Fq 'if [ "${1:-}" = --check ]; then' "$probe_path"; then
+        if probe_text=$(LC_ALL=C bash "$probe_path" --check "$app_install_dir"); then
+            printf '%s\n' "${probe_text#*：}"
+        elif [ "$?" = 3 ]; then
+            printf '%s\n' "$probe_text"
+        fi
+        return 0
     fi
-
-    # 优先直接检查命令是否存在，不调用安装脚本的 --version
+    local cached_version=""
     case $name in
         "JDK")
             if command -v java &>/dev/null; then
@@ -1651,13 +1653,33 @@ install_apps() {
                 continue
             fi
 
-            # 检查脚本是否可执行
-            if [ ! -x "$script_path" ]; then
-                chmod +x "$script_path"
+
+            # 开发服务器默认只补缺，残留目录必须手工核对后再安装。
+            if [ "${DEV_SERVER_PROFILE:-false}" = true ]; then
+                local probe_root probe_result probe_rc
+                probe_root="$(normalize_install_dir "$INSTALL_PARENT_DIR" "$(get_install_child_name "$name")")"
+                if ! grep -Fq 'if [ "${1:-}" = --check ]; then' "$script_path"; then
+                    echo "未启用只读检测，拒绝自动安装：$name" >&2
+                    fail_count=$((fail_count + 1))
+                    continue
+                fi
+                if probe_result=$(LC_ALL=C bash "$script_path" --check "$probe_root"); then
+                    echo "  跳过：$probe_result"
+                    skip_count=$((skip_count + 1))
+                    continue
+                else
+                    probe_rc=$?
+                    if [ "$probe_rc" != 1 ] || [ -e "$probe_root" ] || [ -L "$probe_root" ]; then
+                        echo "  状态不明确，请核实后再安装：$probe_root" >&2
+                        fail_count=$((fail_count + 1))
+                        if [ "$name" = MySQL ]; then mysql_failed=true; fi
+                        continue
+                    fi
+                fi
             fi
 
             # 执行安装脚本
-            local install_cmd="bash \"$script_path\""
+            local -a install_cmd=(bash "$script_path")
             local install_child=""
             local app_install_dir=""
             install_child="$(get_install_child_name "$name")"
@@ -1668,78 +1690,86 @@ install_apps() {
 
             # JDK 需要传递版本号
             if [ "$name" == "JDK" ] && [ -n "$jdk_version" ]; then
-                install_cmd="bash \"$script_path\" -v $jdk_version"
+                install_cmd+=(-v "$jdk_version")
                 echo "  版本: $jdk_version"
             fi
 
             case "$name" in
                 "Nacos")
                     if [ -n "$app_install_dir" ]; then
-                        install_cmd="$install_cmd -d \"$app_install_dir\""
+                        install_cmd+=(-d "$app_install_dir")
                     fi
                     if [ "$AUTO_START" == "true" ]; then
-                        install_cmd="$install_cmd --auto-start"
+                        install_cmd+=(--auto-start)
                     fi
                     if [ "$NACOS_CLUSTER" == "true" ]; then
-                        install_cmd="$install_cmd --cluster"
+                        install_cmd+=(--cluster)
                     fi
                     ;;
                 "Jenkins")
                     if [ -n "$app_install_dir" ]; then
-                        install_cmd="$install_cmd -d \"$app_install_dir\""
+                        install_cmd+=(-d "$app_install_dir")
                     fi
                     if [ "$AUTO_START" == "true" ]; then
-                        install_cmd="$install_cmd --auto-start"
+                        install_cmd+=(--auto-start)
                     fi
                     if [ -n "$APPS_LIST" ] || [ "$AUTO_INSTALL" == "true" ]; then
-                        install_cmd="$install_cmd --auto"
+                        install_cmd+=(--auto)
                     fi
                     ;;
                 "Spug")
                     if [ -n "$app_install_dir" ]; then
-                        install_cmd="$install_cmd -d \"$app_install_dir\""
+                        install_cmd+=(-d "$app_install_dir")
                     fi
                     if [ "$AUTO_START" == "true" ]; then
-                        install_cmd="$install_cmd --auto-start"
+                        install_cmd+=(--auto-start)
                     fi
                     ;;
                 "JDK"|"Maven"|"Gradle"|"Arthas"|"mvnd"|"Prometheus"|"Grafana"|"Sentinel"|"Seata"|"XXL-Job"|"ZooKeeper"|"Nexus"|"Kafka"|"SonarQube"|"Dubbo Admin"|"Dependency Track"|"ELK"|"MinIO")
                     if [ -n "$app_install_dir" ]; then
-                        install_cmd="$install_cmd -d \"$app_install_dir\""
+                        install_cmd+=(-d "$app_install_dir")
                     fi
                     # ELK 主机模式有交互确认，批量安装时自动跳过
                     if [ "$name" == "ELK" ]; then
-                        install_cmd="$install_cmd -y"
+                        install_cmd+=(-y)
                     fi
                     ;;
                 "Nginx")
                     if [ -n "$app_install_dir" ]; then
-                        install_cmd="$install_cmd --dir \"$app_install_dir\""
+                        install_cmd+=(--dir "$app_install_dir")
                     fi
                     ;;
                 "MySQL")
                     if [ -n "$app_install_dir" ]; then
-                        install_cmd="$install_cmd --install-dir=\"$app_install_dir\""
+                        install_cmd+=(--install-dir="$app_install_dir")
                     fi
                     ;;
                 "Redis")
+                    if [ "${DEV_SERVER_PROFILE:-false}" = true ]; then
+                        if ! command -v apt-get >/dev/null; then
+                            echo "当前系统不支持开发服务器的 APT 本机安装，已跳过 Redis。" >&2
+                            fail_count=$((fail_count + 1))
+                            continue
+                        fi
+                        install_cmd+=(--local-apt)
+                    fi
                     if [ -n "$app_install_dir" ]; then
-                        install_cmd="$install_cmd \"$app_install_dir\""
+                        install_cmd+=("$app_install_dir")
                     fi
                     ;;
                 "ActiveMQ")
                     if [ -n "$app_install_dir" ]; then
-                        install_cmd="$install_cmd -d \"$app_install_dir\""
+                        install_cmd+=(-d "$app_install_dir")
                     fi
                     ;;
             esac
 
-            if [[ "$name" == Nacos && "$mysql_failed" == true && -z "${MYSQL_HOST:-}" && "$install_cmd" != *MYSQL_HOST=* ]]; then
+            if [[ "$name" == Nacos && "$mysql_failed" == true && -z "${MYSQL_HOST:-}" ]]; then
                 echo -e "${YELLOW}  跳过 Nacos：本机 MySQL 安装失败，请先恢复数据库或明确指定外部数据库。${NC}"
                 skip_count=$((skip_count+1))
                 continue
             fi
-            if eval "$install_cmd" 2>&1; then
+            if "${install_cmd[@]}" 2>&1; then
                 # 安装成功后立即回灌新写入的环境变量，保证后续子脚本（如 Arthas 依赖 java）可见
                 refresh_java_env
                 echo -e "${GREEN}  ✓ $name 安装成功${NC}"
@@ -2026,17 +2056,102 @@ EOF
     echo ""
 }
 
+# 仅调用明确实现只读协议的脚本，避免旧安装器把未知参数当作安装请求。
+check_environment() {
+    local entry name script desc priority dir path child status rc target
+    local entries=() requested=() seen="," found="," failures=0
+    dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    case "$ENV_TYPE" in
+        dev) entries=("${DEV_APPS[@]}" "${IDE_APPS[@]}") ;;
+        server) entries=("${SERVER_APPS[@]}") ;;
+        *) entries=("${DEV_APPS[@]}" "${SERVER_APPS[@]}" "${IDE_APPS[@]}") ;;
+    esac
+    if [ -n "$APPS_LIST" ]; then
+        case "$APPS_LIST" in ,*|*,|*,,*) echo "组件名称不能为空" >&2; return 2 ;; esac
+        IFS=',' read -r -a requested <<< "$APPS_LIST"
+    fi
+    printf '只读检测：%s（主机进程不区分多实例，不代表服务健康）\n' "$INSTALL_PARENT_DIR"
+    local total=0 detected=0 active=0 stopped=0 uncertain=0
+    for entry in "${entries[@]}"; do
+        IFS=: read -r name script desc priority <<< "$entry"
+        case "$seen" in *",$name,"*) continue ;; esac
+        seen="$seen$name,"
+        if [ -n "$APPS_LIST" ]; then
+            local match=false
+            for target in "${requested[@]}"; do
+                if [ "$(printf %s "$target" | tr '[:upper:]' '[:lower:]' | sed 's/^ *//;s/ *$//')" = "$(printf %s "$name" | tr '[:upper:]' '[:lower:]')" ]; then
+                    match=true
+                    found="$found$target,"
+                fi
+            done
+            [ "$match" = true ] || continue
+        fi
+        path="$dir/$script"
+        child=$(get_install_child_name "$name")
+        if [ ! -f "$path" ]; then
+            status="缺少脚本：$script"
+            failures=1
+        elif grep -Fq 'if [ "${1:-}" = --check ]; then' "$path"; then
+            if status=$(LC_ALL=C bash "$path" --check "$(normalize_install_dir "$INSTALL_PARENT_DIR" "$child")"); then
+                :
+            else
+                rc=$?
+                [[ "$rc" = 1 || "$rc" = 3 ]] || status="检测失败（退出码 $rc）"
+                failures=1
+            fi
+        else
+            status="安装和启动状态待核实（子脚本未支持只读检测）"
+            failures=1
+        fi
+        total=$((total + 1))
+        case "$status" in 已安装*) detected=$((detected + 1)) ;; esac
+        case "$status" in
+            *'| 已启动'*) active=$((active + 1)) ;;
+            *'| 未启动'*) stopped=$((stopped + 1)) ;;
+            *'| 无法确认'*) uncertain=$((uncertain + 1)) ;;
+        esac
+        printf '%-18s %s\n' "$name" "$status"
+    done
+    for target in "${requested[@]}"; do
+        case "$found" in *",$target,"*) ;; *) echo "未知组件：$target" >&2; return 2 ;; esac
+    done
+    printf '总计 %d，已安装 %d，已启动 %d，未启动 %d，运行状态待核实 %d（工具不计入服务）\n' "$total" "$detected" "$active" "$stopped" "$uncertain"
+    if [ "$failures" -eq 0 ]; then
+        echo "检测完成：所选组件均已检测到。"
+    else
+        echo "检测完成：存在缺失、检测失败或尚未支持检测的组件。"
+    fi
+    return "$failures"
+}
+
 # 主函数
 main() {
     # 解析参数
+    local CHECK_ONLY=false DEV_SERVER_PROFILE=false
     parse_args "$@"
+    if [ "$DEV_SERVER_PROFILE" = true ] && [ "$ENV_TYPE" != server ]; then
+        echo "--dev-server 不能与 --dev 同时使用" >&2
+        return 2
+    fi
+    if [ "$DEV_SERVER_PROFILE" = true ] && [[ "$UNINSTALL_MODE" = true || "$UNINSTALL_ALL" = true ]]; then
+        echo "--dev-server 不能用于卸载，请明确指定组件。" >&2
+        return 2
+    fi
+    if [ "$CHECK_ONLY" = true ]; then
+        check_environment
+        return
+    fi
 
-    if [[ "$UNINSTALL_MODE" != true && "$UNINSTALL_ALL" != true ]]; then
+    local only_local_redis=false
+    if [ "$DEV_SERVER_PROFILE" = true ] && [ "$(printf %s "$APPS_LIST" | tr '[:upper:]' '[:lower:]')" = redis ]; then
+        only_local_redis=true
+    fi
+    if [[ "$UNINSTALL_MODE" != true && "$UNINSTALL_ALL" != true && "$only_local_redis" != true ]]; then
         prepare_environment_tools
     fi
 
     # 卸载模式: 跳过环境变量配置，避免把即将卸载的路径重新写入
-    [ "$UNINSTALL_MODE" == "true" ] || configure_java_tool_envs
+    [ "$UNINSTALL_MODE" == "true" ] || [ "$only_local_redis" = true ] || configure_java_tool_envs
 
     # 如果没有指定环境类型，且没有指定APPS_LIST，交互式选择
     # --uninstall-all 模式下自动合并所有 apps，无需选择环境类型
@@ -2134,7 +2249,7 @@ main() {
                 fi
             done
             if [ "$matched" == "false" ]; then
-                echo -e "${YELLOW}[WARN]  未找到指定的软件: $target${NC}"
+                echo "未找到指定的软件: $target" >&2; return 2
             fi
         done
     elif [ "$UNINSTALL_ALL" == "true" ]; then
@@ -2168,7 +2283,9 @@ main() {
         done
     fi
 
-    apply_app_dependencies "${apps[@]}"
+    if [ "$UNINSTALL_MODE" != true ]; then
+        apply_app_dependencies "${apps[@]}"
+    fi
 
     # 显示确认信息
     if [ "$UNINSTALL_MODE" == "true" ]; then
@@ -2217,7 +2334,7 @@ main() {
         install_apps "${apps[@]}"
 
         # 已安装但未加载到 PATH 的工具也在这里统一补齐。
-        configure_java_tool_envs
+        [ "$only_local_redis" = true ] || configure_java_tool_envs
 
         # 显示配置建议
         show_post_install_suggestions

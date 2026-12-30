@@ -3,6 +3,24 @@
 # Maven Daemon (mvnd) 一键安装配置脚本
 # Maven Daemon 是 Maven 的守护进程版本，提供更快的构建速度
 
+
+# 只读探测必须先于依赖初始化、下载、提权和交互。
+if [ "${1:-}" = --check ]; then
+    root="${2:-$HOME/mvnd}"
+    state="工具，无需常驻"
+    for marker in "$root"/bin/mvnd "$root"/current/bin/mvnd; do
+        if [ -f "$marker" ] && [ -x "$marker" ]; then
+            printf '已安装：%s | %s\n' "$marker" "$state"
+            exit 0
+        fi
+    done
+    if marker=$(type -P mvnd); then
+        printf '已安装（PATH）：%s | %s\n' "$marker" "$state"
+        exit 0
+    fi
+    printf '未检测到安装：%s | %s\n' "$root" "$state"
+    exit 1
+fi
 set -e
 
 # 获取脚本所在目录

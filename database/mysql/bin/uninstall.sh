@@ -215,13 +215,14 @@ uninstall_brew_mysql() {
     done
     sleep 2
     
-    # 强制终止进程
-    if pgrep -f "mysqld" > /dev/null 2>&1; then
-        echo "强制终止 mysqld 进程..."
-        pkill -9 -f "mysqld" 2>/dev/null || true
-        sleep 1
+    # 不强杀其他实例。包管理器卸载无法可靠区分共享目录，存在进程时保守退出。
+    if pgrep -x mysqld >/dev/null; then
+        echo "仍有 mysqld 运行，取消包卸载，请先核实实例。" >&2
+        exit 1
+    else
+        [ "$?" -eq 1 ] || exit 1
     fi
-    
+
     # 卸载所有 MySQL 包
     echo "卸载 MySQL..."
     for pkg in "${installed_packages[@]}"; do
@@ -272,6 +273,28 @@ uninstall_brew_mysql() {
 }
 
 # 主逻辑
+check_instance_stopped() {
+    local root="$1" data="$2" pids pid args exe other rc
+    if ! command -v pgrep >/dev/null || ! command -v ps >/dev/null; then
+        echo "无法检查实例，缺少 pgrep 或 ps" >&2
+        return 1
+    fi
+    pids=$(pgrep -x mysqld) || { rc=$?; [ "$rc" -eq 1 ] && return 0; return 1; }
+    for pid in $pids; do
+        args=$(ps -ww -p "$pid" -o command=) || return 1
+        exe="${args%% *}"
+        other="${args#* --datadir=}"
+        other="${other%% *}"
+        if [[ "$args" != *"$root/"* && "$exe" == /*/mysqld && "$args" == *" --datadir=/"* &&
+              -f "$exe" && ! "$exe" -ef "$root/bin/mysqld" && -d "$other" && ! "$other" -ef "$data" ]]; then
+            continue
+        fi
+        echo "实例仍在运行或无法排除关联（PID $pid），请核实后手动停止目标实例。" >&2
+        return 1
+    done
+    return 0
+}
+
 main() {
     local check=false
     if [ "${1:-}" = --check ]; then
@@ -356,12 +379,8 @@ main() {
     if [ "$privileged" = true ]; then
         ensure_sudo || exit 1
     fi
-    if pgrep -x mysqld >/dev/null; then
-        echo "检测到 mysqld，请先手动停止并确认实例后重试。" >&2
-        exit 1
-    else
-        [ "$?" -eq 1 ] || { echo "无法检查 mysqld 进程" >&2; exit 1; }
-    fi
+    # 只放行明确属于其他安装且显式使用其他数据目录的实例。
+    check_instance_stopped "$INSTALL_DIR" "$data_dir"
 
     # 数据目录确认（默认不删除，避免误删数据）
     local delete_data="N"
@@ -406,6 +425,7 @@ main() {
         echo "数据目录已保留: $keep_data_dir"
     fi
 
+    check_instance_stopped "$INSTALL_DIR" "$data_dir"
     if [ "$privileged" = true ]; then
         run_sudo rm -rf -- "$INSTALL_DIR"
     else

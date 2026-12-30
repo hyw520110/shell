@@ -1,4 +1,24 @@
 #!/usr/bin/env bash
+
+# 只读检测：不执行安装逻辑，不启动服务。
+if [ "${1:-}" = --check ]; then
+    root="${2:-$HOME/jenkins}"
+    marker=""
+    for file in "$root"/jenkins.war "$root"/*/jenkins.war; do
+        if { [ -f "$file" ] && [ -s "$file" ]; } || [ -d "$file/Contents/MacOS" ]; then marker="$file"; break; fi
+    done
+    if [ -z "$marker" ]; then echo "未检测到安装 | 不适用"; exit 1; fi
+    state="无法确认"
+    if output=$(ps -ww -A -o comm= -o args= 2>/dev/null); then
+        if printf '%s\n' "$output" | awk '$1 ~ /(^|\/)java$/ && index($0,"jenkins.war") {ok=1} END {exit !ok}'; then
+            state="已启动（主机进程）"
+        else
+            state="未启动"
+        fi
+    fi
+    printf '已安装：%s | %s\n' "$marker" "$state"
+    exit 0
+fi
 ###############################################################################
 # Jenkins 安装脚本
 # 支持 Docker 模式和主机模式，支持 macOS 和 Linux

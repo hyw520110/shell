@@ -1,5 +1,19 @@
 #!/bin/bash
 
+# 只读检测：不执行安装逻辑，不启动服务。
+if [ "${1:-}" = --check ]; then
+    root="${2:-$HOME/idea}"
+    marker=""
+    marker=$(type -P idea) || marker=""
+    for file in "$HOME/.local/share/JetBrains/IntelliJIdea/bin/idea.sh" "/Applications/IntelliJ IDEA.app" "/Applications/IntelliJ IDEA CE.app"; do
+        if { [ -f "$file" ] && [ -s "$file" ]; } || [ -d "$file/Contents/MacOS" ]; then marker="$file"; break; fi
+    done
+    if [ -z "$marker" ]; then echo "未检测到安装 | 不适用"; exit 1; fi
+    state="工具，无需常驻"
+    printf '已安装：%s | %s\n' "$marker" "$state"
+    exit 0
+fi
+
 # IntelliJ IDEA 一键安装配置脚本
 # 支持检测、安装、配置 IntelliJ IDEA
 

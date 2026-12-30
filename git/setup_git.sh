@@ -1,5 +1,16 @@
 #!/bin/bash
 
+# 只读检测：不执行安装逻辑，不启动服务。
+if [ "${1:-}" = --check ]; then
+    root="${2:-$HOME/git}"
+    marker=""
+    marker=$(type -P git) || marker=""
+    if [ -z "$marker" ]; then echo "未检测到安装 | 不适用"; exit 1; fi
+    state="工具，无需常驻"
+    printf '已安装：%s | %s\n' "$marker" "$state"
+    exit 0
+fi
+
 # Git 配置脚本
 # 功能：多平台支持、多账户管理、SSH 密钥管理、GPG 签名、代理配置等
 #

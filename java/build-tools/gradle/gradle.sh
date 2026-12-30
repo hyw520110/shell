@@ -3,6 +3,24 @@
 # Gradle一键安装配置脚本
 # 支持多版本安装、国内镜像源、环境变量自动配置
 
+
+# 只读探测必须先于依赖初始化、下载、提权和交互。
+if [ "${1:-}" = --check ]; then
+    root="${2:-$HOME/gradle}"
+    state="工具，无需常驻"
+    for marker in "$root"/bin/gradle "$root"/current/bin/gradle "$root"/gradle-current/bin/gradle "$root"/gradle-*/bin/gradle; do
+        if [ -f "$marker" ] && [ -x "$marker" ]; then
+            printf '已安装：%s | %s\n' "$marker" "$state"
+            exit 0
+        fi
+    done
+    if marker=$(type -P gradle); then
+        printf '已安装（PATH）：%s | %s\n' "$marker" "$state"
+        exit 0
+    fi
+    printf '未检测到安装：%s | %s\n' "$root" "$state"
+    exit 1
+fi
 set -e
 
 # 获取脚本所在目录

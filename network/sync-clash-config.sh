@@ -32,7 +32,8 @@ log_error() { printf '[ERROR] %s\n' "$*" >&2; }
 error_exit() { log_error "$*"; exit 1; }
 trap 'error_exit "脚本执行失败，行号: ${LINENO}"' ERR
 
-has_tty() { [ -t 0 ] && [ -t 1 ]; }
+# 选择函数在命令替换中执行，标准输出是管道，提示走标准错误。
+has_tty() { [ -t 0 ] && [ -t 2 ]; }
 command_exists() { command -v "$1" >/dev/null 2>&1; }
 
 # ---------------------------------------------------------------------------
@@ -184,6 +185,7 @@ is_real_config() {
 
 HASH_INDEX="$TMP_DIR/hash.index"
 : > "$HASH_INDEX"
+SRC_HASHES=()
 SRC_FILES=()      # 本地路径
 SRC_BASES=()      # 文件名
 SRC_CLIENTS=()    # 客户端类型
@@ -209,6 +211,7 @@ collect_local_configs() {
                 continue
             fi
             base="$(basename "$f")"
+            SRC_HASHES+=("$hash")
             SRC_FILES+=("$f")
             SRC_BASES+=("$base")
             SRC_CLIENTS+=("${CLIENT_NAMES[$ci]}")
@@ -352,7 +355,7 @@ select_indices() {
     if [ -n "$SELECTION" ]; then
         input="$SELECTION"
     elif has_tty; then
-        printf '请选择要传输的配置编号（逗号分隔，如 1,3；a=全部，q=取消）: '
+        printf '请选择要传输的配置编号（逗号分隔，如 1,3；a=全部，q=取消）: ' >&2
         read -r input || true
     else
         error_exit "非交互模式请用 --files 或 --all 选择要传输的配置"
@@ -374,11 +377,14 @@ select_indices() {
         case "$item" in
             ''|*[!0-9]*)
                 for i in "${!SRC_BASES[@]}"; do
-                    if [ "${SRC_BASES[$i]}" = "$item" ]; then idx="$((i + 1))"; break; fi
+                    if [ "${SRC_BASES[$i]}" = "$item" ]; then
+                        [ -z "$idx" ] || error_exit "多个配置同名，请改用编号: $item"
+                        idx="$((i + 1))"
+                    fi
                 done
                 ;;
             *)
-                if [ "$item" -ge 1 ] && [ "$item" -le "$n" ]; then idx="$item"; fi
+                if [ "$item" -ge 1 ] && [ "$item" -le "$n" ]; then idx="$((10#$item))"; fi
                 ;;
         esac
         [ -n "$idx" ] || error_exit "无效选择: $item"
@@ -443,6 +449,28 @@ RAW="$(mktemp)"
 ENTRIES="$(mktemp)"
 printf '%s\n' "$MANIFEST_B64" | base64 -d > "$RAW"
 
+# 同文件更新时沿用原标识，避免内容变化后 current 指向已移除的条目。
+if [ -f "$PROFILES" ]; then
+  awk -F '|' '
+    FILENAME == ARGV[1] {
+      if ($0 ~ /^[[:space:]]*-[[:space:]]+uid:/) {
+        u=$0; sub(/^.*uid:[[:space:]]*/, "", u); gsub(/["\047[:space:]]/, "", u)
+      } else if ($0 ~ /^[[:space:]]+file:/ && u ~ /^[A-Za-z0-9_-]+$/) {
+        f=$0; sub(/^[[:space:]]*file:[[:space:]]*/, "", f); gsub(/["\047]/, "", f)
+        known[f]=u
+      }
+      next
+    }
+    {
+      id=($3 in known ? known[$3] : $1)
+      if (seen[id]++) exit 1
+      print id "|" $2 "|" $3
+    }
+  ' "$PROFILES" "$RAW" > "$ENTRIES"
+  mv "$ENTRIES" "$RAW"
+  : > "$ENTRIES"
+fi
+
 # 生成 Clash Verge Rev 原生格式的条目（列表项与 items: 同级，顶格 "- uid:"）
 NOW="$(date +%s)"
 while IFS='|' read -r uid name file; do
@@ -450,8 +478,8 @@ while IFS='|' read -r uid name file; do
   printf '%s\n' \
     "- uid: $uid" \
     "  type: local" \
-    "  name: $name" \
-    "  file: $file" \
+    "  name: '$name'" \
+    "  file: '$file'" \
     "  updated: $NOW" \
     "  option:" \
     "    merge: ''" \
@@ -486,6 +514,7 @@ done < "$RAW"
       }
       match($0, /file:[[:space:]]*[^[:space:]]+/) {
         s=substr($0,RSTART,RLENGTH); sub(/file:[[:space:]]*/,"",s)
+        gsub(/["\047]/, "", s)
         if (s in df) drop=1
       }
       END {
@@ -575,6 +604,31 @@ main() {
     resolve_target_dir "$client"
     log_info "目标客户端: ${client}；目标目录: ${TARGET_HOST}:${TARGET_DIR}"
 
+    if [ "$CHECK_ONLY" = true ]; then
+        log_info "--check 完成：未传输任何文件"
+        exit 0
+    fi
+
+    local chosen
+    chosen="$(select_indices)"
+    [ -n "$chosen" ] || { log_info "未选择配置，退出。"; exit 0; }
+
+    # 在远端创建目录或写文件前完成整批校验。
+    local selected_base previous_idx selected_idx
+    local seen_indices=""
+    for selected_idx in $chosen; do
+        selected_base="${SRC_BASES[$((selected_idx - 1))]}"
+        if [[ ! "$selected_base" =~ ^[[:alnum:]_.-]+$ ]]; then
+            error_exit "配置文件名仅支持中英文、数字、点、下划线和短横线: $selected_base"
+        fi
+        for previous_idx in $seen_indices; do
+            if [ "${SRC_BASES[$((previous_idx - 1))]}" = "$selected_base" ]; then
+                error_exit "目标文件名重复，请分开选择或重命名: $selected_base"
+            fi
+        done
+        seen_indices="$seen_indices $selected_idx"
+    done
+
     local dir_exists=false
     if ssh_run_stdin "$TARGET_DIR" <<'REMOTE_EXISTS' >/dev/null 2>&1
 [ -d "$1" ]
@@ -604,23 +658,11 @@ REMOTE_EXISTS
         fi
     fi
 
-    if [ "$CHECK_ONLY" = true ]; then
-        log_info "--check 完成：未传输任何文件"
-        exit 0
-    fi
-
-    local chosen
-    chosen="$(select_indices)"
-    [ -n "$chosen" ] || { log_info "未选择配置，退出。"; exit 0; }
-
     local manifest="" idx base name uid activate_file=""
     for idx in $chosen; do
         base="${SRC_BASES[$((idx - 1))]}"
         name="${base%.*}"
-        # 清单以 | 分隔，去掉名称中的 | 防止字段错位
-        name="$(printf '%s' "$name" | tr -d '|')"
-        uid="L-$(printf '%s' "$name" | LC_ALL=C tr -cd 'A-Za-z0-9_-')"
-        [ -n "$uid" ] || uid="L-sync-$(date +%s)-${idx}"
+        uid="L-${SRC_HASHES[$((idx - 1))]}"
         if [ "$client" = verge ]; then
             if [ -n "$manifest" ]; then
                 manifest="${manifest}

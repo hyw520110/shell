@@ -3,6 +3,24 @@
 # Maven Install Script
 # Simple and reliable Maven installation
 
+
+# 只读探测必须先于依赖初始化、下载、提权和交互。
+if [ "${1:-}" = --check ]; then
+    root="${2:-$HOME/maven}"
+    state="工具，无需常驻"
+    for marker in "$root"/bin/mvn "$root"/current/bin/mvn "$root"/apache-maven-*/bin/mvn; do
+        if [ -f "$marker" ] && [ -x "$marker" ]; then
+            printf '已安装：%s | %s\n' "$marker" "$state"
+            exit 0
+        fi
+    done
+    if marker=$(type -P mvn); then
+        printf '已安装（PATH）：%s | %s\n' "$marker" "$state"
+        exit 0
+    fi
+    printf '未检测到安装：%s | %s\n' "$root" "$state"
+    exit 1
+fi
 set -e
 
 # Colors

@@ -3,6 +3,103 @@
 # 功能：自动下载、编译、安装、配置Redis缓存数据库
 # 用法：./install.sh [INSTALL_DIR] [节点数] [端口] [REDIS_VERSION]
 
+
+# 只读探测必须先于依赖初始化、下载、提权和交互。
+if [ "${1:-}" = --check ]; then
+    root="${2:-$HOME/redis}"
+    state="无法确认"
+    if pgrep -x redis-server >/dev/null 2>&1; then
+        state="已启动（主机进程）"
+    elif [ "$?" -eq 1 ]; then
+        state="未启动"
+    fi
+    for marker in "$root"/bin/redis-server "$root"/src/redis-server; do
+        if [ -f "$marker" ] && [ -x "$marker" ]; then
+            printf '已安装：%s | %s\n' "$marker" "$state"
+            exit 0
+        fi
+    done
+    if marker=$(type -P redis-server); then
+        printf '已安装（PATH）：%s | %s\n' "$marker" "$state"
+        exit 0
+    fi
+    if [[ "$state" == 已启动* ]]; then
+        printf '安装位置待核实 | %s\n' "$state"
+        exit 3
+    fi
+    state="不适用"
+    printf '未检测到安装：%s | %s\n' "$root" "$state"
+    exit 1
+fi
+# Deepin 开发机：仅解包 APT 仓库的软件，不运行系统包安装钩子或修改系统服务。
+install_local_redis() (
+    set -eu
+    umask 077
+    local dest="${2:-$HOME/redis}" tmp pkg lib path conf
+    case "$dest" in "$HOME"/*) ;; *) echo "本机模式只允许用户目录" >&2; exit 2 ;; esac
+    [[ "$dest" != */../* && "$dest" != *"/.." && ! -e "$dest" && ! -L "$dest" ]] || {
+        echo "目录已存在或路径无效，不覆盖原实例" >&2; exit 1
+    }
+    for cmd in apt-get dpkg-deb openssl ss awk; do
+        command -v "$cmd" >/dev/null || { echo "缺少命令：$cmd" >&2; exit 1; }
+    done
+    local listeners
+    listeners=$(ss -H -lnt 'sport = :6379') || exit 1
+    if [ -n "$listeners" ]; then
+        echo "6379 已占用，停止安装" >&2; exit 1
+    fi
+    tmp="$(mktemp -d "$(dirname "$dest")/.redis-install.XXXXXXXX")"
+    trap 'if [[ "$tmp" == */.redis-install.???????? ]]; then rm -rf -- "$tmp"; fi' EXIT
+    cd "$tmp"
+    mkdir -p app/bin app/data app/conf app/logs
+    apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 download redis-server redis-tools liblzf1
+    for pkg in ./*.deb; do dpkg-deb -x "$pkg" unpack; done
+    lib="$(find "$tmp/unpack/usr/lib" -name 'liblzf.so.1' -print -quit)"
+    [ -n "$lib" ] || { echo "缺少 liblzf.so.1" >&2; exit 1; }
+    mkdir -p app/lib
+    cp -L "$lib" app/lib/liblzf.so.1
+    for path in redis-server redis-cli; do
+        cp -L "unpack/usr/bin/$path" "app/lib/$path"
+        cat > "app/bin/$path" <<'REDIS_ENTRY'
+#!/bin/bash
+set -e
+base="$(cd "$(dirname "$0")/.." && pwd)"
+export LD_LIBRARY_PATH="$base/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec "$base/lib/${0##*/}" "$@"
+REDIS_ENTRY
+        chmod 700 "app/bin/$path"
+        "app/bin/$path" --version
+    done
+    conf=app/conf/redis.conf
+    # 启动时固定工作目录，配置不嵌入用户输入的路径。
+    {
+        printf '%s\n' 'bind 127.0.0.1' 'protected-mode yes' 'port 6379' 'daemonize yes' \
+            'dir ./data' 'appendonly yes' 'logfile ../logs/redis.log' 'pidfile ../redis.pid'
+        printf 'requirepass %s\n' "$(openssl rand -hex 24)"
+    } > "$conf"
+    grep -Eq '^requirepass [0-9a-f]{48}$' "$conf" || exit 1
+    chmod 600 "$conf"
+    mv -Tn app "$dest"
+    [ ! -e app ] || exit 1
+    cd "$dest"
+    conf="$dest/conf/redis.conf"
+    ./bin/redis-server "$conf"
+    local attempt
+    for attempt in 1 2 3 4 5; do
+        if REDISCLI_AUTH="$(awk '$1=="requirepass"{print $2}' "$conf")" ./bin/redis-cli -h 127.0.0.1 ping 2>/dev/null | grep -qx PONG; then
+            echo "Redis 本机模式已启动，配置仅当前用户可读：$conf"
+            return 0
+        fi
+        sleep 1
+    done
+    echo "启动校验失败，已保留目录，请检查 $dest/logs/redis.log" >&2
+    exit 1
+)
+if [ "${1:-}" = --local-apt ]; then
+    install_local_redis "$@"
+    exit $?
+fi
+
 set -e
 
 # 下载目录
@@ -127,6 +224,7 @@ Redis是开源的内存数据结构存储，用作数据库、缓存和消息中
     -v, --version               检测Redis是否已安装
     --install-service           只安装/刷新自启动服务，不重新初始化配置
     --uninstall-service         卸载自启动服务
+    --local-apt [目录]          Debian/Deepin 用户安装，仅监听回环，不注册系统服务
     --no-password               不配置 Redis requirepass，适合内网或已有应用未配置密码
     --requirepass PASSWORD      指定 Redis requirepass，适合新环境统一加固
 

@@ -1,4 +1,19 @@
 #!/bin/bash
+
+# 只读检测：不执行安装逻辑，不启动服务。
+if [ "${1:-}" = --check ]; then
+    root="${2:-$HOME/nginx}"
+    marker=""
+    marker=$(type -P nginx) || marker=""
+    for file in "$root"/sbin/nginx "$root"/*/sbin/nginx; do
+        if { [ -f "$file" ] && [ -s "$file" ]; } || [ -d "$file/Contents/MacOS" ]; then marker="$file"; break; fi
+    done
+    if [ -z "$marker" ]; then echo "未检测到安装 | 不适用"; exit 1; fi
+    state="无法确认"
+    if pgrep -x nginx >/dev/null 2>&1; then state="已启动（主机进程）"; elif [ "$?" = 1 ]; then state="未启动"; fi
+    printf '已安装：%s | %s\n' "$marker" "$state"
+    exit 0
+fi
 # nginx自动安装、配置
 
 # 设置更严格的错误处理

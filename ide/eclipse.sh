@@ -1,5 +1,19 @@
 #!/bin/bash
 
+# 只读检测：不执行安装逻辑，不启动服务。
+if [ "${1:-}" = --check ]; then
+    root="${2:-$HOME/eclipse}"
+    marker=""
+    marker=$(type -P eclipse) || marker=""
+    for file in "$root/eclipse" "/Applications/Eclipse.app"; do
+        if { [ -f "$file" ] && [ -s "$file" ]; } || [ -d "$file/Contents/MacOS" ]; then marker="$file"; break; fi
+    done
+    if [ -z "$marker" ]; then echo "未检测到安装 | 不适用"; exit 1; fi
+    state="工具，无需常驻"
+    printf '已安装：%s | %s\n' "$marker" "$state"
+    exit 0
+fi
+
 # Eclipse IDE 一键安装 / 诊断 / 修复 / 升级脚本
 #
 # 典型故障场景（本脚本重点修复）：

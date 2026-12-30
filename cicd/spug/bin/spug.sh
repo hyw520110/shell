@@ -1,5 +1,23 @@
 #!/bin/bash
 
+# 只读检测：不执行安装逻辑，不启动服务。
+if [ "${1:-}" = --check ]; then
+    root="${2:-$HOME/spug}"
+    marker=""
+    for file in "$root"/docker-compose.yml; do
+        if { [ -f "$file" ] && [ -s "$file" ]; } || [ -d "$file/Contents/MacOS" ]; then marker="$file"; break; fi
+    done
+    if [ -z "$marker" ]; then echo "未检测到安装 | 不适用"; exit 1; fi
+    state="无法确认（需本机 Docker 权限）"
+    if [ -f "$root/docker-compose.yml" ]; then
+        if ids=$(docker --host unix:///var/run/docker.sock ps -q --filter "label=com.docker.compose.project.working_dir=$root" 2>/dev/null); then
+            if [ -n "$ids" ]; then state="已启动（存在运行容器）"; else state="未启动"; fi
+        fi
+    fi
+    printf '已安装：%s | %s\n' "$marker" "$state"
+    exit 0
+fi
+
 # Spug 一键安装配置脚本
 # Spug 是轻量级自动化运维平台，支持主机管理、批量执行、任务计划、监控告警、CI/CD 等功能
 # 支持 Docker Compose 和主机两种安装模式

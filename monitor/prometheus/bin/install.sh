@@ -1,4 +1,19 @@
 #!/usr/bin/env bash
+
+# 只读检测：不执行安装逻辑，不启动服务。
+if [ "${1:-}" = --check ]; then
+    root="${2:-$HOME/prometheus}"
+    marker=""
+    marker=$(type -P prometheus) || marker=""
+    for file in "$root"/prometheus "$root"/bin/prometheus; do
+        if { [ -f "$file" ] && [ -s "$file" ]; } || [ -d "$file/Contents/MacOS" ]; then marker="$file"; break; fi
+    done
+    if [ -z "$marker" ]; then echo "未检测到安装 | 不适用"; exit 1; fi
+    state="无法确认"
+    if pgrep -x prometheus >/dev/null 2>&1; then state="已启动（主机进程）"; elif [ "$?" = 1 ]; then state="未启动"; fi
+    printf '已安装：%s | %s\n' "$marker" "$state"
+    exit 0
+fi
 # Prometheus一键安装配置脚本
 
 set -e

@@ -2,6 +2,26 @@
 
 > Java 开发和服务器环境的自动化安装和管理工具集合
 
+## 开发服务器巡检
+
+在仓库根目录执行。只读检测不初始化下载工具、不改配置、不启动服务，也不使用旧的安装记录。
+
+```bash
+bash java/java-env-setup.sh --check --dev-server
+bash java/java-env-setup.sh --check --apps JDK,Maven,MySQL,Redis
+bash java/java-env-setup.sh --server --check --install-parent "$HOME"
+bash database/mysql/bin/install.sh --check "$HOME/mysql"
+```
+
+交互菜单和 `--check` 调用相同的组件检测入口。工具显示“无需常驻”，服务显示“已启动”“未启动”或“无法确认”。未检测到安装不等于主机上绝对不存在：自定义路径请加 `--install-parent`，其他用户或容器中的服务需另行确认。
+只读检测只检查安装文件、进程或本机容器，不验证数据库登录、端口可用性或业务健康。主机进程检测不区分多实例。
+
+退出码：0 表示所选组件都检测到安装（允许未启动），1 表示有缺失或无法确认安装，2 表示组件名称等参数有误。
+
+确认范围后执行 `bash java/java-env-setup.sh --dev-server --jdk-version 21`。该组合只补缺，不重装已有组件，遇到残留目录提示手工核实。已有 Nacos 未启动时，先确认数据库账号和库表，再启动。不要用 `--server --auto` 代替，它会选择更多推荐组件。
+
+在 Deepin 上只补装 Redis：`bash java/java-env-setup.sh --dev-server --apps Redis --auto`。通过 APT 下载并解包到用户目录，不需要 sudo。仅监听 127.0.0.1，配置保存在 `~/redis/conf/redis.conf`（600），不注册开机自启。重启后可用 `(cd "$HOME/redis" && ./bin/redis-server ./conf/redis.conf)` 启动。
+
 ## 📋 目录说明
 
 | 目录/文件 | 说明 | 状态 |

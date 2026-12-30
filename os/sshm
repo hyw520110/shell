@@ -133,9 +133,9 @@ get_file_perm() {
     local target="$1" out=""
     if [[ ! -e "$target" ]]; then echo "000"; return; fi
     # GNU stat 优先；BSD/macOS 的 -f %Lp 放在后面，避免 GNU 下 -f 输出整段文件系统信息
-    out=$(stat -c "%a" "$target" 2>/dev/null)
+    out=$(stat -c "%a" "$target" 2>/dev/null) || out=""
     if [[ -z "$out" ]]; then
-        out=$(stat -f "%Lp" "$target" 2>/dev/null)
+        out=$(stat -f "%Lp" "$target" 2>/dev/null) || out=""
     fi
     out=${out%%$'\n'*}
     out=${out//[[:space:]]/}
@@ -146,9 +146,9 @@ get_file_perm() {
 get_file_owner() {
     local target="$1" out=""
     if [[ ! -e "$target" ]]; then echo "none"; return; fi
-    out=$(stat -c "%U" "$target" 2>/dev/null)
+    out=$(stat -c "%U" "$target" 2>/dev/null) || out=""
     if [[ -z "$out" ]]; then
-        out=$(stat -f "%Su" "$target" 2>/dev/null)
+        out=$(stat -f "%Su" "$target" 2>/dev/null) || out=""
     fi
     out=${out%%$'\n'*}
     out=${out//[[:space:]]/}
@@ -167,7 +167,7 @@ fix_file_permission() {
     current_perm=$(get_file_perm "$target")
     current_owner=$(get_file_owner "$target")
     # 读不到权限时不做任何 chmod，避免误判为 000 而破坏文件
-    if [[ -z "$current_perm" || -z "$current_owner" ]]; then
+    if [[ -z "$current_perm" || -z "$current_owner" || "$current_owner" == unknown ]]; then
         [[ "$DEBUG_MODE" == true ]] && msg "DEBUG: ${description} 无法读取权限，跳过"
         return 0
     fi
