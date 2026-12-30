@@ -22,6 +22,7 @@ CONFIG_RESOLVE_TIMEOUT=1
 TEST_LOGIN_TIMEOUT=30
 SSHM_IP_PREFIX="${SSHM_IP_PREFIX:-192.168}"  # 两段 IP 简写的默认前缀
 SSHM_PROBE_PORTS="${SSHM_PROBE_PORTS:-22 8022 2222}"  # 直连 IP 时自动探测的端口顺序
+SSHM_AUTO_ALIAS="${SSHM_AUTO_ALIAS:-1}"  # 已信任的内网主机通过免密验证后登记短主机名
 
 resolve_script_path() {
     local source="${BASH_SOURCE[0]}"
@@ -201,8 +202,10 @@ fix_permissions() {
 
     # config (600)
     [[ -f "$SSH_CONFIG_FILE" ]] && fix_file_permission "$SSH_CONFIG_FILE" "600" "~/.ssh/config"
-    # known_hosts (644)
-    [[ -f "$KNOWN_HOSTS_FILE" ]] && fix_file_permission "$KNOWN_HOSTS_FILE" "644" "~/.ssh/known_hosts"
+    # 不放宽已有的私有权限。
+    if [[ -f "$KNOWN_HOSTS_FILE" && "$(get_file_perm "$KNOWN_HOSTS_FILE")" != 600 ]]; then
+        fix_file_permission "$KNOWN_HOSTS_FILE" "644" "~/.ssh/known_hosts"
+    fi
     # authorized_keys (600)
     [[ -f "$AUTHORIZED_KEYS_FILE" ]] && fix_file_permission "$AUTHORIZED_KEYS_FILE" "600" "~/.ssh/authorized_keys"
 
@@ -507,11 +510,11 @@ normalize_ip_shorthand() {
         first="${BASH_REMATCH[1]}"
         second="${BASH_REMATCH[2]}"
         if ! is_valid_ipv4_prefix "$SSHM_IP_PREFIX"; then
-            error "SSHM_IP_PREFIX 无效: $SSHM_IP_PREFIX，应为两个 0-255 网段，例如 192.168"
+            error "SSHM_IP_PREFIX 无效: ${SSHM_IP_PREFIX}，应为两个 0-255 网段，例如 192.168"
             return 1
         fi
         if ! is_valid_ipv4_octet "$first" || ! is_valid_ipv4_octet "$second"; then
-            error "IP 简写无效: $host，每段必须是 0-255"
+            error "IP 简写无效: ${host}，每段必须是 0-255"
             return 1
         fi
         if [[ -n "$user" ]]; then
@@ -697,8 +700,73 @@ is_direct_ipv4_target() {
     is_complete_ipv4 "$host"
 }
 
-# 直连 IPv4 时自动选择 SSH 端口：优先配置中的非默认端口，否则按 SSHM_PROBE_PORTS 探测。
-# 保留 ~/.ssh/config 中的用户名和 IdentityFile；没有用户名配置时使用当前用户。
+# 只接受已知主机密钥、无需输入密码的直连。远端输出不得直接当作 SSH 配置。
+learn_lan_alias() (
+    local user=$1 host=$2 port=$3 name tmp backup resolved
+    local -a opts=(-nT -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes
+        -o UpdateHostKeys=no -o ClearAllForwardings=yes -o ForwardAgent=no -S none)
+    [[ "$SSHM_AUTO_ALIAS" == 1 ]] && is_private_ipv4 "$host" || return 0
+    [[ "$user" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ && "$port" =~ ^[0-9]+$ ]] || return 0
+    [[ -f "$SSH_CONFIG_FILE" && ! -L "$SSH_CONFIG_FILE" && -O "$SSH_CONFIG_FILE" ]] || return 0
+    # 有跳板、代理或 HostName 重定向时，不能把响应方当作该内网 IP。
+    ssh -G -p "$port" "$user@$host" 2>/dev/null | awk -v ip="$host" '
+        $1=="hostname"{h=$2}
+        ($1=="proxycommand" || $1=="proxyjump") && $2!="none"{proxy=1}
+        END {exit !(ip==h && !proxy)}
+    ' || return 0
+    name=$(ssh "${opts[@]}" -p "$port" "$user@$host" hostname 2>/dev/null) || return 0
+    name=${name%$'\r'}
+    [[ "$name" =~ ^[A-Za-z][A-Za-z0-9-]{0,62}$ && "$name" != *- ]] || return 0
+    name=$(printf '%s' "$name" | LC_ALL=C tr '[:upper:]' '[:lower:]') || return 1
+    case "$name" in localhost|localhost-*|localhost6|ip6-localhost) return 0 ;; esac
+    resolved=$(ssh -G "$name" 2>/dev/null | awk '$1=="hostname"{print $2}') || return 1
+    if awk -v key="$name" '
+        tolower($0) ~ /^[ \t]*host[ \t=]/ {
+            sub(/^[ \t]*[^ \t=]+[ \t=]+/, "")
+            for (i=1;i<=NF;i++) {gsub(/"/,"",$i);if (tolower($i)==key) found=1}
+        }
+        END {exit !found}
+    ' "$SSH_CONFIG_FILE"; then
+        [[ "$resolved" == "$host" ]] || warn "$name 已指向其他目标，不自动覆盖" >&2
+        return 0
+    fi
+    [[ "$resolved" == "$name" ]] || { warn "$name 已有连接配置，跳过写入" >&2; return 0; }
+
+    umask 077
+    tmp=$(mktemp -d "$SSH_DIR/.sshm-alias.XXXXXXXX") || return 1
+    trap 'rm -f "$tmp/original" "$tmp/config"; rmdir "$tmp"' EXIT
+    cp "$SSH_CONFIG_FILE" "$tmp/original" || return 1
+    # 保留全局选项，置于通配规则之前，不修改原 IP 配置。
+    awk -v alias="$name" -v ip="$host" -v user="$user" -v port="$port" '
+        function emit() {
+            print "Host " alias
+            print "    HostName " ip
+            print "    User " user
+            print "    Port " port
+            print "    ProxyCommand none"
+            print ""
+            added=1
+        }
+        !added && tolower($0) ~ /^[ \t]*(host|match)[ \t=]/ {emit()}
+        {print}
+        END {if (!added) emit()}
+    ' "$tmp/original" >"$tmp/config" || return 1
+    # 不使用 user@别名 或 -p 覆盖配置，必须证明别名本身解析正确。
+    ssh -F "$tmp/config" -G "$name" 2>/dev/null | awk -v ip="$host" -v u="$user" -v p="$port" '
+        $1=="hostname"{h=$2} $1=="user"{user=$2} $1=="port"{port=$2}
+        $1=="proxycommand" || $1=="proxyjump"{if ($2!="none") proxy=1}
+        END {exit !(ip==h && u==user && p==port && !proxy)}
+    ' || return 1
+    resolved=$(ssh -F "$tmp/config" "${opts[@]}" "$name" hostname 2>/dev/null) || return 1
+    [[ "$(printf '%s' "${resolved%$'\r'}" | LC_ALL=C tr '[:upper:]' '[:lower:]')" == "$name" ]] || return 1
+    backup=$(mktemp "$SSH_CONFIG_FILE.bak.XXXXXXXX") || return 1
+    cp "$tmp/original" "$backup" || return 1
+    cmp -s "$SSH_CONFIG_FILE" "$tmp/original" || { warn 'SSH 配置已被其他进程更改，取消写入' >&2; return 1; }
+    chmod 600 "$tmp/config" && mv "$tmp/config" "$SSH_CONFIG_FILE" || return 1
+    success "已验证免密登录：sshm ${name}（$user@$host:${port}）；原配置备份：$backup" >&2
+)
+
+# IPv4 优先复用配置的用户名和非默认端口，否则按 SSHM_PROBE_PORTS 探测。
 connect_direct_ipv4() {
     local target="$1"
     local host="$target" user="" configured_user configured_port port p
@@ -712,7 +780,7 @@ connect_direct_ipv4() {
 
     if ! is_complete_ipv4 "$host"; then
         if is_incomplete_numeric_host "$host"; then
-            error "不完整的 IPv4 地址: $host，请输入完整地址，例如 192.168.0.105"
+            error "不完整的 IPv4 地址: ${host}，请输入完整地址，例如 192.168.0.105"
         else
             error "无效的直连 IPv4 地址: $host"
         fi
@@ -752,11 +820,12 @@ connect_direct_ipv4() {
     fi
 
     if [[ -z "$port" ]]; then
-        error "$host 的端口均不可达（已探测: $probe_ports_text）。请确认设备在线/sshd 已启动，或用 sshm -a 配置端口后连接"
+        error "$host 的端口均不可达（已探测: ${probe_ports_text}）。请确认设备在线/sshd 已启动，或用 sshm -a 配置端口后连接"
         return 1
     fi
 
     msg "正在尝试连接 $user@$host:$port..."
+    learn_lan_alias "$user" "$host" "$port" || warn '未能验证主机别名，保留 IP 直连' >&2
     ssh -p "$port" "$user@$host"
 }
 
@@ -1364,7 +1433,7 @@ add_server() {
             fi
             echo "    IdentityFile $key_path" >> "$SSH_CONFIG_FILE"
             if ssh-copy-id -i "${key_path}.pub" "${username}@${hostname}" -p "$port" 2>/dev/null; then
-                success "公钥已复制到 $hostname，免密登录配置完成"
+                success "公钥已复制到 ${hostname}，免密登录配置完成"
             else
                 warn "公钥复制失败，请手动执行: ssh-copy-id -i ${key_path}.pub ${username}@${hostname} -p $port"
             fi
@@ -1543,6 +1612,7 @@ ${C_YELLOW}示例:${C_RESET}
   sshm scan 8022        # 只扫描 Termux 8022
   sshm scan 8022 192.168.0.0/24  # 指定网段扫描
   SSHM_IP_PREFIX=192.168 sshm 0.105
+  SSHM_AUTO_ALIAS=0 sshm 192.168.0.105  # 本次不自动登记内网主机名
   sshm -a               # 添加新服务器
   sshm -d my-server     # 删除 my-server
   sshm -e my-server     # 编辑 my-server 配置

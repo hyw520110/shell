@@ -355,6 +355,15 @@ fi
 
 # 日志目录和日志文件
 LOG_DIR="/var/log/mysql"
+# 用户模式沿用安装时生成的日志目录，首次 log 调用前必须就绪。
+if [[ -f "$INSTALL_DIR/conf/my.cnf" ]]; then
+  configured_log=$(awk -F= '/^[[:space:]]*log[-_]error[[:space:]]*=/ {sub(/^[^=]*=[[:space:]]*/, ""); sub(/[[:space:]]+$/, ""); print; exit}' "$INSTALL_DIR/conf/my.cnf")
+  if [[ "$configured_log" == /* && "$configured_log" != /dev/* ]]; then
+    LOG_DIR=$(dirname "$configured_log")
+    [[ "$LOG_DIR" != / ]] || { echo "日志目录不能是根目录" >&2; exit 1; }
+  fi
+fi
+mkdir -p "$LOG_DIR"
 LOG_FILE="$LOG_DIR/startup.log"
 # 获取操作系统类型
 OS=$(uname)
@@ -429,7 +438,7 @@ fi
 # 创建系统日志目录并设置权限
 mkdir -p "$LOG_DIR"
 # 修复日志目录权限（确保 MySQL 用户可写）
-if [ -d "$LOG_DIR" ]; then
+if [[ "$LOG_DIR" == /var/log/mysql ]]; then
   chown -R "$USR:$USR_GROUP" "$LOG_DIR" 2>/dev/null || log "警告：无法设置系统日志目录权限"
   chmod 755 "$LOG_DIR" 2>/dev/null || true
 fi
@@ -715,8 +724,7 @@ if [ -n "$log_error_path_from_config" ]; then
   
   # 强制设置日志目录权限（即使目录已存在）
   log "设置日志目录权限: $LOG_DIR_PATH -> $USR:$USR_GROUP"
-  chown -R "$USR:$USR_GROUP" "$LOG_DIR_PATH" 2>/dev/null || log "警告：无法设置日志目录所有者"
-  chmod 755 "$LOG_DIR_PATH" 2>/dev/null || log "警告：无法设置日志目录权限"
+  if [[ "$LOG_DIR_PATH" != /var/log/mysql && ! -w "$LOG_DIR_PATH" ]]; then log "请检查日志目录写入权限"; fi
 
   # 确保日志文件存在并有正确权限
   touch "$log_error_path_from_config" 2>/dev/null || log "警告：无法创建日志文件"
@@ -832,7 +840,7 @@ else
   fi
   if [ -f "$error_log" ]; then
     log "错误日志内容 ($error_log):"
-    tail -n 30 "$error_log"
+    tail -n 30 "$error_log" | grep -vi "temporary password" || true
   else
     log "错误日志不存在: $error_log"
   fi

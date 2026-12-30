@@ -23,7 +23,8 @@ fi
 DOWNLOAD_DIR=${DOWNLOAD_DIR:-"$HOME/Downloads"}
 INPUT_TIMEOUT=30
 DEFAULT_VERSION="8"
-DEFAULT_INSTALL_DIR="$HOME/mysql"
+# 默认安装到用户目录，避免 /opt 等系统保护分区（Deepin 25 等可能重启还原）
+DEFAULT_INSTALL_DIR="${MYSQL_INSTALL_DIR:-$HOME/mysql}"
 
 # 运行时变量（将在parse_arguments中初始化）
 install_dir=""
@@ -99,7 +100,10 @@ MySQL 安装脚本
                          指定版本不存在时回退到最新版本
   --log-level=LEVEL         指定日志级别 (debug, info, warn, error, 默认: info)
   --mysql-user=USER         指定MySQL用户名 (默认: root)
-  --mysql-password=PASS     指定MySQL root密码 (不指定则随机生成)
+  --mysql-password=PASS     指定密码（优先使用交互输入，避免命令行留痕）
+  --dev-access              已有 Linux 实例：授权远程开发账号，不初始化数据
+  MYSQL_DEV_HOST            远程来源 IPv4 或 %（默认交互询问且默认允许 %）；
+                            可选 MYSQL_DEV_DB、MYSQL_DEV_USER
   --enable-exporter         安装并启动 mysqld_exporter，用于采集 MySQL Server 指标
   --exporter-user=USER      mysqld_exporter MySQL账号 (默认: exporter)
   --exporter-password=PASS  mysqld_exporter MySQL密码 (不指定则自动生成)
@@ -119,14 +123,17 @@ MySQL 安装脚本
   $0 --mysql-user=admin --mysql-password=123456  # 指定用户名和密码
   $0 --mysql-password=123456 --enable-exporter    # 安装MySQL并启用 MySQL 指标采集
   $0 --version=8 --log-level=debug            # 安装MySQL 8到默认目录，使用debug级别
-  sudo $0 --install-dir /opt/mysql            # 以root权限安装到系统目录
+  sudo $0 --install-dir /opt/mysql            # （不推荐）系统目录安装；Deepin 25 的 /opt 可能重启还原
 
 注意:
+  - 默认安装目录为 $HOME/mysql（可通过 --install-dir 或 MYSQL_INSTALL_DIR 覆盖）
+  - Deepin 25 等系统 /opt 可能是受保护/overlay 分区，重启后可能还原，避免安装到 /opt
   - 如果安装到用户目录 (~ 开头)，脚本不需要 root 权限
-  - 如果安装到系统目录 (/opt, /usr 等)，需要 root 权限
+  - 如果安装到系统目录 (/opt, /usr 等)，需要 root 权限，且可能被系统保护策略影响
   - 日志目录使用 /var/log/mysql (需要root权限) 或 ~/.mysql_log
   - 下载目录可通过 DOWNLOAD_DIR 环境变量指定，默认为 ~/Downloads
-  - 如果不指定密码，将自动生成8位随机密码
+  - Linux 全新安装时显示随机密码，回车保留，输入新密码可修改
+  - 远程连接默认允许（回车确认，来源默认 %，需 SSL）；输入 n 可跳过授权
   - 升级必须通过 MYSQL_UPGRADE_PASSWORD 提供现有 root 密码；脚本不会打印密码
   - 升级会执行慢关闭并完整备份，默认等待首次数据升级 600 秒，失败时自动恢复
   - --enable-exporter 只负责启动 mysqld_exporter；接入 SkyWalking 还需运行:
@@ -221,7 +228,13 @@ safe_mkdir() {
         sudo chmod 755 "$dir"
       fi
     else
-      mkdir -p "$dir"
+      if ! mkdir -p "$dir" 2>/dev/null; then
+        if command -v sudo >/dev/null 2>&1 && sudo mkdir -p "$dir" 2>/dev/null; then
+          :
+        else
+          error "无法创建目录: ${dir}（权限不足或目录受系统保护）。建议安装到用户目录，如: ${HOME}/mysql"
+        fi
+      fi
     fi
   fi
 }
@@ -259,7 +272,7 @@ install_wget() {
     elif [[ -f /etc/redhat-release ]]; then
         yum install -y wget
     elif [[ -f /etc/debian_version ]]; then
-        apt-get update && apt-get install -y wget
+        run_mysql_pkg apt-get update && run_mysql_pkg apt-get install -y wget
     else
         error "无法自动安装 wget，请手动安装"
         return 1
@@ -862,28 +875,37 @@ download_and_extract() {
   debug "解压完成"
 }
 
+run_mysql_pkg() {
+  if [[ "$EUID" == 0 ]]; then
+    "$@"
+  elif command -v sudo >/dev/null 2>&1; then
+    sudo "$@"
+  else
+    warn "系统依赖安装需要 sudo"
+    return 1
+  fi
+}
+
 install_dependencies() {
   info "检查系统依赖..."
   if [ "$OS" == "Linux" ]; then
     if which rpm > /dev/null 2>&1 && which yum > /dev/null 2>&1; then
       if [ `rpm -qa | grep -i libaio | grep -v grep | wc -l` -eq 0 ]; then
         info "安装libaio依赖..."
-        yum install -y libaio || warn "libaio安装失败，请手动安装"
+        run_mysql_pkg yum install -y libaio || warn "libaio安装失败，请手动安装"
       else
         debug "libaio依赖已安装"
       fi
     elif which apt > /dev/null 2>&1; then
       if [ `dpkg -l | grep -i libaio1 | grep -v grep | wc -l` -eq 0 ]; then
         info "安装libaio1依赖..."
-        apt-get update && apt-get install -y libaio1 || warn "libaio1安装失败，请手动安装"
+        run_mysql_pkg apt-get update && run_mysql_pkg apt-get install -y libaio1 || warn "libaio1安装失败，请手动安装"
       else
         debug "libaio1依赖已安装"
       fi
-      if [ `dpkg -l | grep -i libncurses5 | grep -v grep | wc -l` -eq 0 ]; then
-        info "安装libncurses5依赖..."
-        apt-get install -y libncurses5 || warn "libncurses5安装失败，请手动安装"
-      else
-        debug "libncurses5依赖已安装"
+      # 仅旧版动态链接到 libncurses.so.5 时才需要兼容包。
+      if command -v ldd >/dev/null 2>&1 && ldd "$install_dir/bin/mysql" "$install_dir/bin/mysqld" 2>/dev/null | grep -E 'libncurses(w)?[.]so[.]5 .*not found' >/dev/null; then
+        run_mysql_pkg apt-get install -y libncurses5 || warn "请检查系统是否提供 libncurses5"
       fi
     else
       warn "未知的包管理器，跳过依赖安装"
@@ -1064,6 +1086,7 @@ initialize() {
   
   # 检查数据目录是否为空或不存在
   if [ ! -d "$data_dir" ] || [ -z "$(ls -A "$data_dir" 2>/dev/null)" ]; then
+    if [[ -z "$mysql_password" && ( ! -t 0 || ! -t 1 ) ]]; then error "随机密码只在交互终端显示，请使用 ssh -t 或预设密码"; fi
     info "初始化MySQL数据目录: $data_dir"
     
     # 创建数据目录并设置权限
@@ -1077,23 +1100,18 @@ initialize() {
     fi
     
     # 执行初始化
-    local init_log="$log_dir/init.log"
-    local init_cmd="$install_dir/bin/mysqld --initialize --user=$usr --basedir=$install_dir --datadir=$data_dir --console --lower-case-table-names=1 --explicit_defaults_for_timestamp=true"
-    
-    debug "执行初始化命令..."
-    if ! eval "$init_cmd" > "$init_log" 2>&1; then
-      error "MySQL初始化失败"
-      [ -f "$init_log" ] && cat "$init_log" >&2
-      exit 1
+    # 在内存中提取 mysqld 临时密码，不额外落盘。
+    set +x
+    local init_output
+    if ! init_output=$("$install_dir/bin/mysqld" --initialize --user="$usr" --basedir="$install_dir" --datadir="$data_dir" --console --lower-case-table-names=1 --explicit_defaults_for_timestamp=true 2>&1); then
+      printf '%s\n' "$init_output" | grep -vi password >&2 || true
+      error "MySQL 初始化失败"
     fi
-    
-    # 提取临时密码
-    if [ -f "$init_log" ]; then
-      pass=$(grep "password" "$init_log" | awk -F ': ' '{print $2}')
-      info "MySQL临时密码: $pass"
-      rm -f "$init_log"
-    fi
-    
+    pass=$(awk '/temporary password/ {sub(/^.*root@localhost: /,"");p=$0} END {print p}' <<< "$init_output")
+    unset init_output
+    [[ -n "$pass" ]] || error "未提取到 MySQL 临时密码，请核查初始化状态，不要清空数据目录"
+    mysql_private_notice "MySQL 初始化临时密码（只用于首次设置，非开发账号密码）：$pass"
+
     # 设置日志目录权限
     if [ $need_sudo -eq 1 ]; then
       sudo chown -R "$usr:$usr_group" "$log_dir"
@@ -1239,76 +1257,107 @@ uninstall_mysql_autostart_service() {
   fi
 }
 
+# 开发服务器：区分本机管理账号和远程开发账号。密码只向交互终端展示。
+mysql_private_notice() {
+  if [[ -t 1 ]] && ( : >/dev/tty ) 2>/dev/null; then
+    printf '%s\n' "$1" >/dev/tty
+  fi
+}
+
+mysql_dev_access() {
+  local client="$1" socket="$2" host="${MYSQL_DEV_HOST:-}" db="${MYSQL_DEV_DB:-devdb}"
+  local account="${MYSQL_DEV_USER:-devclient}" secret replacement="" confirm="" admin_pass=""
+  local allow_remote="Y"
+  if [[ -z "$host" && -t 0 && -t 1 ]]; then
+    read -rt "$INPUT_TIMEOUT" -p "是否允许远程连接并创建开发账号? [Y/n] (默认允许): " allow_remote || allow_remote="Y"
+    allow_remote="${allow_remote:-Y}"
+    if [[ "$allow_remote" == "n" || "$allow_remote" == "N" ]]; then
+      warn "已跳过远程开发账号授权。需要时可设置 MYSQL_DEV_HOST 后运行 --dev-access 配置。"
+      return 0
+    fi
+    read -rt "$INPUT_TIMEOUT" -p "允许连接的客户端 IPv4（回车允许所有来源 %）: " host || host=""
+    host="${host:-%}"
+  fi
+  if [[ -z "$host" ]]; then
+    warn "非交互环境未指定远程来源。设置 MYSQL_DEV_HOST 后运行 --dev-access 配置远程账号。"
+    return 0
+  fi
+  if [[ "$host" != "%" ]]; then
+    [[ "$host" =~ ^[0-9]{1,3}([.][0-9]{1,3}){3}$ ]] && awk -F. '{for(i=1;i<=4;i++)if($i>255 || $i~/^0[0-9]/)exit 1; if($1==0 || $1==127 || $1>=224)exit 1}' <<< "$host" || error "请指定单个有效客户端 IPv4、% 或留空使用默认 %"
+  fi
+  [[ "$db" =~ ^[a-zA-Z][a-zA-Z0-9]{0,62}$ && "$db" != mysql && "$db" != sys && "$db" != performance_schema && "$db" != information_schema ]] || error "请指定普通开发库名（字母开头，仅字母及数字）"
+  [[ "$account" =~ ^[a-z][a-z0-9_]{0,30}$ && "$account" != root ]] || error "请使用非 root 开发账号"
+  [[ -t 0 && -t 1 ]] || error "远程账号需在交互终端设置，请使用 ssh -t 登录后运行 --dev-access"
+  if [[ "${3:-}" == -p ]]; then
+    read -rs -p "第一步：请输入当前 MySQL root@localhost 密码（不是主机密码，也不是新开发账号密码）：" admin_pass || exit 1
+    printf '\n'
+    if ! MYSQL_PWD="$admin_pass" "$client" --no-defaults --protocol=socket --socket="$socket" -uroot -e 'SELECT 1' >/dev/null; then
+      error "MySQL 管理员认证失败，未创建或修改开发账号。请先核对本机 root 密码及过期状态。"
+    fi
+  else
+    admin_pass="${mysql_password:?缺少本机管理员凭据}"
+  fi
+  secret=$(openssl rand -hex 16) || return 1
+  secret+="Aa1!"
+  mysql_private_notice "远程开发账号 $account 初始随机密码：$secret"
+  if [[ -t 0 && -t 1 ]]; then
+    read -rs -t "$INPUT_TIMEOUT" -p "远程账号新密码（回车保留随机密码）：" replacement || replacement=""
+    printf '\n'
+    if [[ -n "$replacement" ]]; then
+      read -rs -p "确认远程账号新密码：" confirm || exit 1
+      printf '\n'
+      [[ "$confirm" == "$replacement" ]] || error "两次密码不一致，未创建账号"
+      [[ "$replacement" != *"'"* && "$replacement" != *'\'* && "$replacement" != *$'\r'* ]] || error "请勿使用单引号、反斜杠或回车"
+      secret="$replacement"
+    fi
+  fi
+  # 不把密码写入文件、历史记录或命令行参数。
+  MYSQL_PWD="$admin_pass" MYSQL_HISTFILE=/dev/null "$client" --no-defaults --protocol=socket --socket="$socket" -uroot <<EOF
+CREATE USER '$account'@'$host' IDENTIFIED BY '$secret' REQUIRE SSL;
+CREATE DATABASE IF NOT EXISTS \`$db\` CHARACTER SET utf8mb4;
+GRANT ALL PRIVILEGES ON \`$db\`.* TO '$account'@'$host';
+EOF
+  info "远程开发账号：$account  来源：$host  数据库：$db"
+  info "连接时启用 TLS，端口以 my.cnf 为准。远端需要监听可达地址，并按来源放行。"
+  info "该账号仅拥有 $db 库权限；Nacos 等需要自主建库的组件请使用 root 账号配置。"
+}
+
 set_root_password_and_remote() {
-	local current_pass="$pass"
-	local target_user="$mysql_user"
-	local target_password="$mysql_password"
-	
-	# 如果用户指定了密码，直接使用
-	if [ -n "$target_password" ]; then
-		info "使用预设密码设置MySQL用户 '$target_user'"
-		password="$target_password"
-	elif [ -n "$current_pass" ]; then
-		# 如果没有指定密码但有临时密码，提示用户输入
-		read -t $INPUT_TIMEOUT -p "为用户 '$target_user' 输入新密码(超时时间$INPUT_TIMEOUT 秒):" password
-		# 如未输入密码，则生成8位不包含特殊字符的随机数作为默认密码
-		[ ! -n "$password" ] && password=$(cat /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 8) && echo -en "\n密码输入超时, 生成默认密码:\033[31m $password \033[0m \n"
-	else
-		# 既没有指定密码也没有临时密码，生成随机密码
-		password=$(cat /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 8)
-		info "为用户 '$target_user' 生成随机密码: $password"
-	fi
-	
-	if [ -n "$password" ]; then
-		if [ -n "$current_pass" ]; then
-			# 使用临时密码修改
-			$install_dir/bin/mysql -uroot -p${current_pass} --connect-expired-password --socket=$install_dir/mysql.sock <<EOF
-ALTER USER '${target_user}'@'localhost' IDENTIFIED BY '$password';
-flush privileges;
-exit
+  set +x
+  local client="$install_dir/bin/mysql" socket="$install_dir/mysql.sock"
+  local supplied="$mysql_password" confirm="" escaped
+  local password=""
+  if [[ -z "$supplied" ]]; then
+    [[ -t 0 && -t 1 ]] || error "非交互安装请预先指定 MySQL 密码"
+    password=$(openssl rand -hex 16) || exit 1
+    password+="Aa1!"
+    mysql_private_notice "root@localhost 初始随机密码：$password"
+    if [[ -t 0 && -t 1 ]]; then
+      read -rs -t "$INPUT_TIMEOUT" -p "可选：输入新密码，直接回车或超时保留上述随机密码：" supplied || supplied=""
+      printf '\n'
+      if [[ -n "$supplied" ]]; then
+        read -rs -p "再次输入新密码：" confirm || exit 1
+        printf '\n'
+        [[ "$confirm" == "$supplied" ]] || error "两次输入不一致，尚未修改密码"
+      fi
+    fi
+  fi
+  password="${supplied:-$password}"
+  [[ "$password" != *$'\n'* && "$password" != *$'\r'* && "$password" != *'\'* ]] || error "密码不能包含换行或反斜杠"
+  escaped="${password//\'/\'\'}"
+  MYSQL_PWD="$pass" "$client" --no-defaults -uroot --connect-expired-password --socket="$socket" <<EOF
+ALTER USER 'root'@'localhost' IDENTIFIED BY '$escaped';
 EOF
-		else
-			# 直接设置新密码（适用于全新安装）
-			$install_dir/bin/mysql -uroot --socket=$install_dir/mysql.sock <<EOF
-ALTER USER '${target_user}'@'localhost' IDENTIFIED BY '$password';
-flush privileges;
-exit
+  MYSQL_PWD="$password" "$client" --no-defaults -uroot --socket="$socket" -e 'SELECT 1' >/dev/null || error "本机登录验证失败"
+  info "root 本机登录验证通过"
+  mysql_password="$password"
+  if [[ "$mysql_user" != root ]]; then
+    MYSQL_PWD="$password" "$client" --no-defaults -uroot --socket="$socket" <<EOF
+CREATE USER '$mysql_user'@'localhost' IDENTIFIED BY '$escaped';
+GRANT ALL PRIVILEGES ON *.* TO '$mysql_user'@'localhost';
 EOF
-		fi
-		current_pass=$password
-		info "用户 '$target_user' 密码已设置为: $password"
-	fi
-	
-	if [ -n "$current_pass" ]; then
-		# 检查MySQL版本
-		mysql_version=$($install_dir/bin/mysql -u${target_user} -p${current_pass} --socket=$install_dir/mysql.sock -e 'select version();' 2>/dev/null | grep -Eo '^[0-9]+\.[0-9]+')
-		major_version=$(echo $mysql_version | cut -d. -f1)
-		debug "MySQL版本: $mysql_version, 主版本: $major_version"
-		
-		# 配置远程访问权限
-		if [ "$major_version" = "8" ]; then
-			# MySQL 8 远程授权
-			debug "配置MySQL 8远程访问权限"
-			$install_dir/bin/mysql -u${target_user} -p${current_pass} --socket=$install_dir/mysql.sock <<EOF
-CREATE USER IF NOT EXISTS '${target_user}'@'%' IDENTIFIED BY '$current_pass';
-ALTER USER '${target_user}'@'%' IDENTIFIED BY '$current_pass';
-GRANT ALL PRIVILEGES ON *.* TO '${target_user}'@'%' WITH GRANT OPTION;
-FLUSH PRIVILEGES;
-exit
-EOF
-		else
-			# MySQL 5 远程授权
-			debug "配置MySQL 5远程访问权限"
-			$install_dir/bin/mysql -u${target_user} -p${current_pass} --socket=$install_dir/mysql.sock <<EOF
-use mysql;
-update user set host = '%' where user = '${target_user}';
-grant all privileges on *.* to '${target_user}'@'%' with grant option;
-flush privileges;
-exit
-EOF
-		fi
-		debug "远程访问权限配置完成"
-	fi
+  fi
+  mysql_dev_access "$client" "$socket"
 }
 
 # 版本解析与 Homebrew 包查找
@@ -1589,8 +1638,8 @@ parse_arguments() {
   fi
 
   # 验证用户名
-  if [[ -z "$temp_mysql_user" ]]; then
-    echo "错误: MySQL用户名不能为空" >&2
+  if [[ ! "$temp_mysql_user" =~ ^[a-zA-Z0-9_]{1,32}$ ]]; then
+    echo "错误: MySQL 用户名只允许 1～32 位字母、数字或下划线" >&2
     exit 1
   fi
 
@@ -2194,7 +2243,7 @@ install_with_brew() {
     if [ -n "$mysql_password" ]; then
         # 使用用户指定的密码
         root_password="$mysql_password"
-        info "使用用户指定密码: $root_password"
+        info "使用用户指定的密码"
     else
         # 生成随机密码
         root_password=$(generate_random_password 12)
@@ -2242,7 +2291,7 @@ install_with_brew() {
     
     # 设置 root 密码
     if set_mysql_root_password "$mysql_cmd" "$current_pass" "$root_password" "$major_version"; then
-        info "root 密码: $root_password"
+        info "root 密码已设置"
     else
         warn "密码设置可能失败，请检查日志"
     fi
@@ -2420,7 +2469,7 @@ verify_mysql_installation() {
     info ""
     info "【连接信息】"
     if [ -n "$root_pass" ]; then
-        info "  root 密码: $root_pass"
+        info "  root 密码: [已设置]"
     else
         info "  root 密码: (无密码)"
     fi
@@ -2862,4 +2911,12 @@ wait_for_mysql_ready() {
   exit 1
 }
 
+if [[ "${1:-}" == --dev-access ]]; then
+  set +x
+  [[ "$#" == 1 ]] || error "请通过 MYSQL_HOME、MYSQL_DEV_HOST、MYSQL_DEV_DB、MYSQL_DEV_USER 设置参数"
+  bin_dir="${MYSQL_HOME:-$HOME/mysql}"
+  [[ -x "$bin_dir/bin/mysql" && -S "$bin_dir/mysql.sock" ]] || error "请先确认 MySQL 正在运行及 MYSQL_HOME 正确"
+  mysql_dev_access "$bin_dir/bin/mysql" "$bin_dir/mysql.sock" -p
+  exit 0
+fi
 main "$@"

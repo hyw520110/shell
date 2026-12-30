@@ -93,6 +93,8 @@ HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-60}"
 FAIL_FAST="${FAIL_FAST:-}"
 PERFORM_ROLLBACK="${PERFORM_ROLLBACK:-false}"
 ROLLBACK_ONLY=false
+LIST_BACKUPS=false
+BACKUP_VERSION=""
 FORCE_DEPLOYMENT="${FORCE_DEPLOYMENT:-false}"
 FORCE_BUILD="${FORCE_BUILD:-false}"
 ARTIFACT_INPUT=false
@@ -137,8 +139,12 @@ show_help() {
   -P, --profile <环境>     Maven 部署环境/Profile (dev, test, prod)。默认: dev。
   -j, --jvm <参数>         指定JVM参数。
   --fail-fast             首个服务部署失败时立即终止；默认 dev 关闭，test/staging/prod 开启。
-  --rollback              部署失败时自动回滚到上一个版本。
-  --rollback-only         手动恢复一个服务的最新备份，必须指定 --services。
+  --rollback              更新前校验旧版，启动失败时只恢复本次备份；首次部署无旧版可恢复。
+                          旧目录损坏时整批拒绝停服；确认要修复可去掉 --rollback 重发。
+  --list-backups          在目标机列出一个服务的备份时间、应用 JAR 和清单状态，不校验文件内容。
+  --rollback-only         在目标机恢复一个服务的最新备份，清单或文件异常时拒绝停服。
+  --version <时间戳>      仅用于 --rollback-only，精确指定备份，不自动改选其他版本。
+                          例如 ./deploy.sh --rollback-only -n apps --version 20261229194046
   --backup-dir <目录>      指定备份目录，远程部署时传递给目标机。
   --keep-backups <数量>    保留的备份数量 (默认: 5)。
   --dry-run-cleanup       仅显示备份清理信息而不实际删除。
@@ -438,6 +444,18 @@ safe_remove_tree() {
     rmdir "$target" 2>/dev/null || true
 }
 
+# 新备份只含程序和配置。旧备份可能带运行目录，只在目标完全不存在时补回。
+sync_backup_files() {
+    local src=$1 dest=$2 runtime excludes=()
+    for runtime in logs data; do
+        if [ -e "$dest/$runtime" ] || [ -L "$dest/$runtime" ] ||
+           [ ! -d "$src/$runtime" ] || [ -L "$src/$runtime" ]; then
+            excludes+=("--exclude=/$runtime")
+        fi
+    done
+    rsync -ac --delete "${excludes[@]}" "$src/" "$dest/"
+}
+
 restore_backup_snapshot() {
     local service_name=$1
     local deploy_dir=$2
@@ -450,7 +468,7 @@ restore_backup_snapshot() {
     fi
 
     mkdir -p "$deploy_dir"
-    if ! rsync -a --delete "$backup_dir"/ "$deploy_dir"/; then
+    if ! sync_backup_files "$backup_dir" "$deploy_dir"; then
         log_warn "恢复 $service_name 的备份目录失败: $backup_dir -> $deploy_dir"
         return 1
     fi
@@ -676,12 +694,35 @@ check_service_health() {
 
 
 service_is_running() {
-    local dir="${DEPLOY_BASE_DIR}/$1"
-    dir=$(cd "$dir" 2>/dev/null && pwd -P) || return 1
-    ps -ww -axo stat=,args= | awk -v path="$dir/" '
+    local dir="${DEPLOY_BASE_DIR}/$1" state
+    if [ ! -d "$dir" ]; then
+        [ ! -e "$dir" ] && [ ! -L "$dir" ] && [ -x "$DEPLOY_BASE_DIR" ] || return 2
+        return 1
+    fi
+    dir=$(cd "$dir" 2>/dev/null && pwd -P) || return 2
+    state=$(ps -ww -axo stat=,args= | awk -v path="$dir/" '
         $1 !~ /Z/ && $2 ~ /(^|\/)java$/ && index($0," -jar " path) { found=1 }
-        END { exit !found }
-    '
+        END { if (NR) print found ? "running" : "stopped" }
+    ') || return 2
+    case "$state" in running) return 0 ;; stopped) return 1 ;; *) return 2 ;; esac
+}
+
+# 只有明确确认进程不存在才允许替换；停服失败不追加强杀。
+stop_before_replace() {
+    local name=$1 dir="$DEPLOY_BASE_DIR/$1" rc
+    if [ -e "$dir/$RUNTIME_BIN/stop.sh" ] || [ -L "$dir/$RUNTIME_BIN/stop.sh" ]; then
+        if ! (cd "$dir" && "./$RUNTIME_BIN/stop.sh" --app-name "$name" --base-dir "$dir" >/dev/null 2>&1); then
+            log_error "$name 停止脚本执行失败，拒绝替换服务目录"
+            return 1
+        fi
+    fi
+    if service_is_running "$name"; then
+        log_error "$name 进程仍在运行，拒绝替换服务目录"
+        return 1
+    else
+        rc=$?
+        [ "$rc" = 1 ] || { log_error "$name 无法确认进程状态，拒绝替换服务目录"; return 1; }
+    fi
 }
 
 kill_process_tree() {
@@ -748,34 +789,90 @@ run_start_script_with_timeout() {
     return "$status"
 }
 
+# 列表和手动回退共用同一套时间戳目录规则；不跟随链接，不扫描应用内容。
+backup_versions() {
+    local root=$1 path id
+    [ ! -L "$root" ] || { log_error "服务备份目录不能是软链接: $root"; return 1; }
+    [ -e "$root" ] || return 0
+    [ -d "$root" ] && [ -r "$root" ] && [ -x "$root" ] || { log_error "无法读取备份目录: $root"; return 1; }
+    for path in "$root"/*; do
+        id=${path##*/}
+        [[ "$id" =~ ^[0-9]{14}$ ]] || continue
+        printf '%s\n' "$id"
+    done | LC_ALL=C sort -r
+}
+
+list_service_backups() {
+    local name=$1 root versions id dir jar label receipt
+    root="${CUSTOM_BACKUP_DIR:-${DEPLOY_BASE_DIR%/*}/backup}/$name"
+    versions=$(backup_versions "$root") || return 1
+    [ -n "$versions" ] || { log_info "$name 暂无备份"; return 0; }
+    printf '%s\n' "$name 备份版本（从新到旧，恢复时完整校验）"
+    while IFS= read -r id; do
+        dir="$root/$id"
+        label=未知
+        receipt=缺失
+        if [ -L "$dir" ] || [ ! -d "$dir" ] || [ ! -x "$dir" ]; then
+            receipt=目录无效
+        else
+            if [ ! -L "$dir/.deploy.files" ] && [ -f "$dir/.deploy.files" ] && [ -s "$dir/.deploy.files" ]; then receipt=存在; fi
+            if [ ! -L "$dir/$RUNTIME_LIB" ]; then
+                for jar in "$dir/$RUNTIME_LIB/$name.jar" "$dir/$RUNTIME_LIB/$name-"*.jar; do
+                    [ -f "$jar" ] && [ ! -L "$jar" ] || continue
+                    if [ "$label" != 未知 ]; then label=多个匹配; break; fi
+                    label=${jar##*/}
+                    label=${label//[[:cntrl:]]/?}
+                done
+            fi
+        fi
+        printf '%s  %s-%s-%s %s:%s:%s  JAR: %s  清单: %s\n' "$id" "${id:0:4}" "${id:4:2}" "${id:6:2}" "${id:8:2}" "${id:10:2}" "${id:12:2}" "$label" "$receipt"
+    done <<< "$versions"
+}
+
 # 部署失败回退函数
 rollback_to_backup() {
     local service_name=$1 deploy_base_dir=$2
     local backup_base_dir="${DEPLOY_BASE_DIR%/*}/backup"
     [ -n "$CUSTOM_BACKUP_DIR" ] && backup_base_dir="$CUSTOM_BACKUP_DIR"
 
-    # 查找最新备份
-    local latest_backup_dir=$(find "${backup_base_dir}/${service_name}" -maxdepth 1 -mindepth 1 -type d 2>/dev/null | sort -r | head -n1)
+    # 自动回滚只允许使用本次快照；只有手动回滚才按时间选择最新版本。
+    local latest_backup_dir=${3-}
+    if [ "$#" -lt 3 ]; then
+        local root="$backup_base_dir/$service_name" id=$BACKUP_VERSION versions
+        [ ! -L "$root" ] || { log_error "服务备份目录不能是软链接: $root"; return 1; }
+        if [ -z "$id" ]; then
+            versions=$(backup_versions "$root") || return 1
+            id=${versions%%$'\n'*}
+        fi
+        if [ -n "$id" ]; then latest_backup_dir="$root/$id"; fi
+    fi
 
     if [ -z "$latest_backup_dir" ] || [ ! -d "$latest_backup_dir" ]; then
-        log_error "未找到服务 $service_name 的备份版本，无法执行回退操作"
+        log_error "未找到服务 $service_name 的备份版本 ${BACKUP_VERSION:-最新}，无法执行回退操作"
         return 1
     fi
 
     local deploy_dir="${deploy_base_dir}/${service_name}"
     validate_deploy_directory "$deploy_dir" >/dev/null || return 1
 
-    log_info "开始回退服务 $service_name 到备份版本: $latest_backup_dir"
-
-    # 停止可能还在运行的当前服务
-    if [ -f "${deploy_dir}/${RUNTIME_BIN}/stop.sh" ]; then
-        (cd "$deploy_dir" && ./${RUNTIME_BIN}/stop.sh --app-name "$service_name" --base-dir "$deploy_dir" &>/dev/null) || log_info "尝试停止当前服务"
+    # 备份可能来自已被手工改动的运行目录；验证前不得执行停止脚本或覆盖文件。
+    if ! verify_install_tree "$latest_backup_dir" "$service_name"; then
+        log_error "$service_name 备份缺少有效清单或文件不一致，拒绝回退: $latest_backup_dir"
+        return 1
     fi
 
+    log_info "开始回退服务 $service_name 到备份版本: $latest_backup_dir"
+
+    stop_before_replace "$service_name" || return 1
+
     # 恢复备份到部署目录，使用 --delete 镜像同步，避免直接删除部署目录。
-    mkdir -p "$deploy_dir"
-    if ! rsync -a --delete "$latest_backup_dir"/ "$deploy_dir"/; then
+    mkdir -p "$deploy_dir" || return 1
+    if ! sync_backup_files "$latest_backup_dir" "$deploy_dir"; then
         log_error "恢复备份失败"
+        return 1
+    fi
+    if ! cmp -s "$latest_backup_dir/.deploy.files" "$deploy_dir/.deploy.files" || ! verify_install_tree "$deploy_dir"; then
+        log_error "$service_name 恢复后文件校验失败，拒绝启动"
         return 1
     fi
 
@@ -830,21 +927,37 @@ deploy_service() (
     local start=$(get_now_ms); local bk_root="${DEPLOY_BASE_DIR%/*}/backup/${name}"
     [ -n "$CUSTOM_BACKUP_DIR" ] && bk_root="$CUSTOM_BACKUP_DIR/${name}"
 
-    if [ -f "${dir}/${RUNTIME_BIN}/stop.sh" ]; then
-        log_debug "正在尝试优雅停止 $name..."
-        if ! "${dir}/${RUNTIME_BIN}/stop.sh" --app-name "$name" --base-dir "$dir" >/dev/null 2>&1; then
-            log_warn "停止超时，正在强制停止..."
-            if ! "${dir}/${RUNTIME_BIN}/stop.sh" --app-name "$name" --base-dir "$dir" -f >/dev/null 2>&1; then
-                log_error "无法停止 ${name}，拒绝替换正在使用的服务目录"
-                return 1
-            fi
+    local bk_d="${bk_root}/$(date +%Y%m%d%H%M%S)" snapshot="" real_root real_dir
+    if [ -d "$dir" ] && should_backup_service && [ "$DRY_RUN_CLEANUP" != true ]; then
+        real_root=$(deploy_real_path "$bk_root") || return 1
+        real_dir=$(deploy_real_path "$dir") || return 1
+        case "$real_root/" in "$real_dir/"*) log_error "$name 备份目录不能位于应用目录内"; return 1 ;; esac
+        if [ -e "$bk_d" ] || [ -L "$bk_d" ] || ! mkdir -p "$bk_root"; then
+            log_error "$name 无法创建独立备份目录，拒绝停服: $bk_d"
+            return 1
+        fi
+        # 不移动整个运行目录。先写隐藏快照，复制失败时旧服务仍在运行。
+        snapshot=$(mktemp -d "$bk_root/.snapshot.XXXXXXXX") || return 1
+        if ! rsync -a --exclude=/logs --exclude=/data --exclude="/$name.pid" "$dir/" "$snapshot/" ||
+           { [ "$PERFORM_ROLLBACK" = true ] && ! verify_install_tree "$snapshot" "$name"; } ||
+           ! touch "$snapshot"; then
+            log_error "$name 备份复制或校验失败，拒绝停服"
+            safe_remove_tree "$snapshot" || true
+            return 1
         fi
     fi
+    if ! stop_before_replace "$name"; then
+        if [ -n "$snapshot" ]; then safe_remove_tree "$snapshot" || true; fi
+        return 1
+    fi
     if [ -d "$dir" ]; then
-        local bk_d="${bk_root}/$(date +%Y%m%d%H%M%S)"
         if should_backup_service; then
             if [ "$DRY_RUN_CLEANUP" = "true" ]; then log_info "[试运行] 备份目录: $dir -> $bk_d"
-            else mkdir -p "$(dirname "$bk_d")" && mv "$dir" "$bk_d"
+            else
+                if [ -z "$snapshot" ] || [ -e "$bk_d" ] || [ -L "$bk_d" ] || ! mv "$snapshot" "$bk_d"; then
+                    log_error "$name 备份失败，停止更新"
+                    return 1
+                fi
                 prod_backup_dir="$bk_d"
                 while IFS= read -r old_backup_dir; do
                     safe_remove_tree "$old_backup_dir" || true
@@ -863,7 +976,7 @@ deploy_service() (
     fi
     # 远端增量、整包和本地安装都可能遇到大小和时间相同、内容不同的文件。
     log_debug "本地同步: rsync -ac --delete ${staging_dir}/ -> ${dir}/"
-    if ! rsync -ac --delete --exclude=/logs/ --exclude=/data/ "$staging_dir"/ "$dir"/; then
+    if ! rsync -ac --delete --exclude=/logs --exclude=/data "$staging_dir"/ "$dir"/; then
         log_error "同步部署目录失败: $staging_dir -> $dir"
         restore_backup_snapshot "$name" "$dir" "$prod_backup_dir" || true
         safe_remove_tree "$staging_dir" || true
@@ -877,9 +990,9 @@ deploy_service() (
             safe_remove_tree "$staging_dir" || true
             log_warn "开发模式部署启动失败，不执行回退"
             return 1
-        elif [ "$PERFORM_ROLLBACK" = "true" ]; then
+        elif [ "$PERFORM_ROLLBACK" = "true" ] && [ -n "$prod_backup_dir" ]; then
             log_warn "正在尝试回退 $name..."
-            if ! rollback_to_backup "$name" "$DEPLOY_BASE_DIR"; then
+            if ! rollback_to_backup "$name" "$DEPLOY_BASE_DIR" "$prod_backup_dir"; then
                 log_error "$name 回滚失败"
                 log_info "$name 部署失败且回滚失败，请手动处理"
                 return 1
@@ -942,7 +1055,7 @@ install_file_list() (
     bad=$(find . \( -path ./logs -o -path ./data \) -prune -o ! -type d ! -type f -print -quit) || return 1
     [ -z "$bad" ] || return 1
     find . \( -path ./logs -o -path ./data \) -prune -o \
-        -type f ! -path './.env' ! -path './.deploy.files' ! -path "./${PWD##*/}.pid" \
+        -type f ! -path './.env' ! -path './.deploy.files' ! -path "./${1:-${PWD##*/}}.pid" \
         -exec $HASH_CMD {} + | sort
 )
 
@@ -953,17 +1066,22 @@ write_install_receipt() (
     [ -s .deploy.files ]
 )
 
-verify_install_receipt() (
+verify_install_receipt() {
+    [ -d "$1" ] && [ ! -L "$1" ] && [ -f "$1/.deploy.files" ] && [ ! -L "$1/.deploy.files" ] || return 1
+    [ -n "$2" ] && [ "$(calculate_file_hash "$1/.deploy.files")" = "$2" ] || return 1
+    verify_install_tree "$1"
+}
+
+verify_install_tree() (
     [ -d "$1" ] && [ ! -L "$1" ] || return 1
     cd "$1" || return 1
-    [ -f .deploy.files ] && [ ! -L .deploy.files ] && [ -n "$2" ] || return 1
-    [ "$(calculate_file_hash .deploy.files)" = "$2" ] || return 1
+    [ -s .deploy.files ] && [ ! -L .deploy.files ] || return 1
     local script
     for script in "$RUNTIME_BIN"/*.sh; do
         [ -f "$script" ] && [ -x "$script" ] || return 1
     done
     # 仅用 -c 检查旧清单会漏掉多出来的文件。重新列出文件，不再额外逐个读第二遍。
-    install_file_list | cmp -s - .deploy.files
+    install_file_list "${2:-}" | cmp -s - .deploy.files
 )
 
 # 在整批预检期间准备待更新的部署包，执行阶段只使用已校验的暂存目录。
@@ -1014,9 +1132,7 @@ validate_staged_service() {
 restart_with_config() (
     local name=$1 dir="$DEPLOY_BASE_DIR/$1"
     [ ! -L "$dir/.env" ] || return 1
-    if service_is_running "$name"; then
-        "$dir/${RUNTIME_BIN}/stop.sh" --app-name "$name" --base-dir "$dir" || return 1
-    fi
+    stop_before_replace "$name" || return 1
     update_application_env "$dir" || return 1
     run_start_script_with_timeout "$name" "$dir" "$STARTUP_TIMEOUT" && check_service_health "$name"
 )
@@ -1045,7 +1161,7 @@ deployment_context_hash() {
 
 # 在首个服务停机前，逐一核对整批部署包、脚本、可用空间和目标权限。
 preflight_deployment() {
-    local name pkg dir helper info required=0 available size backup seen=" " package_sha checkfile
+    local name pkg dir helper info required=0 available size backup seen=" " package_sha checkfile prior_receipt
     local context content unchanged decision installed support_hash verify_begin
     [ "$#" -gt 0 ] || { log_error '发布列表为空'; return 1; }
     mkdir -p "$DEPLOY_BASE_DIR" || return 1
@@ -1106,6 +1222,17 @@ preflight_deployment() {
         fi
         plan_release "$name" "$pkg" "$REMOTE_MANIFEST_PATH" "$package_sha" || return 1
         if [ "$unchanged" = false ]; then
+            if [ "$PERFORM_ROLLBACK" = true ]; then
+                if [ ! -d "$dir" ]; then
+                    log_warn "$name 首次部署没有旧版，启动失败时无法自动回滚"
+                else
+                    prior_receipt=$(service_receipt_hash "$REMOTE_MANIFEST_PATH" "$name") || return 1
+                    if ! verify_install_receipt "$dir" "$prior_receipt"; then
+                        log_error "$name 旧版发布记录缺失、重复或文件校验失败，无法保证回滚。请核对文件；确认修复时去掉 --rollback 重发"
+                        return 1
+                    fi
+                fi
+            fi
             if [ -n "$archive_name" ]; then
                 # 先检查整棵目录，包含 .env 和新增文件，不让旧依赖混入新版本。
                 local tree="$GZ_FILE_DIR/.trees/$name"
@@ -1130,6 +1257,11 @@ preflight_deployment() {
     available=$(df -Pk "$DEPLOY_BASE_DIR" | awk 'END {print $4}') || return 1
     [[ "$available" =~ ^[0-9]+$ && "$available" -ge "$required" ]] || { log_error "部署空间不足，预计至少需要 ${required} KiB"; return 1; }
     log_debug "部署前检查通过: $# 个服务，预估空间 ${required} KiB"
+}
+
+service_receipt_hash() {
+    [ -f "$1" ] || return 0
+    awk -v svc="$2" '$3 == svc {n++; if ($5=="receipt-v1") hash=$6} END {if (n==1) print hash}' "$1"
 }
 
 # 预览和执行都只读成功清单；执行阶段在服务锁内重算，不信任预览结果。
@@ -1227,7 +1359,7 @@ execute_deployment_plan() {
             else
                 ((succ+=1)); updated_services+=("$s")
                 context=$(deployment_context_hash "$s") || return 1
-                awk -v name="$pn" -v service="$s" '!($2 == name && ($3 == service || $3 == ""))' "$new_m" > "$new_m.next" || return 1
+                awk -v name="$pn" -v service="$s" '!($3 == service || ($2 == name && $3 == ""))' "$new_m" > "$new_m.next" || return 1
                 support_hash=$(deployment_context_hash "$s" support) || return 1
                 if [ "$unchanged" != restart ]; then installed=$(calculate_file_hash "$dir/.deploy.files") || return 1; fi
                 [ -n "$installed" ] || return 1
@@ -1241,7 +1373,7 @@ execute_deployment_plan() {
             if [ -f "$DEPLOY_BASE_DIR/.deploy-locks/$s/restored" ]; then
                 restored_services+=("$s")
                 # 新旧包名可能因版本号或压缩格式不同，按服务查找唯一的旧记录。
-                previous_receipt=$(awk -v svc="$s" '$3 == svc {n++; if ($5=="receipt-v1") hash=$6} END {if (n==1) print hash}' "$new_m") || return 1
+                previous_receipt=$(service_receipt_hash "$new_m" "$s") || return 1
                 if [ -n "$previous_receipt" ] && verify_install_receipt "$dir" "$previous_receipt"; then
                     keep_previous=true
                 else
@@ -1647,6 +1779,10 @@ parse_args() {
             -j|--jvm) CUSTOM_JVM_OPTS="$2"; shift 2 ;;
             --fail-fast) FAIL_FAST=true; shift ;;
             --rollback) PERFORM_ROLLBACK=true; shift ;;
+            --list-backups) LIST_BACKUPS=true; shift ;;
+            --version)
+                [[ -z "$BACKUP_VERSION" && "${2:-}" =~ ^[0-9]{14}$ ]] || die '--version 需要唯一的 14 位备份时间戳'
+                BACKUP_VERSION=$2; shift 2 ;;
             --rollback-only) ROLLBACK_ONLY=true; shift ;;
             --backup-dir) CUSTOM_BACKUP_DIR="$2"; shift 2 ;;
             --keep-backups) KEEP_BACKUPS="$2"; shift 2 ;;
@@ -1813,6 +1949,13 @@ check_remote_hosts() {
 
 main() {
     parse_args "$@"
+    [ -z "$BACKUP_VERSION" ] || [ "$ROLLBACK_ONLY" = true ] || die '--version 只能与 --rollback-only 一起使用'
+    if [ "$LIST_BACKUPS" = true ] || [ "$ROLLBACK_ONLY" = true ]; then
+        [ "$LIST_BACKUPS" != "$ROLLBACK_ONLY" ] || die '--list-backups 与 --rollback-only 不能同时使用'
+        [[ "$SERVICE_NAMES" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || die '备份操作需要 -n 或 -s 指定一个合法服务名'
+        [ -z "$REMOTES_STR" ] && [ "$ARTIFACT_INPUT" != true ] && [ "$CHECK_REMOTE" != true ] && [ "$PERFORM_ROLLBACK" != true ] ||
+            die '备份操作请在目标机执行，不接受远程、部署包、远程检查或自动回滚选项'
+    fi
     case "$DEPLOY_TMP_DIR" in
         '~/'*) REMOTE_TMP_ROOT=${DEPLOY_TMP_DIR#'~/'} ;;
         "$HOME/"*) REMOTE_TMP_ROOT=${DEPLOY_TMP_DIR#"$HOME/"} ;;
@@ -1851,6 +1994,7 @@ main() {
         DEPLOY_BASE_DIR=$(validate_deploy_directory "$DEPLOY_BASE_DIR") || return 1
         if [ -n "$CUSTOM_BACKUP_DIR" ]; then CUSTOM_BACKUP_DIR=$(validate_deploy_directory "$CUSTOM_BACKUP_DIR") || return 1; fi
     fi
+    if [ "$LIST_BACKUPS" = true ]; then list_service_backups "$SERVICE_NAMES"; return $?; fi
     GZ_FILE_DIR=$(validate_deploy_directory "$GZ_FILE_DIR") || return 1
     REMOTE_MANIFEST_PATH="${DEPLOY_BASE_DIR}/.deploy.manifest"
     [[ "$HEALTH_TIMEOUT" =~ ^[1-9][0-9]*$ && ${#HEALTH_TIMEOUT} -le 6 ]] || die '--health-timeout 必须为正整数（最多六位）'
@@ -1874,14 +2018,18 @@ main() {
         [ -n "$(find_support_file start.sh)" ] || die 'JAR 发布需要配套 start.sh'
     fi
     apply_deploy_failure_policy
+    if [ "$ROLLBACK_ONLY" = true ] && [ "$DRY_RUN" = true ]; then
+        printf '手动回滚: %s，备份版本: %s，部署目录: %s\n' "$SERVICE_NAMES" "${BACKUP_VERSION:-最新}" "$DEPLOY_BASE_DIR"
+        return 0
+    fi
     if [ "$DRY_RUN" = true ]; then
         local preview_rows
         preview_rows=$(discover_service_rows) || return 1
         select_deployment_services "$preview_rows" || return 1
         if [ "$IS_DEV_MODE" = true ] && ! should_backup_service; then printf '开发策略: 不备份，不自动回滚\n'; fi
-        if [ "$ROLLBACK_ONLY" = true ] || [ "$ARTIFACT_INPUT" = true ] || [ "$IS_REMOTE_EXECUTION" = true ]; then
+        if [ "$ARTIFACT_INPUT" = true ] || [ "$IS_REMOTE_EXECUTION" = true ]; then
             printf '构建: 使用已有部署包或备份\n'
-            if [ "$ARTIFACT_INPUT" = true ] && [ "$ROLLBACK_ONLY" != true ] && [ -z "$REMOTES_STR" ]; then
+            if [ "$ARTIFACT_INPUT" = true ] && [ -z "$REMOTES_STR" ]; then
                 local app archive decision unchanged content installed support_hash
                 local candidates=()
                 IFS=',' read -r -a candidates <<< "$ORDERED_SERVICE_LIST"
@@ -1911,9 +2059,9 @@ main() {
         fi
     fi
     if [ "$ROLLBACK_ONLY" = true ]; then
-        check_command rsync awk
-        [[ "$SERVICE_NAMES" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ && "$SERVICE_NAMES" != '.' && "$SERVICE_NAMES" != '..' ]] || die '--rollback-only 需要 --services 指定一个合法服务名'
-        [ -z "$REMOTES_STR" ] && [ -z "$JAR_FILE" ] || die '--rollback-only 在目标服务器执行，不接受 --remotes 或 --jar'
+        check_command rsync awk cmp find sort ps "${HASH_CMD%% *}"
+        # 从留存备份重建整个部署目录时，锁目录的父路径可能已经不存在。
+        mkdir -p "$DEPLOY_BASE_DIR" || return 1
         trap release_service_locks EXIT
         acquire_service_lock "$DEPLOY_BASE_DIR/.manifest" || return 1
         acquire_service_lock "$DEPLOY_BASE_DIR/$SERVICE_NAMES" || return 1

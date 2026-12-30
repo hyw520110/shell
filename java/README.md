@@ -14,6 +14,10 @@
 
 ## 🚀 快速开始
 
+开发和服务器安装均会先准备 envs、adl、ip.sh。优先复用 PATH 中的 adl；缺失时仅在仓库内查找唯一可执行的 adl，并配置用户命令链接。工具移动后重跑可修复失效链接。缺少 aria2c 时尝试 adl --install。安装子脚本继承 PATH，无需重新登录。卸载不初始化下载依赖。
+
+验证：新终端执行 `command -v envs adl ip.sh aria2c` 和 `adl --help`。
+
 ### 一键安装 Java 开发环境
 
 ```bash

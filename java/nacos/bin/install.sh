@@ -1149,6 +1149,13 @@ ensure_nacos_mysql_database() {
         echo "错误：创建数据库失败，请检查 MySQL 地址、账号密码和权限: $mysql_host:$mysql_port"
         echo "       MySQL 用户: $mysql_user"
         echo "       MySQL 错误: $create_err"
+        if [[ "$create_err" == *"Access denied"* ]]; then
+            echo "提示：Nacos 初始化需要 CREATE DATABASE 及 $db_name.* 全部权限。"
+            if [ "$mysql_user" != "root" ]; then
+                echo "      若使用 database/mysql/bin/install.sh 创建的 devclient 账号，该账号仅有 devdb.* 权限且要求 SSL；"
+                echo "      请改用 root 账号（MySQL 安装时输出的 root 初始密码），或先为该账号授权并启用 SSL。"
+            fi
+        fi
         return 1
     fi
 
@@ -1248,7 +1255,7 @@ check_mysql_connection() {
     
     # 使用nc命令检查端口连通性
     if command -v nc >/dev/null 2>&1; then
-        if nc -z "$mysql_host" "$mysql_port" 2>/dev/null; then
+        if nc -z -w 5 "$mysql_host" "$mysql_port" 2>/dev/null; then
             return 0
         else
             return 1
@@ -1261,11 +1268,11 @@ check_mysql_connection() {
             return 1
         fi
     else
-        # 如果没有nc或telnet，则尝试ping主机
-        if ping -c 1 "$mysql_host" >/dev/null 2>&1; then
-            return 0
+        if command -v timeout >/dev/null 2>&1; then
+            timeout 5 bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$mysql_host" "$mysql_port" 2>/dev/null
         else
-            return 1
+            echo "未找到端口检测工具，将由 MySQL 客户端验证连接" >&2
+            return 0
         fi
     fi
 }
@@ -1318,11 +1325,7 @@ else
         echo "错误：找不到配置文件 $conf_file " && exit 1
     fi
 
-    # 配置数据库
-    echo "--- 开始配置数据库 ---"
-    update_config_value "$conf_file" "spring.sql.init.platform" "mysql"
-    update_config_value "$conf_file" "spring.datasource.platform" "mysql"
-    update_config_value "$conf_file" "db.num" "1"
+    chmod 600 "$conf_file"
 fi
 
 
@@ -1336,6 +1339,7 @@ if [ "$INSTALL_MODE" != "docker" ]; then
         DB_URL=$(grep "^#[[:space:]]*db.url.0=" "$conf_file" | head -n 1 | cut -d'=' -f2-)
     fi
     # 从URL中提取主机和端口，仅提取//和第一个?之间的内容
+    requested_host="$MYSQL_HOST" requested_port="$MYSQL_PORT"
     MYSQL_HOST="127.0.0.1"
     MYSQL_PORT="3306"
     HOST_AND_PORT=""
@@ -1355,7 +1359,12 @@ if [ "$INSTALL_MODE" != "docker" ]; then
             fi
         fi
     fi
-    # echo "$MYSQL_HOST:$MYSQL_PORT"
+    MYSQL_HOST="${requested_host:-$MYSQL_HOST}"
+    MYSQL_PORT="${requested_port:-$MYSQL_PORT}"
+    if ! check_mysql_connection "$MYSQL_HOST" "$MYSQL_PORT"; then
+        echo "错误：MySQL $MYSQL_HOST:$MYSQL_PORT 无法连接，请先启动数据库，再重试 Nacos。" >&2
+        exit 1
+    fi
     # 非交互模式下要求通过参数或环境变量传入 MySQL 信息
     if ! has_tty; then
         if [ -z "$MYSQL_HOST" ] || [ -z "$MYSQL_PORT" ] || [ -z "$MYSQL_USER" ] || [ -z "$MYSQL_PASSWORD" ]; then
@@ -1368,48 +1377,7 @@ if [ "$INSTALL_MODE" != "docker" ]; then
         fi
     fi
 
-    # 如果配置文件中的连接信息不可达，则提示用户输入
-    if [ -n "$MYSQL_HOST" ] && [ -n "$MYSQL_PORT" ]; then
-        # 使用命令行/环境变量传入的值
-        NEW_DB_URL=$(normalize_nacos_mysql_url "$DB_URL" "$MYSQL_HOST" "$MYSQL_PORT")
-        update_config_value "$conf_file" "db.url.0" "$NEW_DB_URL"
-    else
-        if [ -n "$DB_URL" ]; then
-            if ! check_mysql_connection "$MYSQL_HOST" "$MYSQL_PORT"; then
-                echo "配置文件中的MySQL连接 ($MYSQL_HOST:$MYSQL_PORT) 不可达"
-                if has_tty; then
-                    input_host=""
-                    input_port=""
-                    read -p "请输入 MySQL 服务器主机名/IP (默认为: $MYSQL_HOST): " input_host
-                    MYSQL_HOST="${input_host:-$MYSQL_HOST}"
-                    read -p "请输入 MySQL 服务器端口 (默认为: $MYSQL_PORT): " input_port
-                    MYSQL_PORT="${input_port:-$MYSQL_PORT}"
-                else
-                    echo "错误：无法在非交互模式下获取 MySQL 连接信息"
-                    exit 1
-                fi
-            else
-                echo "配置文件中的MySQL连接 ($MYSQL_HOST:$MYSQL_PORT) 可达"
-            fi
-        else
-            echo "未在配置文件中找到有效的MySQL连接信息"
-            if has_tty; then
-                input_host=""
-                input_port=""
-                read -p "请输入 MySQL 服务器主机名/IP (默认为: 127.0.0.1): " input_host
-                MYSQL_HOST="${input_host:-127.0.0.1}"
-                read -p "请输入 MySQL 服务器端口 (默认为: 3306): " input_port
-                MYSQL_PORT="${input_port:-3306}"
-            else
-                MYSQL_HOST="${MYSQL_HOST:-127.0.0.1}"
-                MYSQL_PORT="${MYSQL_PORT:-3306}"
-            fi
-        fi
-        NEW_DB_URL=$(normalize_nacos_mysql_url "$DB_URL" "$MYSQL_HOST" "$MYSQL_PORT")
-        update_config_value "$conf_file" "db.url.0" "$NEW_DB_URL"
-    fi
-
-
+    NEW_DB_URL=$(normalize_nacos_mysql_url "$DB_URL" "$MYSQL_HOST" "$MYSQL_PORT")
     # 提取配置文件中的MySQL用户名
     DB_USER=$(grep "^db.user.0=" "$conf_file" | sed 's/^db.user.0=//' | head -n 1)
     if [ -z "$DB_USER" ]; then
@@ -1420,39 +1388,19 @@ if [ "$INSTALL_MODE" != "docker" ]; then
     if [ -n "$MYSQL_USER" ]; then
         # 使用命令行/环境变量传入的值
         :
-    elif [ -z "$DB_USER" ]; then
-        if has_tty; then
-            read -p "请输入 MySQL 用户名 (默认: root): " MYSQL_USER
-            MYSQL_USER=${MYSQL_USER:-root}
-        else
-            MYSQL_USER="root"
-        fi
+    elif has_tty; then
+        # 默认 root，但允许输入任意具备建库权限的账号
+        read -p "请输入 MySQL 用户名 (默认: root，需建库权限): " MYSQL_USER
+        MYSQL_USER=${MYSQL_USER:-root}
     else
-        if has_tty; then
-            read -p "请输入 MySQL 用户名 (默认: $DB_USER): " MYSQL_USER
-            MYSQL_USER=${MYSQL_USER:-$DB_USER}
-        else
-            MYSQL_USER="$DB_USER"
-        fi
+        MYSQL_USER="${DB_USER:-root}"
     fi
 
-    # 更新用户名配置
-    update_config_value "$conf_file" "db.user.0" "$MYSQL_USER"
-
-    # 处理MySQL密码
+    # 处理MySQL密码：不静默复用配置文件中的旧密码，避免与新输入账号错配
     if [ -z "$MYSQL_PASSWORD" ]; then
-        DB_PASSWORD=$(grep "^db.password.0=" "$conf_file" | sed 's/^db.password.0=//' | head -n 1)
-        if [ -z "$DB_PASSWORD" ]; then
-            # 尝试获取被注释掉的配置
-            DB_PASSWORD=$(grep "^#[[:space:]]*db.password.0=" "$conf_file" | sed 's/^#[[:space:]]*db.password.0=//' | head -n 1)
-        fi
-
-        if [ -n "$DB_PASSWORD" ]; then
-            MYSQL_PASSWORD="$DB_PASSWORD"
-        elif has_tty; then
-            # 提示用户输入密码
+        if has_tty; then
             while true; do
-                read -s -p "请输入 MySQL 密码: " MYSQL_PASSWORD
+                read -s -p "请输入 MySQL 密码（输入不回显）: " MYSQL_PASSWORD
                 echo
                 if [ -n "$MYSQL_PASSWORD" ]; then
                     break
@@ -1465,18 +1413,23 @@ if [ "$INSTALL_MODE" != "docker" ]; then
         fi
     fi
 
-    # 更新密码配置
-    update_config_value "$conf_file" "db.password.0" "$MYSQL_PASSWORD"
-
-    echo "数据源已更新:"
-    grep -E '^(db\.num|db\.url\.0|db\.user\.0|db\.password\.0)=' "$conf_file"
-
+    # 成功验证数据库后再保存连接参数
     NACOS_DB_NAME="$(get_nacos_db_name_from_url "$NEW_DB_URL")"
     if ! ensure_nacos_mysql_database "$MYSQL_HOST" "$MYSQL_PORT" "$MYSQL_USER" "$MYSQL_PASSWORD" "$NACOS_DB_NAME"; then
         echo "错误：Nacos MySQL 数据库初始化失败，停止启动。"
         exit 1
     fi
 
+    # 配置数据库
+    echo "--- 开始配置数据库 ---"
+    update_config_value "$conf_file" "spring.sql.init.platform" "mysql"
+    update_config_value "$conf_file" "spring.datasource.platform" "mysql"
+    update_config_value "$conf_file" "db.num" "1"
+    update_config_value "$conf_file" "db.url.0" "$NEW_DB_URL"
+    update_config_value "$conf_file" "db.user.0" "$MYSQL_USER"
+    update_config_value "$conf_file" "db.password.0" "$MYSQL_PASSWORD"
+    chmod 600 "$conf_file"
+    echo "数据源已更新（凭据已隐藏）"
     touch "$init_file"
 
     # 安全配置

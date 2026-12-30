@@ -27,6 +27,7 @@ UNINSTALL=false
 INSTALL_SERVICE=false
 INSTALL_NAMING_SERVER=false
 FORCE_INSTALL=false
+DEBUG_MODE=false
 
 # 支持的配置中心类型
 CONFIG_TYPES="file,nacos,consul,apollo,etcd3,zookeeper"
@@ -202,7 +203,13 @@ download_seata() {
     log_info "下载 Seata: $url"
     log_info "下载目录: $DOWNLOAD_DIR"
     
-    # 尝试多线程并行下载（如果 aria2c 可用）- 优先使用性能最高的工具
+    if command -v adl >/dev/null 2>&1 && adl --help >/dev/null 2>&1; then
+        log_info "优先使用 adl 下载 Seata"
+        if adl "$url" "$DOWNLOAD_DIR" "$tar_file" && verify_archive "$GZ_FILE_PATH"; then
+            return 0
+        fi
+        log_warn "adl 下载失败，尝试备用工具"
+    fi
     if command -v aria2c &> /dev/null; then
         log_info "使用 aria2c 进行多线程并行下载 (8线程)"
         aria2c -x 8 -s 8 -c --max-connection-per-server=8 --split=8 --continue=true -d "$DOWNLOAD_DIR" -o "$tar_file" "$url" && return 0
@@ -312,7 +319,7 @@ install_seata() {
         fi
     done
     
-    if [[ -z "$GZ_FILE_PATH" || ! -f "$GZ_FILE_PATH" ]]; then
+    if [[ -z "$GZ_FILE_PATH" || ! -s "$GZ_FILE_PATH" ]] || ! verify_archive "$GZ_FILE_PATH"; then
         print_error "下载文件不存在: $GZ_FILE_PATH"
         exit 1
     fi

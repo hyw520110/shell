@@ -13,8 +13,21 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
 # 下载目录
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads}"
 
-find_adl() {
-    command -v adl 2>/dev/null
+adl_available() {
+    type -P adl >/dev/null && adl --help >/dev/null 2>&1
+}
+
+# 仅首次引导扫描仓库，多个同名文件时由用户明确指定 PATH。
+discover_repo_adl() {
+    local root candidate found=""
+    root="$(cd "$SCRIPT_DIR/.." && pwd -P)" || return 1
+    while IFS= read -r -d '' candidate; do
+        [[ -x "$candidate" ]] || continue
+        [[ -z "$found" ]] || return 1
+        found="$candidate"
+    done < <(find "$root" -type d \( -name '.*' -o -name node_modules -o -name target \) -prune -o -type f -name adl -print0)
+    [[ -n "$found" ]] || return 1
+    printf '%s\n' "$found"
 }
 
 # ADL下载函数 - 优先使用adl工具
@@ -27,9 +40,8 @@ download_with_adl() {
     # 确保输出目录存在
     mkdir -p "$output_dir"
 
-    local adl_path
-    if adl_path=$(find_adl); then
-        "$adl_path" "$url" "$output_dir" "$filename"
+    if adl_available; then
+        adl "$url" "$output_dir" "$filename"
     elif command -v curl >/dev/null 2>&1; then
         curl -L --fail -o "$output" "$url"
     elif command -v wget >/dev/null 2>&1; then
@@ -130,50 +142,36 @@ ensure_envs_available() {
 ensure_adl_available() {
     prepend_common_tool_paths
 
-    local repo_adl; repo_adl="$(find_adl || true)"
-
-    # 统一的 aria2 安装逻辑 (adl 已可用或刚配置成功后都执行)
-    install_aria2_if_missing() {
-        if command -v aria2c >/dev/null 2>&1; then
-            return 0
-        fi
-        if [ ! -x "$repo_adl" ]; then
-            echo -e "${YELLOW}[WARN]  aria2 未安装且无 adl 可用，多线程下载不可用${NC}"
+    local candidate user_bin="$HOME/.local/bin"
+    if ! adl_available; then
+        if ! candidate=$(discover_repo_adl); then
+            echo -e "${YELLOW}[WARN]  未找到唯一可执行的 adl，请检查 PATH 和执行权限，将回退到 curl/wget${NC}"
             return 1
         fi
-        echo -e "${BLUE}[INFO]  aria2 未安装，执行 adl --install 启用多线程下载...${NC}"
-        if "$repo_adl" --install >/dev/null 2>&1; then
-            if command -v aria2c >/dev/null 2>&1; then
-                echo -e "${GREEN}[INFO]  aria2 已安装: $(command -v aria2c)${NC}"
-            fi
+        ( export PATH="${candidate%/*}:$PATH"; hash -r; adl_available ) || { echo "[WARN] adl 自检失败" >&2; return 1; }
+        # 使用用户目录，不覆盖已有的工具；安装依赖失败也保留本次会话的下载入口。
+        if [[ -L "$user_bin/adl" && ! -e "$user_bin/adl" ]]; then
+            ln -sfn "$candidate" "$user_bin/adl" || true
+        fi
+        if mkdir -p "$user_bin" && { [[ "$user_bin/adl" -ef "$candidate" ]] || ln -s "$candidate" "$user_bin/adl" 2>/dev/null; }; then
+            prepend_existing_path "$user_bin"
+            add_path_entry "$user_bin" >/dev/null 2>&1 || true
         else
-            echo -e "${YELLOW}[WARN]  aria2 安装失败，adl 将回退到 curl/wget${NC}"
+            export PATH="${candidate%/*}:$PATH"
+            echo -e "${YELLOW}[WARN]  adl 仅在本次安装及其子进程中可用${NC}"
         fi
-    }
-
-    if find_adl >/dev/null 2>&1; then
-        echo -e "${GREEN}[INFO]  adl 已可用: ${repo_adl}${NC}"
-        install_aria2_if_missing
-        return 0
     fi
-
-    if [ ! -x "$repo_adl" ]; then
-        echo -e "${YELLOW}[WARN]  未找到 adl，下载时将回退到 curl/wget${NC}"
-        return 1
-    fi
-
-    echo -e "${BLUE}[INFO]  adl 不可用，执行 adl --install...${NC}"
-    if "$repo_adl" --install >/dev/null 2>&1; then
+    hash -r
+    echo -e "${GREEN}[INFO]  下载优先使用 adl: $(command -v adl)${NC}"
+    if ! command -v aria2c >/dev/null 2>&1; then
+        echo -e "${BLUE}[INFO]  初始化多线程下载依赖: adl --install${NC}"
+        adl --install || echo -e "${YELLOW}[WARN]  adl 初始化未完成，请检查软件源和 sudo 权限${NC}"
         prepend_common_tool_paths
-        if find_adl >/dev/null 2>&1; then
-            echo -e "${GREEN}[INFO]  adl 已配置并可用: ${repo_adl}${NC}"
-            install_aria2_if_missing
-            return 0
-        fi
     fi
-
-    echo -e "${YELLOW}[WARN]  adl 配置后仍不可用，下载时将回退到 curl/wget${NC}"
-    return 1
+    if ! command -v aria2c >/dev/null 2>&1; then
+        echo -e "${YELLOW}[WARN]  未检测到 aria2c，无法保证多线程下载${NC}"
+    fi
+    return 0
 }
 
 ensure_ip_tool_available() {
@@ -194,8 +192,7 @@ ensure_ip_tool_available() {
         return 1
     fi
 
-    mkdir -p "$user_bin"
-    if ln -sf "$repo_ip" "$target_link" 2>/dev/null; then
+    if mkdir -p "$user_bin" && ln -s "$repo_ip" "$target_link" 2>/dev/null; then
         prepend_existing_path "$user_bin"
         add_path_entry "$user_bin" >/dev/null 2>&1 || true
     else
@@ -649,7 +646,7 @@ show_help() {
     echo "    $0 --dev              # 交互式安装开发环境"
     echo "    $0 --server --auto    # 自动安装服务器环境"
     echo "    $0 --server --auto --install-parent /opt"
-    echo "    $0 --apps \"Nacos\" --env MYSQL_HOST=192.168.1.10 --env MYSQL_PASSWORD=root # 传递环境变量"
+    echo "    $0 --apps \"Nacos\" --env MYSQL_HOST=192.168.1.10 # 密码请交互输入"
     echo "    $0 --apps \"JDK,Maven,MySQL\" --jdk-version 17 # 批量非交互安装指定软件"
     echo "    $0 --uninstall --apps \"JDK,Maven,MySQL\"    # 批量卸载指定软件"
     echo "    $0 --uninstall-all                          # 批量卸载所有已安装软件"
@@ -1546,6 +1543,7 @@ apply_app_dependencies() {
 # 安装软件
 install_apps() {
     local apps=("$@")
+    local mysql_failed=false
     local success_count=0
     local fail_count=0
     local skip_count=0
@@ -1682,6 +1680,11 @@ install_apps() {
                     ;;
             esac
 
+            if [[ "$name" == Nacos && "$mysql_failed" == true && -z "${MYSQL_HOST:-}" && "$install_cmd" != *MYSQL_HOST=* ]]; then
+                echo -e "${YELLOW}  跳过 Nacos：本机 MySQL 安装失败，请先恢复数据库或明确指定外部数据库。${NC}"
+                skip_count=$((skip_count+1))
+                continue
+            fi
             if eval "$install_cmd" 2>&1; then
                 echo -e "${GREEN}  ✓ $name 安装成功${NC}"
                 success_count=$((success_count+1))
@@ -1690,6 +1693,7 @@ install_apps() {
             else
                 echo -e "${RED}  ✗ $name 安装失败${NC}"
                 fail_count=$((fail_count+1))
+                if [[ "$name" == MySQL ]]; then mysql_failed=true; fi
                 update_cached_version "$name" "FAILED"
             fi
 
@@ -1718,7 +1722,9 @@ install_apps() {
     if [ $fail_count -gt 0 ]; then
         echo -e "${RED}安装失败的软件，请查看日志并手动重试${NC}"
         echo ""
+        return 1
     fi
+    return 0
 }
 
 # 卸载软件
@@ -1969,7 +1975,9 @@ main() {
     # 解析参数
     parse_args "$@"
 
-    prepare_environment_tools
+    if [[ "$UNINSTALL_MODE" != true && "$UNINSTALL_ALL" != true ]]; then
+        prepare_environment_tools
+    fi
 
     # 卸载模式: 跳过环境变量配置，避免把即将卸载的路径重新写入
     [ "$UNINSTALL_MODE" == "true" ] || configure_java_tool_envs

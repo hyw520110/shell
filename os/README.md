@@ -123,6 +123,10 @@ bash init/init_kernel.sh
 ./sshm sky@0.105
 SSHM_IP_PREFIX=192.168 ./sshm 0.105
 
+# 内网 IP 直连：已信任主机密钥且能免密执行 hostname 时，自动登记并验证短主机名。
+# 例如对端返回 dev1，之后可执行 sshm dev1、sshm test dev1 或 ssh dev1 hostname。
+SSHM_AUTO_ALIAS=0 ./sshm sky@192.168.0.105  # 关闭本次自动登记
+
 # 手机/设备重启后 IP 变化时，扫描局域网可达 SSH 端口
 ./sshm scan 8022
 ./sshm scan 8022 192.168.0.0/24

@@ -38,6 +38,7 @@ usage() {
     echo "  -P, --password <密码>     目标主机的SSH密码 (用于非交互式设置)"
     echo "  --no-connect              设置密钥后不自动连接SSH"
     echo "  --alias <别名>            写入 ~/.ssh/config 的 Host 别名（默认用目标 IP/主机名；同一 IP 多端口时建议区分）"
+    echo "                           输入 IP 且连接验证通过后，会自动获取远端主机名并配置为 ssh <主机名>"
     echo "  --show-pub                仅生成并输出本机公钥，不连接/不推送（用于手动追加到目标服务器 authorized_keys）"
     echo "  -d, --debug               启用调试模式"
     echo "  -i, --interactive         使用交互式输入模式"
@@ -369,6 +370,28 @@ add_to_ssh_config() {
 
     # 确保 config 文件权限正确
     chmod 600 "$SSH_CONFIG_FILE" 2>/dev/null
+}
+
+# 输入为 IP 且连接有效时，自动获取远端主机名并写入 ~/.ssh/config 支持 ssh <主机名>
+setup_hostname_alias() {
+    local ip="$1" user="$2" port="$3" existing_alias="${4:-}"
+    [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || return 0
+
+    local remote_name=""
+    remote_name="$(ssh -p "$port" -o BatchMode=yes -o ConnectTimeout=8 "$user@$ip" \
+        'hostname -f 2>/dev/null || hostname' 2>/dev/null | awk 'NR==1 { gsub(/\r/, ""); print $1; exit }' || true)"
+    if [ -z "$remote_name" ]; then
+        log_debug "未获取到远程主机名，跳过主机名别名配置"
+        return 0
+    fi
+    if ! [[ "$remote_name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] \
+        || [ "$remote_name" = "$ip" ] || [ "$remote_name" = "$existing_alias" ]; then
+        log_debug "远程主机名不适合作为别名或已存在: $remote_name"
+        return 0
+    fi
+
+    add_to_ssh_config "$remote_name" "$user" "$port" "$ip"
+    log_info "已自动配置主机名连接: ssh $remote_name"
 }
 
 # 修复目标机器上的 .ssh 权限（解决 symlink home、StrictModes 等问题）
@@ -928,14 +951,17 @@ if [ "$setup_success" = true ]; then
             in_target && tolower($1) == "port" { print $2; exit }
         ' "$SSH_CONFIG_FILE")"
         if [ -n "$bare_port" ] && [ "$bare_port" != "$target_port" ]; then
-            log_warn "~/.ssh/config 中 Host $target_ip 的端口为 $bare_port，与本次 $target_port 不同。"
-            log_warn "直接 ssh <用户>@$target_ip 会走 $bare_port；请使用别名 ssh $ssh_host，或调整该 Host 块。"
+            log_warn "~/.ssh/config 中 Host $target_ip 的端口为 ${bare_port}，与本次 $target_port 不同。"
+            log_warn "直接 ssh <用户>@$target_ip 会走 ${bare_port}；请使用别名 ssh ${ssh_host}，或调整该 Host 块。"
         fi
     fi
 
+    # 输入为 IP 且免密连接有效时，自动用远端主机名配置 ~/.ssh/config
+    setup_hostname_alias "$target_ip" "$target_user" "$target_port" "$ssh_host"
+
     # 如果不需要自动连接，则退出
     if [ "$NO_CONNECT" = true ]; then
-        log_info "密钥设置完成，不自动连接（可用别名: ssh $ssh_host）。"
+        log_info "密钥设置完成，不自动连接（可用别名: ssh ${ssh_host}）。"
         exit 0
     fi
 

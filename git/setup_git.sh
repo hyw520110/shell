@@ -2252,7 +2252,7 @@ main() {
         local git_version=$(git --version)
         print_success "Git 已安装: $git_version"
     else
-        print_warn "Git 未安装，正在尝试自动安装..."
+        print_warning "Git 未安装，正在尝试自动安装..."
         if ! check_command git; then
             print_error "Git 安装失败，请手动安装后重试"
             exit 1

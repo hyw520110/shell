@@ -128,7 +128,8 @@ usage() {
   $0 --ls -p openrouter,groq --clients aider,qwen,opencode
   $0 --preset openrouter -k sk-xxx --clients opencode
   $0 --preset agnes -k sk-xxx --clients cyberstrike
-  $0 --preset scnet -k <API_KEY> -b <BASE_URL_FROM_SCNET_CONSOLE> --clients opencode,hermes
+  $0 --preset scnet -k <API_KEY> --clients opencode,hermes
+  $0 --preset scnet -k <API_KEY> -m <MODEL_ID> --clients codex,opencode
   $0 --sync-cyberstrike     # 同步 agnes-ai/teleai/zhipuai-coding-plan 等已有配置
   $0 -p token173 -k sk-xxx -b https://token173.com/v1 -m hermes
   $0 -p nvidia --clients hermes --hermes-provider nvidia \\
@@ -385,7 +386,7 @@ siliconflow|SiliconFlow|https://api.siliconflow.com/v1|Qwen/Qwen2.5-7B-Instruct|
 cloudflare|Cloudflare Workers AI|https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1|@cf/meta/llama-3.1-8b-instruct|aider,qwen,hermes,opencode,cyberstrike|https://dash.cloudflare.com/profile/api-tokens|OpenAI-compatible；需将 <ACCOUNT_ID> 替换为你的账号ID，免费每日额度以 Cloudflare 当前政策为准
 teleai|中国电信天翼AI星辰|https://api-maas.teleai.com.cn/v1|Xing4.1-Preview|aider,qwen,hermes,opencode,cyberstrike|https://www.teleai.com.cn/doc/gWIMlX7SG3URnprakWGF/zBu7z5IBYuEJwcDsFB8g|OpenAI-compatible Chat Completions（无 /responses）；编程与 Agent 推荐 Xing4.1-Preview（预览版），可选 Xing4.0-29B-A4B/TeleChat3-438B-A24B；需订阅对应模型并获取 API Key，实际权限以控制台为准
 agnes|Agnes AI|https://api.agnes-ai.cn/v1|agnes-2.5-flash|aider,qwen,hermes,opencode,cyberstrike|https://agnes-ai.com/|免费多模态聚合 API（文本/图像/视频模型），OpenAI-compatible；编码推荐 agnes-2.5-flash，复杂任务可用 agnes-3.0-pro；模型列表以控制台为准
-scnet|SCNet (超算互联网)|||aider,qwen,hermes,opencode,cyberstrike|https://www.scnet.cn|SaaS 算力平台 Token Plan LLM API；OpenAI-compatible；base URL 与 API Key 需在 SCNet 控制台获取（登录后 → LLM → API 密钥）；免费档位日限约 3 次，sponsor 模式无限；macOS 客户端要求 >= 13.0
+scnet|SCNet (超算互联网)|https://api.scnet.cn/api/llm/v1||aider,qwen,hermes,opencode,cyberstrike|https://www.scnet.cn|OpenAI-compatible Chat Completions（无 /responses，端点 https://api.scnet.cn/api/llm/v1/chat/completions）；API Key 在 SCNet 控制台获取（登录后 → LLM → API 密钥）；默认从 /models 自动选模型，也可用 --model 指定；免费档位日限约 3 次，sponsor 模式无限；macOS 客户端要求 >= 13.0
 opencode|OpenCode Free|| |opencode|https://opencode.ai/|OpenCode 内置免费模型（opencode/*-free），无需在本脚本写入 provider；使用 opencode models 查看
 PRESETS
 }
@@ -2449,8 +2450,13 @@ prompt_for_missing_values() {
 
     if [[ "${model_explicit:-}" != true ]]; then
         local default_model="${model:-$DEFAULT_MODEL}"
+        local scnet_preset=false
+        [[ "$(normalize_base_url "$base_url")" == "https://api.scnet.cn/api/llm/v1" ]] && scnet_preset=true
         if [[ -z "$model" ]]; then
-            if client_enabled "$clients" hermes && [[ "$clients" == "hermes" ]]; then
+            if [[ "$scnet_preset" == true ]]; then
+                # SCNet 模型以控制台/ /models 为准，不套用 OpenAI 默认模型 ID
+                default_model=""
+            elif client_enabled "$clients" hermes && [[ "$clients" == "hermes" ]]; then
                 default_model="openai/gpt-oss-120b"
             else
                 default_model="$DEFAULT_MODEL"
@@ -2458,10 +2464,14 @@ prompt_for_missing_values() {
         fi
         if [[ -n "$api_key" && -n "$base_url" ]]; then
             model=$(pick_model_interactively "$base_url" "$api_key" "$default_model" 8)
-        else
+        elif [[ -n "$default_model" ]]; then
             printf '请输入模型名称 (默认: %s): ' "$default_model"
             read -r model
             model="${model:-$default_model}"
+        fi
+        if [[ -z "$model" ]]; then
+            error "未能从 SCNet 获取模型列表，请显式指定 --model <模型ID> 后重试"
+            exit 1
         fi
         model_set=true
     fi
@@ -2546,6 +2556,7 @@ main() {
     local model=""
     local reasoning_effort="$DEFAULT_REASONING_EFFORT"
     local wire_api="$DEFAULT_WIRE_API"
+    local wire_api_set=false
     local codex_home=""
     local key_env=""
     local clients="$DEFAULT_CLIENTS"
@@ -2638,6 +2649,7 @@ main() {
                 shift
                 wire_api="${1:-}"
                 [[ -n "$wire_api" ]] || { error "--wire-api 需要参数"; exit 1; }
+                wire_api_set=true
                 shift
                 ;;
             --codex-home)
@@ -2820,11 +2832,6 @@ main() {
             warn "opencode 预设是 OpenCode 内置免费模型，无需本脚本写入 provider；请用: opencode models"
             exit 0
         fi
-        if [[ "$preset_name" == "scnet" && -z "${base_url:-}" ]]; then
-            warn "scnet 预设的 base URL 需登录 SCNet 控制台获取：https://www.scnet.cn → LLM → API 密钥 → 基础地址"
-            warn "用法: $(basename "$0") --preset scnet -k <API_KEY> -b <BASE_URL> --clients opencode,hermes"
-            exit 0
-        fi
         base_url="${base_url:-$preset_base_url}"
         if [[ -z "$model" ]]; then
             model="$preset_model"
@@ -2837,6 +2844,10 @@ main() {
         fi
         if [[ "$preset_name" == "nvidia" && "${hermes_provider_set:-}" != true ]]; then
             hermes_provider="nvidia"
+        fi
+        # SCNet 仅提供 Chat Completions，Codex 需使用 chat wire_api。
+        if [[ "$preset_name" == "scnet" && "$wire_api_set" != true ]]; then
+            wire_api="chat"
         fi
         model_set=true
         success "使用预设: ${preset}"
