@@ -347,6 +347,7 @@ bash java/jdk/switch-java.sh --version 11
 | `network/tools/find_ports.sh` | 端口查找 | 查找占用端口的进程 | ✅ |
 | `network/ssh-key-setup.sh` | SSH 密钥配置 | SSH 免密登录配置 | ✅ |
 | `network/ssh-exec-remote.sh` | 远程命令执行 | 自动连接目标主机执行命令 | ✅ |
+| `network/sync-clash-config.sh` | Clash 配置跨主机同步 | 自动发现本机 ClashX Meta / Clash Verge Rev / mihomo 配置并去重列表，选择后同步到目标主机对应目录，Verge Rev 自动注册并激活 | ✅ |
 | `network/update-hosts.sh` | hosts 更新 | 下载并更新 /etc/hosts + 定时任务 | ✅ |
 | `network/set-hosts-aliases.sh` | hosts 别名 | 将主机名列表指向本机 IP | ✅ |
 | `network/vpn.sh` | VPN 连接 | openconnect 连接 VPN（凭据走环境变量） | ✅ |

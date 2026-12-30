@@ -16,6 +16,7 @@
 | `tools/rustdesk.sh` | RustDesk | 自建 ID/中继服务端与客户端的安装、配置、状态检查、卸载（macOS/Linux） |
 | `clashx-meta/clashx-meta.sh` | ClashX Meta | macOS 代理客户端安装、更新、卸载 |
 | `update-proxy-nodes.sh` | 免费代理节点维护 | 拉取免费订阅（Clash YAML 或链接列表均可，自动转换），逐个真实握手测活，按 `<配置名>.state.json` 履历增删节点：暂时挂了的保留观察、从没用过的当新面孔保留、连败满 3 轮**并且**失效满 3 天（`--keep-fails` / `--keep-hours`）或上游下架满 3 天的才删除、通过率骤降时判定为本机出网问题本轮不判；默认生成独立 profile `free-nodes.yaml`，`--inject` 改写主配置托管区块，`--no-test` 跳过测活；自动探测 ClashX Meta / Clash Verge Rev / 独立 mihomo 的配置目录和 API 端口，`--client` 可强制指定；生成的配置国内域名与地址一律 DIRECT，`--extra-direct` 再追加自定义直连域，`--proxy-only`/`--extra-proxy` 可改成只代理点名的类别；节点先按状态分层（测通 > 本轮不判 > 观察期 > 源未拉到 > 新面孔），同层内亚洲靠前、同国聚拢、组内按延迟；定时任务用 `--install-schedule` / `--remove-schedule` / `--schedule-status` 装卸，默认每 6 小时一次且不落日志 |
+| `sync-clash-config.sh` | Clash 配置跨主机同步 | 自动发现本机已安装的 ClashX Meta / Clash Verge Rev / mihomo 配置，按 SHA-256 内容去重后列表供选择，经 SSH/scp 同步到目标主机对应目录；目标无目录时询问创建（默认创建），目标为 Verge Rev 时自动备份并注册 `profiles.yaml`、按需激活并重启应用 |
 | `publish-dev-https.sh` | 开发环境 HTTPS 发布 | 通过 nginx + 可选 frp 发布服务并申请证书 |
 | `register-domain.sh` | 域名注册 | 域名注册/购买脚本 |
 | `find_ports.sh` | 端口查找 | 查找占用端口的进程 |
@@ -76,6 +77,19 @@ cd network/clashx-meta
 
 更新 Python 文件后，已有前端进程仍运行加载时的代码。`restart` 会中断现有连接，且执行当前 `stop` 的客户端接管流程；应在可接受断连时执行。`stop` 默认保留一个代理接管 7890，`stop -f` 则退出所有代理客户端，执行前应确认用途。
 `stop -f` 退出后会关闭所有指向本机 7890 的 Web/HTTPS/SOCKS 系统代理，强制恢复直连，不受 7890 是否仍有外部进程监听影响。若手动关闭代理软件后系统代理残留，可执行 `./network/proxy-server.sh sysproxy off`；`sysproxy fix` 仅在代理不可用时自动关闭。
+
+### Clash 配置跨主机同步
+
+```bash
+cd network
+./sync-clash-config.sh --host sky --check           # 只读：列出本机去重配置与目标状态
+./sync-clash-config.sh --host sky                   # 交互选择配置后同步（目录不存在时询问创建）
+./sync-clash-config.sh --host sky --files 1,5 --yes # 非交互同步指定序号
+./sync-clash-config.sh --host sky --files 1,5 --yes --activate free-nodes.yaml
+./sync-clash-config.sh sky --all --dry-run          # 只看将要传输的内容
+```
+
+本机自动探测 ClashX Meta（`~/.config/clash.meta`）、Clash Verge Rev（`profiles/`）与独立 mihomo（`~/.config/mihomo`），按内容哈希去重并显示合并份数。目标主机自动探测已安装客户端与配置目录；目标为 Verge Rev 时，先停应用再备份并更新 `profiles.yaml`（注册本地 profile 并按需激活），最后重启应用，避免被内存中的旧索引覆盖。覆盖已有文件前会先备份。
 
 ### 免费代理节点维护
 
