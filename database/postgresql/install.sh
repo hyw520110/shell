@@ -9,11 +9,22 @@ if [ "${1:-}" = --check ]; then
         if { [ -f "$file" ] && [ -s "$file" ]; } || [ -d "$file/Contents/MacOS" ]; then marker="$file"; break; fi
     done
     if [ -z "$marker" ]; then echo "未检测到安装 | 不适用"; exit 1; fi
-    state="无法确认（需本机 Docker 权限）"
+    # 编排文件不是安装凭据，只读取本机与目录匹配的容器。
     if [ -f "$root/docker-compose.yml" ]; then
-        if ids=$(docker --host unix:///var/run/docker.sock ps -q --filter "label=com.docker.compose.project.working_dir=$root" 2>/dev/null); then
-            if [ -n "$ids" ]; then state="已启动（存在运行容器）"; else state="未启动"; fi
+        if ! all=$(docker --host unix:///var/run/docker.sock ps -aq --filter "label=com.docker.compose.project.working_dir=$root" 2>/dev/null); then
+            echo "发现编排文件，安装待核实 | 无法确认（Docker 不可用或无权限）"
+            exit 3
         fi
+        if [ -z "$all" ]; then echo "仅有编排文件，未发现本机容器 | 不适用"; exit 1; fi
+        if ! ids=$(docker --host unix:///var/run/docker.sock ps -q --filter "label=com.docker.compose.project.working_dir=$root" 2>/dev/null); then
+            state="无法确认"
+        elif [ -z "$ids" ]; then state="未启动"
+        elif [ "$(printf '%s\n' "$ids" | sort)" = "$(printf '%s\n' "$all" | sort)" ]; then state="已启动（项目容器均在运行）"
+        else state="部分启动（请检查停止的容器）"
+        fi
+    else
+        state="无法确认"
+        if pgrep -x postgres >/dev/null 2>&1; then state="已启动（主机进程）"; elif [ "$?" = 1 ]; then state="未启动"; fi
     fi
     printf '已安装：%s | %s\n' "$marker" "$state"
     exit 0

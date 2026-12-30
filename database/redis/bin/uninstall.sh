@@ -1,160 +1,79 @@
 #!/usr/bin/env bash
-# redis uninstall script
-# 用法: ./uninstall.sh [INSTALL_DIR]
-
-# 默认安装目录
-DEFAULT_INSTALL_DIR="/opt/redis"
-# 获取脚本所在目录
-SCRIPT_DIR="$(cd "$(dirname "$0")"; pwd)"
-# 获取安装目录
-if [ -d "$DEFAULT_INSTALL_DIR" ]; then
-    INSTALL_DIR="$DEFAULT_INSTALL_DIR"
+# 卸载指定 Redis 实例，默认将整个实例移到私有备份，不清理系统配置或其他实例。
+# 用法：bash uninstall.sh [--dry-run|--yes] [-d 目录]；仅支持用户目录单机安装。
+set +x
+set -euo pipefail
+umask 077
+die() { echo "Redis 卸载中止：$*" >&2; exit 1; }
+dest= dry=false yes=false
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --help|-h) echo "用法：$0 [-d 目录] [--yes|--dry-run]；先核对进程并保存数据，再移到同级备份。"; exit ;;
+        --check) exec bash "$(dirname "$0")/install.sh" --check "${2:-$HOME/redis}" ;;
+        --dry-run) dry=true; shift ;;
+        --yes|-y) yes=true; shift ;;
+        -d|--dir|--install-dir) [ -n "${2:-}" ] && [ -z "$dest" ] || exit 2; dest=$2; shift 2 ;;
+        -*) echo "未知选项 $1" >&2; exit 2 ;;
+        *) [ -z "$dest" ] || exit 2; dest=$1; shift ;;
+    esac
+done
+dest=${dest:-$HOME/redis}
+dest=${dest%/}
+[[ "$dest" == /*/redis && ! -L "$dest" && "$dest" != *'/../'* && "$dest" != *'/./'* ]] || die "需要明确的独立 redis 目录，拒绝符号链接和上层路径"
+[ -d "$dest" ] || die "目标不存在：$dest"
+dest=$(cd -P -- "$dest" && pwd -P)
+home=$(cd -P -- "$HOME" && pwd -P)
+[[ "$dest" == "$home/"*/redis || "$dest" == "$home/redis" ]] || die "不接管其他用户或系统安装"
+[[ "$dest" != "$home" && -O "$dest" && ! -e "$dest/.git" && ! -L "$dest/.git" ]] || die "拒绝非本人的目录、家目录或仓库"
+for f in bin lib data conf conf/redis.conf redis.pid bin/redis-cli lib/redis-server bin/redis-server; do
+    [ ! -L "$dest/$f" ] || die "存在意外符号链接：$f"
+done
+conf="$dest/conf/redis.conf"
+[ -s "$conf" ] && [ -x "$dest/bin/redis-server" ] && [ -x "$dest/bin/redis-cli" ] && [ -d "$dest/data" ] ||
+    die "目标不是符合一键安装约定的 Redis 实例"
+port=$(awk '$1=="port"{print $2}' "$conf")
+[[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$port" -le 65535 ] || die "端口配置不唯一或无效"
+grep -Eq '^bind[[:space:]]+127[.]0[.]0[.]1([[:space:]]|$)' "$conf" || die "需配置回环管理地址"
+command -v ss >/dev/null || die "需要 ss 核实端口"
+if [ -d "$dest/data" ] && command -v mountpoint >/dev/null && mountpoint -q "$dest/data"; then die "数据目录是独立挂载点"; fi
+if command -v systemctl >/dev/null; then
+    for svc in redis redis-server; do
+        cmd=$(systemctl show "$svc" -p ExecStart --value 2>/dev/null || :)
+        [[ "$cmd" != *"$dest/"* ]] || die "实例由系统服务托管，先单独处理对应服务"
+    done
 fi
-
-# 检查安装目录是否存在
-if [ ! -d "$INSTALL_DIR" ]; then
-  path=$(find $HOME -name redis-server 2>/dev/null  | head -1)
-  [ -n "$path" ] && INSTALL_DIR=$(dirname $(dirname $path))
-fi
-# 检测操作系统类型
-OS_TYPE=$(uname)
-
-# 清理环境变量
-cleanup_environment() {
-    echo "正在清理环境变量..."
-
-    # 优先尝试清理系统级配置
-    local profile_script="/etc/profile.d/redis.sh"
-    if [ -f "$profile_script" ]; then
-        if [ -w "$profile_script" ] || sudo -n true 2>/dev/null; then
-            echo "正在删除系统级环境变量配置文件 $profile_script..."
-            sudo rm -f "$profile_script"
-            echo "系统级配置已删除。"
-            echo -e "\033[33m请重新登录或启动新 shell 以使更改完全生效。\033[0m"
-            return
-        fi
-    fi
-
-    # 如果系统级文件不存在或无法删除，则回退到用户级清理
-    echo "未找到或无法删除系统级配置文件，将尝试清理用户级配置..."
-    local shell_type
-    shell_type=$(basename "$SHELL")
-    local rc_file
-    
-    if [ "$shell_type" = "bash" ]; then
-        rc_file="$HOME/.bashrc"
-    elif [ "$shell_type" = "zsh" ]; then
-        rc_file="$HOME/.zshrc"
-    else
-        echo "不支持的 shell 类型: ${shell_type}。无法自动清理用户级环境变量。"
-        return
-    fi
-    
-    if [ -f "$rc_file" ]; then
-        # 使用标记来查找并删除整个Redis配置块
-        if [[ "$OS_TYPE" == "Darwin" ]]; then
-            sed -i.bak '/# START REDIS CONFIG/,/# END REDIS CONFIG/d' "$rc_file"
-        else
-            sed -i.bak '/^# START REDIS CONFIG$/,/^# END REDIS CONFIG$/d' "$rc_file"
-        fi
-        echo "已从 $rc_file 中删除 Redis 用户级环境变量配置。"
-        echo -e "\033[33m请运行 source $rc_file 或重新启动终端使更改生效。\033[0m"
-    else
-        echo "配置文件 $rc_file 未找到，无需清理。"
-    fi
+cli() {
+    REDISCLI_AUTH="$(awk '$1=="requirepass"{print $2}' "$conf")" \
+        timeout 12 "$dest/bin/redis-cli" --raw -h 127.0.0.1 -p "$port" "$@"
 }
-
-# 检查安装目录是否存在
-if [ ! -d "$INSTALL_DIR" ]; then
-    echo "错误: 未安装"
-    exit 1
+listeners=$(ss -H -lnt "sport = :$port") || die "无法读取监听端口"
+pid=
+if [ -n "$listeners" ]; then
+    command -v timeout >/dev/null || die "缺少 timeout"
+    pid=$(cli info server 2>/dev/null | awk -F: '$1=="process_id"{gsub(/\r/,"",$2);print $2}') || die "无法认证，未停服务"
+    [[ "$pid" =~ ^[1-9][0-9]*$ && -d /proc/$pid && -O /proc/$pid ]] || die "无法确认进程身份"
+    [[ "/proc/$pid/exe" -ef "$dest/lib/redis-server" || "/proc/$pid/exe" -ef "$dest/bin/redis-server" ]] ||
+        die "监听端口不属于指定实例"
+    [[ "/proc/$pid/cwd" -ef "$dest/data" ]] || die "实例的数据目录不匹配"
+    cli info clients | tr -d '\r' | grep -qx 'connected_clients:1' || die "有其他客户端在使用，稍后重试"
+    cli info replication | tr -d '\r' | grep -qx 'connected_slaves:0' || die "有副本或无法确认，停止操作"
 fi
-echo "安装目录:$INSTALL_DIR"
-echo "注意即将开始卸载,数据如需备份需手动备份"
-# 确认是否执行卸载
-read -p "确定要卸载 Redis 吗? (y/N): " -n 1 -r
-echo
-if [[ ! $REPLY =~ ^[Yy]$ ]]; then
-    echo "取消卸载操作"
-    exit 0
+echo "目标：$dest；端口：$port；进程：${pid:-已停止}。保留凭据、数据、程序，不改系统级文件。"
+[ "$dry" != true ] || exit 0
+if [ "$yes" != true ]; then
+    read -r -p '是否卸载并保留完整备份？[y/N] ' reply || reply=n
+    [[ "$reply" = y || "$reply" = Y ]] || { echo "已取消"; exit 2; }
 fi
-
-# 检查是否需要sudo权限
-need_sudo=false
-if [ ! -w "$INSTALL_DIR" ] || [ ! -w "$(dirname "$INSTALL_DIR")" ]; then
-    need_sudo=true
+parent=$(dirname "$dest")
+vault=$(mktemp -d "$parent/.redis-kept.XXXXXXXX")
+if [ -n "$pid" ]; then
+    cli shutdown save >/dev/null || die "未能完成持久化并退出"
+    for i in {1..40}; do [ -d "/proc/$pid" ] || break; sleep .25; done
+    [ ! -d "/proc/$pid" ] || die "进程仍在运行，不移动文件"
 fi
-
-# 1. 先调用停止脚本停止Redis服务
-echo "正在停止 Redis 服务..."
-if [ -f "$INSTALL_DIR/bin/stop.sh" ] && [ -x "$INSTALL_DIR/bin/stop.sh" ]; then
-    if [ "$need_sudo" = true ] && sudo -n true 2>/dev/null; then
-        sudo "$INSTALL_DIR/bin/stop.sh"
-    else
-        "$INSTALL_DIR/bin/stop.sh"
-    fi
-else
-    echo "警告: 未找到停止脚本，尝试使用 kill 命令停止 Redis 进程..."
-    # 尝试直接杀死Redis进程
-    if [ "$need_sudo" = true ] && sudo -n true 2>/dev/null; then
-        pids=$(sudo ps -ef | grep "redis-server" | grep -v grep | awk '{print $2}')
-    else
-        pids=$(ps -ef | grep "redis-server" | grep -v grep | awk '{print $2}')
-    fi
-    
-    if [ -n "$pids" ]; then
-        echo "正在终止 Redis 进程: $pids"
-        if [ "$need_sudo" = true ] && sudo -n true 2>/dev/null; then
-            sudo kill $pids 2>/dev/null || sudo kill -9 $pids 2>/dev/null
-        else
-            kill $pids 2>/dev/null || kill -9 $pids 2>/dev/null
-        fi
-        sleep 2
-    else
-        echo "未发现运行中的 Redis 进程"
-    fi
-fi
-
-# 2. 停止systemd服务（如果存在）
-if [[ "$OS_TYPE" != "Darwin" ]]; then
-    echo "正在停止 systemd 服务..."
-    sudo -n systemctl stop redis.service 2>/dev/null || systemctl stop redis.service 2>/dev/null || echo "未找到 redis systemd 服务"
-    sudo -n systemctl disable redis.service 2>/dev/null || systemctl disable redis.service 2>/dev/null || echo "未启用 redis systemd 服务"
-    sudo -n rm -f /usr/lib/systemd/system/redis.service 2>/dev/null || rm -f /usr/lib/systemd/system/redis.service 2>/dev/null
-    sudo -n systemctl daemon-reload 2>/dev/null || systemctl daemon-reload 2>/dev/null || echo "systemd 重新加载失败"
-fi
-
-# 3. 删除安装目录
-echo "正在删除 Redis 安装目录..."
-if [ "$INSTALL_DIR" != "/" ] && [ -n "$INSTALL_DIR" ]; then
-    if [ "$need_sudo" = true ]; then
-        echo "需要sudo权限来删除安装目录..."
-        sudo rm -rf "$INSTALL_DIR"
-    else
-        rm -rf "$INSTALL_DIR"
-    fi
-    [ $? -eq 0 ] && echo "已删除安装目录: $INSTALL_DIR" || echo "删除安装目录 $INSTALL_DIR 失败"
-else
-    echo "错误: 无效的安装目录路径"
-    exit 1
-fi
-
-# 4. 删除可能存在的系统级配置
-if [[ "$OS_TYPE" != "Darwin" ]]; then
-    echo "正在清理系统级配置..."
-    # 删除可能的系统级配置文件
-    sudo -n rm -f /etc/redis.conf 2>/dev/null || rm -f /etc/redis.conf 2>/dev/null
-    sudo -n rm -f /etc/redis/*.conf 2>/dev/null || rm -f /etc/redis/*.conf 2>/dev/null
-    sudo -n rmdir /etc/redis 2>/dev/null || rmdir /etc/redis 2>/dev/null || echo "目录 /etc/redis 不存在或不为空"
-    
-    # 删除日志轮转配置
-    sudo -n rm -f /etc/logrotate.d/redis 2>/dev/null || rm -f /etc/logrotate.d/redis 2>/dev/null
-    
-    # 删除可能的系统服务文件
-    sudo -n find /etc/systemd/system -name "*redis*" -delete 2>/dev/null || find /etc/systemd/system -name "*redis*" -delete 2>/dev/null
-fi
-
-# 清理环境变量
-cleanup_environment
-
-echo "✅ Redis 卸载完成"
+[ -z "$(ss -H -lnt "sport = :$port" || echo unknown)" ] || die "端口仍在监听，保留原目录"
+for proc in /proc/[0-9]*/exe; do
+    if [[ "$proc" -ef "$dest/lib/redis-server" || "$proc" -ef "$dest/bin/redis-server" ]]; then die "仍有同目录 Redis 实例在运行"; fi
+done
+mv -- "$dest" "$vault/redis"
+echo "Redis 已卸载，原目录保留于：$vault/redis"

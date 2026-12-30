@@ -8,8 +8,28 @@
 if [ "${1:-}" = --check ]; then
     root="${2:-$HOME/mysql}"
     state="无法确认"
-    if pgrep -x mysqld >/dev/null 2>&1; then
-        state="已启动（主机进程）"
+    # 主机上可能有多个实例；优先将 PID 与安装目录下的实际可执行文件关联。
+    if pids=$(pgrep -x mysqld 2>/dev/null); then
+        state="无法确认（发现同名进程，未匹配当前目录）"
+        for pid in $pids; do
+            for bin in "$root"/bin/mysqld; do
+                [ -x "$bin" ] || continue
+                # hidepid 或跨用户运行时 /proc/PID/exe 可能不可读，核实 argv[0]，不输出命令行。
+                if [ -r "/proc/$pid/cmdline" ] && IFS= read -r -d '' argv0 < "/proc/$pid/cmdline" &&
+                   [[ "$argv0" == /* && "$argv0" -ef "$bin" ]]; then
+                    state="已启动（当前实例）"
+                    break 2
+                fi
+                if [[ -e "/proc/$pid/exe" && "/proc/$pid/exe" -ef "$bin" ]]; then
+                    state="已启动（当前实例）"
+                    break 2
+                elif [ ! -d /proc ] && command -v lsof >/dev/null &&
+                     lsof -a -p "$pid" -d txt -Fn 2>/dev/null | grep -Fxq "n$bin"; then
+                    state="已启动（当前实例）"
+                    break 2
+                fi
+            done
+        done
     elif [ "$?" -eq 1 ]; then
         state="未启动"
     fi
@@ -23,7 +43,7 @@ if [ "${1:-}" = --check ]; then
         printf '已安装（PATH）：%s | %s\n' "$marker" "$state"
         exit 0
     fi
-    if [[ "$state" == 已启动* ]]; then
+    if [[ "$state" == 已启动* || "$state" == *同名进程* ]]; then
         printf '安装位置待核实 | %s\n' "$state"
         exit 3
     fi

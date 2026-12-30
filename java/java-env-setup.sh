@@ -674,6 +674,11 @@ show_help() {
     echo "    --env KEY=VALUE  传递环境变量给安装脚本，可多次使用，例如: --env MYSQL_HOST=127.0.0.1"
     echo "    --auto-start   安装完成后自动启动服务（例如 Nacos）"
     echo "    --nacos-cluster 配置 Nacos 为集群模式（默认单机）"
+    echo "    --redis-bind 地址        Redis 附加监听已受网段规则保护的本机地址"
+    echo "    --apt-cache 目录        使用与本地 APT 索引校验一致的离线 Redis 包"
+    echo "    --restore-from 目录     恢复指定 Redis 或 Nacos 卸载备份（仅单组件）"
+    echo "    --package 文件          Nacos 重装时使用的同版本本机 tar.gz"
+    echo "    --dry-run               仅预演指定组件卸载，不停止进程或改文件"
     echo "    --uninstall    卸载模式（需配合 --apps 指定软件，或 --uninstall-all）"
     echo "    --uninstall-all  批量卸载所有已安装软件（自动检测，非交互式）"
     echo "    --install-parent DIR  安装父目录，默认: $HOME"
@@ -745,6 +750,17 @@ parse_args() {
                 NACOS_CLUSTER=true
                 shift
                 ;;
+            --redis-bind|--apt-cache|--restore-from|--package)
+                [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || { echo "$1 需要指定参数" >&2; return 2; }
+                case "$1" in
+                    --redis-bind) REDIS_DEV_BIND=$2 ;;
+                    --apt-cache) REDIS_DEV_CACHE=$2 ;;
+                    --restore-from) DEV_BACKUP=$2 ;;
+                    --package) DEV_PACKAGE=$2 ;;
+                esac
+                shift 2
+                ;;
+            --dry-run) UNINSTALL_PREVIEW=true; shift ;;
             --uninstall)
                 UNINSTALL_MODE=true
                 shift
@@ -849,7 +865,7 @@ get_software_version() {
     if [ -f "$probe_path" ] && grep -Fq 'if [ "${1:-}" = --check ]; then' "$probe_path"; then
         if probe_text=$(LC_ALL=C bash "$probe_path" --check "$app_install_dir"); then
             printf '%s\n' "${probe_text#*：}"
-        elif [ "$?" = 3 ]; then
+        elif [[ "$?" = 3 || "$?" = 4 ]]; then
             printf '%s\n' "$probe_text"
         fi
         return 0
@@ -1587,7 +1603,7 @@ apply_app_dependencies() {
         esac
     done
 
-    if [ "$nacos_idx" -ge 0 ] && [ "${SELECTED_APPS[$nacos_idx]}" == "1" ] && [ "$mysql_idx" -ge 0 ]; then
+    if [ -z "${DEV_BACKUP:-}" ] && [ "$nacos_idx" -ge 0 ] && [ "${SELECTED_APPS[$nacos_idx]}" == "1" ] && [ "$mysql_idx" -ge 0 ]; then
         IFS=':' read -r name script desc priority <<< "${apps[$mysql_idx]}"
         if [ "${SELECTED_APPS[$mysql_idx]}" != "1" ] && ! check_installed "$name" "$script"; then
             SELECTED_APPS[$mysql_idx]=1
@@ -1669,6 +1685,10 @@ install_apps() {
                     continue
                 else
                     probe_rc=$?
+                    if [ "$probe_rc" = 4 ]; then
+                        echo "  检测异常：$probe_result" >&2
+                        echo "  请先核实已有配置。Nacos 可使用 --repair-db 单独修复，不自动重装。" >&2
+                    fi
                     if [ "$probe_rc" != 1 ] || [ -e "$probe_root" ] || [ -L "$probe_root" ]; then
                         echo "  状态不明确，请核实后再安装：$probe_root" >&2
                         fail_count=$((fail_count + 1))
@@ -1696,6 +1716,9 @@ install_apps() {
 
             case "$name" in
                 "Nacos")
+                    if [ -n "$DEV_BACKUP" ]; then
+                        install_cmd+=(--restore-from "$DEV_BACKUP" --package "$DEV_PACKAGE" -d "$app_install_dir")
+                    else
                     if [ -n "$app_install_dir" ]; then
                         install_cmd+=(-d "$app_install_dir")
                     fi
@@ -1704,6 +1727,7 @@ install_apps() {
                     fi
                     if [ "$NACOS_CLUSTER" == "true" ]; then
                         install_cmd+=(--cluster)
+                    fi
                     fi
                     ;;
                 "Jenkins")
@@ -1769,7 +1793,18 @@ install_apps() {
                 skip_count=$((skip_count+1))
                 continue
             fi
+            if [ "$name" = Redis ] && [ "$DEV_SERVER_PROFILE" = true ]; then
+                export REDIS_LAN_IP="$REDIS_DEV_BIND" REDIS_APT_CACHE="$REDIS_DEV_CACHE" DEV_RESTORE_FROM="$DEV_BACKUP"
+            fi
             if "${install_cmd[@]}" 2>&1; then
+                if [ "$DEV_SERVER_PROFILE" = true ] || [ -n "$DEV_BACKUP" ]; then
+                    if ! LC_ALL=C bash "$script_path" --check "$app_install_dir"; then
+                        echo "子脚本返回成功，但安装后复检失败：$name" >&2
+                        fail_count=$((fail_count+1))
+                        if [ "$name" = MySQL ]; then mysql_failed=true; fi
+                        continue
+                    fi
+                fi
                 # 安装成功后立即回灌新写入的环境变量，保证后续子脚本（如 Arthas 依赖 java）可见
                 refresh_java_env
                 echo -e "${GREEN}  ✓ $name 安装成功${NC}"
@@ -1834,64 +1869,54 @@ uninstall_apps() {
             echo "  描述: $desc"
 
             local script_path="$script_dir/$script"
-            local uninstall_script_path="$(dirname "$script_path")/uninstall-$(basename "$script_path" | sed 's/install-//')"
-            local uninstall_cmd=""
-
-            # 特殊处理各软件卸载脚本路径
-            case "$name" in
-                "JDK")
-                    # jdk.sh uninstall: 卸载安装目录下所有已安装 JDK (无 -v 即全部)
-                    uninstall_script_path="$script_dir/jdk/jdk.sh"
-                    uninstall_cmd="bash \"$uninstall_script_path\" uninstall"
-                    ;;
-                "Maven")
-                    # maven.sh 不符合 install-xxx.sh 命名，手动指向
-                    uninstall_script_path=""
-                    uninstall_cmd="bash \"$script_path\" --uninstall"
-                    ;;
-                "MySQL")
-                    # install.sh 不支持 --uninstall，指向同目录的 uninstall.sh
-                    uninstall_script_path="$(dirname "$script_path")/uninstall.sh"
-                    ;;
-            esac
-
-            if [ -n "$uninstall_cmd" ]; then
-                : # 已设置命令
-            elif [ -f "$uninstall_script_path" ]; then
-                uninstall_cmd="bash \"$uninstall_script_path\""
-            elif [ -f "$script_path" ]; then
-                uninstall_cmd="bash \"$script_path\" --uninstall"
-            else
-                echo -e "${RED}  ✗ 找不到卸载脚本或原安装脚本: $script_path${NC}"
+            local child app_install_dir="" probe_rc result
+            local -a uninstall_cmd=()
+            child="$(get_install_child_name "$name")"
+            if [ -n "$child" ]; then app_install_dir="$(normalize_install_dir "$INSTALL_PARENT_DIR" "$child")"; fi
+            if [ ! -f "$script_path" ]; then
+                echo "缺少 $name 脚本" >&2
                 fail_count=$((fail_count+1))
                 continue
             fi
-
-            # 传递安装目录参数（用于精准卸载）
-            local install_child=""
-            local app_install_dir=""
-            install_child="$(get_install_child_name "$name")"
-            if [ -n "$install_child" ]; then
-                app_install_dir="$(normalize_install_dir "$INSTALL_PARENT_DIR" "$install_child")"
+            case "$name" in
+                Redis) uninstall_cmd=(bash "$(dirname "$script_path")/uninstall.sh" -d "$app_install_dir") ;;
+                Nacos) uninstall_cmd=(bash "$script_path" --uninstall -d "$app_install_dir") ;;
+                MySQL) uninstall_cmd=(bash "$(dirname "$script_path")/uninstall.sh" "$app_install_dir") ;;
+                JDK) uninstall_cmd=(bash "$script_path" uninstall -d "$app_install_dir") ;;
+                Maven|Gradle|Arthas|mvnd|Seata) uninstall_cmd=(bash "$script_path" --uninstall -d "$app_install_dir") ;;
+                *)
+                    if [ "$INSTALL_PARENT_DIR" != "$HOME" ]; then
+                        echo "组件不支持精确指定卸载目录，拒绝退回默认路径：$name" >&2
+                        fail_count=$((fail_count+1)); continue
+                    fi
+                    if [ -f "$(dirname "$script_path")/uninstall.sh" ]; then
+                        uninstall_cmd=(bash "$(dirname "$script_path")/uninstall.sh")
+                    elif grep -Fq -- '--uninstall)' "$script_path"; then
+                        uninstall_cmd=(bash "$script_path" --uninstall)
+                    else
+                        echo "缺少已确认的卸载入口：$name" >&2
+                        fail_count=$((fail_count+1)); continue
+                    fi ;;
+            esac
+            if [ "$UNINSTALL_PREVIEW" = true ]; then
+                printf '预演：'; printf ' %q' "${uninstall_cmd[@]}"; echo
+                skip_count=$((skip_count+1))
+                continue
             fi
-
-            if [ -n "$app_install_dir" ]; then
-                case "$name" in
-                    "JDK")
-                        # jdk.sh uninstall 用 -d 指定安装目录 (卸载该目录下所有已安装 JDK)
-                        uninstall_cmd="$uninstall_cmd -d \"$app_install_dir\""
-                        ;;
-                    "MySQL")
-                        # uninstall.sh 有交互确认，通过管道传入 Y
-                        uninstall_cmd="echo Y | $uninstall_cmd \"$app_install_dir\""
-                        ;;
-                    "Maven"|"Gradle"|"Arthas"|"mvnd")
-                        uninstall_cmd="$uninstall_cmd -d \"$app_install_dir\""
-                        ;;
-                esac
+            if [[ "$name" = Redis || "$name" = Nacos ]]; then
+                if [ "$AUTO_INSTALL" = true ]; then uninstall_cmd+=(--yes); fi
             fi
-
-            if eval "$uninstall_cmd" 2>&1; then
+            if "${uninstall_cmd[@]}" 2>&1; then
+                if grep -Fq 'if [ "${1:-}" = --check ]; then' "$script_path"; then
+                    probe_rc=0
+                    result=$(LC_ALL=C bash "$script_path" --check "$app_install_dir") || probe_rc=$?
+                    if [ "$probe_rc" != 1 ] || { [ -n "$app_install_dir" ] && [ -e "$app_install_dir" ]; }; then
+                        echo "  卸载后仍检测到实例或状态不明确：$name $result" >&2
+                        fail_count=$((fail_count+1))
+                        continue
+                    fi
+                    echo "  卸载后复检：$result"
+                fi
                 echo -e "${GREEN}  ✓ $name 卸载成功${NC}"
                 success_count=$((success_count+1))
                 update_cached_version "$name" "FAILED"
@@ -1913,6 +1938,7 @@ uninstall_apps() {
     echo "  失败: $fail_count 个"
     echo "  跳过: $skip_count 个"
     echo ""
+    [ "$fail_count" -eq 0 ]
 }
 
 # 卸载后清理 .bashrc/.zshrc 中的环境变量
@@ -2096,7 +2122,7 @@ check_environment() {
                 :
             else
                 rc=$?
-                [[ "$rc" = 1 || "$rc" = 3 ]] || status="检测失败（退出码 $rc）"
+                [[ "$rc" = 1 || "$rc" = 3 || "$rc" = 4 ]] || status="检测失败（退出码 $rc）"
                 failures=1
             fi
         else
@@ -2128,6 +2154,7 @@ check_environment() {
 main() {
     # 解析参数
     local CHECK_ONLY=false DEV_SERVER_PROFILE=false
+    local DEV_BACKUP="" DEV_PACKAGE="" REDIS_DEV_BIND="" REDIS_DEV_CACHE="" UNINSTALL_PREVIEW=false
     parse_args "$@"
     if [ "$DEV_SERVER_PROFILE" = true ] && [ "$ENV_TYPE" != server ]; then
         echo "--dev-server 不能与 --dev 同时使用" >&2
@@ -2137,13 +2164,27 @@ main() {
         echo "--dev-server 不能用于卸载，请明确指定组件。" >&2
         return 2
     fi
+    local one_app
+    one_app="$(printf %s "$APPS_LIST" | tr '[:upper:]' '[:lower:]')"
+    if [ "$UNINSTALL_PREVIEW" = true ] && [ "$UNINSTALL_MODE" != true ]; then
+        echo "--dry-run 仅支持 --uninstall --apps 组件" >&2; return 2
+    fi
+    if [ -n "$DEV_BACKUP$DEV_PACKAGE$REDIS_DEV_BIND$REDIS_DEV_CACHE" ]; then
+        [[ "$UNINSTALL_MODE" != true && "$CHECK_ONLY" != true ]] || { echo "恢复和绑定参数只能用于安装" >&2; return 2; }
+        case "$one_app" in
+            redis) [[ "$DEV_SERVER_PROFILE" = true && -z "$DEV_PACKAGE" ]] || { echo "Redis 用户安装请指定 --dev-server --apps Redis" >&2; return 2; } ;;
+            nacos) [[ -n "$DEV_BACKUP" && -n "$DEV_PACKAGE" && -z "$REDIS_DEV_BIND$REDIS_DEV_CACHE" ]] ||
+                { echo "Nacos 恢复必须同时提供 --restore-from 和 --package" >&2; return 2; } ;;
+            *) echo "恢复参数一次只允许选择 Redis 或 Nacos" >&2; return 2 ;;
+        esac
+    fi
     if [ "$CHECK_ONLY" = true ]; then
         check_environment
         return
     fi
 
     local only_local_redis=false
-    if [ "$DEV_SERVER_PROFILE" = true ] && [ "$(printf %s "$APPS_LIST" | tr '[:upper:]' '[:lower:]')" = redis ]; then
+    if [[ ( "$DEV_SERVER_PROFILE" = true && "$one_app" = redis ) || ( "$one_app" = nacos && -n "$DEV_BACKUP" ) ]]; then
         only_local_redis=true
     fi
     if [[ "$UNINSTALL_MODE" != true && "$UNINSTALL_ALL" != true && "$only_local_redis" != true ]]; then
@@ -2325,13 +2366,13 @@ main() {
 
     if [ "$UNINSTALL_MODE" == "true" ]; then
         # 执行卸载
-        uninstall_apps "${apps[@]}"
+        uninstall_apps "${apps[@]}" || return 1
 
-        # 卸载后清理 .bashrc 中的环境变量
-        cleanup_env_vars_after_uninstall
+        # 各组件仅清理自己的设置。禁止卸载一个组件后重写整个 Shell 的环境。
+        return 0
     else
         # 执行安装
-        install_apps "${apps[@]}"
+        install_apps "${apps[@]}" || return 1
 
         # 已安装但未加载到 PATH 的工具也在这里统一补齐。
         [ "$only_local_redis" = true ] || configure_java_tool_envs

@@ -2,6 +2,26 @@
 
 > 网络代理、VPN、远程访问和网络相关工具的安装与配置脚本
 
+
+## 防火墙（firewald.sh）
+
+```bash
+bash network/firewald.sh --status
+sudo bash network/firewald.sh --check
+sudo bash network/firewald.sh --apply enp2s0 192.168.1.0/24 --dry-run
+sudo bash network/firewald.sh --apply enp2s0 192.168.1.0/24 --detect --dry-run
+bash network/firewald.sh --scan
+sudo bash network/firewald.sh --enable --backend nft
+sudo bash network/firewald.sh --open 6379/tcp --from 192.168.1.0/24
+sudo bash network/firewald.sh --close 6379/tcp
+```
+
+已有 `shell-dev-lan.service` 时自动复用原表和网段，不需重新应用。nft 模式默认仅允许该网卡的直连开发网段访问 TCP 3306、6379、8080、8091、8848、9848；7848 和 9849 只供回环使用。其他规则不变。开关端口不启动服务，不绕过其他防火墙。请先用 `--dry-run` 预览并在另一终端保留 SSH 会话。确需撤销网段保护时先停外部监听，再用 `--remove 网卡 网段 --yes`，会删除自有表，不是禁用外部端口。
+
+`--scan` 按「监听端口 + 进程关键词」只读探测本机开发服务端口（默认关键词覆盖 mysqld/redis/nginx/java/python 等，`--keywords` 可改）；`--apply ... --detect` 把探测结果并入限制列表（不覆盖现有配置端口），避免硬编码端口与实际监听脱节。非管理员读不到他人进程信息，探测结果可能不全，正式生成建议加 sudo。
+
+`--backend` 可选 nft、ufw、firewalld、iptables、pf。ufw 和 firewalld 放行需指定来源；firewalld 可指定区域。iptables 更改仅运行时 IPv4，pf 仅查看和启用。不自动安装或切换已有防火墙。
+
 ## 📋 目录说明
 
 | 目录/文件 | 说明 | 功能 |

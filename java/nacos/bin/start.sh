@@ -108,6 +108,18 @@ check_mysql_config() {
     [ -n "$platform" ] || platform="$(get_config_value "$conf_file" "spring.datasource.platform")"
     [ "$platform" = "mysql" ] || return 0
 
+    # 启动前也验证目标库和当前版本需要的表。旧安装未同步检查器时继续原检查。
+    if [ -f "$SCRIPT_DIR/check-mysql.sh" ]; then
+        if bash "$SCRIPT_DIR/check-mysql.sh" --check "$NACOS_HOME"; then
+            return 0
+        else
+            db_rc=$?
+            if [ "$db_rc" != 3 ]; then
+                echo "数据库校验失败，不停止已有实例。" >&2
+                exit 1
+            fi
+        fi
+    fi
     db_url="$(get_config_value "$conf_file" "db.url.0")"
     db_user="$(get_config_value "$conf_file" "db.user.0")"
     db_password="$(get_config_value "$conf_file" "db.password.0")"

@@ -18,30 +18,27 @@ ops_real_path() {
     esac
 }
 ops_external_dir() {
-    local target root home probe root_is_home=0
+    local target root home probe
     [[ -n "${1:-}" ]] || { echo '目录不能为空' >&2; return 1; }
     target=$(ops_real_path "$1") || return
     root=$(ops_real_path "$OPS_REPOSITORY_ROOT") || return
     home=$(ops_real_path "$HOME") || return
-    # 仓库根与家目录重合（脚本直接部署在 ~ 下）时，家目录下的应用目录不属于仓库内部
-    [[ -n "$root" && "$root" == "$home" ]] && root_is_home=1
-    if [[ "$root_is_home" == "1" ]]; then
-        case "$target" in /|"$home")
-            echo "拒绝使用根目录、用户主目录或运维仓库作为安装/数据目录: $target" >&2; return 1 ;;
-        esac
-    else
-        case "$target" in /|"$home"|"$root"|"$root"/*)
-            echo "拒绝使用根目录、用户主目录或运维仓库作为安装/数据目录: $target" >&2; return 1 ;;
-        esac
-        case "$root/" in "$target/"*) echo "目录包含运维仓库，拒绝操作: $target" >&2; return 1 ;; esac
-        probe="$target"
-        while [[ "$probe" != / ]]; do
-            if [[ -f "$probe/ai/ai-hub.sh" && -f "$probe/AGENTS.md" ]]; then
-                echo "目标位于运维仓库内: $target" >&2; return 1
-            fi
-            probe=$(dirname -- "$probe")
-        done
+    # 只有仓库根本身是 HOME 时放行普通应用目录，仍逐层检查其他仓库。
+    case "$target" in /|"$home"|"$root"|*/.git|*/.git/*)
+        echo "拒绝使用根目录、家目录或仓库目录: $target" >&2; return 1 ;;
+    esac
+    case "$root/" in "$target/"*) echo "目标包含运维仓库，拒绝操作: $target" >&2; return 1 ;; esac
+    if [[ "$root" != "$home" ]]; then
+        case "$target/" in "$root/"*) echo "目标位于运维仓库内: $target" >&2; return 1 ;; esac
     fi
+    probe="$target"
+    while [[ "$probe" != / ]]; do
+        if [[ "$probe" != "$home" && ( -e "$probe/.git" || -L "$probe/.git" ||
+              ( -f "$probe/ai/ai-hub.sh" && -f "$probe/AGENTS.md" ) ) ]]; then
+            echo "目标位于其他仓库内: $target" >&2; return 1
+        fi
+        probe=$(dirname -- "$probe") || return 1
+    done
     [[ ! -e "$target" || -d "$target" ]] || { echo "目标不是目录: $target" >&2; return 1; }
     [[ ! -L "$target" ]] || { echo "目标为无法解析的符号链接: $target" >&2; return 1; }
     printf '%s\n'  "$target"

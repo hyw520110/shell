@@ -159,6 +159,15 @@ parse_args() {
                 MYSQL_PASSWORD="${1#*=}"
                 shift
                 ;;
+            --yes|-y) NOCONFIRM=true ;;
+            --restore-from|--package)
+                [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || { echo "$1 需要路径" >&2; exit 2; }
+                if [ "$1" = --restore-from ]; then RESTORE_NACOS=$2; else LOCAL_PACKAGE=$2; fi
+                shift 2
+                ;;
+            --repair-db)
+                REPAIR_DB=true
+                ;;
             --auto-start)
                 AUTO_START=true
                 shift
@@ -187,6 +196,9 @@ parse_args() {
     --mysql-port PORT       MySQL 端口
     --mysql-user USER       MySQL 用户名
     --mysql-password PASS   MySQL 密码
+    --restore-from DIR --package FILE  使用原版同版本包重装，恢复配置和数据，默认不启动
+    --yes                   确认卸载已停止的用户实例（完整备份，不删除数据库）
+    --repair-db             仅校验、修复现有安装的数据库配置，不重装、不启停服务
     --auto-start            安装后自动启动（非交互模式）
     --install-service       只安装/刷新自启动服务，不重新安装
     --uninstall-service     只卸载自启动服务，不删除安装目录
@@ -197,7 +209,6 @@ parse_args() {
     $0                              # 自动检测模式安装
     $0 -m docker                    # 强制 Docker 模式
     $0 -m host --auto-start         # 主机模式，安装后自动启动
-    $0 --mysql-host 127.0.0.1 --mysql-port 3306 --mysql-user root --mysql-password secret
 EOF
                 exit 0
                 ;;
@@ -216,8 +227,33 @@ EOF
     done
 }
 
+NOCONFIRM=false
+RESTORE_NACOS=""
+LOCAL_PACKAGE=""
+REPAIR_DB=false
 parse_args "$@"
+if [ "$REPAIR_DB" = true ]; then
+    if [[ "$UNINSTALL_MODE" = true || "$UNINSTALL_SERVICE_ONLY" = true || "$INSTALL_SERVICE_ONLY" = true ||
+          "$AUTO_START" = true || "$INSTALL_MODE" = docker ]]; then
+        echo "--repair-db 不能与启停、卸载或 Docker 模式组合" >&2
+        exit 2
+    fi
+    INSTALL_MODE=host
+fi
 INSTALL_DIR="$(normalize_install_dir "$INSTALL_DIR_INPUT")"
+
+# 先分流卸载与离线恢复：不能触发服务注册、Docker 探测、同步或其他实例的清理。
+if [[ "$UNINSTALL_MODE" = true || -n "$RESTORE_NACOS$LOCAL_PACKAGE" ]]; then
+    [[ "$REPAIR_DB" != true && "$INSTALL_SERVICE_ONLY" != true && "$UNINSTALL_SERVICE_ONLY" != true &&
+       "$AUTO_START" != true && "$INSTALL_MODE" != docker ]] || { echo "备份/恢复不可组合其他动作" >&2; exit 2; }
+    ctl="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/instance.sh"
+    if [ "$UNINSTALL_MODE" = true ]; then
+        [ -z "$RESTORE_NACOS$LOCAL_PACKAGE" ] || exit 2
+        exec bash "$ctl" --uninstall "$INSTALL_DIR" "$NOCONFIRM"
+    fi
+    [ -n "$RESTORE_NACOS" ] && [ -n "$LOCAL_PACKAGE" ] || { echo "需要同时指定 --restore-from 和 --package" >&2; exit 2; }
+    exec bash "$ctl" --restore "$INSTALL_DIR" "$RESTORE_NACOS" "$LOCAL_PACKAGE"
+fi
 
 # 确定安装模式（auto 时自动检测 Docker）
 determine_install_mode
@@ -870,33 +906,6 @@ remove_nacos_autostart_service() {
     remove_nacos_launchd_service
 }
 
-uninstall_nacos() {
-    echo "--- 开始卸载 Nacos ---"
-    echo "安装目录: $INSTALL_DIR"
-
-    stop_nacos_for_uninstall
-    remove_nacos_autostart_service
-
-    if [ -d "$INSTALL_DIR" ]; then
-        echo "删除安装目录: $INSTALL_DIR"
-        rm -rf "$INSTALL_DIR"
-    else
-        echo "安装目录不存在，跳过: $INSTALL_DIR"
-    fi
-
-    if [ -f "$init_file" ]; then
-        echo "删除初始化标记: $init_file"
-        rm -f "$init_file"
-    fi
-
-    echo "Nacos 卸载完成"
-}
-
-if [ "$UNINSTALL_MODE" = true ]; then
-    uninstall_nacos
-    exit 0
-fi
-
 if [ "$UNINSTALL_SERVICE_ONLY" = true ]; then
     remove_nacos_autostart_service
     exit 0
@@ -1116,138 +1125,46 @@ ensure_nacos_mysql_database() {
     local mysql_password="$4"
     local db_name="$5"
     local schema_file="$INSTALL_DIR/conf/mysql-schema.sql"
-    local fallback_schema_file="$BASE_DIR/conf/nacos-mysql.sql"
-    local mysql_args
-    local escaped_db
-    local escaped_db_string
-    local table_exists
-
-    if ! command -v mysql >/dev/null 2>&1; then
-        echo "警告：未找到 mysql 命令，无法自动创建 Nacos 数据库和表。"
-        echo "请手动创建数据库 '$db_name' 并导入: $schema_file"
+    local mysql_args count tables table sql="" available
+    [[ "$db_name" =~ ^[a-zA-Z0-9_-]+$ ]] || { echo "数据库名无效" >&2; return 1; }
+    command -v mysql >/dev/null || { echo "缺少 MySQL 客户端" >&2; return 1; }
+    if [ ! -f "$schema_file" ]; then schema_file="$INSTALL_DIR/conf/nacos-mysql.sql"; fi
+    [ -s "$schema_file" ] || { echo "缺少 Nacos 安装包对应的建表脚本" >&2; return 1; }
+    tables=$(LC_ALL=C awk 'toupper($1)=="CREATE" && toupper($2)=="TABLE" {
+        t=(toupper($3)=="IF" ? $6 : $3); sub(/\(.*/, "", t); gsub(/`/,"",t)
+        if (t !~ /^[a-zA-Z0-9_]+$/) exit 1; print t
+    }' "$schema_file") || return 1
+    printf '%s\n' "$tables" | grep -qx config_info || { echo "建表文件无效" >&2; return 1; }
+    mysql_args=(--no-defaults --connect-timeout=5 --protocol=tcp -h "$mysql_host" -P "$mysql_port" -u "$mysql_user" -NB)
+    # 先验证登录；任何查询失败都不能当成空库。已有非空库只读核对。
+    local MYSQL_PWD
+    export MYSQL_PWD="$mysql_password"
+    available=$(mysql "${mysql_args[@]}" -e "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name='$db_name';" 2>/dev/null) ||
+        { echo "MySQL 登录或库查询失败，未初始化。" >&2; return 1; }
+    if [ "$available" = 0 ]; then
+        mysql "${mysql_args[@]}" -e "CREATE DATABASE \`$db_name\` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;" ||
+            { echo "建库失败，请先由管理员建库。" >&2; return 1; }
+    elif [ "$available" != 1 ]; then
+        echo "无法确认目标库，停止操作。" >&2; return 1
+    fi
+    count=$(mysql "${mysql_args[@]}" "$db_name" -e 'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE();') || return 1
+    if ! [[ "$count" =~ ^[0-9]+$ ]]; then
+        echo "无法确认现有表数量，停止操作。" >&2
         return 1
     fi
-
-    if [ ! -f "$schema_file" ] && [ -f "$INSTALL_DIR/conf/nacos-mysql.sql" ]; then
-        schema_file="$INSTALL_DIR/conf/nacos-mysql.sql"
-    elif [ ! -f "$schema_file" ] && [ -f "$fallback_schema_file" ]; then
-        schema_file="$fallback_schema_file"
-    fi
-
-    if [ ! -f "$schema_file" ]; then
-        echo "警告：未找到 Nacos MySQL 初始化脚本: $schema_file"
-        return 1
-    fi
-
-    escaped_db="$(escape_mysql_identifier "$db_name")"
-    escaped_db_string="$(escape_mysql_string "$db_name")"
-    mysql_args=(--protocol=tcp -h "$mysql_host" -P "$mysql_port" -u "$mysql_user")
-
-    echo "--- 正在初始化 Nacos MySQL 数据库 ---"
-    echo "数据库: $db_name"
-    local create_err
-    if ! create_err="$(MYSQL_PWD="$mysql_password" mysql "${mysql_args[@]}" -e "CREATE DATABASE IF NOT EXISTS \`$escaped_db\` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;" 2>&1)"; then
-        echo "错误：创建数据库失败，请检查 MySQL 地址、账号密码和权限: $mysql_host:$mysql_port"
-        echo "       MySQL 用户: $mysql_user"
-        echo "       MySQL 错误: $create_err"
-        if [[ "$create_err" == *"Access denied"* ]]; then
-            echo "提示：Nacos 初始化需要 CREATE DATABASE 及 $db_name.* 全部权限。"
-            if [ "$mysql_user" != "root" ]; then
-                echo "      若使用 database/mysql/bin/install.sh 创建的 devclient 账号，该账号仅有 devdb.* 权限且要求 SSL；"
-                echo "      请改用 root 账号（MySQL 安装时输出的 root 初始密码），或先为该账号授权并启用 SSL。"
-            fi
+    if [ "$count" = 0 ]; then
+        # 只允许空库使用随包结构文件，绝不对部分初始化的库重新导入。
+        if grep -Eiq '^[[:space:]]*(DROP|TRUNCATE|DELETE|USE|GRANT|CREATE[[:space:]]+(USER|DATABASE))[[:space:]]' "$schema_file"; then
+            echo "初始化脚本含非预期语句，请手工核实。" >&2; return 1
         fi
-        return 1
+        mysql "${mysql_args[@]}" "$db_name" < "$schema_file" || { echo "导入失败，请核实已创建的表，禁止盲目重试。" >&2; return 1; }
     fi
-
-    table_exists="$(MYSQL_PWD="$mysql_password" mysql "${mysql_args[@]}" -N -B -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$escaped_db_string' AND table_name='config_info';" 2>/dev/null || echo 0)"
-    if [ "${table_exists:-0}" = "0" ]; then
-        echo "导入 Nacos 表结构: $schema_file"
-        if ! MYSQL_PWD="$mysql_password" mysql "${mysql_args[@]}" "$db_name" < "$schema_file"; then
-            echo "错误：导入 Nacos 表结构失败: $schema_file"
-            return 1
-        fi
-    else
-        echo "检测到 Nacos 表结构已存在，跳过导入。"
-    fi
-
-    ensure_nacos_mysql_required_tables "$mysql_host" "$mysql_port" "$mysql_user" "$mysql_password" "$db_name" "$schema_file" "$fallback_schema_file"
-
-    echo "Nacos MySQL 数据库初始化完成"
-    return 0
+    for table in $tables; do sql="$sql SELECT 1 FROM \`$table\` LIMIT 0;"; done
+    mysql "${mysql_args[@]}" "$db_name" -e "$sql" >/dev/null ||
+        { echo "库中缺少所需表或读取权限不足，未自动补表。" >&2; return 1; }
+    echo "Nacos 数据库连接和表检查完成。"
 }
 
-extract_create_table_sql() {
-    local schema_file="$1"
-    local table_name="$2"
-
-    awk -v table="$table_name" '
-        $0 ~ "CREATE TABLE `" table "`" { printing = 1 }
-        printing { print }
-        printing && /;[[:space:]]*$/ { exit }
-    ' "$schema_file"
-}
-
-ensure_nacos_mysql_required_tables() {
-    local mysql_host="$1"
-    local mysql_port="$2"
-    local mysql_user="$3"
-    local mysql_password="$4"
-    local db_name="$5"
-    local schema_file="$6"
-    local fallback_schema_file="${7:-}"
-    local mysql_args
-    local escaped_db_string
-    local required_table
-    local table_exists
-    local ddl_file
-
-    mysql_args=(--protocol=tcp -h "$mysql_host" -P "$mysql_port" -u "$mysql_user")
-    escaped_db_string="$(escape_mysql_string "$db_name")"
-
-    local tables_to_check=""
-    if [ -f "$schema_file" ]; then
-        tables_to_check=$(awk 'toupper($0) ~ /CREATE TABLE/ {gsub(/`/, "", $3); print $3}' "$schema_file")
-    elif [ -n "$fallback_schema_file" ] && [ -f "$fallback_schema_file" ]; then
-        tables_to_check=$(awk 'toupper($0) ~ /CREATE TABLE/ {gsub(/`/, "", $3); print $3}' "$fallback_schema_file")
-    elif [ -f "$INSTALL_DIR/conf/nacos-mysql.sql" ]; then
-        tables_to_check=$(awk 'toupper($0) ~ /CREATE TABLE/ {gsub(/`/, "", $3); print $3}' "$INSTALL_DIR/conf/nacos-mysql.sql")
-    fi
-
-    for required_table in $tables_to_check; do
-        table_exists="$(MYSQL_PWD="$mysql_password" mysql "${mysql_args[@]}" -N -B -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$escaped_db_string' AND table_name='$required_table';" 2>/dev/null || echo 0)"
-        if [ "${table_exists:-0}" != "0" ]; then
-            continue
-        fi
-
-        ddl_file="$(mktemp)"
-        extract_create_table_sql "$schema_file" "$required_table" > "$ddl_file"
-        if [ ! -s "$ddl_file" ] && [ -n "$fallback_schema_file" ] && [ -f "$fallback_schema_file" ]; then
-            extract_create_table_sql "$fallback_schema_file" "$required_table" > "$ddl_file"
-        fi
-        if [ ! -s "$ddl_file" ] && [ -f "$INSTALL_DIR/conf/nacos-mysql.sql" ]; then
-            extract_create_table_sql "$INSTALL_DIR/conf/nacos-mysql.sql" "$required_table" > "$ddl_file"
-        fi
-        if [ ! -s "$ddl_file" ]; then
-            rm -f "$ddl_file"
-            echo "错误：当前 SQL 初始化脚本缺少 Nacos 3.x 必需表: $required_table"
-            echo "请确认安装目录或脚本目录包含 Nacos MySQL 初始化脚本。"
-            return 1
-        fi
-
-        echo "补创建 Nacos 必需表: $required_table"
-        if ! MYSQL_PWD="$mysql_password" mysql "${mysql_args[@]}" "$db_name" < "$ddl_file"; then
-            rm -f "$ddl_file"
-            echo "错误：创建 Nacos 必需表失败: $required_table"
-            return 1
-        fi
-        rm -f "$ddl_file"
-    done
-
-    return 0
-}
-
-# 检查MySQL连接是否可达
 check_mysql_connection() {
     local mysql_host="$1"
     local mysql_port="$2"
@@ -1279,7 +1196,13 @@ check_mysql_connection() {
 }
 
 # Docker 模式：跳过主机安装逻辑，直接生成 Docker Compose 配置
-if [ "$INSTALL_MODE" = "docker" ]; then
+if [ "$REPAIR_DB" = true ]; then
+    [ -s "$INSTALL_DIR/conf/application.properties" ] && [ -s "$INSTALL_DIR/target/nacos-server.jar" ] || {
+        echo "未找到现有 Nacos 安装，拒绝修复。" >&2; exit 1
+    }
+    NACOS_ALREADY_INSTALLED=1
+    conf_file="$INSTALL_DIR/conf/application.properties"
+elif [ "$INSTALL_MODE" = "docker" ]; then
     install_parent=$(dirname "$INSTALL_DIR")
     mkdir -p "$install_parent" 2>/dev/null || true
     if [ ! -w "$install_parent" ]; then
@@ -1308,7 +1231,7 @@ else
     fi
 
     # 执行安装
-    install_main
+    install_main || exit 1
 
     # 检查 INSTALL_DIR 和 BASE_DIR 不相等则只同步辅助脚本
     if [ "$INSTALL_DIR" != "$BASE_DIR" ]; then
@@ -1331,8 +1254,17 @@ fi
 
 
 # 主机模式：配置数据库和安全密钥
-# 已安装且 conf 中已有完整 db 配置时沿用现有配置，避免非交互模式下因缺 MySQL 凭据而中断
-if [ "$INSTALL_MODE" != "docker" ] && ! { [ "${NACOS_ALREADY_INSTALLED:-0}" = "1" ] && grep -qE '^db\.(url|user|password)\.0=' "$conf_file"; }; then
+nacos_db_ready=false
+if [ "$INSTALL_MODE" != docker ] && [ "${NACOS_ALREADY_INSTALLED:-0}" = 1 ] &&
+   [ -z "$MYSQL_HOST$MYSQL_PORT$MYSQL_USER$MYSQL_PASSWORD" ]; then
+    if bash "$CURRENT_DIR/check-mysql.sh" --check "$INSTALL_DIR"; then
+        nacos_db_ready=true
+    else
+        echo "现有连接或表结构未通过校验。不改写配置，请核对后用 --repair-db 指定连接。" >&2
+        exit 1
+    fi
+fi
+if [ "$INSTALL_MODE" != docker ] && [ "$nacos_db_ready" != true ]; then
     # 提取配置文件中的MySQL连接信息
     # 首先尝试获取未注释的配置
     DB_URL=$(grep "^db.url.0=" "$conf_file" | head -n 1 | cut -d'=' -f2-)
@@ -1363,6 +1295,19 @@ if [ "$INSTALL_MODE" != "docker" ] && ! { [ "${NACOS_ALREADY_INSTALLED:-0}" = "1
     fi
     MYSQL_HOST="${requested_host:-$MYSQL_HOST}"
     MYSQL_PORT="${requested_port:-$MYSQL_PORT}"
+    if [ "${NACOS_ALREADY_INSTALLED:-0}" = 1 ]; then
+        if [ -z "$MYSQL_USER" ] || [ -z "$MYSQL_PASSWORD" ]; then
+            echo "修改已安装实例时，请同时提供 MySQL 账号和密码；不复用其他账号的旧密码。" >&2
+            exit 1
+        fi
+    fi
+    if ! command -v mysql >/dev/null && [ -x "$HOME/mysql/bin/mysql" ]; then
+        PATH="$HOME/mysql/bin:$PATH"
+    fi
+    if [[ ! "$MYSQL_HOST" =~ ^[[:alnum:]_.-]+$ || ! "$MYSQL_PORT" =~ ^[0-9]{1,5}$ ]] ||
+       (( 10#$MYSQL_PORT < 1 || 10#$MYSQL_PORT > 65535 )); then
+        echo "MySQL 主机或端口无效" >&2; exit 2
+    fi
     if ! check_mysql_connection "$MYSQL_HOST" "$MYSQL_PORT"; then
         echo "错误：MySQL $MYSQL_HOST:$MYSQL_PORT 无法连接，请先启动数据库，再重试 Nacos。" >&2
         exit 1
@@ -1372,9 +1317,8 @@ if [ "$INSTALL_MODE" != "docker" ] && ! { [ "${NACOS_ALREADY_INSTALLED:-0}" = "1
         if [ -z "$MYSQL_HOST" ] || [ -z "$MYSQL_PORT" ] || [ -z "$MYSQL_USER" ] || [ -z "$MYSQL_PASSWORD" ]; then
             echo "错误：非交互模式下必须通过参数或环境变量指定 MySQL 连接信息"
             echo "用法示例:"
-            echo "  $0 --mysql-host 127.0.0.1 --mysql-port 3306 --mysql-user root --mysql-password secret"
             echo "或设置环境变量:"
-            echo "  MYSQL_HOST=127.0.0.1 MYSQL_PORT=3306 MYSQL_USER=root MYSQL_PASSWORD=secret $0"
+            echo "  请通过受保护的进程环境传入 MYSQL_PASSWORD。"
             exit 1
         fi
     fi
@@ -1415,6 +1359,9 @@ if [ "$INSTALL_MODE" != "docker" ] && ! { [ "${NACOS_ALREADY_INSTALLED:-0}" = "1
         fi
     fi
 
+    case "$MYSQL_PASSWORD$MYSQL_USER" in
+        *$'\n'*|*$'\r'*|*'\'*) echo "连接凭据含需转义的特殊字符，停止自动改写。" >&2; exit 1 ;;
+    esac
     # 成功验证数据库后再保存连接参数
     NACOS_DB_NAME="$(get_nacos_db_name_from_url "$NEW_DB_URL")"
     if ! ensure_nacos_mysql_database "$MYSQL_HOST" "$MYSQL_PORT" "$MYSQL_USER" "$MYSQL_PASSWORD" "$NACOS_DB_NAME"; then
@@ -1422,18 +1369,41 @@ if [ "$INSTALL_MODE" != "docker" ] && ! { [ "${NACOS_ALREADY_INSTALLED:-0}" = "1
         exit 1
     fi
 
-    # 配置数据库
-    echo "--- 开始配置数据库 ---"
-    update_config_value "$conf_file" "spring.sql.init.platform" "mysql"
-    update_config_value "$conf_file" "spring.datasource.platform" "mysql"
-    update_config_value "$conf_file" "db.num" "1"
-    update_config_value "$conf_file" "db.url.0" "$NEW_DB_URL"
-    update_config_value "$conf_file" "db.user.0" "$MYSQL_USER"
-    update_config_value "$conf_file" "db.password.0" "$MYSQL_PASSWORD"
-    chmod 600 "$conf_file"
-    echo "数据源已更新（凭据已隐藏）"
-    touch "$init_file"
-
+    if [ "${NACOS_ALREADY_INSTALLED:-0}" = 1 ]; then
+        backup_file=$(mktemp "$conf_file.bak.XXXXXXXX") || exit 1
+        chmod 600 "$backup_file" || exit 1
+        cat "$conf_file" > "$backup_file" || exit 1
+        echo "原配置已备份到 $backup_file"
+    fi
+    # 同目录原子替换，避免连接信息只更新了一半。密码不进入 awk 参数。
+    (
+        set -e
+        umask 077
+        staged=$(mktemp "$conf_file.tmp.XXXXXXXX")
+        trap 'rm -f -- "$staged"' EXIT
+        NC_DB_USER="$MYSQL_USER" NC_DB_PASSWORD="$MYSQL_PASSWORD" NC_DB_URL="$NEW_DB_URL" \
+        LC_ALL=C awk '
+          BEGIN {
+            v["spring.sql.init.platform"]="mysql"; v["spring.datasource.platform"]="mysql"
+            v["db.num"]="1"; v["db.url.0"]=ENVIRON["NC_DB_URL"]
+            v["db.user.0"]=ENVIRON["NC_DB_USER"]; v["db.password.0"]=ENVIRON["NC_DB_PASSWORD"]
+          }
+          { k=$0; sub(/=.*/, "", k); gsub(/^[[:space:]]+|[[:space:]]+$/, "", k)
+            if (k in v) next; print }
+          END {for (k in v) print k "=" v[k]}
+        ' "$conf_file" > "$staged"
+        chmod 600 "$staged"
+        mv -f "$staged" "$conf_file"
+    )
+    [ "$?" -eq 0 ] || exit 1
+    echo "数据源配置已更新（凭据已隐藏）"
+    if [ "$REPAIR_DB" != true ]; then touch "$init_file" || exit 1; fi
+fi
+if [ "$REPAIR_DB" = true ]; then
+    echo "数据库核对完成，未重装或启停服务。"
+    exit 0
+fi
+if [ "$INSTALL_MODE" != docker ] && [ "$nacos_db_ready" != true ]; then
     # 安全配置
     echo "--- 正在配置安全密钥 ---"
     ensure_nacos_token_secret "$conf_file" "${NACOS_AUTH_TOKEN:-}"

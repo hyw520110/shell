@@ -4353,9 +4353,13 @@ perform_git_ops() {
             fi
 
             # 统计本轮新提交的文件数和增删行；无本轮提交时不沿用 HEAD~1。
-            local commit_stat=""
+            local commit_stat="" stat_label=""
             if [[ "$did_commit" -eq 1 && -n "${GITER_COMMIT_BEFORE:-}" && -n "${GITER_COMMIT_AFTER:-}" ]]; then
-                commit_stat="$(git diff --shortstat "$GITER_COMMIT_BEFORE" "$GITER_COMMIT_AFTER" 2>/dev/null || true)"
+                # 变基可能吸收重复补丁，不将变基前的变更量误称为最终提交。
+                if [[ "$(git rev-parse HEAD)" != "$GITER_COMMIT_AFTER" ]]; then
+                    stat_label="变基前本地提交 "
+                fi
+                commit_stat="$(LC_ALL=C git diff --shortstat "$GITER_COMMIT_BEFORE" "$GITER_COMMIT_AFTER" 2>/dev/null || true)"
             fi
 
             summary_detail="${branch} ${head_short}${action_text:+ | ${action_text}}"
@@ -4365,10 +4369,10 @@ perform_git_ops() {
             if [[ -n "$commit_stat" ]]; then
                 # 格式如: 5 files changed, 227 insertions(+), 4 deletions(-)
                 local files_changed insertions deletions
-                files_changed="$(echo "$commit_stat" | grep -o '[0-9]* file' | grep -o '[0-9]*')"
-                insertions="$(echo "$commit_stat" | grep -o '[0-9]* insertion' | grep -o '[0-9]*')"
-                deletions="$(echo "$commit_stat" | grep -o '[0-9]* deletion' | grep -o '[0-9]*')"
-                summary_detail="${summary_detail} | ${files_changed:-0}文件"
+                files_changed="$(echo "$commit_stat" | grep -o '[0-9]* file' | grep -o '[0-9]*' || true)"
+                insertions="$(echo "$commit_stat" | grep -o '[0-9]* insertion' | grep -o '[0-9]*' || true)"
+                deletions="$(echo "$commit_stat" | grep -o '[0-9]* deletion' | grep -o '[0-9]*' || true)"
+                summary_detail="${summary_detail} | ${stat_label}${files_changed:-0}文件"
                 [[ -n "$insertions" && "$insertions" != "0" ]] && summary_detail="${summary_detail} +${insertions}"
                 [[ -n "$deletions" && "$deletions" != "0" ]] && summary_detail="${summary_detail} -${deletions}"
             fi

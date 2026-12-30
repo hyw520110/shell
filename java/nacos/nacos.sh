@@ -18,10 +18,21 @@ if [ "${1:-}" = --check ]; then
             state="未启动"
         fi
     fi
+    if [ ! -s "$root/target/nacos-server.jar" ] && [ -e "$root/conf/application.properties" ]; then
+        printf '安装不完整：缺少 nacos-server.jar | %s\n' "$state"
+        exit 4
+    fi
     for marker in "$root"/target/nacos-server.jar; do
         if [ -f "$marker" ] && [ -s "$marker" ]; then
-            printf '已安装：%s | %s\n' "$marker" "$state"
-            exit 0
+            probe="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/bin/check-mysql.sh"
+            if details=$(bash "$probe" --check "$root"); then
+                printf '已安装：%s（%s） | %s\n' "$marker" "$details" "$state"
+                exit 0
+            else
+                rc=$?
+                printf '已安装：%s（%s） | %s\n' "$marker" "${details:-数据库检测失败}" "$state"
+                exit "$rc"
+            fi
         fi
     done
     if [[ "$state" == 已启动* ]]; then

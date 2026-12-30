@@ -8,8 +8,28 @@
 if [ "${1:-}" = --check ]; then
     root="${2:-$HOME/redis}"
     state="无法确认"
-    if pgrep -x redis-server >/dev/null 2>&1; then
-        state="已启动（主机进程）"
+    # 主机上可能有多个实例；优先将 PID 与安装目录下的实际可执行文件关联。
+    if pids=$(pgrep -x redis-server 2>/dev/null); then
+        state="无法确认（发现同名进程，未匹配当前目录）"
+        for pid in $pids; do
+            for bin in "$root"/bin/redis-server "$root"/src/redis-server "$root"/lib/redis-server; do
+                [ -x "$bin" ] || continue
+                # hidepid 或跨用户运行时 /proc/PID/exe 可能不可读，核实 argv[0]，不输出命令行。
+                if [ -r "/proc/$pid/cmdline" ] && IFS= read -r -d '' argv0 < "/proc/$pid/cmdline" &&
+                   [[ "$argv0" == /* && "$argv0" -ef "$bin" ]]; then
+                    state="已启动（当前实例）"
+                    break 2
+                fi
+                if [[ -e "/proc/$pid/exe" && "/proc/$pid/exe" -ef "$bin" ]]; then
+                    state="已启动（当前实例）"
+                    break 2
+                elif [ ! -d /proc ] && command -v lsof >/dev/null &&
+                     lsof -a -p "$pid" -d txt -Fn 2>/dev/null | grep -Fxq "n$bin"; then
+                    state="已启动（当前实例）"
+                    break 2
+                fi
+            done
+        done
     elif [ "$?" -eq 1 ]; then
         state="未启动"
     fi
@@ -23,7 +43,7 @@ if [ "${1:-}" = --check ]; then
         printf '已安装（PATH）：%s | %s\n' "$marker" "$state"
         exit 0
     fi
-    if [[ "$state" == 已启动* ]]; then
+    if [[ "$state" == 已启动* || "$state" == *同名进程* ]]; then
         printf '安装位置待核实 | %s\n' "$state"
         exit 3
     fi
@@ -43,6 +63,23 @@ install_local_redis() (
     for cmd in apt-get dpkg-deb openssl ss awk; do
         command -v "$cmd" >/dev/null || { echo "缺少命令：$cmd" >&2; exit 1; }
     done
+    local bind_ip="${REDIS_LAN_IP:-}" bind="127.0.0.1" cache="${REDIS_APT_CACHE:-}" saved="${DEV_RESTORE_FROM:-}"
+    if [ -n "$bind_ip" ]; then
+        [[ "$bind_ip" =~ ^[0-9]+(\.[0-9]+){3}$ ]] && command -v ip >/dev/null &&
+            ip -o -4 address show scope global | awk -v ip="$bind_ip" '{split($4,v,"/");if(v[1]==ip)found=1}END{exit !found}' ||
+            { echo "拒绝非本机网卡地址或通配地址" >&2; exit 2; }
+        systemctl -q is-active shell-dev-lan.service || { echo "先启用开发网段防火墙" >&2; exit 1; }
+        read -r _ _ nic subnet < /etc/systemd/system/shell-dev-lan.service
+        ip -o -4 address show dev "$nic" | awk -v ip="$bind_ip" '{split($4,x,"/");if(x[1]==ip)ok=1}END{exit !ok}' ||
+            { echo "地址不属于受保护网卡" >&2; exit 2; }
+        bind="$bind $bind_ip"
+    fi
+    if [ -n "$saved" ]; then
+        [[ "$saved" = "$HOME/"*/redis && -d "$saved/data" && -O "$saved" && ! -L "$saved" &&
+           -f "$saved/conf/redis.conf" && ! -L "$saved/conf/redis.conf" ]] ||
+            { echo "恢复目录无效，未启动" >&2; exit 2; }
+        [ -z "$(find "$saved/data" -type l -print -quit)" ] || { echo "数据含符号链接，拒绝自动恢复" >&2; exit 2; }
+    fi
     local listeners
     listeners=$(ss -H -lnt 'sport = :6379') || exit 1
     if [ -n "$listeners" ]; then
@@ -52,7 +89,25 @@ install_local_redis() (
     trap 'if [[ "$tmp" == */.redis-install.???????? ]]; then rm -rf -- "$tmp"; fi' EXIT
     cd "$tmp"
     mkdir -p app/bin app/data app/conf app/logs
-    apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 download redis-server redis-tools liblzf1
+    if [ -n "$cache" ]; then
+        # 只解包 APT 当前索引中同版本、同架构且摘要相同的包，拒绝额外文件。
+        local file pkg_name version expected actual
+        for pkg_name in redis-server redis-tools liblzf1; do
+            version=$(LC_ALL=C apt-cache policy "$pkg_name" | awk '$1=="Candidate:"{print $2;exit}')
+            expected=$(LC_ALL=C apt-cache show "$pkg_name=$version" | awk '$1=="SHA256:"{print $2;exit}')
+            [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || { echo "APT 元数据无效：$pkg_name" >&2; exit 1; }
+            local found=false
+            for file in "$cache"/"${pkg_name}"_*.deb; do
+                [ -f "$file" ] && [ ! -L "$file" ] || continue
+                cp -- "$file" "$pkg_name.deb"
+                actual=$(sha256sum "$pkg_name.deb" | awk '{print $1}')
+                if [ "$expected" = "$actual" ]; then found=true; break; fi
+            done
+            [ "$found" = true ] || { echo "离线包缺失或校验失败：$pkg_name" >&2; exit 1; }
+        done
+    else
+        apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 download redis-server redis-tools liblzf1
+    fi
     for pkg in ./*.deb; do dpkg-deb -x "$pkg" unpack; done
     lib="$(find "$tmp/unpack/usr/lib" -name 'liblzf.so.1' -print -quit)"
     [ -n "$lib" ] || { echo "缺少 liblzf.so.1" >&2; exit 1; }
@@ -73,11 +128,20 @@ REDIS_ENTRY
     conf=app/conf/redis.conf
     # 启动时固定工作目录，配置不嵌入用户输入的路径。
     {
-        printf '%s\n' 'bind 127.0.0.1' 'protected-mode yes' 'port 6379' 'daemonize yes' \
+        printf '%s\n' "bind $bind" 'protected-mode yes' 'port 6379' 'daemonize yes' \
             'dir ./data' 'appendonly yes' 'logfile ../logs/redis.log' 'pidfile ../redis.pid'
-        printf 'requirepass %s\n' "$(openssl rand -hex 24)"
+        if [ -n "$saved" ]; then
+            awk '$1=="requirepass" && length($2)>=32 {print $0}' "$saved/conf/redis.conf"
+        else
+            printf 'requirepass %s\n' "$(openssl rand -hex 24)"
+        fi
     } > "$conf"
     grep -Eq '^requirepass [0-9a-f]{48}$' "$conf" || exit 1
+    [ "$(grep -c '^requirepass ' "$conf")" -eq 1 ] || { echo "认证配置不明确，停止启动" >&2; exit 1; }
+    if [ -n "$saved" ]; then
+        cp -a "$saved/data/." app/data/
+        chmod 700 app/data
+    fi
     chmod 600 "$conf"
     mv -Tn app "$dest"
     [ ! -e app ] || exit 1
@@ -87,7 +151,7 @@ REDIS_ENTRY
     local attempt
     for attempt in 1 2 3 4 5; do
         if REDISCLI_AUTH="$(awk '$1=="requirepass"{print $2}' "$conf")" ./bin/redis-cli -h 127.0.0.1 ping 2>/dev/null | grep -qx PONG; then
-            echo "Redis 本机模式已启动，配置仅当前用户可读：$conf"
+            echo "Redis 用户实例已启动，配置仅当前用户可读：$conf"
             return 0
         fi
         sleep 1
@@ -95,7 +159,19 @@ REDIS_ENTRY
     echo "启动校验失败，已保留目录，请检查 $dest/logs/redis.log" >&2
     exit 1
 )
+# 自动模式允许缺少可选库；显式要求 TLS 时禁止降级。
+REDIS_TLS="${REDIS_TLS:-auto}"
+if [ "${1:-}" = --require-tls ]; then
+    REDIS_TLS=yes
+    shift
+fi
+case "$REDIS_TLS" in auto|yes|no) ;; *) echo "REDIS_TLS 只支持 auto、yes、no" >&2; exit 2 ;; esac
 if [ "${1:-}" = --local-apt ]; then
+    if [ "$REDIS_TLS" = yes ]; then
+        echo "本机 APT 模式不配置 TLS，已取消安装。" >&2
+        exit 1
+    fi
+    [ "$#" -le 2 ] && [[ "${2:-}" != --* ]] || { echo "--local-apt 仅接受一个目录参数" >&2; exit 2; }
     install_local_redis "$@"
     exit $?
 fi
@@ -113,6 +189,7 @@ REDIS_REQUIREPASS="${REDIS_REQUIREPASS:-}"
 POSITIONAL_ARGS=()
 while [ $# -gt 0 ]; do
     case "$1" in
+        --require-tls) REDIS_TLS=yes; shift ;;
         --install-service)
             INSTALL_SERVICE_ONLY=true
             shift
@@ -224,6 +301,7 @@ Redis是开源的内存数据结构存储，用作数据库、缓存和消息中
     -v, --version               检测Redis是否已安装
     --install-service           只安装/刷新自启动服务，不重新初始化配置
     --uninstall-service         卸载自启动服务
+    --require-tls               源码编译必须支持 TLS，缺少依赖时停止（不自动配置证书）
     --local-apt [目录]          Debian/Deepin 用户安装，仅监听回环，不注册系统服务
     --no-password               不配置 Redis requirepass，适合内网或已有应用未配置密码
     --requirepass PASSWORD      指定 Redis requirepass，适合新环境统一加固
@@ -240,7 +318,7 @@ EOF
 }
 
 # 解析参数
-if [ "$1" = "-v" ] || [ "$1" = "--version" ]; then
+if [ "${1:-}" = "-v" ] || [ "${1:-}" = "--version" ]; then
     # 检测Redis是否已安装
     if command -v redis-server >/dev/null 2>&1; then
         VERSION=$(redis-server --version 2>/dev/null | grep -oP 'v=\K[0-9.]+' | head -1)
@@ -259,7 +337,7 @@ if [ "$1" = "-v" ] || [ "$1" = "--version" ]; then
     fi
 fi
 
-if [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
+if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
     show_usage
     exit 0
 fi
@@ -513,7 +591,7 @@ install_dependencies() {
     fi
 
     # Redis 8.x 默认启用 TLS 编译，需要 OpenSSL 开发头文件
-    if [ ! -f /usr/include/openssl/ssl.h ] && [ ! -f /usr/local/include/openssl/ssl.h ]; then
+    if [ "$REDIS_TLS" != no ] && [ ! -f /usr/include/openssl/ssl.h ] && [ ! -f /usr/local/include/openssl/ssl.h ]; then
         missing_logical+=("libssl-dev")
         missing_pkgs+=("$(map_pkg_name libssl-dev)")
     fi
@@ -572,6 +650,10 @@ verify_tar_gz() {
 
 # 检查是否已安装
 if [ -x "$INSTALL_DIR/bin/redis-server" ]; then
+  if [ "$REDIS_TLS" = yes ]; then
+      echo "已有实例未重新编译，不能保证 TLS 能力，请手工核实后再配置。" >&2
+      exit 1
+  fi
   echo "检测到 $INSTALL_DIR 已存在且已编译安装，跳过源码下载和编译。"
 else
   # 检查安装目录权限
@@ -594,6 +676,27 @@ else
   
   # 安装编译依赖
   install_dependencies
+  for tool in gcc g++ make; do
+    command -v "$tool" >/dev/null || { echo "缺少必需编译工具：$tool" >&2; exit 1; }
+  done
+  if [ ! -s "$gz_file" ] && ! command -v adl >/dev/null && ! command -v curl >/dev/null && ! command -v wget >/dev/null; then
+    echo "缺少下载工具：请安装 adl、curl 或 wget。" >&2
+    exit 1
+  fi
+  redis_build_tls=no
+  if [ "$REDIS_TLS" != no ]; then
+    if printf '#include <openssl/ssl.h>
+int main(void){return SSL_CTX_new(TLS_method()) == 0;}
+' |
+        gcc -x c - -o /dev/null -lssl -lcrypto >/dev/null 2>&1; then
+      redis_build_tls=yes
+    elif [ "$REDIS_TLS" = yes ]; then
+      echo "TLS 为必需项，缺少可用的 OpenSSL 开发头文件或链接库，请安装 libssl-dev / openssl-devel。" >&2
+      exit 1
+    else
+      echo "警告：OpenSSL 编译检测失败，本次不编译 TLS 支持。" >&2
+    fi
+  fi
   
   # 创建下载目录
   mkdir -p "$DOWNLOAD_DIR"
@@ -648,13 +751,6 @@ else
     export USE_JEMALLOC=no
     export MALLOC=libc
     echo "警告: 未找到 libjemalloc，降级使用 libc 内存分配器"
-  fi
-
-  redis_build_tls="no"
-  if [ -f /usr/include/openssl/ssl.h ] || [ -f /usr/local/include/openssl/ssl.h ]; then
-    redis_build_tls="yes"
-  else
-    echo "警告: 未找到 OpenSSL 开发头文件，编译时不启用 TLS"
   fi
 
   # 编译源码
