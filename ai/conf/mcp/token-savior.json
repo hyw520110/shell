@@ -36,6 +36,7 @@
     "command": "token-savior",
     "args": [],
     "transportType": "stdio",
+    "protocol": "legacy",
     "env": {
       "TOKEN_SAVIOR_CLIENT": "ai-hub",
       "TOKEN_SAVIOR_PROFILE": "optimized"
@@ -69,7 +70,7 @@
       "description": "命令输出压缩"
     }
   ],
-  "notes": "Bash compaction 和 hooks 需要额外执行 ts init 并设置环境变量。默认 MCP 配置只启用服务端，避免自动改写 hooks。",
+  "notes": "Bash compaction 和 hooks 需要额外执行 ts init 并设置环境变量。默认 MCP 配置只启用服务端，避免自动改写 hooks。OpenCode v2.6.x 需配置 protocol=legacy 以兼容服务端的 2026-07-28 协议。",
   "recommended_scenarios": "根据该工具特性适用的最佳场景（待补充）",
   "unsuitable_scenarios": "不推荐使用该工具的场景或局限性（待补充）"
 }

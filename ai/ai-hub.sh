@@ -3843,7 +3843,8 @@ add_all_mcp_configs_to_file() {
                          command: $cmd,
                          environment: ((.env // {}) | with_entries(.value |= tostring))
                        }
-                       + (if (.cwd // "") != "" then {cwd: .cwd} else {} end))
+                       + (if (.cwd // "") != "" then {cwd: .cwd} else {} end)
+                       + (if (.protocol // "") != "" then {protocol: .protocol} else {} end))
                   else del(.transportType) | .enabled = true end)' \
             "$servers_json" > "$tmp_file" && mv "$tmp_file" "$servers_json" || {
                 rm -f "$tmp_file" "$servers_json"

@@ -37,7 +37,7 @@
   "status_check": [
     {
       "name": "检查 Context Mode",
-      "command": "context-mode --version 2>/dev/null || echo 'Context Mode 未安装'"
+      "command": "command -v context-mode >/dev/null 2>&1 && echo '已安装' || echo 'Context Mode 未安装'"
     },
     {
       "name": "检查 Node.js",
