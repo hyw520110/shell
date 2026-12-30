@@ -3,6 +3,12 @@
 set -euo pipefail
 
 RTK_GIT_URL="${RTK_GIT_URL:-https://github.com/rtk-ai/rtk}"
+# 上游仓库同时包含 rtk 与 rtk-proxy 两个二进制包，必须显式指定 -p rtk；
+# 默认使用带 SHA-256 校验的预编译二进制，cargo 模式作为备选。
+RTK_VERSION="${RTK_VERSION:-v1.4.0}"
+RTK_INSTALL_METHOD="${RTK_INSTALL_METHOD:-binary}"
+RTK_INSTALL_DIR="${RTK_INSTALL_DIR:-${HOME}/.local/bin}"
+RTK_INSTALL_SH_URL="${RTK_INSTALL_SH_URL:-https://raw.githubusercontent.com/rtk-ai/rtk/${RTK_VERSION}/install.sh}"
 
 log() { printf '[RTK] %s\n' "$*"; }
 warn() { printf '[RTK][WARN]  %s\n' "$*" >&2; }
@@ -154,52 +160,132 @@ ensure_cargo() {
     return 1
 }
 
-install_rtk() {
-    local force="${1:-false}"
+rtk_locked_version() {
+    printf '%s' "${RTK_VERSION#v}"
+}
 
-    ensure_git
-    ensure_cargo
+rtk_installed_version() {
+    local ver
+    ver=$(rtk --version 2>/dev/null | head -1 || true)
+    printf '%s' "$ver" | sed -nE 's/.*([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' | head -1
+}
 
-    if command_exists rtk && [[ "$force" != "true" ]]; then
-        log "RTK 已安装: $(rtk --version 2>/dev/null || echo '已安装')"
-        return 0
+ensure_rtk_path() {
+    # rtk-mcp 由 OpenCode 服务启动，只继承服务的 PATH，不会执行本脚本的 load_cargo_env。
+    # 因此若通过 cargo 安装，需在 PATH 中的 ~/.local/bin 建立软链供 MCP 发现。
+    local cargo_bin="${HOME}/.cargo/bin/rtk"
+    local target="${RTK_INSTALL_DIR}/rtk"
+    if ! command_exists rtk && [[ -x "$cargo_bin" ]]; then
+        mkdir -p "$RTK_INSTALL_DIR"
+        if ln -sf "$cargo_bin" "$target"; then
+            log "已创建 PATH 软链: ${target} -> ${cargo_bin}"
+        else
+            warn "创建软链失败: ${target}"
+        fi
+    fi
+    export PATH="${RTK_INSTALL_DIR}:${PATH:-}"
+    if ! command_exists rtk; then
+        warn "RTK 不在 PATH 中，请将 ${RTK_INSTALL_DIR} 加入 shell 配置: export PATH=\"${RTK_INSTALL_DIR}:\$PATH\""
+        return 1
+    fi
+    return 0
+}
+
+install_rtk_binary() {
+    local installer backup target="${RTK_INSTALL_DIR}/rtk"
+    installer=$(mktemp "${TMPDIR:-/tmp}/rtk-installer.XXXXXX") || return 1
+    if ! download_file "$RTK_INSTALL_SH_URL" "$installer" || [[ ! -s "$installer" ]]; then
+        rm -f "$installer"
+        error "RTK 安装脚本下载失败: $RTK_INSTALL_SH_URL"
+        return 1
     fi
 
-    if [[ "$force" == "true" ]]; then
-        log "安装/更新 RTK..."
-        cargo install --git "$RTK_GIT_URL" --force
+    backup=""
+    if [[ -f "$target" ]]; then
+        backup="${installer}.backup"
+        cp -p "$target" "$backup" || { rm -f "$installer"; return 1; }
+    fi
+
+    if ! RTK_VERSION="$RTK_VERSION" RTK_INSTALL_DIR="$RTK_INSTALL_DIR" sh "$installer"; then
+        [[ -n "$backup" ]] && cp -p "$backup" "$target"
+        rm -f "$installer" "$backup"
+        error "RTK 二进制安装失败，已恢复原文件"
+        return 1
+    fi
+    rm -f "$installer" "$backup"
+    return 0
+}
+
+install_rtk_cargo() {
+    local force="${1:-false}"
+    local args=(install --git "$RTK_GIT_URL" --tag "$RTK_VERSION" -p rtk --locked)
+    [[ "$force" == "true" ]] && args+=(--force)
+    log "cargo ${args[*]}"
+    cargo "${args[@]}" || return 1
+    ensure_rtk_path || return 1
+}
+
+install_rtk() {
+    local force="${1:-false}"
+    local installed locked target="${RTK_INSTALL_DIR}/rtk"
+
+    case "$RTK_INSTALL_METHOD" in
+        binary|cargo) ;;
+        *) error "未知安装方式 RTK_INSTALL_METHOD: $RTK_INSTALL_METHOD（仅支持 binary/cargo）"; return 2 ;;
+    esac
+
+    installed=$(rtk_installed_version)
+    locked=$(rtk_locked_version)
+    if [[ -n "$installed" && "$installed" == "$locked" && "$force" != "true" ]]; then
+        log "RTK 已安装: ${installed}（与锁定版本 ${RTK_VERSION} 一致）"
+        return 0
+    fi
+    if [[ -n "$installed" && "$installed" != "$locked" ]]; then
+        warn "版本漂移: 已安装 ${installed}，脚本锁定 ${locked}；将安装锁定版本"
+    fi
+
+    if [[ "$RTK_INSTALL_METHOD" == "binary" ]]; then
+        log "安装 RTK ${RTK_VERSION}（binary 模式，校验 SHA-256）..."
+        install_rtk_binary || return 1
     else
-        log "安装 RTK..."
-        cargo install --git "$RTK_GIT_URL"
+        ensure_git || return 1
+        ensure_cargo || return 1
+        log "安装 RTK ${RTK_VERSION}（cargo 模式）..."
+        install_rtk_cargo "$force" || return 1
     fi
 
     load_cargo_env
-    if command_exists rtk; then
-        log "RTK 安装完成: $(rtk --version 2>/dev/null || echo '已安装')"
-    else
-        error "RTK 安装后命令仍不可用，请检查 ${HOME}/.cargo/bin 是否在 PATH 中"
-        return 1
-    fi
+    ensure_rtk_path || return 1
+    installed=$(rtk_installed_version)
+    log "RTK 安装完成: ${installed:-已安装}（目标: ${target}）"
 }
 
 uninstall_rtk() {
     load_cargo_env
+    local removed=false
 
-    if command_exists cargo; then
-        if cargo uninstall rtk; then
-            log "RTK 已卸载"
-        else
-            warn "cargo uninstall rtk 未成功，可能 RTK 未通过 cargo 安装或已卸载"
-        fi
+    if [[ -f "${RTK_INSTALL_DIR}/rtk" ]]; then
+        rm -f "${RTK_INSTALL_DIR}/rtk"
+        log "已删除: ${RTK_INSTALL_DIR}/rtk"
+        removed=true
+    fi
+    if command_exists cargo && cargo uninstall rtk 2>/dev/null; then
+        log "RTK 已通过 cargo 卸载"
+        removed=true
     elif [[ -f "${HOME}/.cargo/bin/rtk" ]]; then
         rm -f "${HOME}/.cargo/bin/rtk"
-        log "已删除 ${HOME}/.cargo/bin/rtk"
-    else
-        log "未检测到 RTK，无需卸载"
+        log "已删除: ${HOME}/.cargo/bin/rtk"
+        removed=true
     fi
+    [[ "$removed" == true ]] || log "未检测到 RTK，无需卸载"
 }
 
 status_rtk() {
+    local mcp_path_ok=false
+    if command_exists rtk; then
+        mcp_path_ok=true
+    fi
+
     load_cargo_env
     if command_exists cargo; then
         cargo --version
@@ -207,10 +293,20 @@ status_rtk() {
         echo "Cargo 未安装"
     fi
 
-    if command_exists rtk; then
-        rtk --version 2>/dev/null || echo "RTK 已安装"
+    local installed locked
+    installed=$(rtk_installed_version)
+    locked=$(rtk_locked_version)
+    echo "已安装版本: ${installed:-未安装}"
+    echo "脚本锁定版本: ${locked} (${RTK_VERSION})"
+    if [[ -z "$installed" ]]; then
+        warn "RTK CLI 未安装，rtk-mcp 将降级为无过滤执行；请执行: bash ai/rtk/rtk.sh install cli"
+    elif [[ "$installed" != "$locked" ]]; then
+        warn "版本漂移: 已安装 ${installed} 与锁定版本 ${locked} 不一致"
+    fi
+    if [[ "$mcp_path_ok" == true ]]; then
+        echo "rtk-mcp 可见性: 是（$(command -v rtk)）"
     else
-        echo "RTK 未安装"
+        warn "rtk-mcp 可见性: 否（rtk 不在 OpenCode 继承的 PATH 中）"
     fi
 }
 
@@ -226,7 +322,7 @@ case "$ACTION" in
     uninstall)
         uninstall_rtk
         ;;
-    status|check)
+    status|check|--check)
         status_rtk
         ;;
     *)
@@ -453,8 +549,8 @@ check_rtk() {
     if command -v rtk &>/dev/null; then
         ok "RTK 已安装: $(rtk --version 2>/dev/null || echo '已安装')"
     else
-        info "RTK 未安装 (可选依赖，rtk-mcp 可独立工作)"
-        echo "  如需安装 RTK: cargo install rtk"
+        info "RTK 未安装 (可选依赖，rtk-mcp 会降级为无过滤执行)"
+        echo "  如需安装 RTK: bash ai/rtk/rtk.sh install cli"
     fi
 }
 
@@ -581,6 +677,7 @@ rtk_main() {
     case "$action" in
         -h|--help|help)
             printf "用法: %s {install|update|uninstall|status|build} [cli|mcp|all]\n默认只管理 CLI；build 仅支持 mcp。\n" "$0"
+            printf 'CLI 环境变量: RTK_VERSION=%s，RTK_INSTALL_METHOD=binary|cargo，RTK_INSTALL_DIR=%s。\n' "$RTK_VERSION" "$RTK_INSTALL_DIR"
             printf 'MCP 构建环境变量: RTK_MCP_MIN_FREE_MB=2048（最小可用 MiB），RTK_MCP_BUILD_JOBS=2（编译并发）。\n'
             return 0 ;;
         install|update|uninstall|status|check|build) ;;
