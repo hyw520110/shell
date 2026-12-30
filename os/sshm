@@ -130,15 +130,30 @@ run_touch() {
 }
 
 get_file_perm() {
-    local target="$1"
+    local target="$1" out=""
     if [[ ! -e "$target" ]]; then echo "000"; return; fi
-    stat -f "%Lp" "$target" 2>/dev/null || stat -c "%a" "$target" 2>/dev/null || echo "000"
+    # GNU stat 优先；BSD/macOS 的 -f %Lp 放在后面，避免 GNU 下 -f 输出整段文件系统信息
+    out=$(stat -c "%a" "$target" 2>/dev/null)
+    if [[ -z "$out" ]]; then
+        out=$(stat -f "%Lp" "$target" 2>/dev/null)
+    fi
+    out=${out%%$'\n'*}
+    out=${out//[[:space:]]/}
+    [[ "$out" =~ ^[0-7]{3,4}$ ]] || out=""
+    printf '%s\n' "$out"
 }
 
 get_file_owner() {
-    local target="$1"
+    local target="$1" out=""
     if [[ ! -e "$target" ]]; then echo "none"; return; fi
-    stat -f "%Su" "$target" 2>/dev/null || stat -c "%U" "$target" 2>/dev/null || echo "unknown"
+    out=$(stat -c "%U" "$target" 2>/dev/null)
+    if [[ -z "$out" ]]; then
+        out=$(stat -f "%Su" "$target" 2>/dev/null)
+    fi
+    out=${out%%$'\n'*}
+    out=${out//[[:space:]]/}
+    [[ -n "$out" ]] || out="unknown"
+    printf '%s\n' "$out"
 }
 
 fix_file_permission() {
@@ -151,6 +166,11 @@ fix_file_permission() {
 
     current_perm=$(get_file_perm "$target")
     current_owner=$(get_file_owner "$target")
+    # 读不到权限时不做任何 chmod，避免误判为 000 而破坏文件
+    if [[ -z "$current_perm" || -z "$current_owner" ]]; then
+        [[ "$DEBUG_MODE" == true ]] && msg "DEBUG: ${description} 无法读取权限，跳过"
+        return 0
+    fi
     local expected_owner
     expected_owner="$(id -un)"
 
@@ -168,10 +188,11 @@ fix_file_permission() {
     fi
 
     if [[ "$need_fix" == true ]]; then
-        warn "${description}: ${fix_reason}"
         run_chown "$expected_owner:$(id -gn)" "$target"
         run_chmod "$expected_perm" "$target"
-        success "${description}: 已修复"
+        if $VERBOSE_PERMISSIONS || [[ "$DEBUG_MODE" == true ]]; then
+            success "${description}: 已修复（${fix_reason}）"
+        fi
     elif [[ "$DEBUG_MODE" == true ]]; then
         msg "DEBUG: ${description} 权限正常 (${current_perm}, owner: ${current_owner})"
     fi
@@ -203,8 +224,11 @@ fix_permissions() {
     # config (600)
     [[ -f "$SSH_CONFIG_FILE" ]] && fix_file_permission "$SSH_CONFIG_FILE" "600" "~/.ssh/config"
     # 不放宽已有的私有权限。
-    if [[ -f "$KNOWN_HOSTS_FILE" && "$(get_file_perm "$KNOWN_HOSTS_FILE")" != 600 ]]; then
-        fix_file_permission "$KNOWN_HOSTS_FILE" "644" "~/.ssh/known_hosts"
+    if [[ -f "$KNOWN_HOSTS_FILE" ]]; then
+        local known_hosts_perm
+        known_hosts_perm=$(get_file_perm "$KNOWN_HOSTS_FILE")
+        [[ -n "$known_hosts_perm" && "$known_hosts_perm" != 600 ]] \
+            && fix_file_permission "$KNOWN_HOSTS_FILE" "644" "~/.ssh/known_hosts"
     fi
     # authorized_keys (600)
     [[ -f "$AUTHORIZED_KEYS_FILE" ]] && fix_file_permission "$AUTHORIZED_KEYS_FILE" "600" "~/.ssh/authorized_keys"
@@ -1041,12 +1065,18 @@ install_command() {
     success "已安装: $INSTALL_DIR/sshm -> $SCRIPT_PATH"
 
     case ":$PATH:" in
-        *":$INSTALL_DIR:"*) ;;
-        *)
-            warn "$INSTALL_DIR 当前不在 PATH 中"
-            msg "添加到 shell 配置后即可任意位置执行: export PATH=\"$INSTALL_DIR:\$PATH\""
-            ;;
+        *":$INSTALL_DIR:"*) return 0 ;;
     esac
+
+    # 已写入 shell 配置文件（.profile/.bashrc 等）的视为就绪，不重复提示
+    local rc_file
+    for rc_file in "$HOME/.profile" "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.bashrc" "$HOME/.zshrc"; do
+        [[ -f "$rc_file" ]] || continue
+        grep -qsF "$INSTALL_DIR" "$rc_file" && return 0
+    done
+
+    warn "$INSTALL_DIR 不在 PATH 中（当前会话与 shell 配置均未包含）"
+    msg "添加到 shell 配置后即可任意位置执行: export PATH=\"$INSTALL_DIR:\$PATH\""
 }
 
 backup_config() {
