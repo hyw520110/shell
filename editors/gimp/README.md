@@ -24,8 +24,8 @@ bash editors/gimp/gimp.sh update            # 强制更新锁定版本
 bash editors/gimp/gimp.sh status            # 只读检查安装状态与版本漂移（= --check）
 bash editors/gimp/gimp.sh status --json     # 单行 JSON 状态
 bash editors/gimp/gimp.sh install --dry-run # 预演安装步骤（不下载/不安装）
-bash editors/gimp/gimp.sh uninstall --yes   # 跳过确认直接卸载
-bash editors/gimp/gimp.sh uninstall --yes --purge  # 同时清理用户配置与缓存
+bash editors/gimp/gimp.sh uninstall          # 卸载（无需确认）
+bash editors/gimp/gimp.sh uninstall --purge  # 同时清理用户配置与缓存
 ```
 
 通用选项：`--reinstall`、`--skip-checksum`、`--force`（非交互环境强制处理运行中的 GIMP）、`--purge`（卸载时删用户数据）、`--json`（status 输出单行 JSON）、`--dry-run`（install 预演）。
@@ -85,8 +85,8 @@ INSTALL_DIR=$HOME/.local/bin  # 仅 Linux：AppImage 安装目录（root 建议 
 
 - 幂等：已安装且版本与锁定版本一致时直接返回，不重复下载。
 - 版本漂移：已安装版本 ≠ 锁定版本时明确告警并安装锁定版本，不静默升级/降级。
-- 非交互（CI/被其他脚本调用）卸载必须显式 `--yes`，否则直接中止。
-- macOS 升级可回滚：挂载 → 复制到临时 App → 校验结构与版本 → 旧版本改名为 `.bak.<时间戳>` → 原子替换 → 校验新版本，失败自动恢复旧版本。
+- 卸载不再交互确认，`-y/--yes` 仅为兼容旧调用保留；非交互（CI/被其他脚本调用）可直接执行 `uninstall`。
+- macOS 升级可回滚：挂载 → 复制到临时 App → 校验结构与版本 → 旧版本备份到临时目录（避免被 Launchpad 识别）→ 原子替换 → 校验新版本，失败自动恢复旧版本；卸载时会一并清理历史 `.Gimp.app.bak*` 残留及 Launchpad 中的孤儿分组图标。
 - Linux 安装带旁车文件 `~/.local/bin/gimp.version` 与 `gimp.sha256`；无 FUSE 无法探测版本时仍能识别已安装版本与校验值。`status` 会区分“已安装且版本确认”“已安装但版本未知”“`SHA256` 与记录不一致”。
 - 安装/卸载前检测 GIMP 是否运行；交互时可询问退出，非交互需 `--force`。
 - 水印批处理默认 300 秒超时（环境变量 `GIMP_WM_TIMEOUT` 可调），超时先 TERM 后 KILL，失败日志保留在输出目录 `gimp-watermark.log`。
@@ -109,7 +109,7 @@ ls -lh ~/Documents/photo.jpg ~/Documents/marked.jpg
 ## 卸载
 
 ```bash
-bash editors/gimp/gimp.sh uninstall --yes
+bash editors/gimp/gimp.sh uninstall
 ```
 
 仅删除应用本体（macOS `/Applications/Gimp.app`；Linux `~/.local/bin/gimp`）及 Linux 旁车文件；用户数据默认保留在 `~/.config/GIMP`（macOS 另有 `~/Library/Application Support/GIMP`），加 `--purge` 可一并清理。

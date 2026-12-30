@@ -17,10 +17,10 @@
       {
         "name": "capy.ai 官方桌面 App 安装",
         "type": "bash",
-        "command": "bash \"${SCRIPT_DIR}/../capy/capy.sh\" install",
-        "check": "bash \"${SCRIPT_DIR}/../capy/capy.sh\" status",
+        "command": "bash \"${SCRIPT_DIR}/capy/capy.sh\" install",
+        "check": "bash \"${SCRIPT_DIR}/capy/capy.sh\" status",
         "uninstall": [
-          "bash \"${SCRIPT_DIR}/../capy/capy.sh\" uninstall --yes"
+          "bash \"${SCRIPT_DIR}/capy/capy.sh\" uninstall --yes"
         ]
       }
     ],
@@ -28,21 +28,21 @@
   },
 
   "update": {
-    "command": "bash \"${SCRIPT_DIR}/../capy/capy.sh\" update",
-    "check": "bash \"${SCRIPT_DIR}/../capy/capy.sh\" status"
+    "command": "bash \"${SCRIPT_DIR}/capy/capy.sh\" update",
+    "check": "bash \"${SCRIPT_DIR}/capy/capy.sh\" status"
   },
 
   "commands": {
-    "install": "bash \"${SCRIPT_DIR}/../capy/capy.sh\" install",
-    "update": "bash \"${SCRIPT_DIR}/../capy/capy.sh\" update",
-    "status": "bash \"${SCRIPT_DIR}/../capy/capy.sh\" status",
-    "uninstall": "bash \"${SCRIPT_DIR}/../capy/capy.sh\" uninstall --yes"
+    "install": "bash \"${SCRIPT_DIR}/capy/capy.sh\" install",
+    "update": "bash \"${SCRIPT_DIR}/capy/capy.sh\" update",
+    "status": "bash \"${SCRIPT_DIR}/capy/capy.sh\" status",
+    "uninstall": "bash \"${SCRIPT_DIR}/capy/capy.sh\" uninstall --yes"
   },
 
   "status_check": [
     {
       "name": "检查 Capy.app 完整性与版本",
-      "command": "bash \"${SCRIPT_DIR}/../capy/capy.sh\" status"
+      "command": "bash \"${SCRIPT_DIR}/capy/capy.sh\" status"
     },
     {
       "name": "检查版本记录",

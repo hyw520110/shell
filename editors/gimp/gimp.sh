@@ -21,7 +21,7 @@
 #   bash gimp.sh                         # 未安装则安装；已安装则选择更新或卸载
 #   bash gimp.sh install                 # 安装
 #   bash gimp.sh update                  # 强制更新到锁定版本
-#   bash gimp.sh uninstall --yes         # 跳过确认直接卸载
+#   bash gimp.sh uninstall               # 卸载（无需确认，-y/--yes 兼容保留）
 #   bash gimp.sh status                  # 只读检查（与 --check 等价）
 #   bash gimp.sh watermark -i PATH -t TEXT # 生成倾斜平铺水印副本
 #   bash gimp.sh --help                  # 帮助
@@ -125,8 +125,8 @@ GIMP 一键安装/卸载与图片水印脚本（官方 3.2 系列，macOS / Linu
   bash gimp.sh                        未安装则安装；已安装则选择更新或卸载
   bash gimp.sh install                安装
   bash gimp.sh update                 强制更新到锁定版本
-  bash gimp.sh uninstall              卸载（交互确认）
-  bash gimp.sh uninstall --yes        跳过确认直接卸载（--purge 同时清理用户数据）
+  bash gimp.sh uninstall              卸载（无需确认；--purge 同时清理用户数据）
+  bash gimp.sh uninstall --yes        同上（-y/--yes 仅为兼容旧调用保留）
   bash gimp.sh status [--json]        只读检查安装状态（与 --check 等价）
   bash gimp.sh --check                只读检查安装状态与版本漂移
   bash gimp.sh watermark -i PATH -t TEXT
@@ -141,11 +141,11 @@ GIMP 一键安装/卸载与图片水印脚本（官方 3.2 系列，macOS / Linu
   -h, --help         显示帮助
   -R, --reinstall    已安装也强制重新下载并安装
   -k, --skip-checksum 跳过 SHA256 校验
-  -F, --force        非交互环境卸载/覆盖正在运行的 GIMP 时强制继续
+  -F, --force        强制关闭正在运行的 GIMP 后继续
   -P, --purge        卸载时同时删除用户配置与数据目录
   -j, --json         配合 status/--check，stdout 仅输出单行 JSON
   -D, --dry-run      配合 install，打印将执行的步骤而不下载/安装
-  -y, --yes          跳过卸载确认
+  -y, --yes          兼容旧调用保留，卸载不再需要该参数
 
 watermark 参数（均可选，除输入图片）:
   -i, --input PATH      输入图片（本地路径或 http/https URL）
@@ -504,7 +504,9 @@ list_other_macos_gimp_apps() {
     local dir app bid
     for dir in /Applications "$HOME/Applications"; do
         [[ -d "$dir" ]] || continue
-        for app in "$dir"/[Gg][Ii][Mm][Pp]*.app "$dir"/.Gimp.app.bak.* "$dir"/.Gimp.app.new.*; do
+        for app in "$dir"/[Gg][Ii][Mm][Pp]*.app \
+                   "$dir"/.Gimp.app.bak "$dir"/.Gimp.app.bak.* \
+                   "$dir"/.Gimp.app.new "$dir"/.Gimp.app.new.*; do
             [[ -e "$app" || -L "$app" ]] || continue
             [[ "$app" == "$mac_app_path" ]] && continue
             printf '%s\n' "$app"
@@ -524,8 +526,52 @@ list_other_macos_gimp_apps() {
     done
 }
 
-# 刷新 Launchpad/Dock 缓存，让已删除的旧版本图标消失
+# 刷新 Launchpad/Dock 缓存，并清理历史 .Gimp.app.bak* 残留分组图标
 refresh_launchpad() {
+    [[ "$OS" == "macos" ]] || return 0
+    if command_exists killall; then
+        killall Launchpad >/dev/null 2>&1 || true
+        killall Dock >/dev/null 2>&1 || true
+        sleep 1
+    fi
+    # macOS 12 的 Launchpad 把分组名持久化在 com.apple.dock.launchpad/db/db；
+    # 仅 killall Dock 不会清掉历史 .Gimp.app.bak* 分组，这里定点删除孤儿分组并保留其中的真实应用。
+    local lp_db="" candidate
+    for candidate in \
+        "$(dirname "${TMPDIR:-/tmp}")/0/com.apple.dock.launchpad/db/db" \
+        "$HOME/Library/Application Support/Dock/"*.db; do
+        [[ -f "$candidate" ]] || continue
+        if command_exists sqlite3 && sqlite3 "$candidate" \
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='groups';" 2>/dev/null | grep -q 1; then
+            lp_db="$candidate"
+            break
+        fi
+    done
+    if [[ -n "$lp_db" ]] && command_exists sqlite3; then
+        local ids id sql
+        ids="$(sqlite3 "$lp_db" "SELECT item_id FROM groups WHERE title LIKE '%.Gimp.app.bak%';" 2>/dev/null || true)"
+        for id in $ids; do
+            [[ "$id" =~ ^[0-9]+$ ]] || continue
+            sql="UPDATE items SET parent_id=(SELECT parent_id FROM items WHERE rowid=${id}) \
+                 WHERE parent_id IN (SELECT rowid FROM items WHERE parent_id=${id}) AND type=4; \
+                 DELETE FROM groups WHERE item_id IN (SELECT rowid FROM items WHERE parent_id=${id}); \
+                 DELETE FROM items WHERE parent_id IN (SELECT rowid FROM items WHERE parent_id=${id}); \
+                 DELETE FROM groups WHERE item_id=${id}; \
+                 DELETE FROM items WHERE rowid=${id};"
+            sqlite3 "$lp_db" "$sql" >/dev/null 2>&1 \
+                || log_warn "Launchpad 残留分组清理失败: ${id}"
+        done
+        # 备份包内嵌的 Python.framework/Versions/*/Resources/Python.app 会被 Launchpad
+        # 误索引为独立「Python」应用；按 bookmark 中残留的 .Gimp.app.bak 路径定点移除。
+        local bad_apps
+        bad_apps="$(sqlite3 "$lp_db" \
+            "SELECT item_id FROM apps WHERE instr(lower(hex(bookmark)), '2e47696d702e6170702e62616b')>0;" 2>/dev/null || true)"
+        for id in $bad_apps; do
+            [[ "$id" =~ ^[0-9]+$ ]] || continue
+            sqlite3 "$lp_db" "DELETE FROM items WHERE rowid=${id};" >/dev/null 2>&1 \
+                || log_warn "Launchpad 残留应用清理失败: ${id}"
+        done
+    fi
     if command_exists killall; then
         killall Dock >/dev/null 2>&1 || true
     fi
@@ -1323,7 +1369,7 @@ choose_noarg_action() {
 }
 
 main() {
-    local action="install" assume_yes=0 ans no_args=1
+    local action="install" no_args=1
     [[ $# -gt 0 ]] && no_args=0
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -1356,7 +1402,7 @@ main() {
             -F|--force) FORCE_ACTION=1; shift ;;
             -P|--purge) PURGE_DATA=1; shift ;;
             -j|--json) JSON_OUTPUT=1; shift ;;
-            --yes|-y) assume_yes=1; shift ;;
+            --yes|-y) shift ;; # 兼容旧调用，卸载不再需要确认
             --help|-h|help) usage; exit 0 ;;
             *)
                 log_error "未知参数: $1；水印输入必须使用 -i/--input，不支持位置参数"; usage; exit 2 ;;
@@ -1382,15 +1428,7 @@ main() {
             fi
             ;;
         uninstall)
-            if [[ "$assume_yes" -ne 1 ]]; then
-                if [[ ! -t 0 ]]; then
-                    # 非交互环境必须显式 --yes，不默认执行破坏性操作
-                    error_exit "非交互卸载必须显式指定 --yes（当前未指定，已中止）"
-                fi
-                printf '确认卸载 GIMP？(y/N): '
-                read -r ans || ans=""
-                [[ "$ans" == "y" || "$ans" == "Y" ]] || { log_info "已取消"; exit 0; }
-            fi
+            # -y/--yes 仅为兼容旧调用保留，不再交互确认
             if [[ "$OS" == "macos" ]]; then
                 uninstall_macos
             else

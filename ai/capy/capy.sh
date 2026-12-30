@@ -48,7 +48,7 @@ Capy 桌面版 App 安装管理（capy.ai）
                  --force 强制重装
   update         版本不一致时重新安装
   status         查看安装状态、版本与订阅档位
-  uninstall      卸载 App（需确认；--yes 跳过确认）
+  uninstall      卸载 App（-y/--yes 兼容保留，不再交互确认）
 
 环境变量:
   CAPY_DOWNLOAD_URL      安装包地址或本地文件路径（默认官方端点动态解析）
@@ -372,15 +372,10 @@ do_uninstall() {
     warn "Capy 未安装，无需卸载"
     return 0
   fi
-  local yes=false
-  for f in "$@"; do case "$f" in --yes|-y) yes=true;; esac; done
-  if [ "$yes" != true ]; then
-    warn "将删除 $app 和 $VERSION_FILE"
-    printf '确认卸载 capy.ai？会删除已安装的 App。\n' >&2
-    local answer=""
-    read -r answer < <(printf 'y/n: '); case "$answer" in y|Y|yes|YES) ;; *) warn "已取消"; return 0;; esac
-  fi
-  rm -rf "$app" 2>/dev/null || die "卸载失败: $app"
+  # -y/--yes 仅为兼容旧调用保留，不再交互确认，直接卸载
+  warn "将删除 $app 和 $VERSION_FILE"
+  [ -n "$app" ] && [ "$app" != "/" ] || die "卸载路径无效: $app"
+  rm -rf -- "$app" 2>/dev/null || die "卸载失败: $app"
   rm -f "$VERSION_FILE" 2>/dev/null || true
   ok "Capy 已卸载"
   echo "安装目录: (已删除)"
