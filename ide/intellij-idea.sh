@@ -12,11 +12,18 @@ YELLOW='\033[1;33m'
 NC='\033[0m'
 
 # 配置变量
-IDEA_VERSION="2024.2"
-IDEA_DOWNLOAD_URL="https://download.jetbrains.com/idea/ideaIC-${IDEA_VERSION}.tar.gz"
+# 官方已弃用 ideaIC- 前缀，Linux 包统一为 idea-<版本>.tar.gz
+IDEA_VERSION="${IDEA_VERSION:-2025.3}"
+IDEA_DOWNLOAD_URL="https://download.jetbrains.com/idea/idea-${IDEA_VERSION}.tar.gz"
 IDEA_INSTALL_DIR="/opt/idea"
 IDEA_DESKTOP_FILE="/usr/share/applications/intellij-idea.desktop"
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads}"
+
+# 非 root 的 Linux 环境默认安装到用户目录，保证检测/安装/启动器路径一致
+if [ "$(uname -s)" = "Linux" ] && [ "$EUID" -ne 0 ]; then
+    IDEA_INSTALL_DIR="$HOME/.local/share/JetBrains/IntelliJIdea"
+    IDEA_DESKTOP_FILE="$HOME/.local/share/applications/intellij-idea.desktop"
+fi
 
 # 日志函数
 log_info() {
@@ -24,11 +31,11 @@ log_info() {
 }
 
 log_warn() {
-    echo -e "${YELLOW}[WARN]${NC} $*"
+    echo -e "${YELLOW}[WARN]${NC} $*" >&2
 }
 
 log_error() {
-    echo -e "${RED}[ERROR]${NC} $*"
+    echo -e "${RED}[ERROR]${NC} $*" >&2
 }
 
 # 检测IntelliJ IDEA是否已安装
@@ -43,9 +50,9 @@ check_installed() {
         return 0
     fi
     
-    # 方法3: 检查是否已安装到用户目录
+    # 方法3: 检查是否已安装到用户目录（必须有 bin/idea.sh，空目录不算已安装）
     local user_idea_dir="$HOME/.local/share/JetBrains/IntelliJIdea"
-    if [ -d "$user_idea_dir" ]; then
+    if [ -d "$user_idea_dir" ] && [ -f "$user_idea_dir/bin/idea.sh" ]; then
         return 0
     fi
     
@@ -134,8 +141,8 @@ download_idea() {
             download_file="ideaIC-${IDEA_VERSION}.dmg"
         fi
     else
-        download_url="https://download.jetbrains.com/idea/ideaIC-${IDEA_VERSION}.tar.gz"
-        download_file="ideaIC-${IDEA_VERSION}.tar.gz"
+        download_url="$IDEA_DOWNLOAD_URL"
+        download_file="idea-${IDEA_VERSION}.tar.gz"
     fi
     
     log_info "下载 IntelliJ IDEA..."
@@ -178,14 +185,30 @@ download_idea() {
         fi
     fi
     
-    # 调用统一的下载工具 adl
+    # 优先使用统一的下载工具 adl，缺失时用 curl 兜底（非定制环境常见）
+    mkdir -p "$DOWNLOAD_DIR" || return 1
     if command -v adl &>/dev/null && adl --help >/dev/null 2>&1; then
-        adl "$download_url" "$DOWNLOAD_DIR" "$download_file"
+        adl "$download_url" "$DOWNLOAD_DIR" "$download_file" || {
+            log_error "adl 下载失败: $download_url"
+            return 1
+        }
     else
-        log_error "未找到可用 adl，请确认 adl 已加入 PATH"
+        log_warn "未找到 adl，改用 curl 下载"
+        curl -fL --retry 3 --connect-timeout 15 -o "$target_file" "$download_url" || {
+            log_error "下载失败: $download_url"
+            return 1
+        }
+    fi
+
+    if [ ! -s "$target_file" ]; then
+        log_error "下载失败（文件不存在或为空）: $target_file"
         return 1
     fi
-    
+    if [ "$os" != "macos" ] && ! tar -tzf "$target_file" &>/dev/null; then
+        log_error "下载文件校验失败（不是有效 tar.gz）: $target_file"
+        return 1
+    fi
+
     echo "$DOWNLOAD_DIR"
 }
 
@@ -270,12 +293,21 @@ install_idea() {
         
         hdiutil detach "$volume_path"
     else
-        download_file="ideaIC-${IDEA_VERSION}.tar.gz"
+        download_file="idea-${IDEA_VERSION}.tar.gz"
         # Linux: 解压并安装
         log_info "安装到 $IDEA_INSTALL_DIR..."
         mkdir -p "$IDEA_INSTALL_DIR"
-        tar -xzf "$download_file" -C "$IDEA_INSTALL_DIR" --strip-components=1
-        
+        if ! tar -xzf "$download_file" -C "$IDEA_INSTALL_DIR" --strip-components=1; then
+            log_error "解压 IntelliJ IDEA 失败: $download_file"
+            return 1
+        fi
+        # 完整性校验：官方包必须带 bin/idea.sh，否则视为安装失败
+        if [ ! -f "$IDEA_INSTALL_DIR/bin/idea.sh" ]; then
+            log_error "安装校验失败：$IDEA_INSTALL_DIR/bin/idea.sh 不存在"
+            return 1
+        fi
+        chmod +x "$IDEA_INSTALL_DIR/bin/idea.sh" 2>/dev/null || true
+
         # 创建桌面快捷方式
         create_desktop_shortcut
     fi
@@ -296,13 +328,23 @@ install_idea() {
 
 # 创建桌面快捷方式
 create_desktop_shortcut() {
-    if [ ! -d "/usr/share/applications" ]; then
-        return
+    local desktop_file="$IDEA_DESKTOP_FILE"
+    local desktop_dir
+    desktop_dir="$(dirname "$desktop_file")"
+
+    if [ ! -d "$desktop_dir" ] || [ ! -w "$desktop_dir" ]; then
+        desktop_file="$HOME/.local/share/applications/intellij-idea.desktop"
+        desktop_dir="$(dirname "$desktop_file")"
     fi
-    
-    log_info "创建桌面快捷方式..."
-    
-    cat > "$IDEA_DESKTOP_FILE" << EOF
+
+    if ! mkdir -p "$desktop_dir" 2>/dev/null || [ ! -w "$desktop_dir" ]; then
+        log_warn "无法写入桌面快捷方式目录，跳过创建"
+        return 0
+    fi
+
+    log_info "创建桌面快捷方式: $desktop_file"
+
+    cat > "$desktop_file" << EOF
 [Desktop Entry]
 Version=1.0
 Type=Application
@@ -314,14 +356,15 @@ Terminal=false
 Categories=Development;IDE;
 EOF
     
-    chmod +x "$IDEA_DESKTOP_FILE"
+    chmod +x "$desktop_file"
 }
 
 # 创建命令行启动器
 create_command_launcher() {
     local launcher_dir="/usr/local/bin"
-    
-    if [ ! -d "$launcher_dir" ]; then
+
+    # 只有目录可写才落到系统目录，否则一律用用户目录（非 root 场景）
+    if [ ! -d "$launcher_dir" ] || [ ! -w "$launcher_dir" ]; then
         launcher_dir="$HOME/.local/bin"
         mkdir -p "$launcher_dir"
     fi
@@ -375,11 +418,17 @@ main() {
             get_version
             ;;
         -i|--install|"")
-            if [ "$1" != "--force" ] && check_installed; then
+            if check_installed; then
                 log_warn "IntelliJ IDEA 已安装"
                 echo "版本: $(get_version)"
-                read -p "是否重新安装? (y/N): " reinstall
-                if [ "$reinstall" != "y" ] && [ "$reinstall" != "Y" ]; then
+                # 非交互（脚本批量安装）下不阻塞等待输入
+                if [ -t 0 ]; then
+                    read -p "是否重新安装? (y/N): " reinstall || reinstall=""
+                    if [ "$reinstall" != "y" ] && [ "$reinstall" != "Y" ]; then
+                        exit 0
+                    fi
+                else
+                    log_info "非交互模式且已安装，跳过重复安装"
                     exit 0
                 fi
             fi

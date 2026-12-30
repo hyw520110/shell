@@ -18,6 +18,10 @@ NC='\033[0m'
 APP_NAME="Trae"
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads}"
 INSTALL_DIR="${INSTALL_DIR:-/Applications}"
+# Linux 用户级安装目录（不要求 root）
+TRAE_LINUX_INSTALL_DIR="${TRAE_LINUX_INSTALL_DIR:-$HOME/.local/share/trae}"
+# Linux 官方稳定版直链（已验证可下载；macOS 走官方 manifest JSON 动态解析）
+TRAE_LINUX_URL="${TRAE_LINUX_URL:-https://lf-cdn.trae.ai/obj/trae-ai-sg/pkg/app/releases/stable/2.3.127175/linux/TRAE-linux-x64.tar.gz}"
 TRAE_DOWNLOAD_REGION="${TRAE_DOWNLOAD_REGION:-sg}"
 # 地区 CDN 不代表产品版本：中国版必须使用 /cn/latest 清单。
 if [[ "$TRAE_DOWNLOAD_REGION" == cn ]]; then
@@ -37,6 +41,15 @@ log_warn() {
 
 log_error() {
     echo -e "${RED}[ERROR]${NC} $*" >&2
+}
+
+# 检测操作系统
+detect_os() {
+    case "$(uname -s)" in
+        Linux*) echo "linux" ;;
+        Darwin*) echo "macos" ;;
+        *) echo "unknown" ;;
+    esac
 }
 
 # 检测系统架构
@@ -220,8 +233,27 @@ install_app_bundle() {
     return 0
 }
 
+# 在 Linux 安装目录中定位可执行主程序
+trae_linux_binary() {
+    local dir="$1"
+    local candidate
+    for candidate in "$dir/trae" "$dir/bin/trae" "$dir/Trae" "$dir/bin/Trae"; do
+        if [ -x "$candidate" ]; then
+            echo "$candidate"
+            return 0
+        fi
+    done
+    candidate=$(find "$dir" -maxdepth 3 -type f \( -name trae -o -name Trae \) -perm -u+x 2>/dev/null | head -1)
+    [ -n "$candidate" ] && echo "$candidate"
+}
+
 # 检测是否已安装
 check_installed() {
+    if [ "$(detect_os)" = "linux" ]; then
+        [ -n "$(trae_linux_binary "$TRAE_LINUX_INSTALL_DIR")" ]
+        return $?
+    fi
+
     if [ -d "/Applications/Trae.app" ] || [ -d "/Applications/TRAE SOLO CN.app" ] || ls -d /Applications/*Trae*.app &>/dev/null || ls -d /Applications/*trae*.app &>/dev/null; then
         return 0
     fi
@@ -230,6 +262,17 @@ check_installed() {
 
 # 获取版本
 get_version() {
+    if [ "$(detect_os)" = "linux" ]; then
+        local cfg
+        cfg=$(find "$TRAE_LINUX_INSTALL_DIR" -maxdepth 4 -path "*resources/app/package.json" 2>/dev/null | head -1)
+        if [ -n "$cfg" ]; then
+            sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$cfg" | head -1
+        else
+            echo ""
+        fi
+        return 0
+    fi
+
     local app_path=""
     if [ -d "/Applications/Trae.app" ]; then
         app_path="/Applications/Trae.app"
@@ -297,10 +340,157 @@ download_trae() {
     echo "$target_file"
 }
 
-# 安装 Trae
+# 下载 Trae（Linux）
+download_trae_linux() {
+    local arch
+    arch=$(detect_arch)
+    if [ "$arch" = "unknown" ]; then
+        log_error "不支持的系统架构: $(uname -m)"
+        return 1
+    fi
+
+    local url="$TRAE_LINUX_URL"
+    if [ "$arch" = "arm64" ]; then
+        url="${TRAE_LINUX_URL/-x64/-arm64}"
+    fi
+
+    mkdir -p "$DOWNLOAD_DIR" || return 1
+    local target_file="$DOWNLOAD_DIR/TRAE-linux-${arch}.tar.gz"
+
+    if [ -f "$target_file" ] && tar -tzf "$target_file" >/dev/null 2>&1; then
+        log_info "发现完整安装包，跳过下载: $target_file"
+        echo "$target_file"
+        return 0
+    fi
+
+    log_info "下载地址: $url"
+    if [ -f "$target_file" ]; then
+        mv -f "$target_file" "${target_file}.broken.$(date +%Y%m%d%H%M%S)" || true
+    fi
+
+    if command -v adl &> /dev/null && adl --help >/dev/null 2>&1; then
+        adl "$url" "$DOWNLOAD_DIR" "$(basename "$target_file")" || true
+    fi
+    if [ ! -s "$target_file" ]; then
+        download_file "$url" "$DOWNLOAD_DIR" "$(basename "$target_file")" || return 1
+    fi
+
+    log_info "正在验证下载结果..."
+    if ! tar -tzf "$target_file" >/dev/null 2>&1; then
+        log_error "安装包校验失败（不是有效 tar.gz）: $target_file"
+        return 1
+    fi
+
+    echo "$target_file"
+}
+
+# 安装 Trae（Linux，用户目录，无需 root）
+install_trae_linux() {
+    log_info "开始安装 Trae (Linux)..."
+
+    local archive
+    archive=$(download_trae_linux) || return 1
+    if [ -z "$archive" ] || [ ! -f "$archive" ]; then
+        log_error "安装包准备失败"
+        return 1
+    fi
+
+    local staging
+    staging=$(mktemp -d "$DOWNLOAD_DIR/.trae-extract.XXXXXX") || return 1
+
+    log_info "解压安装包: $(basename "$archive")"
+    if ! tar -xzf "$archive" -C "$staging"; then
+        log_error "解压失败: $archive"
+        return 1
+    fi
+
+    # 官方包顶层可能是单一目录（如 trae/），定位真正的应用根目录
+    local app_root="$staging"
+    local top_count top_entry
+    top_count=$(find "$staging" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')
+    top_entry=$(find "$staging" -mindepth 1 -maxdepth 1 | head -1)
+    if [ "$top_count" -eq 1 ] && [ -d "$top_entry" ]; then
+        app_root="$top_entry"
+    fi
+
+    if [ -z "$(trae_linux_binary "$app_root")" ]; then
+        log_error "安装校验失败：安装包中未找到 Trae 可执行文件"
+        return 1
+    fi
+
+    mkdir -p "$(dirname "$TRAE_LINUX_INSTALL_DIR")" || return 1
+    # 旧版本整体改名备份，避免新旧文件混杂
+    if [ -d "$TRAE_LINUX_INSTALL_DIR" ] && [ -n "$(ls -A "$TRAE_LINUX_INSTALL_DIR" 2>/dev/null)" ]; then
+        local backup="${TRAE_LINUX_INSTALL_DIR}.bak.$(date +%Y%m%d%H%M%S)"
+        mv "$TRAE_LINUX_INSTALL_DIR" "$backup" || return 1
+        log_info "旧版本已备份: $backup"
+    elif [ -d "$TRAE_LINUX_INSTALL_DIR" ]; then
+        rmdir "$TRAE_LINUX_INSTALL_DIR" 2>/dev/null || true
+    fi
+
+    if ! mv "$app_root" "$TRAE_LINUX_INSTALL_DIR"; then
+        log_error "移动到安装目录失败: $TRAE_LINUX_INSTALL_DIR"
+        return 1
+    fi
+
+    local bin_path
+    bin_path=$(trae_linux_binary "$TRAE_LINUX_INSTALL_DIR")
+    if [ -z "$bin_path" ]; then
+        log_error "安装校验失败：$TRAE_LINUX_INSTALL_DIR 中未找到可执行文件"
+        return 1
+    fi
+    chmod +x "$bin_path" 2>/dev/null || true
+
+    # 用户级命令入口
+    mkdir -p "$HOME/.local/bin"
+    cat > "$HOME/.local/bin/trae" << EOF
+#!/bin/sh
+exec "$bin_path" "\$@"
+EOF
+    chmod +x "$HOME/.local/bin/trae"
+
+    # 用户级桌面入口
+    local desktop_dir="$HOME/.local/share/applications"
+    mkdir -p "$desktop_dir"
+    cat > "$desktop_dir/trae.desktop" << EOF
+[Desktop Entry]
+Name=Trae
+Comment=Trae AI IDE
+Exec=$bin_path %F
+Terminal=false
+Type=Application
+Categories=Development;IDE;
+StartupWMClass=Trae
+EOF
+    chmod +x "$desktop_dir/trae.desktop"
+
+    case ":$PATH:" in
+        *":$HOME/.local/bin:"*) ;;
+        *) export PATH="$HOME/.local/bin:$PATH" ;;
+    esac
+    hash -r 2>/dev/null || true
+
+    log_info "Trae 安装完成: $TRAE_LINUX_INSTALL_DIR"
+    log_info "命令入口: $HOME/.local/bin/trae"
+}
+
+# 安装 Trae（按平台分发）
 install_trae() {
     log_info "开始安装 Trae..."
-    
+
+    case "$(detect_os)" in
+        linux)
+            install_trae_linux
+            return $?
+            ;;
+        macos)
+            ;;
+        *)
+            log_error "不支持的平台: $(uname -s)"
+            return 1
+            ;;
+    esac
+
     local dmg_path
     dmg_path=$(download_trae) || return 1
     
@@ -350,15 +540,29 @@ main() {
     fi
 
     if [[ "$1" == "--print-url" ]]; then
-        resolve_download_url "$(detect_arch)"
+        if [ "$(detect_os)" = "linux" ]; then
+            if [ "$(detect_arch)" = "arm64" ]; then
+                echo "${TRAE_LINUX_URL/-x64/-arm64}"
+            else
+                echo "$TRAE_LINUX_URL"
+            fi
+        else
+            resolve_download_url "$(detect_arch)"
+        fi
         exit 0
     fi
 
     if [[ "${1:-}" != "--yes" ]] && check_installed; then
         log_warn "已安装 TRAE 相关应用（版本: $(get_version)）"
         log_warn "官网已合并为统一 TRAE，如升级提示要求卸载旧版应用，请按提示操作"
-        read -p "是否继续安装/替换? (y/N): " reinstall
-        if [[ ! "$reinstall" =~ ^[Yy]$ ]]; then
+        # 非交互（脚本批量安装）下不阻塞等待输入
+        if [ -t 0 ]; then
+            read -p "是否继续安装/替换? (y/N): " reinstall || reinstall=""
+            if [[ ! "$reinstall" =~ ^[Yy]$ ]]; then
+                exit 0
+            fi
+        else
+            log_info "非交互模式且已安装，跳过重复安装"
             exit 0
         fi
     fi

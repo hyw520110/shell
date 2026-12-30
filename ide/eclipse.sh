@@ -773,7 +773,17 @@ install_linux() {
         backup_existing_install "$dir"
     fi
     mkdir -p "$dir"
-    if ! tar -xzf "$tgz" -C "$dir"; then
+    # 官方 Linux 包（eclipse-*-linux-gtk-*.tar.gz）顶层是单一 eclipse/ 目录，
+    # 直接解到 $dir 会得到 $dir/eclipse/eclipse.ini，健康检查与启动器都会判定安装残缺。
+    # 这里按归档首条目自动判断是否需要剥掉一层前缀。
+    local strip_opts=()
+    local top_entry=""
+    top_entry="$(tar -tzf "$tgz" 2>/dev/null | sed -n '1p' || true)"
+    if [ "$top_entry" = "eclipse/" ]; then
+        strip_opts=(--strip-components=1)
+        log_info "检测到归档顶层目录 eclipse/，解压时去除一层前缀"
+    fi
+    if ! tar -xzf "$tgz" -C "$dir" ${strip_opts[@]+"${strip_opts[@]}"}; then
         log_error "解压失败"
         rmdir "$dir" 2>/dev/null || true
         rollback_install
@@ -795,10 +805,19 @@ create_desktop_shortcut() {
     local dir="$ECLIPSE_INSTALL_DIR" icon="$ECLIPSE_INSTALL_DIR/icon.xpm"
     [ -f "$icon" ] || icon="eclipse"
     log_info "创建桌面快捷方式..."
+    # 非 root 场景回退到用户级 applications 目录，保证桌面/菜单仍可见
+    local desktop_file="$ECLIPSE_DESKTOP_FILE"
     if [ ! -w "/usr/share/applications" ]; then
-        log_warn "无权写入 /usr/share/applications，跳过桌面快捷方式"
-        return 0
+        local user_app_dir="$HOME/.local/share/applications"
+        if mkdir -p "$user_app_dir" 2>/dev/null && [ -w "$user_app_dir" ]; then
+            log_warn "无权写入 /usr/share/applications，改为用户级快捷方式: $user_app_dir/eclipse.desktop"
+            desktop_file="$user_app_dir/eclipse.desktop"
+        else
+            log_warn "无权写入 /usr/share/applications 且用户级目录不可用，跳过桌面快捷方式"
+            return 0
+        fi
     fi
+    ECLIPSE_DESKTOP_FILE="$desktop_file"
     cat > "$ECLIPSE_DESKTOP_FILE" << EOF
 [Desktop Entry]
 Version=1.0

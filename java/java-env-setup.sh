@@ -13,6 +13,60 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
 # 下载目录
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads}"
 
+# ------------------------------------------------------------------
+# Java 环境自举：主脚本通常由非交互 shell 启动，自身不读取 ~/.bashrc，
+# 导致后续以 `bash sub.sh` 启动的子脚本进程拿不到 JAVA_HOME/PATH
+# （典型表现：Arthas 报"未检测到Java环境"）。
+# 通过导出 BASH_ENV 让所有非交互子 bash 自动加载 shell 配置，
+# 并在安装间隙把已写入的新环境回灌到当前进程。
+# ------------------------------------------------------------------
+bootstrap_java_env() {
+    local rc_file="${HOME}/.bashrc"
+    if [ -f "$rc_file" ]; then
+        export BASH_ENV="$rc_file"
+        set +e
+        . "$rc_file" >/dev/null 2>&1
+        set -e
+    fi
+    # 兜底：即使没有 shell 配置文件，也使用仓库约定的用户级安装路径
+    if [ -z "${JAVA_HOME:-}" ] && [ -x "$HOME/jdk/current/bin/java" ]; then
+        export JAVA_HOME="$HOME/jdk/current"
+    fi
+    if [ -z "${MAVEN_HOME:-}" ] && [ -x "$HOME/maven/current/bin/mvn" ]; then
+        export MAVEN_HOME="$HOME/maven/current"
+    fi
+    if [ -z "${GRADLE_HOME:-}" ] && [ -x "$HOME/gradle/gradle-current/bin/gradle" ]; then
+        export GRADLE_HOME="$HOME/gradle/gradle-current"
+    fi
+    if [ -z "${MVND_HOME:-}" ] && [ -x "$HOME/mvnd/bin/mvnd" ]; then
+        export MVND_HOME="$HOME/mvnd"
+    fi
+    local p
+    for p in "$JAVA_HOME/bin" "$MAVEN_HOME/bin" "$GRADLE_HOME/bin" "$MVND_HOME/bin" "$HOME/.local/bin"; do
+        [ -n "$p" ] || continue
+        [ -d "$p" ] || continue
+        case ":$PATH:" in
+            *":$p:"*) ;;
+            *) PATH="$p:$PATH" ;;
+        esac
+    done
+    export PATH
+    hash -r 2>/dev/null || true
+}
+
+# 子脚本安装完成或卸载后刷新当前进程环境（新装的 JDK/Maven 等立即对后续子进程可见）
+refresh_java_env() {
+    local rc_file="${HOME}/.bashrc"
+    if [ -f "$rc_file" ]; then
+        set +e
+        . "$rc_file" >/dev/null 2>&1
+        set -e
+    fi
+    bootstrap_java_env >/dev/null 2>&1 || true
+}
+
+bootstrap_java_env
+
 adl_available() {
     type -P adl >/dev/null && adl --help >/dev/null 2>&1
 }
@@ -605,8 +659,8 @@ SERVER_APPS=(
     "Prometheus:../monitor/prometheus/bin/install.sh:监控告警:推荐"
     "Grafana:../monitor/grafana/install.sh:监控可视化:推荐"
     "Nginx:../web-server/nginx/bin/install.sh:Web服务器/反向代理:推荐"
-    "MinIO:minio/bin/minio.sh:S3兼容对象存储:推荐"
-    "ELK:elk/bin/elk.sh:日志收集分析平台:推荐"
+    "MinIO:../middleware/minio/bin/minio.sh:S3兼容对象存储:推荐"
+    "ELK:../middleware/elk/bin/elk.sh:日志收集分析平台:推荐"
     "Kafka:../mq/kafka/kafka.sh:分布式事件流平台:推荐"
     "XXL-Job:xxl-job/xxl-job.sh:分布式任务调度:推荐"
     "Nexus:nexus/bin/nexus.sh:私有Maven/NPM仓库:推荐"
@@ -1686,6 +1740,8 @@ install_apps() {
                 continue
             fi
             if eval "$install_cmd" 2>&1; then
+                # 安装成功后立即回灌新写入的环境变量，保证后续子脚本（如 Arthas 依赖 java）可见
+                refresh_java_env
                 echo -e "${GREEN}  ✓ $name 安装成功${NC}"
                 success_count=$((success_count+1))
                 INSTALLED_APPS+=("$name")

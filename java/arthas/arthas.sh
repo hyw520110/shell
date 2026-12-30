@@ -273,7 +273,38 @@ parse_arguments() {
 }
 
 # 检查Java环境
+# 非交互场景（如被主脚本以 bash sub.sh 方式调用）不会自动加载 ~/.bashrc，
+# 会导致拿不到 JAVA_HOME / PATH。这里主动加载一次用户环境，最后退回脚本约定目录。
+load_java_env() {
+    if command -v java &> /dev/null; then
+        return 0
+    fi
+
+    local rc
+    for rc in "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.profile"; do
+        if [ -f "$rc" ]; then
+            # shellcheck disable=SC1090
+            . "$rc" >/dev/null 2>&1 || true
+            if command -v java &> /dev/null; then
+                hash -r 2>/dev/null || true
+                return 0
+            fi
+        fi
+    done
+
+    if [ -x "$HOME/jdk/current/bin/java" ]; then
+        export JAVA_HOME="$HOME/jdk/current"
+        case ":$PATH:" in
+            *":$JAVA_HOME/bin:"*) ;;
+            *) export PATH="$JAVA_HOME/bin:$PATH" ;;
+        esac
+        hash -r 2>/dev/null || true
+    fi
+}
+
 check_java() {
+    load_java_env
+
     if ! command -v java &> /dev/null; then
         print_error "未检测到Java环境"
         print_info "请先安装Java，建议使用JDK 8+"

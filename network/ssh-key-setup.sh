@@ -55,13 +55,14 @@ usage() {
 }
 
 # 日志函数
+# 注意：普通日志一律写 stderr，避免被 $( ) 命令替换捕获后污染函数返回值
 log_info() {
-    echo "[INFO]  $1"
+    echo "[INFO]  $1" >&2
 }
 
 log_debug() {
     if [ "$DEBUG_MODE" = true ]; then
-        echo "[调试] $1"
+        echo "[调试] $1" >&2
     fi
 }
 
@@ -548,12 +549,25 @@ generate_ssh_key() {
     fi
 
     if [ ! -f "$pub_path" ]; then
-        log_info "生成 $key_type 类型的SSH密钥对..."
-        if ssh-keygen -t "$key_type" -N "" -f "$key_path" -C "ssh_setup@$(date +%Y%m%d)" >/dev/null 2>&1; then
-            log_debug "成功生成新的 $key_type 密钥对"
+        if [ -f "$key_path" ]; then
+            # 私钥已存在但公钥缺失：从私钥派生公钥，避免覆盖现有身份
+            log_info "检测到已有私钥 $key_path 但缺少公钥，正在从私钥派生公钥..."
+            if ssh-keygen -y -f "$key_path" > "$pub_path" </dev/null 2>/dev/null && [ -s "$pub_path" ]; then
+                chmod 644 "$pub_path" 2>/dev/null || true
+                log_debug "已从现有私钥派生公钥: $pub_path"
+            else
+                rm -f "$pub_path"
+                log_error "从现有私钥派生公钥失败（私钥可能带口令，需先解锁）: $key_path"
+                exit 1
+            fi
         else
-            log_error "密钥生成失败"
-            exit 1
+            log_info "生成 $key_type 类型的SSH密钥对..."
+            if ssh-keygen -t "$key_type" -N "" -f "$key_path" -C "ssh_setup@$(date +%Y%m%d)" </dev/null >/dev/null 2>&1; then
+                log_debug "成功生成新的 $key_type 密钥对"
+            else
+                log_error "密钥生成失败（目标路径已存在或权限不足）: $key_path"
+                exit 1
+            fi
         fi
     else
         log_debug "使用现有的 $key_type 密钥: $pub_path"

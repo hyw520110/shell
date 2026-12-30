@@ -40,7 +40,12 @@ check_installed() {
     if [ -f "/usr/share/code/code" ] || [ -f "/usr/bin/code" ]; then
         return 0
     fi
-    
+
+    # 方法4: 用户目录安装（tar.gz 免 root 方案）
+    if [ -x "$HOME/.local/share/vscode/bin/code" ] || [ -L "$HOME/.local/bin/code" ]; then
+        return 0
+    fi
+
     return 1
 }
 
@@ -52,6 +57,8 @@ get_version() {
         defaults read /Applications/Visual\ Studio\ Code.app/Contents/Info.plist CFBundleShortVersionString 2>/dev/null || echo ""
     elif [ -f "/usr/share/code/code" ]; then
         /usr/share/code/code --version 2>&1 | head -1
+    elif [ -x "$HOME/.local/share/vscode/bin/code" ]; then
+        "$HOME/.local/share/vscode/bin/code" --version 2>&1 | head -1
     else
         echo ""
     fi
@@ -76,8 +83,24 @@ detect_os() {
 # 检测Linux发行版
 detect_linux_distro() {
     if [ -f /etc/os-release ]; then
-        . /etc/os-release
-        echo "$ID"
+        # 在子进程读取，避免污染当前 shell 的 ID/NAME 等变量
+        local id like
+        id=$(. /etc/os-release 2>/dev/null; echo "${ID:-unknown}")
+        like=$(. /etc/os-release 2>/dev/null; echo "${ID_LIKE:-}")
+        case "$id" in
+            ubuntu|debian|linuxmint|pop|deepin|uos|kali|raspbian|elementary|zorin)
+                echo "$id"
+                ;;
+            *)
+                # 未列入白名单的 deb 系（含 deepin/UOS 变体）按 debian 家族处理
+                case " $like " in
+                    *debian*|*ubuntu*) echo "debian" ;;
+                    *rhel*|*fedora*|*centos*) echo "fedora" ;;
+                    *arch*) echo "arch" ;;
+                    *) echo "$id" ;;
+                esac
+                ;;
+        esac
     elif [ -f /etc/redhat-release ]; then
         echo "rhel"
     elif [ -f /etc/debian_version ]; then
@@ -137,58 +160,92 @@ install_vscode_macos() {
 }
 
 # 安装VS Code（Linux）
+# 统一走官方 tar.gz 安装到用户目录：不依赖 root/sudo，也不受发行版软件源差异影响
+# （Deepin/UOS 等 deb 系发行版的原 apt 源方案常因 sudo 与源签名失败）。
 install_vscode_linux() {
     local distro=$(detect_linux_distro)
-    log_info "在 Linux ($distro) 上安装 Visual Studio Code..."
-    
-    case "$distro" in
-        ubuntu|debian|linuxmint|pop)
-            log_info "使用 apt 安装..."
-            
-            # 安装依赖
-            sudo apt-get install -y software-properties-common apt-transport-https wget
-            
-            # 添加Microsoft GPG密钥
-            wget -qO- https://packages.microsoft.com/keys/microsoft.asc | sudo apt-key add -
-            
-            # 添加VS Code仓库
-            sudo add-apt-repository -y "deb [arch=amd64] https://packages.microsoft.com/repos/vscode stable main"
-            
-            # 更新并安装
-            sudo apt-get update
-            sudo apt-get install -y code
-            ;;
-        
-        fedora|rhel|centos)
-            log_info "使用 rpm/yum/dnf 安装..."
-            
-            # 添加Microsoft GPG密钥
-            sudo rpm --import https://packages.microsoft.com/keys/microsoft.asc
-            
-            # 添加VS Code仓库
-            sudo sh -c 'echo -e "[code]\nname=Visual Studio Code\nbaseurl=https://packages.microsoft.com/yumrepos/vscode\nenabled=1\ngpgcheck=1\ngpgkey=https://packages.microsoft.com/keys/microsoft.asc" > /etc/yum.repos.d/vscode.repo'
-            
-            # 安装
-            if command -v dnf &> /dev/null; then
-                sudo dnf install -y code
-            elif command -v yum &> /dev/null; then
-                sudo yum install -y code
-            fi
-            ;;
-        
-        arch|manjaro)
-            log_info "使用 pacman 安装..."
-            sudo pacman -S --noconfirm code
-            ;;
-        
+    log_info "在 Linux ($distro) 上安装 Visual Studio Code（用户目录，无需 root）..."
+
+    install_vscode_linux_tarball
+}
+
+install_vscode_linux_tarball() {
+    local arch
+    case "$(uname -m)" in
+        x86_64|amd64) arch="x64" ;;
+        aarch64|arm64) arch="arm64" ;;
+        armv7l|armhf) arch="armhf" ;;
         *)
-            log_error "不支持的Linux发行版: $distro"
-            log_info "请手动安装: https://code.visualstudio.com/docs/setup/linux"
+            log_error "不支持的 CPU 架构: $(uname -m)"
             return 1
             ;;
     esac
-    
-    log_info "Visual Studio Code 安装完成！"
+
+    local download_dir="${DOWNLOAD_DIR:-$HOME/Downloads}"
+    local install_dir="$HOME/.local/share/vscode"
+    local archive="$download_dir/vscode-stable-linux-${arch}.tar.gz"
+    local url="https://code.visualstudio.com/sha/download?build=stable&os=linux-${arch}"
+
+    mkdir -p "$download_dir" "$install_dir"
+
+    if [ -f "$archive" ] && tar -tzf "$archive" >/dev/null 2>&1; then
+        log_info "发现完整安装包，跳过下载: $archive"
+    else
+        log_info "下载 VS Code: $url"
+        if command -v adl &> /dev/null && adl --help >/dev/null 2>&1; then
+            adl "$url" "$download_dir" "$(basename "$archive")" || true
+        fi
+        if [ ! -s "$archive" ]; then
+            curl -fL --retry 3 --connect-timeout 15 -o "$archive" "$url" || {
+                log_error "下载失败: $url"
+                return 1
+            }
+        fi
+        if ! tar -tzf "$archive" >/dev/null 2>&1; then
+            log_error "下载结果校验失败（不是有效 tar.gz）: $archive"
+            rm -f "$archive"
+            return 1
+        fi
+    fi
+
+    log_info "解压到 $install_dir ..."
+    if ! tar -xzf "$archive" -C "$install_dir" --strip-components=1 --overwrite; then
+        log_error "解压失败: $archive"
+        return 1
+    fi
+
+    local code_bin="$install_dir/bin/code"
+    if [ ! -x "$code_bin" ]; then
+        log_error "安装校验失败: $code_bin 不存在或不可执行"
+        return 1
+    fi
+
+    mkdir -p "$HOME/.local/bin"
+    ln -sf "$code_bin" "$HOME/.local/bin/code"
+
+    local desktop_dir="$HOME/.local/share/applications"
+    mkdir -p "$desktop_dir"
+    cat > "$desktop_dir/code.desktop" << EOF
+[Desktop Entry]
+Name=Visual Studio Code
+Comment=Code Editing. Redefined.
+Exec=$code_bin %F
+Icon=$install_dir/resources/app/resources/linux/code.png
+Terminal=false
+Type=Application
+Categories=Development;IDE;
+StartupNotify=true
+EOF
+    chmod +x "$desktop_dir/code.desktop"
+
+    case ":$PATH:" in
+        *":$HOME/.local/bin:"*) ;;
+        *) export PATH="$HOME/.local/bin:$PATH" ;;
+    esac
+    hash -r 2>/dev/null || true
+
+    log_info "Visual Studio Code 安装完成: $install_dir"
+    log_info "命令入口: $HOME/.local/bin/code"
 }
 
 # 安装VS Code
@@ -347,20 +404,27 @@ main() {
             if check_installed; then
                 log_warn "Visual Studio Code 已安装"
                 echo "版本: $(get_version)"
-                read -p "是否重新安装? (y/N): " reinstall
-                if [ "$reinstall" != "y" ] && [ "$reinstall" != "Y" ]; then
+                if [ -t 0 ]; then
+                    read -p "是否重新安装? (y/N): " reinstall || reinstall=""
+                    if [ "$reinstall" != "y" ] && [ "$reinstall" != "Y" ]; then
+                        exit 0
+                    fi
+                else
+                    log_info "非交互模式且已安装，跳过重复安装"
                     exit 0
                 fi
             fi
             
-            install_vscode
+            install_vscode || exit 1
             
-            # 安装成功后配置插件
-            if [ $? -eq 0 ]; then
-                read -p "是否配置常用插件? (Y/n): " config_plugins
+            # 安装成功后配置插件（非交互模式跳过，避免阻塞与大量网络传输）
+            if [ -t 0 ]; then
+                read -p "是否配置常用插件? (Y/n): " config_plugins || config_plugins="n"
                 if [ "$config_plugins" != "n" ] && [ "$config_plugins" != "N" ]; then
-                    configure_vscode
+                    configure_vscode || log_warn "部分扩展安装失败，可稍后执行 $0 --plugins 重试"
                 fi
+            else
+                log_info "非交互模式：跳过插件配置（可执行 $0 --plugins）"
             fi
             ;;
         *)
