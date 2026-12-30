@@ -663,6 +663,7 @@ install_main() {
         echo "Nacos安装完成。"
     else
         echo "Nacos已安装，跳过安装过程。"
+        NACOS_ALREADY_INSTALLED=1
     fi
 }
 
@@ -1330,7 +1331,8 @@ fi
 
 
 # 主机模式：配置数据库和安全密钥
-if [ "$INSTALL_MODE" != "docker" ]; then
+# 已安装且 conf 中已有完整 db 配置时沿用现有配置，避免非交互模式下因缺 MySQL 凭据而中断
+if [ "$INSTALL_MODE" != "docker" ] && ! { [ "${NACOS_ALREADY_INSTALLED:-0}" = "1" ] && grep -qE '^db\.(url|user|password)\.0=' "$conf_file"; }; then
     # 提取配置文件中的MySQL连接信息
     # 首先尝试获取未注释的配置
     DB_URL=$(grep "^db.url.0=" "$conf_file" | head -n 1 | cut -d'=' -f2-)

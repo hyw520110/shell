@@ -429,20 +429,32 @@ install_dependencies() {
         case "$pkg_manager" in
             apt)
                 echo "检测到 Debian/Ubuntu 系统"
-                sudo apt-get update
-                sudo apt-get install -y "${missing_pkgs[@]}"
+                if sudo -n true >/dev/null 2>&1; then
+                    sudo apt-get update || true
+                    sudo apt-get install -y "${missing_pkgs[@]}" || echo "警告: 依赖安装未成功，继续执行（可选依赖将自动降级）"
+                else
+                    echo "警告: 当前环境无法免密使用 sudo，跳过依赖安装（可选依赖将自动降级）"
+                fi
                 ;;
             yum)
                 echo "检测到 CentOS/RHEL 系统"
-                sudo yum install -y "${missing_pkgs[@]}"
+                if sudo -n true >/dev/null 2>&1; then
+                    sudo yum install -y "${missing_pkgs[@]}" || echo "警告: 依赖安装未成功，继续执行（可选依赖将自动降级）"
+                else
+                    echo "警告: 当前环境无法免密使用 sudo，跳过依赖安装（可选依赖将自动降级）"
+                fi
                 ;;
             dnf)
                 echo "检测到 Fedora 系统"
-                sudo dnf install -y "${missing_pkgs[@]}"
+                if sudo -n true >/dev/null 2>&1; then
+                    sudo dnf install -y "${missing_pkgs[@]}" || echo "警告: 依赖安装未成功，继续执行（可选依赖将自动降级）"
+                else
+                    echo "警告: 当前环境无法免密使用 sudo，跳过依赖安装（可选依赖将自动降级）"
+                fi
                 ;;
             *)
                 echo "警告: 无法识别的包管理器，请手动安装以下依赖：${missing_pkgs[*]}"
-                read -p "按回车键继续，或 Ctrl+C 退出..." dummy
+                if [ -t 0 ]; then read -p "按回车键继续，或 Ctrl+C 退出..." dummy || true; fi
                 ;;
         esac
     else
@@ -529,12 +541,26 @@ else
   cd "$DOWNLOAD_DIR/$extra_dir_name"
   echo "正在编译..."
   
-  # 设置环境变量以正确链接jemalloc
-  export USE_JEMALLOC=yes
-  export MALLOC=jemalloc
-  
+  # 根据依赖实际可用情况选择编译选项（无 root 权限装不了可选依赖时自动降级）
+  if ldconfig -p 2>/dev/null | grep -q "libjemalloc"; then
+    export USE_JEMALLOC=yes
+    export MALLOC=jemalloc
+    echo "编译选项: 使用 jemalloc 内存分配器"
+  else
+    export USE_JEMALLOC=no
+    export MALLOC=libc
+    echo "警告: 未找到 libjemalloc，降级使用 libc 内存分配器"
+  fi
+
+  redis_build_tls="no"
+  if [ -f /usr/include/openssl/ssl.h ] || [ -f /usr/local/include/openssl/ssl.h ]; then
+    redis_build_tls="yes"
+  else
+    echo "警告: 未找到 OpenSSL 开发头文件，编译时不启用 TLS"
+  fi
+
   # 编译源码
-  make BUILD_TLS=yes STD=-std=gnu99
+  make BUILD_TLS="$redis_build_tls" STD=-std=gnu99
 
   # 安装
   echo "正在安装到 $INSTALL_DIR..."
