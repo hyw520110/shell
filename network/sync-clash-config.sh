@@ -66,7 +66,8 @@ usage() {
   --all               选择全部去重后的配置
   --activate NAME     Verge Rev 目标下设为当前激活 profile 的文件名（默认仅首次激活）
   --no-register       仅拷贝文件到目标 profiles/，不修改 profiles.yaml
-  --target-client X   目标客户端 auto|verge|meta|mihomo（默认按目标已安装情况自动探测）
+  --target-client X   目标客户端 auto|verge|meta|mihomo（默认按目标已安装情况自动探测；
+                      仅列出目标平台可用的客户端，ClashX Meta 仅在 macOS 目标上可用）
   --check             只读：列出本机去重配置与目标目录/客户端状态，不写入
   --dry-run           打印将要执行的传输与注册操作，不实际执行
   --yes, -y           所有确认取默认（自动创建目录、自动激活首个配置）
@@ -120,7 +121,11 @@ else
     error_exit "未找到 shasum / sha256sum，无法为配置去重"
 fi
 
-remote_quote() { printf '%s' "$1" | sed "s/'/'\\\\''/g; s/^/'/; s/\$/'/"; }
+remote_quote() {
+    # 空字符串必须显式输出 ''，否则拼进远端命令行后参数会被吞掉，导致后续位置参数整体前移
+    if [ -z "${1:-}" ]; then printf "''"; return 0; fi
+    printf '%s' "$1" | sed "s/'/'\\\\''/g; s/^/'/; s/\$/'/"
+}
 ssh_run() { ssh "${SSH_OPTS[@]}" "$TARGET_HOST" "$@"; }
 # 从 stdin 读取远端脚本，并对位置参数做安全引号转义（支持路径含空格）
 ssh_run_stdin() {
@@ -138,17 +143,74 @@ CLIENT_LABELS=()  # 显示名
 CLIENT_DIRS=()    # 配置文件所在目录
 
 verge_dirs_local() {
+    # macOS 放在 Library/Application Support；Linux 放在 XDG 数据目录
+    # 注意：Linux 下 .local/share 与 .local/share/io.github.clash-verge-rev.clash-verge-rev 是客户端数据的唯一位置，
+    # 早期版本只列了 .config/clash-verge*，导致已安装却报“未发现本机已安装”的配置目录。
     printf '%s\n' \
         "$HOME/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev" \
+        "${XDG_DATA_HOME:-$HOME/.local/share}/io.github.clash-verge-rev.clash-verge-rev" \
         "$HOME/.config/clash-verge-rev" \
         "$HOME/.config/clash-verge"
 }
 
+# ---------------------------------------------------------------------------
+# 平台能力：按 uname 平台族判断客户端是否可能存在，不针对具体发行版硬编码
+#   macOS: Clash Verge Rev / ClashX Meta / mihomo
+#   Linux: Clash Verge Rev / mihomo（ClashX Meta 是 macOS 专属 GUI 客户端）
+# ---------------------------------------------------------------------------
+os_family() {
+    case "${1:-$(uname -s)}" in
+        Darwin) printf 'macos' ;;
+        Linux)  printf 'linux' ;;
+        *)      printf 'other' ;;
+    esac
+}
+
+platform_display() {
+    case "$1" in
+        macos) printf 'macOS' ;;
+        linux) printf 'Linux' ;;
+        *)     printf '未知平台' ;;
+    esac
+}
+
+client_label() {
+    case "$1" in
+        verge)  printf 'Clash Verge Rev' ;;
+        meta)   printf 'ClashX Meta' ;;
+        mihomo) printf 'mihomo' ;;
+        *)      printf '%s' "$1" ;;
+    esac
+}
+
+client_supported_on() {
+    local client="$1" fam="$2"
+    case "$client" in
+        verge|mihomo) [ "$fam" = macos ] || [ "$fam" = linux ] ;;
+        meta)         [ "$fam" = macos ] ;;
+        *)            return 1 ;;
+    esac
+}
+
+# 按平台输出可用客户端，顺序即菜单顺序（首个为默认）
+list_supported_clients() {
+    local fam="$1" c
+    for c in verge meta mihomo; do
+        client_supported_on "$c" "$fam" && printf '%s\n' "$c"
+    done
+}
+
+supported_clients_text() {
+    local fam="$1" out="" c
+    while IFS= read -r c; do
+        out="${out:+$out / }$(client_label "$c")"
+    done < <(list_supported_clients "$fam")
+    printf '%s' "$out"
+}
+
 discover_local_clients() {
-    # ClashX Meta
-    if [ -d "$HOME/.config/clash.meta" ] \
-        || [ -d "/Applications/ClashX Meta.app" ] \
-        || [ -d "$HOME/Applications/ClashX Meta.app" ]; then
+    # ClashX Meta：仅 macOS 存在（Linux 上 ~/.config/clash.meta 只是内核配置目录，不是客户端）
+    if client_supported_on meta "$(os_family)"; then
         if [ -d "$HOME/.config/clash.meta" ]; then
             CLIENT_NAMES+=(meta); CLIENT_LABELS+=("ClashX Meta"); CLIENT_DIRS+=("$HOME/.config/clash.meta")
         fi
@@ -235,6 +297,8 @@ TARGET_HOME=""
 TARGET_VERGE_APPDIR=""
 TARGET_META_DIR=""
 TARGET_MIHOMO_DIR=""
+TARGET_VERGE_BIN=""
+TARGET_MIHOMO_BIN=""
 TARGET_RUNNING_VERGE=false
 
 probe_remote() {
@@ -244,24 +308,43 @@ probe_remote() {
 printf 'OS=%s\n' "$(uname -s)"
 printf 'HOME=%s\n' "$HOME"
 case "$(uname -s)" in
-  Darwin) verge_dirs=("$HOME/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev") ;;
-  *)      verge_dirs=("$HOME/.local/share/io.github.clash-verge-rev.clash-verge-rev" \
-                      "$HOME/.config/clash-verge-rev" "$HOME/.config/clash-verge") ;;
+  Darwin)
+    verge_dirs=("$HOME/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev")
+    meta_dirs=("$HOME/.config/clash.meta")
+    ;;
+  *)
+    verge_dirs=("$HOME/.local/share/io.github.clash-verge-rev.clash-verge-rev" \
+                "$HOME/.config/clash-verge-rev" "$HOME/.config/clash-verge")
+    meta_dirs=()
+    ;;
 esac
+
+# 已初始化的配置目录
 for d in "${verge_dirs[@]}"; do
   if [ -f "$d/profiles.yaml" ] || [ -f "$d/clash-verge.yaml" ] || [ -d "$d/profiles" ]; then
     printf 'VERGE_DIR=%s\n' "$d"
     break
   fi
 done
-[ -d "$HOME/.config/clash.meta" ] && printf 'META_DIR=%s\n' "$HOME/.config/clash.meta"
+for d in "${meta_dirs[@]}"; do
+  if [ -d "$d" ]; then printf 'META_DIR=%s\n' "$d"; break; fi
+done
 [ -d "$HOME/.config/mihomo" ] && printf 'MIHOMO_DIR=%s\n' "$HOME/.config/mihomo"
+
+# 已安装但尚未初始化（有程序无配置）也算探测到客户端
+if command -v clash-verge >/dev/null 2>&1 || command -v verge-mihomo >/dev/null 2>&1; then
+  printf 'VERGE_BIN=1\n'
+fi
+command -v mihomo >/dev/null 2>&1 && printf 'MIHOMO_BIN=1\n'
+
 pgrep -x clash-verge >/dev/null 2>&1 && printf 'RUNNING_VERGE=1\n'
 pgrep -x 'ClashX Meta' >/dev/null 2>&1 && printf 'RUNNING_META=1\n'
 true
 REMOTE_PROBE
 )" || error_exit "无法连接目标主机 ${TARGET_HOST}"
 
+    TARGET_VERGE_APPDIR=""; TARGET_META_DIR=""; TARGET_MIHOMO_DIR=""
+    TARGET_VERGE_BIN=""; TARGET_MIHOMO_BIN=""; TARGET_RUNNING_VERGE=false
     while IFS='=' read -r k v; do
         case "$k" in
             OS)             TARGET_OS="$v" ;;
@@ -269,6 +352,8 @@ REMOTE_PROBE
             VERGE_DIR)      TARGET_VERGE_APPDIR="$v" ;;
             META_DIR)       TARGET_META_DIR="$v" ;;
             MIHOMO_DIR)     TARGET_MIHOMO_DIR="$v" ;;
+            VERGE_BIN)      TARGET_VERGE_BIN="$v" ;;
+            MIHOMO_BIN)     TARGET_MIHOMO_BIN="$v" ;;
             RUNNING_VERGE)  TARGET_RUNNING_VERGE=true ;;
         esac
     done <<< "$out"
@@ -298,35 +383,75 @@ resolve_target_dir() {
 }
 
 detect_target_client() {
-    local choice=""
+    local fam choice="" i avail=() labels=() prompt
+    fam="$(os_family "${TARGET_OS:-}")"
+
+    # 显式指定时校验目标平台是否可能存在该客户端
     if [ "$TARGET_CLIENT" != "auto" ]; then
+        if ! client_supported_on "$TARGET_CLIENT" "$fam"; then
+            error_exit "目标主机 ${TARGET_HOST}（$(platform_display "$fam")）不支持 $(client_label "$TARGET_CLIENT")；可用: $(supported_clients_text "$fam")"
+        fi
         printf '%s' "$TARGET_CLIENT"; return 0
     fi
+
+    # 1) 已有配置目录：直接判定
     if [ -n "$TARGET_VERGE_APPDIR" ] || [ "$TARGET_RUNNING_VERGE" = true ]; then
         printf 'verge'; return 0
     fi
-    if [ -n "$TARGET_META_DIR" ]; then
+    if [ -n "$TARGET_META_DIR" ] && client_supported_on meta "$fam"; then
         printf 'meta'; return 0
     fi
     if [ -n "$TARGET_MIHOMO_DIR" ]; then
         printf 'mihomo'; return 0
     fi
 
-    log_warn "未在 ${TARGET_HOST} 上发现已安装的 Clash Verge Rev / ClashX Meta / mihomo 配置目录。"
-    if [ "$ASSUME_YES" = true ]; then
+    # 2) 已安装程序但尚未初始化：按程序判定，不再追问
+    if [ -n "$TARGET_VERGE_BIN" ]; then
+        log_warn "目标主机已安装 Clash Verge Rev，但尚无配置目录，将按默认路径创建。"
         printf 'verge'; return 0
     fi
-    if has_tty; then
-        printf '请选择目标客户端 [1=Clash Verge Rev(默认)/2=ClashX Meta/3=mihomo]: ' >&2
-        read -r choice || true
-        case "$choice" in
-            2|meta)   printf 'meta' ;;
-            3|mihomo) printf 'mihomo' ;;
-            *)        printf 'verge' ;;
-        esac
-    else
-        printf 'verge'
+    if [ -n "$TARGET_MIHOMO_BIN" ]; then
+        log_warn "目标主机已安装 mihomo，但尚无配置目录，将按默认路径创建。"
+        printf 'mihomo'; return 0
     fi
+
+    # 3) 完全未安装：只列目标平台可用的客户端
+    while IFS= read -r i; do
+        avail+=("$i"); labels+=("$(client_label "$i")")
+    done < <(list_supported_clients "$fam")
+
+    log_warn "未在 ${TARGET_HOST}（$(platform_display "$fam")）发现已安装的 Clash 客户端；可选: $(supported_clients_text "$fam")"
+    if [ "$ASSUME_YES" = true ] || [ "$CHECK_ONLY" = true ] || [ "$DRY_RUN" = true ] || ! has_tty; then
+        printf '%s' "${avail[0]}"; return 0
+    fi
+
+    prompt="请选择目标客户端 ["
+    for i in "${!avail[@]}"; do
+        if [ "$i" -eq 0 ]; then
+            prompt+="$((i + 1))=${labels[$i]}(默认)"
+        else
+            prompt+="/$((i + 1))=${labels[$i]}"
+        fi
+    done
+    prompt+="]: "
+    printf '%s' "$prompt" >&2
+    read -r choice || true
+    case "$choice" in
+        '') printf '%s' "${avail[0]}" ;;
+        *[!0-9]*)
+            for i in "${!avail[@]}"; do
+                if [ "${avail[$i]}" = "$choice" ]; then printf '%s' "$choice"; return 0; fi
+            done
+            log_warn "无效选择，使用默认 $(client_label "${avail[0]}")"
+            printf '%s' "${avail[0]}" ;;
+        *)
+            if [ "$((10#$choice))" -ge 1 ] && [ "$((10#$choice))" -le "${#avail[@]}" ]; then
+                printf '%s' "${avail[$((10#$choice - 1))]}"
+            else
+                log_warn "无效选择，使用默认 $(client_label "${avail[0]}")"
+                printf '%s' "${avail[0]}"
+            fi ;;
+    esac
 }
 
 # ---------------------------------------------------------------------------

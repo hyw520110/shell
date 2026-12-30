@@ -9,7 +9,7 @@
 
 set -euo pipefail
 
-ADL_VERSION="1.1.0"
+ADL_VERSION="1.2.0"
 ADL_TARGET_LOCK=""
 ADL_RC_KEYS=" "
 ADL_LAST_ERROR=""
@@ -75,7 +75,7 @@ adl - Aria2 Downloader 并行下载加速工具
     -m, --mirror <URL>   添加备用镜像源（可多次使用）
     -o, --output <DIR>   --repo 模式的输出目录
     --repo               下载整个 HuggingFace 模型仓库（并行多文件）
-    --progress           显示下载进度（终端模式）
+    --progress           显示下载进度条（终端默认自动开启，日志/管道场景需显式指定）
     --install            初始化环境并安装依赖 aria2（首次使用建议执行）
 
 示例:
@@ -117,8 +117,10 @@ adl - Aria2 Downloader 并行下载加速工具
     ADL_ARIA2_SPLIT=16 / ADL_ARIA2_CONNECTIONS=16 aria2 并发参数
     ADL_MIN_SPLIT_SIZE=1M        aria2 最小切分大小（默认 1M，确保中小文件多线程）
     ADL_ASYNC_DNS=true           aria2 异步 DNS（默认开启）
-    ADL_PROGRESS=1               显示下载进度（等同于 --progress）
-    ADL_SUMMARY_INTERVAL=3       aria2 进度输出间隔秒数（默认 3）
+    ADL_PROGRESS=1               显示下载进度条（等同于 --progress）；终端下默认开启
+    ADL_NO_PROGRESS=1            关闭下载进度条（日志/脚本调用时可静默）
+    ADL_PROGRESS_WIDTH=24        进度条宽度（字符数）
+    ADL_SUMMARY_INTERVAL=1       aria2 进度刷新间隔秒数（默认 1，仅进度模式生效）
     ADL_DUAL_PATH=1               双路实测：大文件下载前直连/代理各实测采样择优（多镜像时逐镜像矩阵采样，偏好缓存于 ~/.adl-mirror-prefs）
     ADL_DUAL_SAMPLE_SECONDS=60   双路/矩阵每路采样秒数
     ADL_DUAL_MIN_SIZE_BYTES=1073741824 双路实测的最小文件字节数（小于则跳过）
@@ -2451,6 +2453,162 @@ filter_aria2_result() {
         { if (show_output == 1) { print; fflush() } }'
 }
 
+# ---------------------------------------------------------------------------
+# 下载进度条
+# aria2 的每秒摘要行形如：[#gid 46MiB/100MiB(45%) CN:16 DL:2.0MiB ETA:26s]
+# 这里把它转换成单行进度条，每秒刷新一次，展示：
+#   百分比 / 已下载大小 / 总体积 / 实时网速（可选 ETA）
+# ---------------------------------------------------------------------------
+
+# "1.25MiB" -> 1310720（字节）
+adl_size_to_bytes() {
+    local v="${1:-0}" num
+    v="${v// /}"
+    case "$v" in
+        *TiB) num="${v%TiB}"; awk -v x="$num" 'BEGIN { printf "%d", x * 1099511627776 }' ;;
+        *GiB) num="${v%GiB}"; awk -v x="$num" 'BEGIN { printf "%d", x * 1073741824 }' ;;
+        *MiB) num="${v%MiB}"; awk -v x="$num" 'BEGIN { printf "%d", x * 1048576 }' ;;
+        *KiB) num="${v%KiB}"; awk -v x="$num" 'BEGIN { printf "%d", x * 1024 }' ;;
+        *B)   num="${v%B}";   awk -v x="$num" 'BEGIN { printf "%d", x }' ;;
+        *) echo 0 ;;
+    esac
+}
+
+# 是否输出进度条：终端直连默认开启；静默/JSON/日志场景默认关闭
+adl_progress_active() {
+    [[ "${ADL_NO_PROGRESS:-0}" == "1" ]] && return 1
+    [[ "${ADL_PROGRESS:-0}" == "1" || "${ADL_SHOW_PROGRESS:-0}" == "1" ]] && return 0
+    [[ "${ADL_QUIET:-0}" == "1" ]] && return 1
+    [[ "${ADL_JSON_MODE:-0}" == "1" ]] && return 1
+    [[ -t 2 ]]
+}
+
+# 渲染一行进度条：$1=百分比 $2=已下载 $3=总体积 $4=瞬时速度 $5=ETA
+adl_render_progress() {
+    local pct="${1:-}" dl_s="${2:-0}" total_s="${3:-?}" spd_s="${4:-}" eta="${5:-}"
+    local width="${ADL_PROGRESS_WIDTH:-24}"
+    local filled bar="" i dl_b total_b speed_b out pct_str suffix=""
+
+    dl_b=$(adl_size_to_bytes "$dl_s")
+    case "$total_s" in
+        ''|'?'|'n/a'|'-') total_b=0 ;;
+        *) total_b=$(adl_size_to_bytes "$total_s") ;;
+    esac
+
+    # aria2 在连接/握手阶段只给 "0B/0B"，没有百分比，按大小自行推算
+    if [[ -z "$pct" ]]; then
+        if [[ "$total_b" -gt 0 ]]; then
+            pct=$(awk -v d="$dl_b" -v t="$total_b" 'BEGIN { printf "%.1f", d * 100 / t }')
+        else
+            pct=0
+        fi
+    fi
+
+    filled=$(awk -v p="$pct" -v w="$width" 'BEGIN {
+        f = int(p * w / 100 + 0.5)
+        if (f > w) f = w
+        if (f < 0) f = 0
+        print f
+    }')
+    for ((i = 0; i < filled; i++)); do bar+="#"; done
+    for ((i = filled; i < width; i++)); do bar+="-"; done
+
+    if [[ -n "$spd_s" && "$spd_s" != "n/a" && "$spd_s" != "-" ]]; then
+        speed_b=$(adl_size_to_bytes "$spd_s")
+    else
+        speed_b=0
+    fi
+
+    if [[ "$total_b" -gt 0 ]]; then
+        pct_str=$(awk -v p="$pct" 'BEGIN { printf "%5.1f%%", p }')
+        out="$(format_bytes "$dl_b") / $(format_bytes "$total_b")"
+    else
+        pct_str="   -- "
+        out="$(format_bytes "$dl_b")"
+        [[ "$dl_b" -eq 0 && "$speed_b" -eq 0 ]] && suffix="  (连接中)"
+    fi
+
+    if [[ -t 2 ]]; then
+        printf '\r\033[2K下载中 [%s] %s  %s  %s%s' \
+            "$bar" "$pct_str" "$out" "$(format_speed "$speed_b")" "$suffix" >&2
+        [[ -n "$eta" && "$eta" != "n/a" ]] && printf '  ETA %s' "$eta" >&2
+    else
+        printf '下载中 [%s] %s  %s  %s%s' \
+            "$bar" "$pct_str" "$out" "$(format_speed "$speed_b")" "$suffix" >&2
+        [[ -n "$eta" && "$eta" != "n/a" ]] && printf '  ETA %s' "$eta" >&2
+        printf '\n' >&2
+    fi
+}
+
+# aria2 输出过滤器：进度行转进度条，结果行提取速度，其余按需透传
+filter_aria2_progress() {
+    local stats_file="$1" show_output="${2:-0}" progress="${3:-0}"
+    local line pct payload dl_s total_s rest spd eta f1 f2 f3
+    local re_head='^\[#[0-9a-zA-Z]+ (.*)\]$'
+    local re_payload='^([^/]+)/([^ ()]+)(\(([0-9.]+)%\))?[[:space:]]*(.*)$'
+    local re_result='^[[:space:]]*[0-9a-f]+[[:space:]]*\|'
+
+    while IFS= read -r line; do
+        case "$line" in
+            '[#'*)
+                if [[ "$progress" == "1" && "$line" =~ $re_head ]]; then
+                    payload="${BASH_REMATCH[1]}"
+                    if [[ "$payload" =~ $re_payload ]]; then
+                        dl_s="${BASH_REMATCH[1]}"
+                        total_s="${BASH_REMATCH[2]}"
+                        pct="${BASH_REMATCH[4]}"
+                        rest="${BASH_REMATCH[5]}"
+                        spd=""; eta=""
+                        [[ "$rest" =~ DL:([^[:space:]]+) ]] && spd="${BASH_REMATCH[1]}"
+                        [[ "$rest" =~ ETA:([^[:space:]]+) ]] && eta="${BASH_REMATCH[1]}"
+                        adl_render_progress "$pct" "$dl_s" "$total_s" "$spd" "$eta"
+                    fi
+                fi
+                continue
+                ;;
+            '*** Download Progress Summary'*|'==='*|'---'*|'FILE:'*)
+                continue
+                ;;
+            'Download Results:'*|'Status Legend:'*|'(OK):'*|'(ERR):'*|'(INPR):'*)
+                continue
+                ;;
+        esac
+
+        # gid | OK | 速度 | 路径
+        if [[ "$line" =~ $re_result ]]; then
+            IFS='|' read -r f1 f2 f3 _ <<< "$line"
+            f2="${f2//[[:space:]]/}"
+            f3="${f3//[[:space:]]/}"
+            if [[ "$f2" == "OK" && -n "$f3" ]]; then
+                case "$f3" in
+                    'n/a'|'-') printf '%s\n' "暂无统计" > "$stats_file" ;;
+                    */s) printf '%s\n' "$f3" > "$stats_file" ;;
+                    *) printf '%s/s\n' "$f3" > "$stats_file" ;;
+                esac
+            fi
+            continue
+        fi
+
+        [[ -z "${line//[[:space:]]/}" ]] && continue
+
+        # 错误信息始终可见，便于排错
+        if [[ "$line" == *"ERROR"* || "$line" == *"Exception"* ]]; then
+            printf '%s\n' "$line" >&2
+            continue
+        fi
+        [[ "$show_output" == "1" ]] && printf '%s\n' "$line" >&2
+    done
+
+    # 收尾：抹掉残留进度行，避免后续日志被覆盖
+    if [[ "$progress" == "1" ]]; then
+        if [[ -t 2 ]]; then
+            printf '\r\033[2K' >&2
+        else
+            printf '\n' >&2
+        fi
+    fi
+}
+
 do_download() {
     local url="$1" dir="$2" filename="$3"
     shift 3 2>/dev/null || true
@@ -2620,20 +2778,23 @@ do_download() {
                 # 终端/日志模式显示定期进度。summary-interval=0 会导致
                 # 通过 tee 或 tail 跟随时几乎没有可见进度。
                 local aria2_exit=0
-                local aria_stats show_output=0
+                local aria_stats show_output=0 progress=0
                 aria_stats=$(mktemp) || return 1
-                if [[ "${ADL_PROGRESS:-0}" == "1" || "${ADL_SHOW_PROGRESS:-0}" == "1" ]]; then
+                # 进度条：默认终端直连时开启（每秒刷新一次单行）；
+                # 日志/管道场景不刷屏，显式 --progress 或 ADL_PROGRESS=1 才输出。
+                if adl_progress_active; then progress=1; fi
+                if [[ "${ADL_PROGRESS_LOG:-0}" == "1" || "${ADL_SHOW_PROGRESS:-0}" == "1" ]]; then
                     show_output=1
-                    if [[ "${ADL_PROGRESS_LOG:-0}" == "1" ]]; then
-                        aria2_opts+=(--show-console-readout=false --summary-interval="${ADL_SUMMARY_INTERVAL:-3}")
-                    else
-                        aria2_opts+=(--show-console-readout=true --summary-interval="${ADL_SUMMARY_INTERVAL:-3}")
-                    fi
+                fi
+                if [[ "$progress" == "1" ]]; then
+                    aria2_opts+=(--show-console-readout=false --summary-interval="${ADL_SUMMARY_INTERVAL:-1}")
+                elif [[ "$show_output" == "1" ]]; then
+                    aria2_opts+=(--show-console-readout=false --summary-interval="${ADL_SUMMARY_INTERVAL:-3}")
                 else
                     aria2_opts+=(--show-console-readout=false --summary-interval=0)
                 fi
                 LC_ALL=C aria2c "${aria2_opts[@]}" -d "$dir" -o "$filename" "$try_url" 2>&1 \
-                    | filter_aria2_result "$aria_stats" "$show_output" || aria2_exit=${PIPESTATUS[0]}
+                    | filter_aria2_progress "$aria_stats" "$show_output" "$progress" || aria2_exit=${PIPESTATUS[0]}
                 transfer_speed=$(cat "$aria_stats")
                 transfer_speed="${transfer_speed:-未知}"
                 rm -f -- "$aria_stats"

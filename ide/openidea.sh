@@ -15,7 +15,7 @@
 # 环境变量:
 #   DOWNLOAD_DIR   下载目录 (默认 ~/Downloads)
 #   KEEP_PACKAGE   1=安装成功后保留安装包 (默认 0=删除)
-#   TRAE.../ADL    存在 adl 时优先多线程下载
+#   ADL            adl 可执行文件路径（默认自动查找 PATH 与仓库 network/tools/adl）
 
 set -uo pipefail
 

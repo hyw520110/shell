@@ -65,6 +65,13 @@ DOCTOR=0         # --doctor    仅诊断
 UPDATE=0         # --update    升级模式
 PRINT_LATEST=0   # --latest    只打印最新可用版本
 UNINSTALL=0     # --uninstall 卸载
+INSTALL_PLUGINS=1  # --no-plugins 跳过安装后的常用插件
+PLUGINS_ONLY=0     # --plugins-only 只安装常用插件
+# 安装后常用插件（官方 p2 IU，空格分隔；置空则不装）
+#   wildwebdeveloper    : JSON / YAML / HTML / CSS / JS / TS 语言支持
+#   tm4e language_pack  : TextMate 语法包（Shell / Dockerfile / XML 等）
+#   mylyn.wikitext.markdown 随 EPP 附带，不重复安装
+ECLIPSE_PLUGINS="${ECLIPSE_PLUGINS-org.eclipse.wildwebdeveloper.feature.feature.group org.eclipse.tm4e.language_pack.feature.feature.group}"
 
 # 升级过程中的回滚信息
 APP_BACKUP=""        # 旧安装被改名到的备份路径
@@ -892,6 +899,52 @@ EOF
     esac
 }
 
+# ---------- 常用插件（p2 director；可选，失败不影响安装结果） ----------
+install_plugins() {
+    [ "$INSTALL_PLUGINS" -eq 1 ] || { log_info "已跳过常用插件安装"; return 0; }
+    [ -n "$ECLIPSE_PLUGINS" ] || return 0
+
+    local dest exe profile ver iu_csv repo log_file
+    if [ "$(detect_os)" == "macos" ]; then
+        dest="$CURRENT_APP/Contents/Eclipse"
+        exe="$CURRENT_APP/Contents/MacOS/eclipse"
+    else
+        dest="$CURRENT_APP"
+        exe="$CURRENT_APP/eclipse"
+    fi
+    [ -x "$exe" ] || { log_warn "未找到 $exe，跳过常用插件安装"; return 0; }
+
+    profile=$(basename "$(ls -d "$dest"/p2/org.eclipse.equinox.p2.engine/profileRegistry/*.profile 2>/dev/null | head -1)" .profile 2>/dev/null || true)
+    [ -n "$profile" ] || { log_warn "无法确定 p2 profile，跳过常用插件安装"; return 0; }
+
+    ver=$(installed_release 2>/dev/null || true)
+    [ -n "$ver" ] || ver="${ECLIPSE_VERSION:-}"
+    [ -n "$ver" ] || { log_warn "无法确定 Eclipse 版本，跳过常用插件安装"; return 0; }
+
+    if pgrep -f "$exe" >/dev/null 2>&1; then
+        log_warn "Eclipse 正在运行，跳过常用插件安装；关闭后执行: $0 --plugins-only"
+        return 0
+    fi
+
+    iu_csv=$(echo "$ECLIPSE_PLUGINS" | tr -s ' ' ',')
+    log_file="${XDG_CACHE_HOME:-$HOME/.cache}/eclipse/plugins-install.log"
+    mkdir -p "$(dirname "$log_file")"
+
+    log_step "安装常用插件（首次较慢）: $ECLIPSE_PLUGINS"
+    # 镜像优先、官方兜底；p2 对已安装 IU 幂等，重复执行不会重复下载
+    for repo in "${MIRROR_BASES[0]}/releases/$ver" "$OFFICIAL_BASE/releases/$ver"; do
+        if "$exe" -nosplash \
+                -application org.eclipse.equinox.p2.director \
+                -repository "$repo" -installIU "$iu_csv" \
+                -destination "$dest" -profile "$profile" >>"$log_file" 2>&1; then
+            log_info "常用插件已就绪（日志: $log_file）"
+            return 0
+        fi
+    done
+    log_warn "常用插件安装失败（Eclipse 本身可用），日志: $log_file"
+    return 0
+}
+
 # ---------- 冒烟测试：确认真的能打开 ----------
 smoke_test() {
     local app="$1" os tmp log ws pid i alive=0 limit
@@ -999,6 +1052,7 @@ install_eclipse() {
     fi
 
     commit_install
+    install_plugins
 
     log_info "Eclipse IDE 安装完成: $CURRENT_APP"
     log_info "版本: $(get_version)"
@@ -1130,6 +1184,8 @@ Eclipse IDE 一键安装 / 诊断 / 修复 / 升级脚本
   -y, --yes       非交互，全部自动确认
       --latest    只打印当前可用的最新正式版
       --no-smoke  安装后跳过启动冒烟测试
+      --no-plugins 安装后不装常用插件（默认安装 wildwebdeveloper + tm4e 语言包）
+      --plugins-only 只安装常用插件（已装 Eclipse 时使用）
   -v, --version   输出版本号（空表示未安装）
       --uninstall  卸载 Eclipse（删除安装目录、启动器、桌面快捷方式）
   -h, --help      显示帮助
@@ -1271,6 +1327,8 @@ main() {
             -f|--force)   FORCE=1 ;;
             -y|--yes)     ASSUME_YES=1 ;;
             --no-smoke)   SMOKE=0 ;;
+            --no-plugins) INSTALL_PLUGINS=0 ;;
+            --plugins-only) PLUGINS_ONLY=1 ;;
             --uninstall)  UNINSTALL=1 ;;
             --update=*)   UPDATE=1; ECLIPSE_VERSION="${arg#--update=}" ;;
             [0-9][0-9][0-9][0-9]-[0-9][0-9]) ECLIPSE_VERSION="$arg" ;;
@@ -1281,6 +1339,13 @@ main() {
     # 只查询最新版本
     if [ "$PRINT_LATEST" -eq 1 ]; then
         latest_release "${ECLIPSE_PACKAGE:-java}" || die "无法探测最新版本，请检查网络"
+        exit 0
+    fi
+
+    # 只安装常用插件
+    if [ "$PLUGINS_ONLY" -eq 1 ]; then
+        run_health_check || die "未检测到 Eclipse 安装，请先执行: $0 --install"
+        install_plugins
         exit 0
     fi
 
