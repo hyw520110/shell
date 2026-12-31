@@ -3,6 +3,7 @@
   "name": "DevEco Code",
   "description": "面向 HarmonyOS 开发场景的 AI Agent 工具（基于 OpenCode 扩展），支持代码编写、编译构建、设备运行、文档查阅、运行时调试及 ArkTS 问题修复",
   "tags": ["ai", "coding", "harmonyos", "npm"],
+  "platform_support": "macos-arm64,macos-x86_64,windows",
   "install": {
     "methods": [
       {

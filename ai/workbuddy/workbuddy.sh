@@ -125,6 +125,13 @@ install_app_from_zip() {
 }
 
 main() {
+    # 平台守卫：WorkBuddy 官方仅提供 macOS 构建（更新接口对 linux 平台返回 400），
+    # 本脚本依赖 /Applications、hdiutil、defaults 等 macOS 专有组件，禁止在其他平台执行。
+    if [[ "$(uname -s)" != "Darwin" ]]; then
+        log_error "WorkBuddy 官方仅提供 macOS 构建，当前系统 $(uname -s)-$(uname -m) 无法安装；已取消下载与安装"
+        exit 1
+    fi
+
     if [[ "${1:-}" == "-v" || "${1:-}" == "--version" ]]; then
         defaults read "$INSTALL_DIR/WorkBuddy.app/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null || true
         exit 0

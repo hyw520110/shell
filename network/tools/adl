@@ -621,6 +621,43 @@ adl_proxy_supports_aria2() {
     [[ -z "$p" || "$p" == http://* || "$p" == https://* ]]
 }
 
+# aria2 1.37 只认 http(s) 形式的代理；把 socks5:// 交给它会连续报
+# errorCode=28（--http-proxy / --https-proxy / --all-proxy 三项）且代理不生效。
+# 调用 aria2c 前统一归一化：
+#   1) socks 代理同端口若支持 http（clash/v2ray 混合端口常见）→ 显式 --all-proxy=http://host:port
+#   2) 否则清空代理环境变量，aria2 走直连（curl 路径仍可用 socks5）
+ADL_ARIA2_PROXY_ARGS=()
+ADL_ARIA2_ENV_PREFIX=()
+aria2_sanitize_proxy() {
+    ADL_ARIA2_PROXY_ARGS=()
+    ADL_ARIA2_ENV_PREFIX=()
+    local p="" cand
+    for cand in "${ADL_ACTIVE_PROXY:-}" "${https_proxy:-}" "${http_proxy:-}" "${all_proxy:-}" \
+                "${HTTPS_PROXY:-}" "${HTTP_PROXY:-}" "${ALL_PROXY:-}"; do
+        [[ -n "$cand" ]] && { p="$cand"; break; }
+    done
+    [[ -n "$p" ]] || return 0
+    p=$(normalize_proxy_url "$p")
+    case "$p" in
+        socks*)
+            local http_try="http://${p#*://}"
+            if curl --noproxy "" --proxy "$http_try" -fsS -o /dev/null \
+                    --connect-timeout 3 --max-time 8 "http://www.gstatic.com/generate_204" >/dev/null 2>&1; then
+                ADL_ARIA2_PROXY_ARGS=(--all-proxy="$http_try")
+            else
+                log_warn "aria2 不支持 socks 代理（$p）且同端口无 http 代理，aria2 本次直连下载"
+            fi
+            ADL_ARIA2_ENV_PREFIX=(env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
+                                      -u ALL_PROXY -u all_proxy -u no_proxy -u NO_PROXY)
+            ;;
+        http://*|https://*)
+            ADL_ARIA2_PROXY_ARGS=(--all-proxy="$p")
+            ADL_ARIA2_ENV_PREFIX=(env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
+                                      -u ALL_PROXY -u all_proxy)
+            ;;
+    esac
+}
+
 adl_curl_request() {
     local mode="$1" proxy="$2"; shift 2
     if [[ "$mode" == "proxy" && -n "$proxy" ]]; then
@@ -2775,6 +2812,16 @@ do_download() {
                 fi
                 aria2_opts+=(--file-allocation="$file_alloc")
 
+                # 代理归一化：socks5:// 直接交给 aria2 会触发 errorCode=28 三连报错
+                aria2_sanitize_proxy
+                if [[ ${#ADL_ARIA2_PROXY_ARGS[@]} -gt 0 ]]; then
+                    aria2_opts+=("${ADL_ARIA2_PROXY_ARGS[@]}")
+                fi
+                local -a aria2_cmd=(aria2c)
+                if [[ ${#ADL_ARIA2_ENV_PREFIX[@]} -gt 0 ]]; then
+                    aria2_cmd=("${ADL_ARIA2_ENV_PREFIX[@]}" aria2c)
+                fi
+
                 # 终端/日志模式显示定期进度。summary-interval=0 会导致
                 # 通过 tee 或 tail 跟随时几乎没有可见进度。
                 local aria2_exit=0
@@ -2793,7 +2840,7 @@ do_download() {
                 else
                     aria2_opts+=(--show-console-readout=false --summary-interval=0)
                 fi
-                LC_ALL=C aria2c "${aria2_opts[@]}" -d "$dir" -o "$filename" "$try_url" 2>&1 \
+                LC_ALL=C "${aria2_cmd[@]}" "${aria2_opts[@]}" -d "$dir" -o "$filename" "$try_url" 2>&1 \
                     | filter_aria2_progress "$aria_stats" "$show_output" "$progress" || aria2_exit=${PIPESTATUS[0]}
                 transfer_speed=$(cat "$aria_stats")
                 transfer_speed="${transfer_speed:-未知}"

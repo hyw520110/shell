@@ -23,6 +23,10 @@ TEST_LOGIN_TIMEOUT=30
 SSHM_IP_PREFIX="${SSHM_IP_PREFIX:-192.168}"  # 两段 IP 简写的默认前缀
 SSHM_PROBE_PORTS="${SSHM_PROBE_PORTS:-22 8022 2222}"  # 直连 IP 时自动探测的端口顺序
 SSHM_AUTO_ALIAS="${SSHM_AUTO_ALIAS:-1}"  # 已信任的内网主机通过免密验证后登记短主机名
+# clean 子命令行为开关（由参数解析设置）
+CLEAN_INCLUDE_ALIAS=false
+CLEAN_YES=false
+CLEAN_DRY_RUN=false
 
 resolve_script_path() {
     local source="${BASH_SOURCE[0]}"
@@ -901,31 +905,69 @@ show_servers() {
 
     if [[ -n "$configured_hosts" ]]; then
         local i=1
-        printf "%-3s %-20s %-12s %s\n" "#" "HOST" "USER" "TARGET"
+        # 探测模式：解析 + TCP 探测都在后台子 shell 完成，避免串行拖慢列表
+        local probe_tmp="" probe_pids=()
+        if $CHECK_REACHABLE; then
+            probe_tmp="$(mktemp -d)"
+        fi
         for host in $configured_hosts; do
             SERVER_CHOICES+=("$host")
-            local hostname port user status
-            hostname=$(get_resolved_host_field "$host" "HostName")
-            port=$(get_resolved_host_field "$host" "Port")
-            user=$(get_resolved_host_field "$host" "User")
-            hostname="${hostname:-$host}"
-            port="${port:-22}"
-            user="${user:-$(id -un)}"
-
-            # 可达性检测
             if $CHECK_REACHABLE; then
-                if check_server_reachable "$host" 2>/dev/null; then
-                    status=" ${C_GREEN}ok${C_RESET}"
-                else
-                    status=" ${C_RED}fail${C_RESET}"
-                fi
-            else
-                status=""
+                (
+                    local s h p u
+                    h=$(get_resolved_host_field "$host" "HostName") || true
+                    p=$(get_resolved_host_field "$host" "Port") || true
+                    u=$(get_resolved_host_field "$host" "User") || true
+                    h="${h:-$host}"
+                    p="${p:-22}"
+                    u="${u:-$(id -un)}"
+                    if check_tcp_reachable "$h" "$p" 2>/dev/null; then s="ok"; else s="fail"; fi
+                    printf '%s|%s|%s|%s\n' "$s" "$h" "$p" "$u"
+                ) > "$probe_tmp/$i" 2>/dev/null &
+                probe_pids+=("$!")
             fi
-
-            printf "%-3s %-20s %-12s %s:%s%s\n" "$i" "$host" "$user" "$hostname" "$port" "$status"
             ((i++))
         done
+        if $CHECK_REACHABLE; then
+            for pid in "${probe_pids[@]}"; do
+                wait "$pid" || true
+            done
+        fi
+
+        # 打印列表：不可达主机整行红色，不再输出 ok/fail 标记
+        i=1
+        printf "%-3s %-20s %-12s %s\n" "#" "HOST" "USER" "TARGET"
+        for host in $configured_hosts; do
+            local line s pre="" post=""
+            if $CHECK_REACHABLE; then
+                line="$(cat "$probe_tmp/$i" 2>/dev/null || true)"
+                IFS='|' read -r s hostname port user <<< "$line"
+                s="${s:-?}"
+                hostname="${hostname:-$host}"
+                port="${port:-22}"
+                user="${user:-$(id -un)}"
+                if [[ "$s" != "ok" ]]; then
+                    pre="$C_RED"
+                    post="$C_RESET"
+                fi
+            else
+                hostname=$(get_resolved_host_field "$host" "HostName")
+                port=$(get_resolved_host_field "$host" "Port")
+                user=$(get_resolved_host_field "$host" "User")
+                hostname="${hostname:-$host}"
+                port="${port:-22}"
+                user="${user:-$(id -un)}"
+            fi
+
+            printf "${pre}%-3s %-20s %-12s %s:%s${post}\n" "$i" "$host" "$user" "$hostname" "$port"
+            ((i++))
+        done
+        if $CHECK_REACHABLE; then
+            printf "红色行=不可达（TCP 探测超时 ${REACHABLE_TIMEOUT}s；探测未完成同样标红）\n"
+        fi
+        if [[ -n "$probe_tmp" ]]; then
+            rm -rf "${probe_tmp}"
+        fi
     else
         warn "无。"
     fi
@@ -1314,31 +1356,96 @@ doctor_config() {
 
 clean_config() {
     local host confirm cleaned=false
+    local scope_desc="直连 IP Host"
+    if [[ "$CLEAN_INCLUDE_ALIAS" == true ]]; then
+        scope_desc="全部 Host（含别名）"
+    fi
 
-    msg "扫描当前网络不可达的直连 IP Host..."
+    msg "扫描当前网络不可达的${scope_desc}..."
+    local hosts=()
     for host in $(get_configured_hosts); do
-        [[ "$host" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
-        if check_server_reachable "$host" 2>/dev/null; then
-            continue
+        if [[ "$CLEAN_INCLUDE_ALIAS" == false ]]; then
+            # 默认只清理直连 IP；别名需显式 --all
+            [[ "$host" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
         fi
+        hosts+=("$host")
+    done
+    if (( ${#hosts[@]} == 0 )); then
+        success "没有符合条件的 Host"
+        return 0
+    fi
 
-        printf "删除不可达 Host '%s'? [y/N] " "$host"
-        read -r confirm
-        if [[ "$confirm" =~ ^[yY]$ ]]; then
-            if [[ "$cleaned" == false ]]; then
-                backup_config
-                cleaned=true
+    # 并行探测可达性（每台 1 秒，总耗时≈单次探测）
+    local ctmp probe_pids=() j
+    ctmp="$(mktemp -d)"
+    j=1
+    for host in "${hosts[@]}"; do
+        (
+            if check_server_reachable "$host" >/dev/null 2>&1; then
+                :
+            else
+                printf '1'
             fi
-            remove_host_and_matches "$host"
-            success "已删除 $host"
-        else
-            info "保留 $host"
+        ) > "$ctmp/$j" 2>/dev/null &
+        probe_pids+=("$!")
+        ((j++))
+    done
+    for pid in "${probe_pids[@]}"; do
+        wait "$pid" || true
+    done
+    local unreachable=()
+    j=1
+    for host in "${hosts[@]}"; do
+        if [[ -s "$ctmp/$j" ]]; then
+            warn "不可达: $host"
+            unreachable+=("$host")
         fi
+        ((j++))
+    done
+    rm -rf "${ctmp}"
+
+    if (( ${#unreachable[@]} == 0 )); then
+        success "未发现不可达 Host，无需清理"
+        return 0
+    fi
+
+    if [[ "$CLEAN_DRY_RUN" == true ]]; then
+        for host in "${unreachable[@]}"; do
+            info "[dry-run] 将删除: $host"
+        done
+        return 0
+    fi
+
+    if [[ "$CLEAN_YES" == true ]]; then
+        printf "共 %d 个不可达 Host，确认全部删除? [y/N] " "${#unreachable[@]}"
+        read -r confirm
+        if [[ ! "$confirm" =~ ^[yY]$ ]]; then
+            info "已取消"
+            return 0
+        fi
+    fi
+
+    for host in "${unreachable[@]}"; do
+        if [[ "$CLEAN_YES" == false ]]; then
+            printf "删除不可达 Host '%s'? [y/N] " "$host"
+            read -r confirm
+            if [[ ! "$confirm" =~ ^[yY]$ ]]; then
+                info "保留 $host"
+                continue
+            fi
+        fi
+        if [[ "$cleaned" == false ]]; then
+            backup_config
+            cleaned=true
+        fi
+        remove_host_and_matches "$host"
+        success "已删除 $host"
     done
 
     if [[ "$cleaned" == false ]]; then
         success "未做修改"
     fi
+    return 0
 }
 
 test_server() {
@@ -1612,6 +1719,9 @@ ${C_GREEN}sshm${C_RESET} - SSH 连接管理器
 
 ${C_YELLOW}用法:${C_RESET}
   sshm [选项] [服务器别名]
+  sshm --gui sky|dev1             通过 SSH 打开现有桌面
+  sshm --gui-check sky|dev1       只检查图形协议，不取画面
+  sshm --vpn-setup sky|dev1       在本人终端安装并授权 Tailscale（需要本人 sudo）
 
 ${C_YELLOW}选项:${C_RESET}
   -a, --add             交互式添加新服务器
@@ -1619,12 +1729,13 @@ ${C_YELLOW}选项:${C_RESET}
   -e, --edit NAME       编辑指定服务器配置
   -l, --list            显示所有服务器列表
   doctor                检查重复 Host、孤立 Match、缺失密钥、不可达直连 IP
-  clean                 交互清理当前网络不可达的直连 IP Host
+  clean [选项]          清理当前网络不可达的 Host（默认仅直连 IP，逐个确认）
+                        --all  含别名 Host；--yes 批量一次确认；--dry-run 只预览
   scan [PORT] [CIDR]    扫描局域网可达 SSH 端口（适合手机重启后 IP 变化）
   test NAME             测试指定 Host 的解析、TCP 可达性和免密登录
   --import-ini [FILE]    导入 INI 服务器配置，默认 ~/.ssh/servers.ini；同名跳过
   --known               列表中附带 known_hosts 发现项
-  -r, --reachable       启用可达性检测
+  -r, --reachable       检测并交互删除不可达服务器（含别名）
   -R, --fix-perm        仅修复 SSH 文件权限
   -k, --add-key FILE    添加密钥到 ssh-agent
   --install             安装 sshm 到 ~/.local/bin
@@ -1651,7 +1762,9 @@ ${C_YELLOW}示例:${C_RESET}
   sshm -l -r            # 列出服务器并检测可达性
   sshm doctor           # 体检 SSH 配置
   # 登录专用配置可写入 ~/.ssh/sshm_config，末尾用 Host * 和 Include ~/.ssh/config 继承连接信息
-  sshm clean            # 交互清理不可达直连 IP
+  sshm clean            # 逐个确认清理不可达直连 IP
+  sshm clean --all --dry-run   # 预览哪些 Host（含别名）不可达
+  sshm clean --all --yes      # 一次确认批量删除全部不可达 Host
   sshm test studio      # 验证 studio 免密登录
   sshm -R               # 修复 SSH 文件权限
   sshm -k ~/.ssh/id_ed25519  # 添加密钥到 ssh-agent
@@ -1661,7 +1774,44 @@ EOF
 
 # --- 主程序 ---
 
+# 远程安装必须经人工 sudo 和浏览器授权。只运行与本机摘要相同的私有副本，
+# 不以管理员身份直接运行开发机可被其他人改写的仓库文件。
+remote_access() {
+    local op=$1 host=$2 root digest repo
+    root="$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd -P)"
+    case "$host" in sky|dev1|sky-home|dev1-home) ;; *) echo "仅支持 sky、dev1 或对应 -home 别名" >&2; return 2 ;; esac
+    case "$op" in
+        --gui) bash "$root/network/rdp/desktop.sh" --connect "$host" ;;
+        --gui-check) bash "$root/network/rdp/desktop.sh" --probe "$host" ;;
+        --vpn-setup)
+            [[ -t 0 && -t 1 ]] || { echo "请在本人交互式终端执行，勿通过聊天发送密码和授权链接" >&2; return 2; }
+            case "$host" in sky) repo=work/shell ;; dev1) repo=shell ;; *) return 2 ;; esac
+            digest=$(shasum -a 256 "$root/network/tailscale/tailscale.sh" | awk '{print $1}') || return 1
+            [[ "$digest" =~ ^[a-f0-9]{64}$ ]] || return 1
+            ssh -tt -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=7 "$host" "
+                set -eu
+                test \"\$(hostname -s)\" = '$host' || exit 2
+                umask 077
+                cd \"\$HOME\"
+                tmp=\$(mktemp -d \"\$HOME/.vpn-setup.XXXXXXXX\")
+                trap 'rm -f \"\$tmp/tailscale.sh\"; rmdir \"\$tmp\"' EXIT
+                cp '$repo/network/tailscale/tailscale.sh' \"\$tmp/tailscale.sh\"
+                cd \"\$tmp\"
+                echo '$digest  tailscale.sh' | sha256sum -c - || { echo '请核对两端仓库版本'; exit 1; }
+                export PATH=/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin
+                printf '目标主机：%s，远端账号：%s。sudo 提示时请输入该远端账号的密码，不是本机密码。\n' '$host' \"\$(id -un)\"
+                bash tailscale.sh --setup-node
+            " ;;
+    esac
+}
+
 main() {
+    case "${1:-}" in
+        --gui|--gui-check|--vpn-setup)
+            [[ $# == 2 ]] || { usage >&2; return 2; }
+            remote_access "$1" "$2"
+            return ;;
+    esac
     ensure_files_exist
 
     # 处理全局选项
@@ -1689,8 +1839,11 @@ main() {
         esac
     done
 
-    # 无参数 → 列表 + 选择
+    # 无参数 → 列表 + 选择（默认并行探测可达性，不可达整行红色；SSHM_NO_REACH=1 关闭）
     if [[ $# -eq 0 ]]; then
+        if [[ "${SSHM_NO_REACH:-0}" != "1" ]]; then
+            CHECK_REACHABLE=true
+        fi
         show_servers || true
         echo ""
         printf "请输入服务器编号或名称进行连接 (或 a=添加, e=编辑, d=删除, q=退出): "
@@ -1747,6 +1900,22 @@ main() {
             doctor_config
             ;;
         clean|--clean)
+            shift
+            while [[ $# -gt 0 ]]; do
+                case "$1" in
+                    -a|--all) CLEAN_INCLUDE_ALIAS=true ;;
+                    -y|--yes) CLEAN_YES=true ;;
+                    --dry-run) CLEAN_DRY_RUN=true ;;
+                    -h|--help)
+                        echo "用法: sshm clean [--all] [--yes] [--dry-run]"
+                        echo "  --all     包含别名 Host（默认只清理直连 IP）"
+                        echo "  --yes     批量模式：一次确认后删除全部不可达 Host"
+                        echo "  --dry-run 只预览将删除哪些，不修改配置"
+                        exit 0 ;;
+                    *) error "clean 无效选项: $1"; exit 2 ;;
+                esac
+                shift
+            done
             clean_config
             ;;
         scan|--scan)

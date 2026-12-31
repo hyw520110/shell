@@ -1,12 +1,19 @@
 #!/bin/bash
-# Typora 安装脚本（macOS）
-# 官方最新版：https://downloads.typora.io/mac/Typora.dmg（通用链接，自动最新）
+# Typora 安装脚本（macOS / Linux）
+# macOS 官方最新版：https://downloads.typora.io/mac/Typora.dmg（通用链接，自动最新）
+# Linux 官方最新版：https://downloads.typora.io/linux/typora_<ver>_{amd64,arm64}.deb
 # 用法：./typora.sh [--status|--uninstall|--crack|--restart|--print-url]
-# 说明：Typora 付费（15天试用）。--crack 执行破解（JS + 二进制 patch），需先安装。
+# 说明：Typora 付费（15天试用）。--crack 仅支持 macOS（JS + 二进制 patch）。
 
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INSTALL_DIR="/Applications"
+
+# ---------------- 平台信息 ----------------
+OS_TYPE="$(uname -s 2>/dev/null || echo unknown)"
+ARCH_RAW="$(uname -m 2>/dev/null || echo unknown)"
+is_linux() { [[ "$OS_TYPE" == "Linux" ]]; }
+is_macos() { [[ "$OS_TYPE" == "Darwin" ]]; }
 
 # 公共安装函数（内联，自包含）
 RED=$'\033[0;31m'; GREEN=$'\033[0;32m'; YELLOW=$'\033[1;33m'; BLUE=$'\033[0;34m'; NC=$'\033[0m'
@@ -157,6 +164,139 @@ install_app() {
 }
 # 公共安装函数结束
 
+# ================= Linux 支持（deb 官方包） =================
+TYPORA_SITE="https://typora.io/"
+TYPORA_DEB_DIR="https://downloads.typora.io/linux"
+TYPORA_FALLBACK_VERSION="1.14.9"
+
+linux_deb_arch() {
+    case "$ARCH_RAW" in
+        x86_64|amd64)  echo "amd64" ;;
+        aarch64|arm64) echo "arm64" ;;
+        *)             echo "" ;;
+    esac
+}
+
+# 探测官方最新 deb 版本号（页面解析失败时回退内置版本）
+linux_latest_version() {
+    local arch="$1" html ver=""
+    if html=$(curl -fsSL --max-time 20 "$TYPORA_SITE" 2>/dev/null); then
+        ver=$(printf '%s' "$html" \
+            | grep -oE "typora_[0-9]+(\.[0-9]+)*_${arch}\.deb" \
+            | sed -E "s/^typora_//; s/_${arch}\.deb$//" \
+            | sort -V | tail -1)
+    fi
+    [[ -n "$ver" ]] || ver="$TYPORA_FALLBACK_VERSION"
+    printf '%s\n' "$ver"
+}
+
+linux_deb_url() {
+    local arch ver
+    arch=$(linux_deb_arch)
+    [[ -n "$arch" ]] || return 1
+    ver=$(linux_latest_version "$arch")
+    printf '%s/typora_%s_%s.deb\n' "$TYPORA_DEB_DIR" "$ver" "$arch"
+}
+
+linux_installed_version() {
+    local v=""
+    if command -v dpkg-query >/dev/null 2>&1; then
+        v=$(dpkg-query -W -f='${Version}' typora 2>/dev/null | head -1)
+    fi
+    if [[ -z "$v" ]] && command -v typora >/dev/null 2>&1; then
+        v="$(command -v typora)"
+    fi
+    printf '%s\n' "$v"
+}
+
+# 提权执行（桌面会话下 pkexec 会弹出图形授权框，禁止裸 sudo / 内嵌密码）
+linux_privileged() {
+    if command -v pkexec >/dev/null 2>&1; then
+        pkexec "$@"
+    else
+        log_error "未找到 pkexec，请在图形桌面会话中运行，或手动执行: $*"
+        return 127
+    fi
+}
+
+install_deb_linux() {
+    local deb="$1" dpkg_bin apt_bin env_bin
+    dpkg_bin=$(command -v dpkg || echo /usr/bin/dpkg)
+    apt_bin=$(command -v apt-get || echo /usr/bin/apt-get)
+    env_bin=$(command -v env || echo /usr/bin/env)
+    log_info "安装 deb 包: $(basename "$deb")（需要系统授权）"
+    if linux_privileged "$env_bin" DEBIAN_FRONTEND=noninteractive "$dpkg_bin" -i "$deb"; then
+        return 0
+    fi
+    log_warn "dpkg 安装未完成，尝试补齐依赖..."
+    linux_privileged "$env_bin" DEBIAN_FRONTEND=noninteractive "$apt_bin" -f install -y || true
+    linux_privileged "$env_bin" DEBIAN_FRONTEND=noninteractive "$dpkg_bin" -i "$deb" || {
+        log_error "deb 安装失败: $deb"
+        return 1
+    }
+    return 0
+}
+
+install_typora_linux() {
+    local arch url filename download_dir pkg_path
+    arch=$(linux_deb_arch)
+    if [[ -z "$arch" ]]; then
+        log_error "当前架构暂不支持自动安装: $ARCH_RAW（官方仅发布 x86_64 / arm64）"
+        return 1
+    fi
+    if ! url=$(linux_deb_url); then
+        log_error "无法确定 Typora Linux 安装包地址"
+        return 1
+    fi
+    download_dir="${DOWNLOAD_DIR:-$HOME/Downloads}"
+    mkdir -p "$download_dir"
+    filename=$(basename "$url")
+    pkg_path="$download_dir/$filename"
+
+    log_info "准备下载 Typora (Linux-$arch): $url"
+    if [[ ! -s "$pkg_path" ]]; then
+        download_file "$url" "$download_dir" "$filename" || { log_error "下载失败: $url"; return 1; }
+    else
+        log_info "已存在安装包，跳过下载: $filename"
+    fi
+    [[ -s "$pkg_path" ]] || { log_error "下载后文件为空: $pkg_path"; return 1; }
+
+    install_deb_linux "$pkg_path" || return 1
+
+    if [[ "${KEEP_PACKAGE:-0}" != "1" ]]; then
+        rm -f "$pkg_path" 2>/dev/null || true
+        log_info "已清理安装包: $filename"
+    fi
+    log_ok "Typora 安装完成（Linux-$arch）"
+    return 0
+}
+
+uninstall_typora_linux() {
+    local apt_bin env_bin
+    apt_bin=$(command -v apt-get || echo /usr/bin/apt-get)
+    env_bin=$(command -v env || echo /usr/bin/env)
+    if [[ -n "$(linux_installed_version)" ]]; then
+        linux_privileged "$env_bin" DEBIAN_FRONTEND=noninteractive "$apt_bin" remove --purge -y typora || {
+            log_error "卸载失败"
+            return 1
+        }
+        log_ok "已卸载 $APP_NAME"
+    else
+        echo "未安装 $APP_NAME"
+    fi
+    return 0
+}
+
+restart_typora_linux() {
+    command -v typora >/dev/null 2>&1 || { log_error "Typora 未安装"; return 1; }
+    pkill -x typora 2>/dev/null || true
+    sleep 1
+    setsid typora >/dev/null 2>&1 &
+    log_ok "Typora 已重启"
+    return 0
+}
+# ================= Linux 支持结束 =================
+
 
 APP_NAME="Typora"
 safe_rm_app() {
@@ -297,6 +437,18 @@ is_cracked() {
 
 case "${1:-}" in
     --status)
+        if is_linux; then
+            status_ver="$(linux_installed_version)"
+            if [[ -n "$status_ver" ]]; then
+                echo "安装状态: 已安装"
+                echo "  版本/路径: $status_ver"
+                echo "  平台: Linux-$ARCH_RAW"
+            else
+                echo "安装状态: 未安装"
+                echo "  平台: Linux-$ARCH_RAW"
+            fi
+            exit 0
+        fi
         if [[ -d "$TARGET" ]]; then
             echo "安装状态: 已安装"
             defaults read "$TARGET/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null | sed 's/^/  版本: /'
@@ -311,6 +463,10 @@ case "${1:-}" in
         exit 0
         ;;
     --uninstall)
+        if is_linux; then
+            uninstall_typora_linux
+            exit $?
+        fi
         if [[ -d "$TARGET" ]]; then
             safe_rm_app "$TARGET" && echo "已卸载 $APP_NAME"
         else
@@ -319,18 +475,45 @@ case "${1:-}" in
         exit 0
         ;;
     --crack)
+        if is_linux; then
+            log_error "--crack 仅支持 macOS（补丁针对 macOS 版 Typora 的 JS 与 Mach-O 二进制）"
+            exit 1
+        fi
         crack_typora
         exit $?
         ;;
     --restart)
+        if is_linux; then
+            restart_typora_linux
+            exit $?
+        fi
         restart_typora
         exit $?
         ;;
     --print-url)
+        if is_linux; then
+            linux_deb_url || exit 1
+            exit 0
+        fi
         echo "$URL"
         exit 0
         ;;
 esac
+
+# ---------------- Linux 主流程 ----------------
+if is_linux; then
+    if [[ -n "$(linux_installed_version)" ]]; then
+        log_ok "$APP_NAME 已安装（$(linux_installed_version)）"
+        exit 0
+    fi
+    install_typora_linux
+    exit $?
+fi
+
+if ! is_macos; then
+    log_error "当前系统 $OS_TYPE-$ARCH_RAW 暂不支持 Typora 自动安装（仅支持 macOS / Linux）"
+    exit 1
+fi
 
 if [[ -d "$TARGET" ]]; then
     if is_cracked; then

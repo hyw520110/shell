@@ -235,6 +235,15 @@ operate_tool() {
         fi
     fi
 
+    # 平台支持检查（配置声明 platform_support 时）：交互式安装/更新同样先校验，
+    # 避免进入失败的下载流程后才报错（如 deveco-code 在 Linux 上无平台包）。
+    if [[ ( "$op" == "install" || "$op" == "update" ) && -n "$OP_file" && -f "$OP_file" ]]; then
+        if ! check_platform_support "$OP_file"; then
+            warn_log "$OP_name 安装包不支持当前操作系统（$(friendly_platform_name)），已跳过安装；请查看官网支持列表"
+            return 0
+        fi
+    fi
+
     # 配置中的 npm 命令也需要运行环境，不能仅在 exec_pkg_op 的兜底分支检查。
     if [[ "$OP_type" == "npm" && ( "$op" == "install" || "$op" == "update" ) ]]; then
         ensure_node_runtime || return $?

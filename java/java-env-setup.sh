@@ -610,7 +610,7 @@ DEV_APPS=(
     "JDK:jdk/jdk.sh:Java开发工具包:必需"
     "Git:../git/setup_git.sh:Git版本控制:必需"
     "Maven:build-tools/maven/maven.sh:Maven构建工具:推荐"
-    "Gradle:build-tools/gradle/gradle.sh:Gradle构建工具:推荐"
+    "Gradle:build-tools/gradle/gradle.sh:Gradle构建工具:可选"
     "Arthas:arthas/arthas.sh:Java诊断工具:推荐"
     "mvnd:build-tools/mvnd/mvnd.sh:mvnd守护进程:可选"
 )
@@ -663,10 +663,14 @@ show_help() {
     echo ""
     echo -e "${YELLOW}选项:${NC}"
     echo "    --dev          安装Java开发环境"
+    echo "    --status           只读检查安装和运行状态，可与 --check 联用；服务未启动、部分启动或状态不明时返回失败"
     echo "    --check        只读检测安装和启动状态，不下载、不写配置、不启停服务"
     echo "    示例：bash java/java-env-setup.sh --dev-server --check"
     echo "          bash java/java-env-setup.sh --check --apps MySQL,Redis,Nacos"
-    echo "    --dev-server   开发服务器基础组合：JDK、Maven、Arthas、MySQL、Redis、Nacos、Seata"
+    echo "    --dev-server   JDK、Arthas、MySQL、Redis、Nacos；Maven 和 Seata 按需指定"
+    echo "    --verify [--host 主机]  业务验证，默认 MySQL、Redis、Nacos；不安装或修改配置"
+    echo "    --remote tailscale | --frontend | --containers | --maintenance  专项巡检"
+    echo "    --install-extras  仅安装显式选择的远程、前端或容器组件，不自动登录 VPN"
     echo "    --server       安装Java服务器环境"
     echo "    --auto         自动安装模式（跳过确认）"
     echo "    --apps LIST    指定要安装的软件列表（逗号分隔），例如: --apps \"JDK,Maven,MySQL\""
@@ -678,6 +682,7 @@ show_help() {
     echo "    --apt-cache 目录        使用与本地 APT 索引校验一致的离线 Redis 包"
     echo "    --restore-from 目录     恢复指定 Redis 或 Nacos 卸载备份（仅单组件）"
     echo "    --package 文件          Nacos 重装时使用的同版本本机 tar.gz"
+    echo "    --reinstall             单独重装已停止的 Nacos，保留原配置与数据，须配合 --apps Nacos --package"
     echo "    --dry-run               仅预演指定组件卸载，不停止进程或改文件"
     echo "    --uninstall    卸载模式（需配合 --apps 指定软件，或 --uninstall-all）"
     echo "    --uninstall-all  批量卸载所有已安装软件（自动检测，非交互式）"
@@ -707,6 +712,17 @@ show_help() {
 parse_args() {
     while [[ $# -gt 0 ]]; do
         case $1 in
+            --remote)
+                [[ ${2:-} == tailscale ]] || { echo "请使用 --remote tailscale" >&2; return 2; }
+                extra_flags+=(--remote tailscale); shift 2 ;;
+            --frontend|--containers|--maintenance)
+                extra_flags+=("$1"); shift ;;
+            --install-extras) extra_install=true; shift ;;
+            --verify) verify=true; CHECK_ONLY=true; shift ;;
+            --host)
+                [[ $# -ge 2 && "$2" != -* && -n "$2" ]] || return 2
+                verify_host=$2; shift 2 ;;
+            --status|--require-running) CHECK_ONLY=true; REQUIRE_RUNNING=true; shift ;;
             --check)
                 CHECK_ONLY=true
                 shift
@@ -714,7 +730,7 @@ parse_args() {
             --dev-server)
                 DEV_SERVER_PROFILE=true
                 ENV_TYPE="server"
-                APPS_LIST="JDK,Maven,Arthas,MySQL,Redis,Nacos,Seata"
+
                 shift
                 ;;
             --dev)
@@ -760,6 +776,7 @@ parse_args() {
                 esac
                 shift 2
                 ;;
+            --reinstall) REINSTALL_ONE=true; shift ;;
             --dry-run) UNINSTALL_PREVIEW=true; shift ;;
             --uninstall)
                 UNINSTALL_MODE=true
@@ -1932,7 +1949,13 @@ uninstall_apps() {
     done
 
     # 显示卸载结果
-    echo -e "${GREEN}卸载完成${NC}"
+    if [ "$UNINSTALL_PREVIEW" = true ]; then
+        echo "预演完成，未执行卸载。"
+    elif [ "$fail_count" -ne 0 ]; then
+        echo "卸载未全部成功" >&2
+    else
+        echo "卸载完成"
+    fi
     echo ""
     echo "  成功: $success_count 个"
     echo "  失败: $fail_count 个"
@@ -2129,12 +2152,18 @@ check_environment() {
             status="安装和启动状态待核实（子脚本未支持只读检测）"
             failures=1
         fi
+        if [ "$REQUIRE_RUNNING" = true ]; then
+            case "$status" in
+                *'| 已启动'*|*'| 工具'*|*'| 无需常驻'*) ;;
+                *) failures=1 ;;
+            esac
+        fi
         total=$((total + 1))
         case "$status" in 已安装*) detected=$((detected + 1)) ;; esac
         case "$status" in
             *'| 已启动'*) active=$((active + 1)) ;;
             *'| 未启动'*) stopped=$((stopped + 1)) ;;
-            *'| 无法确认'*) uncertain=$((uncertain + 1)) ;;
+            *'| 无法确认'*|*'| 部分启动'*) uncertain=$((uncertain + 1)) ;;
         esac
         printf '%-18s %s\n' "$name" "$status"
     done
@@ -2144,6 +2173,8 @@ check_environment() {
     printf '总计 %d，已安装 %d，已启动 %d，未启动 %d，运行状态待核实 %d（工具不计入服务）\n' "$total" "$detected" "$active" "$stopped" "$uncertain"
     if [ "$failures" -eq 0 ]; then
         echo "检测完成：所选组件均已检测到。"
+    elif [ "$REQUIRE_RUNNING" = true ]; then
+        echo "严格巡检未通过：请核实组件是否安装、配置是否可用、服务是否已启动。"
     else
         echo "检测完成：存在缺失、检测失败或尚未支持检测的组件。"
     fi
@@ -2151,11 +2182,116 @@ check_environment() {
 }
 
 # 主函数
+# 同版本离线重装只接管已停止的单机 Nacos。新目录、数据库和压缩包全部核对后才移动原目录。
+reinstall_nacos() (
+    set -eu
+    umask 077
+    local root package vault work src phase=preflight rc outcome
+    root=$(normalize_install_dir "$INSTALL_PARENT_DIR" nacos)
+    package="$DEV_PACKAGE"
+    src="$SCRIPT_DIR/nacos/nacos.sh"
+    [[ "$root" = "$HOME"/nacos || "$root" = "$HOME/"*/nacos ]] || { echo "只允许用户目录" >&2; exit 2; }
+    [[ -d "$root" && ! -L "$root" && -s "$root/target/nacos-server.jar" ]] || { echo "未发现完整的 Nacos 安装" >&2; exit 1; }
+    [[ -s "$package" && -f "$package" && ! -L "$package" ]] || { echo "指定的本机软件包不可用" >&2; exit 2; }
+    local parent
+    parent="$(cd "$(dirname "$root")" && pwd -P)"
+    root="$parent/nacos"
+    [ "$parent" = "$HOME" ] || [[ "$parent" = "$HOME/"* ]] || exit 2
+    work=$(mktemp -d "$parent/.nacos-kept.XXXXXXXX")
+    vault="$work"
+    rollback_nacos() {
+        local result=$?
+        trap - EXIT INT TERM HUP
+        if [[ "$phase" = removed && -d "$vault/nacos" ]]; then
+            if [ ! -e "$root" ] && [ ! -L "$root" ]; then
+                if mv -n -- "$vault/nacos" "$root" && [ ! -e "$vault/nacos" ]; then
+                    echo "重装未完成，已恢复原目录，未启停其他服务。" >&2
+                else
+                    echo "还原失败，请核实：$vault/nacos" >&2
+                fi
+            else
+                echo "目标已被占用，保留原备份：$vault/nacos" >&2
+            fi
+        fi
+        rm -f -- "$work/archive.tgz" "$work/compare.jar"
+        rmdir "$work" 2>/dev/null || :
+        exit "$result"
+    }
+    trap rollback_nacos EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
+    bash "$src" --check "$root" || { echo "原实例或数据库检测异常，未执行卸载" >&2; exit 1; }
+    cp -- "$package" "$work/archive.tgz"
+    tar -xOzf "$work/archive.tgz" nacos/target/nacos-server.jar > "$work/compare.jar"
+    cmp -s "$root/target/nacos-server.jar" "$work/compare.jar" || { echo "软件包版本不一致，保留原安装" >&2; exit 1; }
+    bash "$SCRIPT_DIR/nacos/bin/instance.sh" --preflight "$root" "$work/archive.tgz" || exit 1
+    if [ "$UNINSTALL_PREVIEW" = true ]; then
+        echo "预演通过：$root，下一步将备份卸载、复查缺失、恢复同版本并校验原配置。"
+        exit 0
+    fi
+    if [ "$AUTO_INSTALL" != true ]; then
+        read -r -p "确认重装 $root 并完整保留原目录？[y/N] " outcome || outcome=n
+        [[ "$outcome" = y || "$outcome" = Y ]] || exit 2
+    fi
+    # 由入口分配临时目录，不解析子进程本地化日志来猜测备份位置。
+    phase=removed
+    DEV_NACOS_VAULT="$vault" bash "$src" --uninstall --yes -d "$root"
+    [ -d "$vault/nacos" ] && [ ! -e "$root" ] || { echo "卸载状态异常" >&2; exit 1; }
+    rc=0
+    bash "$src" --check "$root" || rc=$?
+    [ "$rc" = 1 ] || { echo "卸载后应为未安装，实际返回 $rc" >&2; exit 1; }
+    echo "卸载后只读复检通过：未安装（退出码 1）"
+    bash "$src" --restore-from "$vault/nacos" --package "$work/archive.tgz" -d "$root"
+    cmp -s "$root/conf/application.properties" "$vault/nacos/conf/application.properties" || { echo "恢复后的配置不一致" >&2; exit 1; }
+    bash "$src" --check "$root" || exit 1
+    phase=verified
+    echo "重装后检测通过，保留原实例：$vault/nacos。未自动启动。"
+)
+
+
 main() {
     # 解析参数
-    local CHECK_ONLY=false DEV_SERVER_PROFILE=false
+    local CHECK_ONLY=false REQUIRE_RUNNING=false DEV_SERVER_PROFILE=false REINSTALL_ONE=false
     local DEV_BACKUP="" DEV_PACKAGE="" REDIS_DEV_BIND="" REDIS_DEV_CACHE="" UNINSTALL_PREVIEW=false
+    local verify=false verify_host="" extra_install=false extra_flags=() extra_mode=--check extra_rc=0
     parse_args "$@"
+    if [[ "$DEV_SERVER_PROFILE" == true && ( "$ENV_TYPE" != server || "$UNINSTALL_MODE" == true || "$UNINSTALL_ALL" == true ) ]]; then
+        echo "--dev-server 不与开发机或卸载操作组合" >&2; return 2
+    fi
+    if [[ "$DEV_SERVER_PROFILE" == true && -z "$APPS_LIST" ]]; then
+        APPS_LIST="JDK,Arthas,MySQL,Redis,Nacos"
+    fi
+    if [[ "$ENV_TYPE" == dev && -z "$APPS_LIST" && "$UNINSTALL_MODE" == false && ( "$AUTO_INSTALL" == true || "$CHECK_ONLY" == true ) ]]; then
+        APPS_LIST="JDK,Git,Maven,Arthas"
+        if [[ -f build.gradle || -f build.gradle.kts ]] && [[ ! -f pom.xml ]]; then
+            APPS_LIST="JDK,Git,Gradle,Arthas"
+        fi
+    fi
+    if [[ -n "$verify_host" && "$verify" != true ]]; then echo "--host 需要 --verify" >&2; return 2; fi
+    if [[ "$extra_install" == true || "$verify" == true || ${#extra_flags[@]} -gt 0 ]]; then
+        if [[ "$UNINSTALL_MODE" == true || "$REINSTALL_ONE" == true || "$UNINSTALL_PREVIEW" == true ||
+              -n "$DEV_BACKUP$DEV_PACKAGE$REDIS_DEV_BIND$REDIS_DEV_CACHE" || "$AUTO_INSTALL" == true ||
+              "$AUTO_START" == true || ( "$extra_install" == true && ( "$CHECK_ONLY" == true || -n "$ENV_TYPE$APPS_LIST" ) ) ]]; then
+            echo "附加巡检/安装不与其他变更操作组合" >&2; return 2
+        fi
+        if [[ "$extra_install" == true ]]; then
+            [[ ${#extra_flags[@]} -gt 0 && " ${extra_flags[*]} " != *" --maintenance "* ]] || return 2
+            extra_mode=--install-extras
+        elif [[ "$verify" == true ]]; then extra_mode=--verify
+        elif [[ "$REQUIRE_RUNNING" == true ]]; then extra_mode=--status; fi
+        if [[ "$DEV_SERVER_PROFILE" == true && "$ENV_TYPE" != server ]]; then return 2; fi
+        if [[ -n "$verify_host" && -n "$ENV_TYPE" ]]; then
+            echo "--host 是远端探测，请用 --apps 选择远程服务，不要指定本机环境" >&2; return 2
+        fi
+        if [[ -n "$ENV_TYPE$APPS_LIST" && -z "$verify_host" ]]; then
+            if check_environment; then :; else extra_rc=$?; fi
+            [[ "$extra_rc" != 2 ]] || return 2
+        fi
+        if bash "$SCRIPT_DIR/dev-tools.sh" "$extra_mode" --parent "$INSTALL_PARENT_DIR" --apps "$APPS_LIST" --host "${verify_host:-127.0.0.1}" "${extra_flags[@]}"; then
+            return "$extra_rc"
+        else return $?; fi
+    fi
     if [ "$DEV_SERVER_PROFILE" = true ] && [ "$ENV_TYPE" != server ]; then
         echo "--dev-server 不能与 --dev 同时使用" >&2
         return 2
@@ -2166,6 +2302,16 @@ main() {
     fi
     local one_app
     one_app="$(printf %s "$APPS_LIST" | tr '[:upper:]' '[:lower:]')"
+    if [ "$REINSTALL_ONE" = true ]; then
+        if [[ "$one_app" != nacos || -z "$DEV_PACKAGE" || -n "$DEV_BACKUP$REDIS_DEV_BIND$REDIS_DEV_CACHE" ||
+              "$UNINSTALL_MODE" = true || "$CHECK_ONLY" = true || "$AUTO_START" = true ||
+              "$UNINSTALL_ALL" = true || "$DEV_SERVER_PROFILE" = true ]]; then
+            echo "仅支持 --apps Nacos --reinstall --package 本机压缩包 [--dry-run|--auto]；不与其他操作组合" >&2
+            return 2
+        fi
+        reinstall_nacos
+        return
+    fi
     if [ "$UNINSTALL_PREVIEW" = true ] && [ "$UNINSTALL_MODE" != true ]; then
         echo "--dry-run 仅支持 --uninstall --apps 组件" >&2; return 2
     fi
@@ -2179,6 +2325,9 @@ main() {
         esac
     fi
     if [ "$CHECK_ONLY" = true ]; then
+        if [[ "$UNINSTALL_MODE" = true || "$UNINSTALL_ALL" = true ]]; then
+            echo "巡检不与卸载组合" >&2; return 2
+        fi
         check_environment
         return
     fi

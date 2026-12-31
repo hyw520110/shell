@@ -900,11 +900,23 @@ EOF
 }
 
 # ---------- 常用插件（p2 director；可选，失败不影响安装结果） ----------
+# p2 director 会输出海量 DEBUG 日志（单次可达 GB 级），不落持久日志文件：
+# 仅在失败时抽取有用部分展示，成功后临时文件立即删除
+show_p2_log() {
+    local f="$1" filtered
+    [ -s "$f" ] || return 0
+    filtered=$(grep -vE 'DEBUG|TRACE|http-outgoing|Connection pool|set socket timeout|close connection|Connection leased|Connection released' "$f" 2>/dev/null | tail -40 || true)
+    [ -n "$filtered" ] || filtered=$(tail -20 "$f" 2>/dev/null || true)
+    [ -n "$filtered" ] || return 0
+    echo "---- p2 输出（节选） ----" >&2
+    printf '%s\n' "$filtered" | sed 's/^/    /' >&2
+}
+
 install_plugins() {
     [ "$INSTALL_PLUGINS" -eq 1 ] || { log_info "已跳过常用插件安装"; return 0; }
     [ -n "$ECLIPSE_PLUGINS" ] || return 0
 
-    local dest exe profile ver iu_csv repo log_file
+    local dest exe profile ver iu_csv repo tmp_log rc
     if [ "$(detect_os)" == "macos" ]; then
         dest="$CURRENT_APP/Contents/Eclipse"
         exe="$CURRENT_APP/Contents/MacOS/eclipse"
@@ -927,21 +939,36 @@ install_plugins() {
     fi
 
     iu_csv=$(echo "$ECLIPSE_PLUGINS" | tr -s ' ' ',')
-    log_file="${XDG_CACHE_HOME:-$HOME/.cache}/eclipse/plugins-install.log"
-    mkdir -p "$(dirname "$log_file")"
+    tmp_log=$(mktemp "${TMPDIR:-/tmp}/eclipse-p2.XXXXXX.log" 2>/dev/null || true)
 
     log_step "安装常用插件（首次较慢）: $ECLIPSE_PLUGINS"
     # 镜像优先、官方兜底；p2 对已安装 IU 幂等，重复执行不会重复下载
     for repo in "${MIRROR_BASES[0]}/releases/$ver" "$OFFICIAL_BASE/releases/$ver"; do
-        if "$exe" -nosplash \
+        rc=0
+        if [ -n "$tmp_log" ]; then
+            "$exe" -nosplash \
                 -application org.eclipse.equinox.p2.director \
                 -repository "$repo" -installIU "$iu_csv" \
-                -destination "$dest" -profile "$profile" >>"$log_file" 2>&1; then
-            log_info "常用插件已就绪（日志: $log_file）"
+                -destination "$dest" -profile "$profile" >>"$tmp_log" 2>&1 || rc=$?
+        else
+            "$exe" -nosplash \
+                -application org.eclipse.equinox.p2.director \
+                -repository "$repo" -installIU "$iu_csv" \
+                -destination "$dest" -profile "$profile" >/dev/null 2>&1 || rc=$?
+        fi
+        if [ "$rc" -eq 0 ]; then
+            if [ -n "$tmp_log" ]; then rm -f "$tmp_log"; fi
+            log_info "常用插件已就绪"
             return 0
         fi
+        log_warn "插件源不可用，尝试下一个: $repo"
     done
-    log_warn "常用插件安装失败（Eclipse 本身可用），日志: $log_file"
+
+    if [ -n "$tmp_log" ]; then
+        show_p2_log "$tmp_log"
+        rm -f "$tmp_log"
+    fi
+    log_warn "常用插件安装失败（Eclipse 本身可用）"
     return 0
 }
 
