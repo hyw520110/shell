@@ -90,6 +90,11 @@ determine_install_mode() {
 parse_args() {
     local opt
     while [ $# -gt 0 ]; do
+        # 循环末尾统一消费当前选项；带参数的分支仅额外消费一个值。
+        case "$1" in
+            -m|--mode|--mysql-host|--mysql-port|--mysql-user|--mysql-password)
+                [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || { echo "$1 需要参数" >&2; exit 2; } ;;
+        esac
         case "$1" in
             -d|--install-dir|--install-parent|--base-dir)
                 opt="$1"
@@ -117,68 +122,59 @@ parse_args() {
                 ;;
             -m|--mode)
                 INSTALL_MODE="$2"
-                shift 2
+                shift
                 ;;
             --mode=*)
                 INSTALL_MODE="${1#*=}"
-                shift
                 ;;
             --cluster)
                 CLUSTER_MODE=true
-                shift
                 ;;
             --mysql-host)
                 MYSQL_HOST="$2"
-                shift 2
+                shift
                 ;;
             --mysql-host=*)
                 MYSQL_HOST="${1#*=}"
-                shift
                 ;;
             --mysql-port)
                 MYSQL_PORT="$2"
-                shift 2
+                shift
                 ;;
             --mysql-port=*)
                 MYSQL_PORT="${1#*=}"
-                shift
                 ;;
             --mysql-user)
                 MYSQL_USER="$2"
-                shift 2
+                shift
                 ;;
             --mysql-user=*)
                 MYSQL_USER="${1#*=}"
-                shift
                 ;;
             --mysql-password)
                 MYSQL_PASSWORD="$2"
-                shift 2
+                shift
                 ;;
             --mysql-password=*)
                 MYSQL_PASSWORD="${1#*=}"
-                shift
                 ;;
             --yes|-y) NOCONFIRM=true ;;
             --restore-from|--package)
                 [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || { echo "$1 需要路径" >&2; exit 2; }
                 if [ "$1" = --restore-from ]; then RESTORE_NACOS=$2; else LOCAL_PACKAGE=$2; fi
-                shift 2
+                shift
                 ;;
             --repair-db)
                 REPAIR_DB=true
                 ;;
             --auto-start)
                 AUTO_START=true
-                shift
                 ;;
             --install-service)
                 INSTALL_SERVICE_ONLY=true
-                shift
                 ;;
             --uninstall-service)
                 UNINSTALL_SERVICE_ONLY=true
-                shift
                 ;;
             --uninstall)
                 UNINSTALL_MODE=true
@@ -212,6 +208,7 @@ parse_args() {
 EOF
                 exit 0
                 ;;
+            -*) echo "未知选项：$1" >&2; exit 2 ;;
             *)
                 if [ -z "$INSTALL_DIR_INPUT" ] || [ "$INSTALL_DIR_INPUT" = "$DEFAULT_INSTALL_DIR" ]; then
                     INSTALL_DIR_INPUT="$1"

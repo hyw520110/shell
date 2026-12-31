@@ -101,6 +101,7 @@ ARTIFACT_INPUT=false
 DEPLOY_BUILDER=""
 DRY_RUN=false
 CHECK_REMOTE=false
+COMPARE_VERSIONS=false
 NO_STARTUP_LOG="${NO_STARTUP_LOG:-false}"
 DRY_RUN_CLEANUP="${DRY_RUN_CLEANUP:-false}"
 IS_DEV_MODE=false
@@ -128,7 +129,7 @@ show_help() {
 
 选项:
   -n, --app-name <名称>   仅部署指定的单个应用；不能与 --services 混用
-  -s, --services <列表>    需部署的服务名列表，支持多个(,分隔)，不指定默认所有。
+  -s, --services <列表>    按完整服务名匹配，多个名称用逗号分隔；不指定默认所有。
   -r, --remotes <列表>     远程主机列表，格式: "user1@host1,user2@host2"。
   --package-dir <目录>    使用目录中已有的部署包，跳过构建。默认由 package.sh 查找各模块的部署包。
   默认远程部署：首次发送整包；之后只发送新增或变化的文件，未变时跳过本机解压。
@@ -139,6 +140,7 @@ show_help() {
   -P, --profile <环境>     Maven 部署环境/Profile (dev, test, prod)。默认: dev。
   -j, --jvm <参数>         指定JVM参数。
   --fail-fast             首个服务部署失败时立即终止；默认 dev 关闭，test/staging/prod 开启。
+                          多主机时先只读预检全部远端，任一未通过不发布；节点健康检查失败始终终止。
   --rollback              更新前校验旧版，启动失败时只恢复本次备份；首次部署无旧版可恢复。
                           旧目录损坏时整批拒绝停服；确认要修复可去掉 --rollback 重发。
   --list-backups          在目标机列出一个服务的备份时间、应用 JAR 和清单状态，不校验文件内容。
@@ -146,9 +148,12 @@ show_help() {
   --version <时间戳>      仅用于 --rollback-only，精确指定备份，不自动改选其他版本。
                           例如 ./deploy.sh --rollback-only -n apps --version 20261229194046
   --backup-dir <目录>      指定备份目录，远程部署时传递给目标机。
-  --keep-backups <数量>    保留的备份数量 (默认: 5)。
-  --dry-run-cleanup       仅显示备份清理信息而不实际删除。
-  --check-remote          只检查远端环境，例如 ./deploy.sh --check-remote -r deploy@win-wsl
+  --keep-backups <数量>    保留的备份数量，包含本次备份（正整数，默认 5）。
+  --dry-run-cleanup       正常发布并按策略备份，只预览旧备份清理；仅预览发布请用 --dry-run。
+  --check-remote          只读检查远端依赖、目录权限和运维仓库保护；请传入实际部署时的目录参数。
+  --compare-versions      只读对账，例如 ./deploy.sh --compare-versions -r sky,dev1 -n web-service
+                          核实部署包摘要、安装文件、进程和备份；默认只查进程，可用 --health-url 指定探针。
+                          退出码 0 一致且正常，1 检查异常或服务未就绪，2 版本不一致。
                           与 --dry-run 同用时仅列出计划，不连接 SSH。
   --dry-run               预览构建与部署决策，不构建、不传输、不修改目录。
   -v, --verbose           显示变更路径及部署诊断。
@@ -928,7 +933,7 @@ deploy_service() (
     [ -n "$CUSTOM_BACKUP_DIR" ] && bk_root="$CUSTOM_BACKUP_DIR/${name}"
 
     local bk_d="${bk_root}/$(date +%Y%m%d%H%M%S)" snapshot="" real_root real_dir
-    if [ -d "$dir" ] && should_backup_service && [ "$DRY_RUN_CLEANUP" != true ]; then
+    if [ -d "$dir" ] && should_backup_service; then
         real_root=$(deploy_real_path "$bk_root") || return 1
         real_dir=$(deploy_real_path "$dir") || return 1
         case "$real_root/" in "$real_dir/"*) log_error "$name 备份目录不能位于应用目录内"; return 1 ;; esac
@@ -952,17 +957,24 @@ deploy_service() (
     fi
     if [ -d "$dir" ]; then
         if should_backup_service; then
-            if [ "$DRY_RUN_CLEANUP" = "true" ]; then log_info "[试运行] 备份目录: $dir -> $bk_d"
-            else
-                if [ -z "$snapshot" ] || [ -e "$bk_d" ] || [ -L "$bk_d" ] || ! mv "$snapshot" "$bk_d"; then
-                    log_error "$name 备份失败，停止更新"
-                    return 1
-                fi
-                prod_backup_dir="$bk_d"
-                while IFS= read -r old_backup_dir; do
-                    safe_remove_tree "$old_backup_dir" || true
-                done < <(ls -1dt "${bk_root}"/*/ 2>/dev/null | tail -n +$((KEEP_BACKUPS + 1)) || true)
+            if [ -z "$snapshot" ] || [ -e "$bk_d" ] || [ -L "$bk_d" ] || ! mv "$snapshot" "$bk_d"; then
+                log_error "$name 备份失败，停止更新"
+                return 1
             fi
+            prod_backup_dir="$bk_d"
+            # 本次快照始终占一个名额，不依赖目录修改时间，避免误删本次回滚点。
+            local retained=1 version old_backup_dir
+            while IFS= read -r version; do
+                old_backup_dir="$bk_root/$version"
+                [ "$old_backup_dir" != "$bk_d" ] && [ -d "$old_backup_dir" ] && [ ! -L "$old_backup_dir" ] || continue
+                if [ "$retained" -lt "$KEEP_BACKUPS" ]; then
+                    retained=$((retained + 1))
+                elif [ "$DRY_RUN_CLEANUP" = true ]; then
+                    log_info "[清理预览] 将删除旧备份: $old_backup_dir"
+                else
+                    safe_remove_tree "$old_backup_dir" || log_warn "清理旧备份失败: $old_backup_dir"
+                fi
+            done < <(backup_versions "$bk_root")
         else
             log_info "开发模式不保留历史备份，使用 staging + rsync 更新部署目录: $dir"
         fi
@@ -1444,13 +1456,13 @@ select_deployment_services() {
         if [ ${#available[@]} -eq 0 ]; then available=("${requested[@]}"); fi
         for service in "${available[@]}"; do
             for target in "${requested[@]}"; do
-                if [[ "$service" == "$target" || "$service" == *"$target"* ]]; then selected+=("$service"); break; fi
+                if [ "$service" = "$target" ]; then selected+=("$service"); break; fi
             done
         done
         for target in "${requested[@]}"; do
             local matched=false
-            for service in ${selected[@]+"${selected[@]}"}; do [[ "$service" != *"$target"* ]] || matched=true; done
-            [ "$matched" = true ] || die "未找到请求的服务: $target"
+            for service in ${selected[@]+"${selected[@]}"}; do [ "$service" != "$target" ] || matched=true; done
+            [ "$matched" = true ] || die "未找到完整服务名 $target，可选服务: ${available[*]}"
         done
     else
         selected=(${available[@]+"${available[@]}"})
@@ -1765,7 +1777,7 @@ parse_args() {
         esac
         case "$1" in
             -n|--app-name) [[ "$2" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ && -z "$SERVICE_NAMES" ]] || die '需要单个应用名，静默请用 -q，不可重复指定应用'; SERVICE_NAMES="$2"; single_app=true; shift 2 ;;
-            -s|--services) [ "$single_app" = false ] || die "不能同时指定 --services 与 --app-name"; SERVICE_NAMES="$2"; shift 2 ;;
+            -s|--services) [ "$single_app" = false ] && [ -z "$SERVICE_NAMES" ] || die "不能重复指定服务列表或与 --app-name 混用"; SERVICE_NAMES="$2"; shift 2 ;;
             -r|--remotes) REMOTES_STR="$2"; shift 2 ;;
             -b|--builder)
                 case "${2:-}" in gradle|mvnd|mvn) DEPLOY_BUILDER="$2" ;; *) die '构建工具必须为 gradle、mvnd 或 mvn' ;; esac
@@ -1789,6 +1801,7 @@ parse_args() {
             --dry-run-cleanup) DRY_RUN_CLEANUP=true; shift ;;
             -v|--verbose) LOG_LEVEL=DEBUG; shift ;;
             --check-remote) CHECK_REMOTE=true; shift ;;
+            --compare-versions) COMPARE_VERSIONS=true; shift ;;
             --dry-run) DRY_RUN=true; shift ;;
             --probe-transfer) [ "$#" -ge 4 ] || return 1; PROBE_SERVICE=$2; PROBE_LEAF=$3; PROBE_HASH=$4; shift 4 ;;
             --wait) STARTUP_TIMEOUT="$2"; shift 2 ;;
@@ -1845,12 +1858,17 @@ apply_deploy_failure_policy() {
 
 # Bash 3.2 在命令替换中会误解析 here-doc 中的 case 分支。
 print_host_check() {
+    # 在目标机解析路径，复用正式部署的保护规则，不依赖登录终端的函数定义。
+    declare -f deploy_real_path validate_deploy_directory || return 1
     cat <<'CHECK_HOST'
 set -eo pipefail
 exec 3>&1 1>&2
 export LC_ALL=C
 failed=0
 problem() { printf '  [缺少条件] %s\n' "$*" >&2; failed=1; }
+log_error() { problem "$@"; }
+SCRIPT_DIR=$2
+[[ "$SCRIPT_DIR" == /* ]] || SCRIPT_DIR="$HOME/$SCRIPT_DIR"
 case "$OSTYPE" in
     linux*) system=Linux
         if [[ -r /proc/sys/kernel/osrelease ]] && grep -qi microsoft /proc/sys/kernel/osrelease; then system=WSL; fi ;;
@@ -1878,6 +1896,10 @@ else problem '无法运行 Java，请检查非交互 SSH 会话的 JAVA_BIN、JA
 for path in "$1" "$2" "$6"; do
     [[ -n "$path" ]] || continue
     [[ "$path" == /* ]] || path="$HOME/$path"
+    if ! validate_deploy_directory "$path" >/dev/null; then
+        problem "该路径不能用于部署，请重选目录：$path"
+        continue
+    fi
     while [[ ! -e "$path" && ! -L "$path" && "$path" != / ]]; do path=${path%/*}; path=${path:-/}; done
     [[ -d "$path" && -x "$path" && -w "$path" ]] || problem "目录或上级目录无法写入：$path"
 done
@@ -1895,7 +1917,10 @@ check_deploy_host() {
     if [ -n "$REMOTE_HEALTH_PORT" ]; then
         if [ -n "$REMOTE_HEALTH_PATH" ]; then health_tool=curl; else health_tool=timeout; fi
     fi
-    base=$(remote_directory_expression "$REMOTE_DEPLOY_BASE_DIR") || return 1
+    base='"$HOME/webapps"'
+    if [ "$DEPLOY_DIR_EXPLICIT" = true ]; then
+        base=$(remote_directory_expression "$REMOTE_DEPLOY_BASE_DIR") || return 1
+    fi
     tmp=$(remote_directory_expression "$REMOTE_TMP_ROOT") || return 1
     if [ -n "$REMOTE_CUSTOM_BACKUP_DIR" ]; then
         backup=$(remote_directory_expression "$REMOTE_CUSTOM_BACKUP_DIR") || return 1
@@ -1947,8 +1972,119 @@ check_remote_hosts() {
     return "$result"
 }
 
+read_version_record() {
+    awk -v svc="$2" '$3==svc {n++; if ($5=="receipt-v1") v=$1 " " $6} END {if(n==1) print v}' "$1"
+}
+
+# 只在目标机读取成功记录与实际文件。不要 source 目标机配置、写锁或调用启动脚本。
+inspect_service_version() {
+    local name=$1 dir="$DEPLOY_BASE_DIR/$1" root line package receipt state=未知
+    local mode="" url="" port="" endpoint="" versions id hash history="" rc
+    root="${CUSTOM_BACKUP_DIR:-${DEPLOY_BASE_DIR%/*}/backup}/$name"
+    local manifest="$DEPLOY_BASE_DIR/.deploy.manifest" lock="$DEPLOY_BASE_DIR/.deploy-locks"
+    [ ! -d "$lock/$name" ] && [ ! -d "$lock/.manifest" ] || { echo BUSY; return; }
+    [ -d "$dir" ] && [ ! -L "$dir" ] || { echo NOT_INSTALLED; return; }
+    [ -f "$manifest" ] && [ ! -L "$manifest" ] || { echo NO_RECORD; return; }
+    line=$(read_version_record "$manifest" "$name") || return 1
+    read -r package receipt <<< "$line"
+    [[ "$package" =~ ^[0-9a-f]{64}$ && "$receipt" =~ ^[0-9a-f]{64}$ ]] || { echo NO_RECORD; return; }
+    verify_install_receipt "$dir" "$receipt" || { echo DRIFT; return; }
+    if service_is_running "$name"; then
+        if ! resolve_probe "$name" 2>/dev/null; then state=探针不可用
+        elif [ "$mode" = process ]; then state=进程运行中
+        elif probe_service "$mode" "$endpoint" "$HEALTH_TIMEOUT" 2>/dev/null; then state=探测通过
+        else
+            rc=$?
+            if [ "$rc" = 2 ]; then state=探针不可用; else state=探测失败; fi
+        fi
+    else
+        rc=$?
+        if [ "$rc" = 1 ]; then state=已停止; fi
+    fi
+    versions=$(backup_versions "$root") || return 1
+    while IFS= read -r id; do
+        [ -n "$id" ] || continue
+        if verify_install_tree "$root/$id" "$name" && hash=$(calculate_file_hash "$root/$id/.deploy.files"); then
+            history+=" $id:${hash:0:12}"
+        else
+            history+=" $id:无效"
+        fi
+    done <<< "$versions"
+    [ ! -d "$lock/$name" ] && [ ! -d "$lock/.manifest" ] &&
+        [ "$line" = "$(read_version_record "$manifest" "$name")" ] ||
+        { echo BUSY; return; }
+    printf 'VERSION %s %s %s %s\n' "$package" "$receipt" "$state" "${history:-无}"
+}
+
+read_remote_version() {
+    local node=$1 service=$2 base='"$HOME/webapps"' backup="''"
+    if [ "$DEPLOY_DIR_EXPLICIT" = true ]; then base=$(remote_directory_expression "$REMOTE_DEPLOY_BASE_DIR") || return 1; fi
+    if [ -n "$REMOTE_CUSTOM_BACKUP_DIR" ]; then backup=$(remote_directory_expression "$REMOTE_CUSTOM_BACKUP_DIR") || return 1; fi
+    {
+        printf 'set -eo pipefail\nDEPLOY_BASE_DIR=%s\nCUSTOM_BACKUP_DIR=%s\n' "$base" "$backup"
+        printf 'RUNTIME_BIN=%q\nHEALTH_URL=%q\nHEALTH_PORT=%q\nHEALTH_TIMEOUT=%q\n' "$RUNTIME_BIN" "$HEALTH_URL" "${HEALTH_PORT:-}" "$HEALTH_TIMEOUT"
+        declare -f calculate_file_hash install_file_list verify_install_tree verify_install_receipt read_version_record \
+            backup_versions service_is_running read_service_probe resolve_probe is_actuator_health probe_service inspect_service_version || return 1
+        printf '%s\n' 'log_error(){ echo "无法读取部署信息" >&2; }' \
+            'if command -v sha256sum >/dev/null; then HASH_CMD=sha256sum; elif command -v shasum >/dev/null; then HASH_CMD="shasum -a 256"; else exit 1; fi' \
+            'FILE_HASH_CMD=$HASH_CMD'
+        printf 'inspect_service_version %q\n' "$service"
+    } | run_ssh "$node" 'exec bash -s'
+}
+
+compare_versions() {
+    local node service report tag package receipt state history reference different count result=0
+    local nodes=() services=()
+    IFS=',' read -r -a nodes <<< "$REMOTES_STR"
+    IFS=',' read -r -a services <<< "$SERVICE_NAMES"
+    [ "${#nodes[@]}" -gt 0 ] || die '请指定远程主机'
+    if [ "$DRY_RUN" = true ]; then printf '只读对账，不连接：%s 服务：%s\n' "$REMOTES_STR" "$SERVICE_NAMES"; return 0; fi
+    check_command ssh
+    for service in "${services[@]}"; do
+        reference=""; different=false; count=0
+        for node in "${nodes[@]}"; do
+            if ! report=$(read_remote_version "$node" "$service"); then report=OFFLINE; fi
+            case "$report" in
+                NOT_INSTALLED) state=未部署 ;;
+                NO_RECORD) state=无唯一发布记录 ;;
+                BUSY) state=发布中，请稍后重试 ;;
+                DRIFT) state=安装文件与记录不符 ;;
+                VERSION\ *)
+                    read -r tag package receipt state history <<< "$report"
+                    if [[ "$package" =~ ^[0-9a-f]{64}$ && "$receipt" =~ ^[0-9a-f]{64}$ && "$report" != *$'\n'* ]]; then
+                        printf '%s %s  包=%s  安装清单=%s  %s  备份(时间:清单)=%s\n' "$node" "$service" "${package:0:12}" "${receipt:0:12}" "$state" "$history"
+                        [ -n "$reference" ] || reference="$package:$receipt"
+                        count=$((count + 1))
+                        [ "$reference" = "$package:$receipt" ] || different=true
+                        case "$state" in 进程运行中|探测通过) ;; *) result=1 ;; esac
+                        [[ "$history" != *:无效* ]] || result=1
+                        continue
+                    fi
+                    state=返回格式异常 ;;
+                *) state=连接或查询失败 ;;
+            esac
+            printf '%s %s  %s\n' "$node" "$service" "$state"
+            result=1
+        done
+        if [ "$different" = true ]; then
+            echo "$service：版本不一致"
+            if [ "$result" = 0 ]; then result=2; fi
+        elif [ "$count" -ne "${#nodes[@]}" ]; then
+            printf '%s：对账不完整，已核实 %s/%s 台\n' "$service" "$count" "${#nodes[@]}"
+        elif [ "$count" -gt 1 ]; then
+            printf '%s：%s 台版本一致\n' "$service" "$count"
+        fi
+    done
+    return "$result"
+}
+
 main() {
     parse_args "$@"
+    [[ "$STARTUP_TIMEOUT" =~ ^[1-9][0-9]*$ && ${#STARTUP_TIMEOUT} -le 6 ]] || die '--wait 必须为正整数（最多六位）'
+    [[ "$KEEP_BACKUPS" =~ ^[1-9][0-9]*$ && ${#KEEP_BACKUPS} -le 6 ]] || die '--keep-backups 至少保留 1 份备份（最多六位正整数）'
+    if [ -n "$SERVICE_NAMES" ]; then
+        [[ "$SERVICE_NAMES" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*(,[A-Za-z0-9_][A-Za-z0-9_.-]*)*$ ]] || die '服务名无效，请用逗号分隔完整名称，不要留空'
+    fi
     [ -z "$BACKUP_VERSION" ] || [ "$ROLLBACK_ONLY" = true ] || die '--version 只能与 --rollback-only 一起使用'
     if [ "$LIST_BACKUPS" = true ] || [ "$ROLLBACK_ONLY" = true ]; then
         [ "$LIST_BACKUPS" != "$ROLLBACK_ONLY" ] || die '--list-backups 与 --rollback-only 不能同时使用'
@@ -1982,6 +2118,22 @@ main() {
     if [ -n "$REMOTES_STR" ]; then
         REMOTE_DEPLOY_BASE_DIR=$(validate_remote_directory_input "$DEPLOY_BASE_DIR") || return 1
         if [ -n "$CUSTOM_BACKUP_DIR" ]; then REMOTE_CUSTOM_BACKUP_DIR=$(validate_remote_directory_input "$CUSTOM_BACKUP_DIR") || return 1; fi
+    fi
+    if [ "$COMPARE_VERSIONS" = true ]; then
+        [ -n "$SERVICE_NAMES" ] && [ -n "$REMOTES_STR" ] && [ "$LOCAL_DEPLOY_REQUESTED" != true ] && [ "$IS_REMOTE_EXECUTION" != true ] ||
+            die '--compare-versions 需要指定服务和远程主机，不接受本机发布'
+        [ "$CHECK_REMOTE" = false ] && [ "$LIST_BACKUPS" = false ] && [ "$ROLLBACK_ONLY" = false ] && [ "$PERFORM_ROLLBACK" = false ] &&
+        [ "$ARTIFACT_INPUT" = false ] && [ "$FORCE_BUILD" = false ] && [ "$FORCE_DEPLOYMENT" = false ] && [ -z "$PROBE_SERVICE" ] ||
+            die '--compare-versions 不能与发布、回滚或其他检查操作混用'
+        [ -z "$REMOTE_HEALTH_PORT" ] || die '请按服务指定 --health-url 或 --health-port，不使用节点发布探针'
+        [[ "$HEALTH_TIMEOUT" =~ ^[1-9][0-9]{0,5}$ ]] || die '健康检查超时无效'
+        if [[ "$SERVICE_NAMES" == *,* ]]; then
+            [[ -z "$HEALTH_PORT" && ( -z "$HEALTH_URL" || "$HEALTH_URL" == *'{service}'* ) ]] || die '多服务请使用 {service} 或各自的就绪配置'
+        fi
+        [ -z "$HEALTH_PORT" ] || [ -z "$HEALTH_URL" ] || die '不能同时指定健康端口和 URL'
+        # 非零是对账结论，不触发全局 ERR 陷阱输出脚本内部行号。
+        compare_versions || exit $?
+        return 0
     fi
     if [ "$CHECK_REMOTE" = true ]; then
         if [ "$ARTIFACT_INPUT" = true ] || [ "$FORCE_BUILD" = true ] || [ "$FORCE_DEPLOYMENT" = true ] || [ "$ROLLBACK_ONLY" = true ] || [ -n "$PROBE_SERVICE" ]; then
@@ -2083,7 +2235,13 @@ main() {
         probe_transfer "$PROBE_SERVICE" "$PROBE_LEAF" "$PROBE_HASH"
         return $?
     fi
-    if [ "$IS_REMOTE_EXECUTION" != true ] && [ -n "$REMOTES_STR" ]; then check_command ssh; fi
+    # 避免第一台更新后才发现后续节点环境不满足条件。容错发布仍按原策略逐台处理。
+    if [ "$IS_REMOTE_EXECUTION" != true ] && [ -n "$REMOTES_STR" ]; then
+        check_command ssh
+        if [ "$FAIL_FAST" = true ] && [[ "$REMOTES_STR" == *,* ]]; then
+            check_remote_hosts || { log_error '远端预检未通过，本批未执行发布'; return 1; }
+        fi
+    fi
     update_remote_branch_namespace || return 1
     [ -d "$GZ_FILE_DIR" ] || die '未找到部署包目录'
     local overall_status=0

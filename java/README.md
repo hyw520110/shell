@@ -2,12 +2,34 @@
 
 > Java 开发和服务器环境的自动化安装和管理工具集合
 
+## 开发机和开发服务器
+
+分开安装，避免开发机重复部署公共服务。开发机运行检查时从项目根目录调用；同时存在两种构建文件时优先 Maven。服务器的 Seata、构建工具等仍可通过 `--apps` 点选，改变默认组合不会卸载旧软件。
+
+```bash
+bash java/java-env-setup.sh --dev --check
+bash java/java-env-setup.sh --dev-server --status
+bash java/java-env-setup.sh --remote tailscale --status
+bash java/java-env-setup.sh --frontend --containers --check
+bash java/java-env-setup.sh --maintenance --check
+bash java/java-env-setup.sh --verify --apps MySQL,Redis,Nacos
+# 在开发机检查指定的已授权服务器，不使用本机服务状态代替远程检查
+bash java/java-env-setup.sh --verify --host dev1 --apps MySQL,Redis,Nacos
+```
+
+- `--remote tailscale` 检查客户端，配合 `--status` 进一步检查 SSH 和 VPN 自启、联网、当前用户的 X11 桌面共享条件。SSH 别名未必可被 MySQL 等客户端解析；远端验证应填可解析的主机名或地址。
+- `--verify` 执行只读查询和健康请求。可用 VERIFY_MYSQL_CNF 指向本人拥有、权限为 600 的现有客户端配置，Redis 用受保护的 REDISCLI_AUTH 环境变量。不要在命令行写口令。发送远程认证信息前核对主机和传输安全，并显式指定与 --host 相同的 VERIFY_TRUSTED_HOST；优先使用本机 SSH 隧道。
+- `--maintenance` 检查时间、磁盘、日志轮转、防火墙、备份与恢复验证记录（BACKUP_FILE、RESTORE_RECORD）。只确认记录是否存在，不替代实际恢复演练。
+- 单独使用 `--install-extras` 才会安装所选附加组件。例如 `bash java/java-env-setup.sh --frontend --install-extras` 要求 NODE_VERSION 为项目指定的三段版本，JS_PM 可选 npm、pnpm。Docker 仅在显式选择容器时安装，先确认系统和现有引擎；VPN 不自动授权。远端初次安装参见 [Tailscale](../network/tailscale/README.md)。
+
 ## 开发服务器巡检
 
 在仓库根目录执行。只读检测不初始化下载工具、不改配置、不启动服务，也不使用旧的安装记录。
 
 ```bash
 bash java/java-env-setup.sh --check --dev-server
+bash java/java-env-setup.sh --status --apps MySQL,Redis,Nacos
+bash java/java-env-setup.sh --check --status --dev-server
 bash java/java-env-setup.sh --check --apps JDK,Maven,MySQL,Redis
 bash java/java-env-setup.sh --server --check --install-parent "$HOME"
 bash database/mysql/bin/install.sh --check "$HOME/mysql"
@@ -22,9 +44,31 @@ Nacos 额外使用本机 MySQL 客户端，以现有应用账号只读核对安�
 
 退出码：0 表示所选组件都检测到安装（允许未启动），1 表示有缺失或无法确认安装，2 表示组件名称等参数有误。
 
+`--status` 可单独使用，也可与 `--check` 联用，顺序不限。两种用法均为只读，服务未启动、部分启动或状态不明时返回失败。旧参数 `--require-running` 仍兼容。进程存在不代表其他电脑可以连接，需另外从开发网段验证。
+
+### 保留配置重装 Nacos
+
+仅适用于用户目录下已停止、数据库检查通过的实例。先备份数据库，使用来源可信、与当前服务端 JAR 内容一致的本机安装包。
+
+```bash
+bash java/java-env-setup.sh --apps Nacos --reinstall --package "$HOME/Downloads/nacos-server-3.0.2.tar.gz" --dry-run
+```
+
+预演通过后将 `--dry-run` 换成 `--auto`。脚本移走原目录、确认检测为缺失，再恢复配置与数据并复查，不自动启动。若恢复失败且目标路径仍为空，脚本尝试还原原目录；若路径已被占用，按提示核对备份，不要直接覆盖。备份含凭据，验收前请妥善保管。
+
+### 允许开发网段访问 Nacos
+
+先在本机完成管理员初始化，确认开发网段防火墙规则已生效，再停止实例。将 `addr` 设为服务器开发网卡的 IPv4 地址，不能填客户端地址。
+
+```bash
+bash java/nacos/nacos.sh --bind-dev "$HOME/nacos" "$addr" --dry-run
+```
+
+确认后去掉 `--dry-run` 写入配置，随后单独启动并检查。开发网段可访问控制台、HTTP 和客户端 RPC 端口；单机部署的内部通信端口不对外开放。
+
 确认范围后执行 `bash java/java-env-setup.sh --dev-server --jdk-version 21`。该组合只补缺，不重装已有组件，遇到残留目录提示手工核实。已有 Nacos 未启动时，先确认数据库账号和库表，再启动。不要用 `--server --auto` 代替，它会选择更多推荐组件。
 
-在 Deepin 上只补装 Redis：`bash java/java-env-setup.sh --dev-server --apps Redis --auto`。通过 APT 下载并解包到用户目录，不需要 sudo。仅监听 127.0.0.1，配置保存在 `~/redis/conf/redis.conf`（600），不注册开机自启。重启后可用 `(cd "$HOME/redis" && ./bin/redis-server ./conf/redis.conf)` 启动。
+只补装 Redis：`bash java/java-env-setup.sh --dev-server --apps Redis --auto`。通过 APT 下载并解包到用户目录，不需要 sudo。仅监听 127.0.0.1，配置保存在 `~/redis/conf/redis.conf`（600），不注册开机自启。重启后可用 `(cd "$HOME/redis" && ./bin/redis-server ./conf/redis.conf)` 启动。
 
 ## 📋 目录说明
 

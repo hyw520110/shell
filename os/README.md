@@ -99,9 +99,32 @@ bash init/init_kernel.sh
 ```
 
 ### SSH 管理
+
+`sshm` 支持两台开发主机。命令行复用已有 SSH 配置；桌面连接共享已登录的 X11 会话，不创建第二套桌面。切换系统或注销后，原桌面会话不可用。
+
 ```bash
-# 交互式 SSH 连接管理器（位于 os/ 根目录）
+sshm sky
+sshm dev1
+# 图形入口：短别名自动选择公司内网或 VPN；-home 固定 VPN。
+# 只影响 --gui / --gui-check，普通 SSH 命令和 SSH 配置不变。
+sshm --gui-check sky
+sshm --gui-check dev1-home  # 跨网时依次检查组网、SSH、桌面和两次 RFB 问候
+sshm --gui sky-home
+sshm --gui sky
+sshm --gui dev1
+```
+
+获公司批准后，在本机交互式终端依次执行 `sshm --vpn-setup sky` 和 `sshm --vpn-setup dev1`，按提示分别在终端授权 sudo、在浏览器授权设备。不要把授权链接、终端密码发到聊天中。命令会核对两端脚本摘要，只运行远端临时私有副本，保留 OpenSSH。VPN 地址确认后再绑定独立的 `-home` 别名，不能复用原系统的设备地址。
+
+```bash
+# 交互式 SSH 连接管理器（位于 os/ 根目录；菜单键：↑↓/jk 移动 · hl/PgUp/PgDn 跳首尾
+# · Enter 连接（可直接输入数字/名称）· d 删除 · e 编辑 · a 添加 · q/ESC 退出；
+#   底部「键:」字段回显最近一次按键解析结果，方向键无反应时可用 j/k 移动）
 ./sshm
+
+# 终端显示错乱/乱码时（部分 VNC、远程或特殊配置终端不支持转义序列）：
+SSHM_NO_TUI=1 ./sshm        # 退回「编号/名称输入」流程，任何终端都可用
+SSHM_ALT_SCREEN=1 ./sshm    # 全屏备用屏幕模式（vim/htop 式，现代终端推荐）
 
 # 列出所有服务器
 ./sshm -l
@@ -115,6 +138,15 @@ bash init/init_kernel.sh
 
 # 修复 SSH 文件权限
 ./sshm -R
+
+# 删除单个服务器（交互确认）
+./sshm -d 192.168.1.33
+
+# 批量清理不可达 Host（交互列表默认并行探测，不可达主机整行红色标识）
+./sshm clean --dry-run          # 预览：哪些不可达（默认仅直连 IP）
+./sshm clean --all --dry-run   # 预览：含别名 Host
+./sshm clean --all --yes       # 一次确认批量删除全部不可达
+SSHM_NO_REACH=1 ./sshm         # 跳过可达性探测，加快列表显示
 
 # 直连 IP；会自动探测 22/8022/2222 端口（含 Termux 8022）
 ./sshm sky@192.168.0.105

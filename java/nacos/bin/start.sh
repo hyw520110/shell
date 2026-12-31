@@ -56,7 +56,8 @@ print_startup_error() {
         "$NACOS_HOME/logs/nacos-persistence.log" \
         "$NACOS_HOME/logs/config-fatal.log"; do
         [ -f "$log_file" ] || continue
-        "$GREP_CMD" -E "Unrecognized VM option|ERROR|Error:|Exception|Caused by|FAILED|failed|db-error" "$log_file" | tail -5 || true
+        echo "最近的启动错误位置（为防止泄露配置，仅显示行号）："
+        "$GREP_CMD" -nE 'ERROR|Error:|Exception|Caused by|FAILED|Unrecognized VM option' "$log_file" | cut -d: -f1 | tail -5 || true
         if "$GREP_CMD" -q "CONFIG_INFO_BETA.*does not exist\\|config_info_beta.*does not exist" "$log_file" 2>/dev/null; then
             derby_schema_error=true
         fi
@@ -67,14 +68,24 @@ print_startup_error() {
 }
 
 find_nacos_pid() {
-    pgrep -f "nacos-server.jar.*-Dnacos.home=${NACOS_HOME}" 2>/dev/null || true
+    ps -ww -A -o uid= -o pid= -o comm= -o args= | awk -v home="$NACOS_HOME" -v uid="$(id -u)" '
+        $1==uid && $3 ~ /(^|\/)java$/ && index($0,"nacos-server.jar") &&
+        (index($0,home "/target/nacos-server.jar") || index($0,"-Dnacos.home=" home " ") ||
+         index($0,"-Dnacos.home=" home "/")) {print $2}'
 }
 
 nacos_ready() {
-    if command -v curl >/dev/null 2>&1; then
-        curl -fsS --max-time 2 "http://127.0.0.1:8848/nacos/actuator/health" | "$GREP_CMD" -q '"status":"UP"' && return 0
-        curl -fsS --max-time 2 "http://127.0.0.1:8848/nacos/v1/console/health/readiness" >/dev/null 2>&1 && return 0
-    fi
+    local url reply
+    command -v curl >/dev/null 2>&1 || return 1
+    for url in /nacos/actuator/health /nacos/v3/admin/core/state /nacos/v1/console/health/readiness; do
+        if reply=$(curl --noproxy '*' -fsS --max-time 2 "http://$probe_host:$probe_port$url" 2>/dev/null); then
+            case "$url" in
+                */health) [[ "$reply" =~ \"status\"[[:space:]]*:[[:space:]]*\"UP\" ]] && return 0 ;;
+                */state) [[ "$reply" = *'"version"'* && "$reply" = *'"data"'* ]] && return 0 ;;
+                */readiness) [[ "$reply" = UP || "$reply" = OK || "$reply" = *'"UP"'* ]] && return 0 ;;
+            esac
+        fi
+    done
     return 1
 }
 
@@ -86,7 +97,7 @@ get_config_value() {
     "$AWK_CMD" -F= -v key="$key" '
         {
             line = $0
-            sub(/^[[:space:]]*#[[:space:]]*/, "", line)
+            if (line ~ /^[[:space:]]*[#!]/) next
             split(line, parts, "=")
             prop = parts[1]
             gsub(/^[[:space:]]+|[[:space:]]+$/, "", prop)
@@ -251,6 +262,10 @@ fi
 # 自动检测并设置 JAVA_HOME
 if [ -z "$JAVA_HOME" ]; then
     # 尝试从 java 命令路径推断 JAVA_HOME
+    if [ -x "$HOME/jdk/current/bin/java" ]; then
+        export JAVA_HOME="$HOME/jdk/current"
+        export PATH="$JAVA_HOME/bin:$PATH"
+    fi
     JAVA_CMD_PATH=$(command -v java 2>/dev/null)
     if [ -n "$JAVA_CMD_PATH" ]; then
         # 如果 java 在 /opt/jdk/.../bin/java，提取 JAVA_HOME
@@ -266,27 +281,28 @@ if [ -n "$JAVA_HOME" ] && [ -x "$JAVA_HOME/bin/java" ]; then
     export PATH="$JAVA_HOME/bin:$PATH"
 fi
 
-if [ "$RESET_DERBY" = true ]; then
-    reset_derby_data
-fi
-
 check_mysql_config
 
 # 停止当前安装目录下已运行的 Nacos，避免误杀其他 Nacos 实例。
-PIDS=$(find_nacos_pid)
+app_conf="$NACOS_HOME/conf/application.properties"
+probe_host=$(get_config_value "$app_conf" server.address || :)
+case "$probe_host" in
+    ""|localhost|0.0.0.0|::) probe_host=127.0.0.1 ;;
+    *) [[ "$probe_host" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || { echo "请先核实本机服务地址" >&2; exit 1; } ;;
+esac
+probe_port=$(get_config_value "$app_conf" nacos.server.port || :)
+[ -n "$probe_port" ] || probe_port=$(get_config_value "$app_conf" server.port || :)
+probe_port=${probe_port:-8848}
+[[ "$probe_port" =~ ^[1-9][0-9]{0,4}$ && "$probe_port" -le 65535 ]] || { echo "请核对 Nacos 端口" >&2; exit 1; }
+PIDS=$(find_nacos_pid) || exit 1
 if [ -n "$PIDS" ]; then
-    echo -e "${C_YELLOW}停止旧 Nacos 进程: $PIDS${C_NC}"
-    kill $PIDS || {
-        echo -e "${C_RED}警告: 停止进程失败，将继续尝试启动${C_NC}"
-    }
-    sleep 2
-    # 再次检查是否停止成功
-    REMAINING=$(find_nacos_pid)
-    if [ -n "$REMAINING" ]; then
-        echo -e "${C_YELLOW}警告: 部分进程仍在运行: $REMAINING${C_NC}"
-    else
-        echo -e "${C_GREEN}✓ 所有 Nacos 进程已停止${C_NC}"
-    fi
+    if nacos_ready; then echo "当前 Nacos 已就绪，跳过重复启动"; exit 0; fi
+    echo "目标进程已存在但尚未就绪，不强杀，请先检查启动日志。" >&2
+    exit 1
+fi
+
+if [ "$RESET_DERBY" = true ]; then
+    reset_derby_data || exit 1
 fi
 
 # 启动 Nacos
@@ -318,5 +334,5 @@ if [ -z "$NACOS_PID" ] || ! nacos_ready; then
 fi
 
 echo -e "${C_GREEN}✓ Nacos 已启动 (PID: $NACOS_PID)${C_NC}"
-echo -e "${C_BLUE}控制台: http://localhost:8848/nacos${C_NC}"
+echo -e "${C_BLUE}控制台: http://$probe_host:$probe_port/nacos${C_NC}"
 echo -e "${C_BLUE}日志: $NACOS_HOME/logs/startup.log${C_NC}"

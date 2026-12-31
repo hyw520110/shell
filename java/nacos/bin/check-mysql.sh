@@ -24,7 +24,7 @@ platform=$(get_property spring.sql.init.platform)
 platform=${platform:-$(get_property spring.datasource.platform)}
 case "$platform" in
     mysql) ;;
-    derby) echo "使用内嵌数据库"; exit 0 ;;
+    derby) [ "${3:-}" != --require-admin ] || fail "开发网模式要求已初始化的 MySQL"; echo "使用内嵌数据库"; exit 0 ;;
     *) fail "未明确数据库类型，请检查 spring.sql.init.platform" ;;
 esac
 url=$(get_property db.url.0)
@@ -53,8 +53,15 @@ tables=$(LC_ALL=C awk 'toupper($1)=="CREATE" && toupper($2)=="TABLE" {
 printf '%s\n' "$tables" | grep -qx config_info || fail "未找到 config_info 建表语句"
 query=""
 for t in $tables; do query="$query SELECT 1 FROM \`$t\` LIMIT 0;"; done
+# 变更监听范围前额外确认有已启用的管理员；不查询任何密码或配置记录。
+if [ "${3:-}" = --require-admin ]; then
+    query="$query SELECT EXISTS (SELECT 1 FROM roles r JOIN users u ON u.username=r.username WHERE u.enabled=1 AND r.role='ROLE_ADMIN');"
+fi
 if err=$(MYSQL_PWD="$pw" "$client" --no-defaults --connect-timeout=4 --protocol=tcp \
         -h "$host" -P "$port" -u "$user" --database="$db" -NB -e "$query" 2>&1); then
+    if [ "${3:-}" = --require-admin ]; then
+        [[ "$err" = 1 ]] || fail "请先在仅回环控制台完成管理员初始化"
+    fi
     echo "数据库登录及表访问正常"
     exit 0
 fi

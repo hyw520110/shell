@@ -339,6 +339,7 @@ bash java/jdk/switch-java.sh --version 11
 | `network/shadowsocks/` | Shadowsocks | Shadowsocks 代理安装 | ✅ |
 | `network/teamview/` | TeamViewer | TeamViewer 远程桌面安装/更新/卸载 | ✅ |
 | `network/rdp/` | Microsoft Remote Desktop | macOS RDP 客户端（App Store 版，经 mas 安装） | ✅ |
+| `network/vnt/` | VNT | P2P 开源异地组网：客户端（vnt2_cli/ctrl/web）与自托管服务端 vnts2，Tailscale 备胎 | ✅ |
 | `network/tools/` | 网络工具集 | 测速、扫描、代理、DNS、TCP 调优等 | ✅ |
 | `network/tools/rustdesk.sh` | RustDesk | 自建 ID/中继服务端与客户端安装、配置、卸载 | ✅ |
 | `network/clashx-meta.sh` | ClashX Meta | macOS 代理客户端安装、更新、卸载 | ✅ |

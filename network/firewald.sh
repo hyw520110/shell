@@ -75,6 +75,9 @@ if [ -n "$source_ip" ]; then
     [ "$action" = open ] || die "--from 仅用于放行"
     valid_net "$source_ip" || die "请提供非全网 IPv4 CIDR，单机请用 /32"
 fi
+if [[ "$action" = open || "$action" = close ]]; then
+    [ -n "$spec" ] || die "端口不能为空"
+fi
 if [ -n "$spec" ]; then
     [[ "$spec" =~ ^[1-9][0-9]{0,4}(/tcp|/udp)?$ ]] || die "端口格式应为 6379 或 6379/tcp"
     port=${spec%/*}; proto=${spec#*/}; [ "$proto" != "$spec" ] || proto=tcp
@@ -97,6 +100,7 @@ omit_ports() { # $1=端口列表 $2=逗号分隔的需排除端口
 # 需要管理员权限才能读到其他进程的信息；读不到的监听端口跳过并计数。
 detect_collect() {
     local kw=$1 line addr port proc proto f last
+    local ignored=0
     if have ss; then
         for proto in tcp udp; do
             if [ "$proto" = tcp ]; then f=-lntp; else f=-lnup; fi
@@ -107,7 +111,7 @@ detect_collect() {
                 [[ $port =~ ^[1-9][0-9]*$ ]] || continue
                 proc=$(printf '%s\n' "$line" | sed -n 's/.*users:((\("\([^"]*\)"\).*/\2/p' | head -n 1)
                 if [ -z "$proc" ]; then
-                    detect_warn_procinfo=$((detect_warn_procinfo + 1))
+                    ignored=$((ignored + 1))
                     continue
                 fi
                 if printf '%s\n' "$proc" | grep -Eqi "$kw"; then
@@ -122,7 +126,8 @@ detect_collect() {
                 [ -n "$line" ] || continue
                 proc=${line%% *}
                 [ -n "$proc" ] || continue
-                last=${line##* }
+                last=$(printf '%s\n' "$line" | awk '{print $9}')
+                case "$last" in *'->'*) continue ;; esac
                 port=${last##*:}
                 [[ $port =~ ^[0-9]+$ ]] || continue
                 if printf '%s\n' "$proc" | grep -Eqi "$kw"; then
@@ -132,7 +137,7 @@ detect_collect() {
         done
     elif have netstat; then
         for proto in tcp udp; do
-            if [ "$proto" = tcp ]; then f="-lntup"; else f="-lnup"; fi
+            if [ "$proto" = tcp ]; then f="-lntp"; else f="-lnup"; fi
             while IFS= read -r line; do
                 [ -n "$line" ] || continue
                 addr=$(printf '%s\n' "$line" | awk '{print $4}')
@@ -151,19 +156,35 @@ detect_collect() {
     else
         die "缺少 ss/lsof/netstat，无法探测监听端口"
     fi
+    # 计数在命令替换的子 Shell 中，用专门的记录传回；不混入端口数组。
+    printf 'skipped\t%d\t-\n' "$ignored"
+
 }
 # 只读展示探测结果；供 --scan 使用
 detect_report() {
     local raw
     detect_warn_procinfo=0
     raw=$(detect_collect "$service_kw")
+    detect_warn_procinfo=$(printf '%s\n' "$raw" | awk -F'\t' '$1=="skipped"{print $2+0}')
+    raw=$(printf '%s\n' "$raw" | awk -F'\t' '$1!="skipped"')
+    local management="${SSH_CONNECTION:-}"
+    management=${management##* }
+    raw=$(printf '%s\n' "$raw" | awk -F'\t' -v ssh="$management" '
+        $1=="tcp" && ($2==22 || $2==ssh || $3 ~ /^sshd/) {next}
+        $2>=1 && $2<=65535 && !seen[$1,$2]++ {print}')
+
     echo "进程关键词：$service_kw"
+    local ssh_listener="${SSH_CONNECTION:-}"
+    ssh_listener=${ssh_listener##* }
+    raw=$(printf '%s\n' "$raw" | awk -F'\t' -v port="$ssh_listener" '
+        $1=="tcp" && ($2==22 || $2==port || $3 ~ /^sshd/) {next}
+        $2>=1 && $2<=65535 && !seen[$1,$2]++ {print}')
     if [ -n "$raw" ]; then
         echo "匹配的监听端口："
         printf '%s\n' "$raw" | awk -F'\t' '{printf "  %-4s %s (%s)\n", $1, $2, $3}'
         echo "派生限制列表（排除仅本机 $tcp_block）："
         echo "  tcp: $(omit_ports "$(printf '%s\n' "$raw" | awk -F'\t' '$1=="tcp"{print $2}' | sort -nu | paste -sd, -)" "$tcp_block")"
-        echo "  udp: $(omit_ports "$(printf '%s\n' "$raw" | awk -F'\t' '$1=="udp"{print $2}' | sort -nu | paste -sd, -)" "$udp_block")"
+        echo "  udp: $(omit_ports "$(printf '%s\n' "$raw" | awk -F'\t' '$1=="udp" && $2>0 && $2<=65535 {print $2}' | sort -nu | paste -sd, -)" "$udp_block")"
     else
         echo "没有匹配关键词的监听端口"
     fi
@@ -303,6 +324,7 @@ if [[ "$action" = open || "$action" = close ]]; then
             if [ "$action" = open ]; then run iptables -w -I "$chain" 1 -s "$source_ip" -j ACCEPT; fi
             echo "iptables 仅修改运行时 IPv4。"; exit ;;
         nft)
+            if [ -e "$conf" ] && [ ! -r "$conf" ]; then die "已有防火墙，普通账号无权读配置，请用 sudo 预览该端口"; fi
             [ -r "$conf" ] && [ -r "$unit" ] || die "请先 --apply 网卡 开发网段"
             read -r prefix owner iface network extra < "$conf"
             [[ "$prefix $owner" = "# shell-dev-lan" && -z "$extra" ]] || die "无法识别网段标记"
@@ -312,17 +334,25 @@ if [[ "$action" = open || "$action" = close ]]; then
 fi
 
 valid_net "$network" && [[ "$iface" =~ ^[a-zA-Z0-9_.-]+$ && "$iface" != -* && "$iface" != lo ]] || die "网卡或网段格式无效"
-for cmd in ip awk; do have "$cmd" || die "缺少 $cmd"; done
+have awk || die "缺少 awk"
 if [[ "$action" != remove && "$action" != status ]]; then
-    ip -4 route show dev "$iface" scope link | awk -v net="$network" '$1==net{ok=1} END{exit !ok}' ||
-        die "网段不匹配该网卡的直连路由"
+    if have ip; then
+        ip -4 route show dev "$iface" scope link | awk -v net="$network" '$1==net{ok=1} END{exit !ok}' ||
+            die "网段不匹配该网卡的直连路由"
+    elif [ "$dry" = true ] && [ ! -e "$unit" ] && [ "$action" = apply ]; then
+        echo "离线预览：本机没有 Linux ip 命令，尚未验证目标机的网卡和直连路由。" >&2
+    else
+        die "需要 ip 校验网卡和直连路由"
+    fi
 fi
 tag="# shell-dev-lan $iface $network"
 for path in "$unit" "$conf"; do
+    if [ -e "$path" ] && [ ! -r "$path" ]; then die "当前账号无权读取已有规则，请使用 sudo 再预览；不会用默认值覆盖。"; fi
     if [ -L "$path" ] || { [ -e "$path" ] && ! grep -qxF "$tag" "$path"; }; then
         die "配置与给定网卡或网段不一致，拒绝覆盖：$path"
     fi
 done
+if [[ "$action" = apply && ! -e "$conf" && -e "$unit" ]]; then die "已有防火墙单元但配置缺失；请先恢复备份"; fi
 if [ "$action" = status ]; then
     nft list table inet shell_dev_lan
     systemctl is-enabled shell-dev-lan.service
@@ -374,10 +404,17 @@ if [ "$use_detect" = true ] && [ "$action" = apply ]; then
     # 按实际监听端口+进程关键词生成限制列表，并入（不覆盖）现有配置中的端口
     detect_warn_procinfo=0
     raw=$(detect_collect "$service_kw")
-    d_tcp=$(printf '%s\n' "$raw" | awk -F'\t' '$1=="tcp"{print $2}' | sort -nu | paste -sd, -)
-    d_udp=$(printf '%s\n' "$raw" | awk -F'\t' '$1=="udp"{print $2}' | sort -nu | paste -sd, -)
+    detect_warn_procinfo=$(printf '%s\n' "$raw" | awk -F'\t' '$1=="skipped"{print $2+0}')
+    raw=$(printf '%s\n' "$raw" | awk -F'\t' '$1!="skipped"')
+    d_tcp=$(printf '%s\n' "$raw" | awk -F'\t' '$1=="tcp" && $3 !~ /^sshd/ && $2>0 && $2<=65535{print $2}' | sort -nu | paste -sd, -)
+    d_udp=$(printf '%s\n' "$raw" | awk -F'\t' '$1=="udp" && $2>0 && $2<=65535 {print $2}' | sort -nu | paste -sd, -)
     d_tcp=$(omit_ports "$d_tcp" "$tcp_block")
     d_udp=$(omit_ports "$d_udp" "$udp_block")
+    # 显式关闭和 SSH 保护优先；探测不是更改管理入口的授权。
+    management=${SSH_CONNECTION:-}
+    management=${management##* }
+    d_tcp=$(omit_ports "$d_tcp" "22,$management")
+    if [ "$detect_warn_procinfo" -gt 0 ]; then echo "警告：有 $detect_warn_procinfo 个监听项未显示进程，未自动纳入。" >&2; fi
     if [ -z "$d_tcp" ] && [ -z "$d_udp" ]; then
         die "--detect 未探测到匹配关键词的服务端口，拒绝生成空限制规则。可用 --scan 查看详情、--keywords 调整关键词，或去掉 --detect 使用内置默认端口"
     fi

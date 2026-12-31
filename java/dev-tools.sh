@@ -135,6 +135,13 @@ if [[ "$mode" == --verify ]]; then
                     grep -Eiq '^[[:space:]]*(OK|UP)[[:space:]]*$'; then
                     echo "Nacos 就绪接口通过"
                 else echo "Nacos 健康接口无法确认"; rc=1; fi ;;
+            jenkins)
+                port=${JENKINS_HTTP_PORT:-8081}
+                [[ "$port" =~ ^[0-9]{1,5}$ ]] && ((10#$port > 0 && 10#$port <= 65535)) || exit 2
+                if curl -q -fsS --noproxy '*' --max-time 8 -D - -o /dev/null "http://$host:$port/login" 2>/dev/null |
+                    grep -Ei '^X-Jenkins:[[:space:]]*[0-9]' >/dev/null; then
+                    echo "Jenkins 登录页通过（端口 $port）"
+                else echo "Jenkins 登录页无法确认（端口 $port）"; rc=1; fi ;;
             jdk|git|gradle|maven|arthas) ;;
             *) echo "尚无业务探针：$app" >&2; rc=1 ;;
         esac

@@ -64,7 +64,7 @@ if [[ $1 == --uninstall ]]; then
     exit 0
 fi
 if [[ "$1" == --serve ]]; then
-    [[ $# == 2 && "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 2
+    [[ ( $# == 2 || ( $# == 3 && "${3:-}" == poll ) ) && "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 2
 else [[ $# == 1 ]] || exit 2; fi
 for tool in socat flock timeout; do
     command -v "$tool" >/dev/null || fail "缺少 $tool"
@@ -132,8 +132,11 @@ trap 'exit 130' HUP TERM INT
 cd "$sock"
 # 短探测结束前到达的第二条连接会排队；每次只有一条流可访问桌面。
 # 由进程锁判断会话是否存活，不依赖不同发行版的 x11vnc 回调行为。
+# 优先按桌面变化采集，缺少扩展时由程序自行降级；兼容模式使用全屏轮询。
+vnc_args="flock -w 5 viewer.lock timeout 12h x11vnc -norc -inetd -q -once -noclipboard -wait 20 -defer 15"
+if [[ "${3:-auto}" == poll ]]; then vnc_args="$vnc_args -noxdamage"; fi
 socat -T 1800 'UNIX-LISTEN:stream,mode=0600,fork,max-children=2' \
-    'EXEC:flock -w 5 viewer.lock timeout 12h x11vnc -norc -inetd -q -once -noclipboard -noxdamage' &
+    "EXEC:$vnc_args" &
 listener=$!
 deadline=$((SECONDS + 60))
 idle=-1

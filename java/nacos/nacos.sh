@@ -46,6 +46,10 @@ fi
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ "${1:-}" = --bind-dev ]; then
+    shift
+    exec bash "$SCRIPT_DIR/bin/instance.sh" --bind-dev "$@"
+fi
 INSTALL_SCRIPT="$SCRIPT_DIR/bin/install.sh"
 
 if [ ! -f "$INSTALL_SCRIPT" ]; then
