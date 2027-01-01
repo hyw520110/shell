@@ -2444,6 +2444,1433 @@ CATEGORIES=("缓存垃圾" "开发缓存" "系统垃圾" "存储整理" "深度�
 # 每个分类的风险提示 (显示在分类名后, 便于判断是否可直接勾选)
 CATEGORY_HINTS=("可随时重建" "可随时重建" "可随时重建" "删除前请确认" "需重装或重建" "删除后不可恢复")
 
+# ============================================================================
+# 配置驱动清理引擎
+# ----------------------------------------------------------------------------
+# 新增一条清理规则或一个菜单项，只需在下方 CLEAN_CONFIG_JSON 追加配置，
+# 不必编写新的 shell 函数；整个脚本仍是一个文件，拷贝即可在其他主机运行。
+#
+# 规则级字段：
+#   id                规则唯一标识，菜单通过 id 引用
+#   name              规则显示名
+#   path              目标路径，支持 ~ 与 $HOME 展开；必须是绝对路径
+#   action            purge_children | delete_self | match_files | purge_named_children
+#   confirm           删除前是否询问（批量模式下由整体确认代替）
+#   older_than_days   仅处理 N 天前的文件（按 mtime）
+#   age_env           可用环境变量覆盖 older_than_days（保留旧版可配置能力）
+#   max_depth         match_files / purge_named_children 的搜索深度
+#   children          purge_named_children 要删除的子目录名白名单
+#   privilege         required | auto | never
+#                       required 固定需要管理员权限
+#                       auto     扫描时探测可写性，不可写才提权（默认）
+#                       never    不提权，失败仅提示
+#   files[]           match_files 的文件筛选，prefix/suffix 为正则，逐条可配 confirm 与天数
+# ============================================================================
+read -r -d '' CLEAN_CONFIG_JSON <<'CLEAN_CONFIG_JSON_EOF' || true
+{
+  "version": 1,
+  "defaults": { "confirm": true, "older_than_days": 0, "privilege": "auto", "max_depth": 1 },
+  "menus": [
+    {
+      "id": "old-installers-mac",
+      "num": 16,
+      "title": "清理旧安装包",
+      "category": "存储整理",
+      "platforms": ["macos"],
+      "default_checked": true,
+      "rules": ["old-installers-downloads", "old-installers-desktop"]
+    },
+    {
+      "id": "old-installers-linux",
+      "num": 19,
+      "title": "清理旧安装包",
+      "category": "存储整理",
+      "platforms": ["linux"],
+      "default_checked": true,
+      "rules": ["old-installers-downloads", "old-installers-desktop"]
+    },
+    {
+      "id": "misc-app-cache",
+      "num": 12,
+      "title": "清理其他常用软件缓存",
+      "category": "缓存垃圾",
+      "platforms": ["macos"],
+      "default_checked": true,
+      "rules": ["misc-electron-runtime"]
+    },
+    {
+      "id": "build-tool-cache",
+      "num": 6,
+      "title": "清理构建工具缓存",
+      "category": "开发缓存",
+      "platforms": ["macos"],
+      "default_checked": true,
+      "rules": [
+        "build-gradle-caches", "build-gradle-dists",
+        "build-cargo-cache", "build-cargo-src",
+        "build-go-build", "build-go-modcache",
+        "build-nuget", "build-composer-mac", "build-composer",
+        "build-bazel-mac", "build-bazel",
+        "build-yarn-cache", "build-bun"
+      ],
+      "hooks": ["cleanup_maven_repo", "cleanup_pnpm_store_full"]
+    },
+    {
+      "id": "office-im-cache",
+      "num": 11,
+      "title": "清理办公与通讯缓存",
+      "category": "缓存垃圾",
+      "platforms": ["macos"],
+      "default_checked": true,
+      "rules": [
+        "office-wps-cache", "office-wps-fonts", "office-wps-addons",
+        "office-ms-filecache", "office-ms-temp",
+        "office-electron-xmind", "office-electron-notion", "office-electron-obsidian",
+        "office-autoupdater-xmind", "office-autoupdater-notion", "office-autoupdater-obsidian",
+        "cache-tenant-xinWeChat", "cache-tenant-qq", "cache-tenant-DingTalkMac",
+        "cache-tenant-feishu", "cache-tenant-WeWorkMac", "cache-tenant-Telegram",
+        "cache-tenant-WhatsApp", "cache-tenant-Discord", "cache-tenant-slackmacgap",
+        "cache-tenant-teams2", "cache-tenant-line",
+        "im-lib-cache", "im-electron-runtime"
+      ],
+      "hooks": ["cleanup_wechat_cache"]
+    },
+    {
+      "id": "dev-cache",
+      "num": 5,
+      "title": "清理开发环境缓存",
+      "category": "开发缓存",
+      "platforms": ["macos"],
+      "default_checked": true,
+      "rules": [
+        "dev-brew", "dev-npm", "dev-pnpm", "dev-yarn", "dev-pip", "dev-uv",
+        "dev-dot-cache"
+      ],
+      "hooks": ["cleanup_npx_cache"]
+    },
+    {
+      "id": "ide-cache",
+      "num": 1,
+      "title": "清理 IDE 缓存",
+      "category": "开发缓存",
+      "platforms": ["macos"],
+      "default_checked": true,
+      "rules": [
+        "ide-electron-runtime",
+        "ide-jetbrains-caches", "ide-jetbrains-support", "ide-jetbrains-logs",
+        "ide-androidstudio-cache", "ide-androidstudio-support",
+        "ide-sublime-cache", "ide-eclipse-p2"
+      ]
+    },
+    {
+      "id": "browser-cache",
+      "num": 9,
+      "title": "清理浏览器缓存",
+      "category": "缓存垃圾",
+      "platforms": ["macos"],
+      "default_checked": true,
+      "rules": [
+        "browser-chromium-root", "browser-chromium-profile",
+        "browser-chromium-sw-storage", "browser-chromium-sw-script",
+        "browser-firefox-cache", "browser-firefox-startup",
+        "browser-safari-caches"
+      ],
+      "hooks": ["cleanup_chrome_code_sign_clones"],
+      "size_hooks": ["chrome_clone_size_kb"]
+    },
+    {
+      "id": "app-container-cache",
+      "num": 2,
+      "title": "清理应用缓存与容器",
+      "category": "缓存垃圾",
+      "platforms": ["macos"],
+      "default_checked": true,
+      "rules": ["container-caches", "container-cachedb", "wallpaper-cache"],
+      "hooks": ["cleanup_user_cache_menu", "cleanup_mail_quicklook"],
+      "size_hooks": ["user_cache_size_kb"]
+    },
+    {
+      "id": "logs-diagnostics",
+      "num": 3,
+      "title": "清理日志与诊断",
+      "category": "系统垃圾",
+      "platforms": ["macos"],
+      "default_checked": true,
+      "rules": ["diag-db", "audit-logs", "diagnostic-reports"],
+      "hooks": ["cleanup_all_logs_states_macos", "cleanup_system_var_logs"]
+    },
+    {
+      "id": "temp-residue",
+      "num": 4,
+      "title": "清理系统临时与部署残留",
+      "category": "系统垃圾",
+      "platforms": ["macos"],
+      "default_checked": true,
+      "rules": ["software-update-cache", "var-folders-old"],
+      "hooks": ["cleanup_temp_menu", "cleanup_opt_tmp", "cleanup_zsh_compdump_dups"]
+    },
+    {
+      "id": "go-installed-tools",
+      "num": 28,
+      "title": "删除 Go 已安装工具（不是缓存）",
+      "category": "存储整理",
+      "platforms": ["macos"],
+      "default_checked": false,
+      "rules": ["build-go-bin"]
+    },
+    {
+      "id": "vm-image-storage",
+      "num": 29,
+      "title": "删除虚拟机镜像（可能包含用户数据）",
+      "category": "存储整理",
+      "platforms": ["macos"],
+      "default_checked": false,
+      "rules": ["dev-vm-images", "dev-vm-images-agent"]
+    }
+  ],
+  "rules": [
+    {
+      "id": "old-installers-downloads",
+      "name": "下载目录旧安装包",
+      "path": "~/Downloads",
+      "action": "match_files",
+      "privilege": "never",
+      "max_depth": 2,
+      "files": [
+        { "prefix": "^", "suffix": "\\.(dmg|pkg|mpkg)$", "confirm": false, "older_than_days": 30, "age_env": "OLD_INSTALLER_DAYS" }
+      ]
+    },
+    {
+      "id": "old-installers-desktop",
+      "name": "桌面旧安装包",
+      "path": "~/Desktop",
+      "action": "match_files",
+      "privilege": "never",
+      "max_depth": 2,
+      "files": [
+        { "prefix": "^", "suffix": "\\.(dmg|pkg|mpkg)$", "confirm": false, "older_than_days": 30, "age_env": "OLD_INSTALLER_DAYS" }
+      ]
+    },
+    {
+      "id": "misc-electron-runtime",
+      "name": "其他软件运行时缓存",
+      "path": "~/Library/Application Support",
+      "action": "purge_named_children",
+      "privilege": "never",
+      "confirm": false,
+      "max_depth": 2,
+      "children": ["Cache", "CachedData", "CachedExtensions", "CachedExtensionVSIXs", "Code Cache", "GPUCache", "DawnGraphiteCache", "DawnWebGPUCache", "GrShaderCache", "GraphiteDawnCache", "ShaderCache", "logs", "Crashpad"],
+      "parent_allow": ["Xmind", "Notion", "Obsidian", "Devin", "Sogou", "com.baidu.BaiduNetdisk-mac", "io.github.clash-verge-rev.clash-verge-rev", "com.metacubex.ClashX.meta", "Surge", "Tailscale", "Steam", "Epic Games", "com.epicgames.EpicGamesLauncher"]
+    },
+    { "id": "build-gradle-caches", "name": "Gradle 缓存", "path": "~/.gradle/caches", "action": "purge_children", "privilege": "never", "confirm": false },
+    { "id": "build-gradle-dists", "name": "Gradle 发行包缓存", "path": "~/.gradle/wrapper/dists", "action": "purge_children", "privilege": "never", "confirm": false },
+    { "id": "build-cargo-cache", "name": "Cargo 下载缓存", "path": "~/.cargo/registry/cache", "action": "purge_children", "privilege": "never", "confirm": false },
+    { "id": "build-cargo-src", "name": "Cargo 解包源码", "path": "~/.cargo/registry/src", "action": "purge_children", "privilege": "never", "confirm": false },
+    {
+      "id": "build-go-build",
+      "name": "Go 编译缓存",
+      "action": "run_command",
+      "privilege": "never",
+      "confirm": false,
+      "command": "go clean -cache",
+      "size_command": "du -sk ~/.cache/go-build"
+    },
+    {
+      "id": "build-go-modcache",
+      "name": "Go 模块缓存",
+      "action": "run_command",
+      "privilege": "never",
+      "confirm": false,
+      "command": "go clean -modcache",
+      "size_command": "du -sk ~/go/pkg"
+    },
+    { "id": "build-go-bin", "name": "Go 已安装二进制", "path": "~/go/bin", "action": "purge_children", "privilege": "never", "confirm": false },
+    { "id": "build-nuget", "name": "NuGet 包缓存", "path": "~/.nuget/packages", "action": "purge_children", "privilege": "never", "confirm": false },
+    { "id": "build-composer-mac", "name": "Composer 缓存", "path": "~/Library/Caches/composer", "action": "purge_children", "privilege": "never", "confirm": false },
+    { "id": "build-composer", "name": "Composer 缓存", "path": "~/.composer/cache", "action": "purge_children", "privilege": "never", "confirm": false },
+    { "id": "build-bazel-mac", "name": "Bazel 缓存", "path": "~/Library/Caches/bazel", "action": "purge_children", "privilege": "never", "confirm": false },
+    { "id": "build-bazel", "name": "Bazel 缓存", "path": "~/.cache/bazel", "action": "purge_children", "privilege": "never", "confirm": false },
+    { "id": "build-yarn-cache", "name": "Yarn 缓存", "path": "~/.cache/yarn", "action": "purge_children", "privilege": "never", "confirm": false },
+    { "id": "build-bun", "name": "Bun 安装缓存", "path": "~/.bun/install/cache", "action": "purge_children", "privilege": "never", "confirm": false },
+    { "id": "office-wps-cache", "name": "WPS 运行缓存", "path": "~/Library/Containers/com.kingsoft.wpsoffice.mac/Data/.kingsoft/office6/cache", "action": "purge_children", "privilege": "never", "confirm": false },
+    { "id": "office-wps-fonts", "name": "WPS 云字体缓存", "path": "~/Library/Containers/com.kingsoft.wpsoffice.mac/Data/.kingsoft/office6/data/fonts", "action": "purge_children", "privilege": "never", "confirm": true },
+    { "id": "office-wps-addons", "name": "WPS 插件包缓存", "path": "~/Library/Containers/com.kingsoft.wpsoffice.mac/Data/.kingsoft/wps/addons/pool", "action": "purge_children", "privilege": "never", "confirm": true },
+    { "id": "office-ms-filecache", "name": "Office 文件缓存", "path": "~/Library/Group Containers/UBF8T346G9.Office/OfficeFileCache", "action": "purge_children", "privilege": "never", "confirm": false },
+    { "id": "office-ms-temp", "name": "Office 协作临时文件", "path": "~/Library/Group Containers/UBF8T346G9.Office/Meeting Temp", "action": "purge_children", "privilege": "never", "confirm": false },
+    {
+      "id": "office-electron-xmind", "name": "Xmind Electron 缓存",
+      "path": "~/Library/Application Support/Xmind/Electron v3",
+      "action": "purge_named_children", "privilege": "never", "confirm": false, "max_depth": 1,
+      "children": ["Cache", "CachedData", "Code Cache", "GPUCache", "DawnGraphiteCache", "DawnWebGPUCache", "GrShaderCache", "GraphiteDawnCache", "ShaderCache", "Crashpad", "logs", "Logs"]
+    },
+    {
+      "id": "office-electron-notion", "name": "Notion Electron 缓存",
+      "path": "~/Library/Application Support/Notion",
+      "action": "purge_named_children", "privilege": "never", "confirm": false, "max_depth": 1,
+      "children": ["Cache", "CachedData", "Code Cache", "GPUCache", "DawnGraphiteCache", "DawnWebGPUCache", "GrShaderCache", "GraphiteDawnCache", "ShaderCache", "Crashpad", "logs", "Logs"]
+    },
+    {
+      "id": "office-electron-obsidian", "name": "Obsidian Electron 缓存",
+      "path": "~/Library/Application Support/obsidian",
+      "action": "purge_named_children", "privilege": "never", "confirm": false, "max_depth": 1,
+      "children": ["Cache", "CachedData", "Code Cache", "GPUCache", "DawnGraphiteCache", "DawnWebGPUCache", "GrShaderCache", "GraphiteDawnCache", "ShaderCache", "Crashpad", "logs", "Logs"]
+    },
+    { "id": "office-autoupdater-xmind", "name": "Xmind 自动更新包", "path": "~/Library/Application Support/Xmind/Electron v3", "action": "purge_named_children", "privilege": "never", "confirm": false, "max_depth": 2, "children": ["auto-updater"] },
+    { "id": "office-autoupdater-notion", "name": "Notion 自动更新包", "path": "~/Library/Application Support/Notion", "action": "purge_named_children", "privilege": "never", "confirm": false, "max_depth": 2, "children": ["auto-updater"] },
+    { "id": "office-autoupdater-obsidian", "name": "Obsidian 自动更新包", "path": "~/Library/Application Support/obsidian", "action": "purge_named_children", "privilege": "never", "confirm": false, "max_depth": 2, "children": ["auto-updater"] },
+    { "id": "cache-tenant-xinWeChat", "name": "微信容器缓存", "path": "~/Library/Containers/com.tencent.xinWeChat/Data/Library/Caches", "action": "purge_children", "privilege": "never", "confirm": false },
+    { "id": "cache-tenant-qq", "name": "QQ 容器缓存", "path": "~/Library/Containers/com.tencent.qq/Data/Library/Caches", "action": "purge_children", "privilege": "never", "confirm": false },
+    { "id": "cache-tenant-DingTalkMac", "name": "钉钉容器缓存", "path": "~/Library/Containers/com.alibaba.DingTalkMac/Data/Library/Caches", "action": "purge_children", "privilege": "never", "confirm": false },
+    { "id": "cache-tenant-feishu", "name": "飞书容器缓存", "path": "~/Library/Containers/com.bytedance.feishu/Data/Library/Caches", "action": "purge_children", "privilege": "never", "confirm": false },
+    { "id": "cache-tenant-WeWorkMac", "name": "企业微信容器缓存", "path": "~/Library/Containers/com.tencent.WeWorkMac/Data/Library/Caches", "action": "purge_children", "privilege": "never", "confirm": false },
+    { "id": "cache-tenant-Telegram", "name": "Telegram 容器缓存", "path": "~/Library/Containers/ru.keepcoder.Telegram/Data/Library/Caches", "action": "purge_children", "privilege": "never", "confirm": false },
+    { "id": "cache-tenant-WhatsApp", "name": "WhatsApp 容器缓存", "path": "~/Library/Containers/net.whatsapp.WhatsApp/Data/Library/Caches", "action": "purge_children", "privilege": "never", "confirm": false },
+    { "id": "cache-tenant-Discord", "name": "Discord 容器缓存", "path": "~/Library/Containers/com.hnc.Discord/Data/Library/Caches", "action": "purge_children", "privilege": "never", "confirm": false },
+    { "id": "cache-tenant-slackmacgap", "name": "Slack 容器缓存", "path": "~/Library/Containers/com.tinyspeck.slackmacgap/Data/Library/Caches", "action": "purge_children", "privilege": "never", "confirm": false },
+    { "id": "cache-tenant-teams2", "name": "Microsoft Teams 容器缓存", "path": "~/Library/Containers/com.microsoft.teams2/Data/Library/Caches", "action": "purge_children", "privilege": "never", "confirm": false },
+    { "id": "cache-tenant-line", "name": "LINE 容器缓存", "path": "~/Library/Containers/jp.naver.line.mac/Data/Library/Caches", "action": "purge_children", "privilege": "never", "confirm": false },
+    {
+      "id": "im-lib-cache", "name": "通讯软件 Library 缓存",
+      "path": "~/Library/Caches",
+      "action": "purge_named_children", "privilege": "never", "confirm": false, "max_depth": 1,
+      "children": ["com.tencent.xinWeChat", "com.tencent.qq", "com.alibaba.DingTalkMac", "com.bytedance.feishu", "com.tencent.WeWorkMac", "ru.keepcoder.Telegram", "net.whatsapp.WhatsApp", "com.hnc.Discord", "com.tinyspeck.slackmacgap", "com.microsoft.teams2", "jp.naver.line.mac"]
+    },
+    {
+      "id": "im-electron-runtime", "name": "通讯软件运行时缓存",
+      "path": "~/Library/Application Support",
+      "action": "purge_named_children", "privilege": "never", "confirm": false, "max_depth": 2,
+      "children": ["Cache", "CachedData", "CachedExtensions", "CachedExtensionVSIXs", "Code Cache", "GPUCache", "DawnGraphiteCache", "DawnWebGPUCache", "GrShaderCache", "GraphiteDawnCache", "ShaderCache", "logs", "Crashpad"],
+      "parent_allow": ["DingTalkMac", "Feishu", "Lark", "com.tencent.WeWorkMac", "Discord", "discord", "Slack", "Microsoft Teams", "com.tencent.meeting"]
+    },
+    { "id": "dev-brew", "name": "Homebrew 清理", "action": "run_command", "privilege": "never", "confirm": false, "command": "brew cleanup --prune=all -s", "size_command": "du -sk ~/Library/Caches/Homebrew" },
+    { "id": "dev-npm", "name": "NPM 缓存", "action": "run_command", "privilege": "never", "confirm": false, "command": "npm cache clean --force", "size_command": "du -sk ~/.npm" },
+    { "id": "dev-pnpm", "name": "PNPM 孤儿包", "action": "run_command", "privilege": "never", "confirm": false, "command": "pnpm store prune", "size_command": "du -sk ~/Library/pnpm/store" },
+    { "id": "dev-yarn", "name": "Yarn 缓存", "action": "run_command", "privilege": "never", "confirm": false, "command": "yarn cache clean", "size_command": "du -sk ~/Library/Caches/Yarn" },
+    { "id": "dev-pip", "name": "pip 缓存", "action": "run_command", "privilege": "never", "confirm": false, "command": "pip3 cache purge", "size_command": "du -sk ~/Library/Caches/pip" },
+    { "id": "dev-uv", "name": "uv 缓存", "action": "run_command", "privilege": "never", "confirm": false, "command": "uv cache clean", "size_command": "du -sk ~/.cache/uv" },
+    {
+      "id": "dev-dot-cache", "name": "开发工具缓存 ~/.cache",
+      "path": "~/.cache",
+      "action": "purge_named_children", "privilege": "auto", "confirm": false, "max_depth": 1,
+      "children": ["codex-runtimes", "puppeteer", "chrome-devtools-mcp", "node", "opencode", "vscode-ripgrep", "netscan"]
+    },
+    { "id": "dev-vm-images", "name": "虚拟机镜像", "path": "~/Library/Application Support", "action": "find_pattern", "privilege": "never", "confirm": false, "pattern": "*/vm/images", "match_type": "dir" },
+    { "id": "dev-vm-images-agent", "name": "AI Agent 虚拟机镜像", "path": "~/Library/Application Support", "action": "find_pattern", "privilege": "never", "confirm": false, "pattern": "*/ModularData/ai-agent/vm/images", "match_type": "dir" },
+    {
+      "id": "ide-electron-runtime", "name": "IDE 运行时缓存",
+      "path": "~/Library/Application Support",
+      "action": "purge_named_children", "privilege": "never", "confirm": false, "max_depth": 2,
+      "children": ["Cache", "CachedData", "CachedExtensions", "CachedExtensionVSIXs", "Code Cache", "GPUCache", "DawnGraphiteCache", "DawnWebGPUCache", "GrShaderCache", "GraphiteDawnCache", "ShaderCache", "logs", "Crashpad"],
+      "parent_allow": ["TRAE SOLO CN", "Trae CN", "Code", "Code - Insiders", "Windsurf", "Cursor", "VSCodium"]
+    },
+    { "id": "ide-jetbrains-caches", "name": "JetBrains 缓存", "path": "~/Library/Caches/JetBrains", "action": "purge_named_children", "privilege": "never", "confirm": false, "max_depth": 2, "children": ["caches", "index", "log", "logs", "tmp", "compile-server", "system"] },
+    { "id": "ide-jetbrains-support", "name": "JetBrains 支持目录缓存", "path": "~/Library/Application Support/JetBrains", "action": "purge_named_children", "privilege": "never", "confirm": false, "max_depth": 2, "children": ["caches", "index", "log", "logs", "tmp", "compile-server", "system"] },
+    { "id": "ide-jetbrains-logs", "name": "JetBrains 日志", "path": "~/Library/Logs/JetBrains", "action": "purge_children", "privilege": "never", "confirm": false },
+    { "id": "ide-androidstudio-cache", "name": "Android Studio 缓存", "path": "~/Library/Caches/Google", "action": "find_pattern", "privilege": "never", "confirm": false, "pattern": "AndroidStudio*", "match_type": "dir" },
+    { "id": "ide-androidstudio-support", "name": "Android Studio 支持目录缓存", "path": "~/Library/Application Support/Google", "action": "find_pattern", "privilege": "never", "confirm": false, "pattern": "AndroidStudio*/caches", "match_type": "dir" },
+    { "id": "ide-sublime-cache", "name": "Sublime Text 缓存", "path": "~/Library/Caches", "action": "find_pattern", "privilege": "never", "confirm": false, "pattern": "com.sublimetext.*", "match_type": "dir" },
+    { "id": "ide-eclipse-p2", "name": "Eclipse P2 插件池", "path": "~/.p2", "action": "purge_children", "privilege": "never", "confirm": true },
+    {
+      "id": "browser-chromium-root", "name": "Chromium 系浏览器根缓存",
+      "action": "purge_named_children", "privilege": "never", "confirm": false, "max_depth": 1,
+      "children": ["component_crx_cache", "extensions_crx_cache", "optimization_guide_model_store", "screen_ai", "WasmTtsEngine", "ShaderCache", "GrShaderCache", "GraphiteDawnCache", "DawnGraphiteCache", "DawnWebGPUCache"],
+      "roots": [
+        "~/Library/Application Support/Google/Chrome",
+        "~/Library/Application Support/Microsoft Edge",
+        "~/Library/Application Support/BraveSoftware/Brave-Browser",
+        "~/Library/Application Support/Arc/User Data",
+        "~/Library/Application Support/Vivaldi",
+        "~/Library/Application Support/Chromium",
+        "~/Library/Application Support/com.operasoftware.Opera",
+        "~/.bb-browser/browser/user-data",
+        "~/.bb-browser/clean-profile",
+        "~/.bb-browser/chrome-data",
+        "~/.bb-browser/dingtalk-profile"
+      ]
+    },
+    {
+      "id": "browser-chromium-profile", "name": "Chromium 系浏览器 Profile 缓存",
+      "action": "purge_named_children", "privilege": "never", "confirm": false, "max_depth": 2,
+      "children": ["Cache", "Code Cache", "GPUCache", "Media Cache", "DawnGraphiteCache", "DawnWebGPUCache", "GrShaderCache", "ShaderCache"],
+      "roots": [
+        "~/Library/Application Support/Google/Chrome",
+        "~/Library/Application Support/Microsoft Edge",
+        "~/Library/Application Support/BraveSoftware/Brave-Browser",
+        "~/Library/Application Support/Arc/User Data",
+        "~/Library/Application Support/Vivaldi",
+        "~/Library/Application Support/Chromium",
+        "~/Library/Application Support/com.operasoftware.Opera",
+        "~/.bb-browser/browser/user-data",
+        "~/.bb-browser/clean-profile",
+        "~/.bb-browser/chrome-data",
+        "~/.bb-browser/dingtalk-profile"
+      ]
+    },
+    {
+      "id": "browser-chromium-sw-storage", "name": "Chromium 系 Service Worker 缓存",
+      "action": "find_pattern", "privilege": "never", "confirm": false,
+      "pattern": "*/Service Worker/CacheStorage", "match_type": "dir",
+      "roots": [
+        "~/Library/Application Support/Google/Chrome",
+        "~/Library/Application Support/Microsoft Edge",
+        "~/Library/Application Support/BraveSoftware/Brave-Browser",
+        "~/Library/Application Support/Arc/User Data",
+        "~/Library/Application Support/Vivaldi",
+        "~/Library/Application Support/Chromium",
+        "~/Library/Application Support/com.operasoftware.Opera",
+        "~/.bb-browser/browser/user-data",
+        "~/.bb-browser/clean-profile",
+        "~/.bb-browser/chrome-data",
+        "~/.bb-browser/dingtalk-profile"
+      ]
+    },
+    {
+      "id": "browser-chromium-sw-script", "name": "Chromium 系 Service Worker 脚本缓存",
+      "action": "find_pattern", "privilege": "never", "confirm": false,
+      "pattern": "*/Service Worker/ScriptCache", "match_type": "dir",
+      "roots": [
+        "~/Library/Application Support/Google/Chrome",
+        "~/Library/Application Support/Microsoft Edge",
+        "~/Library/Application Support/BraveSoftware/Brave-Browser",
+        "~/Library/Application Support/Arc/User Data",
+        "~/Library/Application Support/Vivaldi",
+        "~/Library/Application Support/Chromium",
+        "~/Library/Application Support/com.operasoftware.Opera",
+        "~/.bb-browser/browser/user-data",
+        "~/.bb-browser/clean-profile",
+        "~/.bb-browser/chrome-data",
+        "~/.bb-browser/dingtalk-profile"
+      ]
+    },
+    { "id": "browser-firefox-cache", "name": "Firefox 缓存", "path": "~/Library/Caches/Firefox/Profiles", "action": "find_pattern", "privilege": "never", "confirm": false, "pattern": "*/cache2", "match_type": "dir" },
+    {
+      "id": "browser-firefox-startup", "name": "Firefox 启动缓存",
+      "action": "find_pattern", "privilege": "never", "confirm": false,
+      "pattern": "*/startupCache", "match_type": "dir",
+      "roots": [
+        "~/Library/Caches/Firefox/Profiles",
+        "~/Library/Application Support/Firefox/Profiles"
+      ]
+    },
+    {
+      "id": "browser-safari-caches", "name": "Safari / WebKit 缓存",
+      "action": "purge_children", "privilege": "never", "confirm": false,
+      "roots": [
+        "~/Library/Caches/com.apple.Safari",
+        "~/Library/Containers/com.apple.Safari/Data/Library/Caches",
+        "~/Library/Containers/com.apple.Safari/Data/Library/Caches/com.apple.Safari",
+        "~/Library/Caches/com.apple.Safari.SafeBrowsing",
+        "~/Library/Caches/com.apple.WebKit.Networking",
+        "~/Library/Caches/com.apple.WebKit.WebContent"
+      ]
+    },
+    { "id": "container-caches", "name": "应用容器缓存目录", "path": "~/Library/Containers", "action": "find_pattern", "privilege": "never", "confirm": false, "pattern": "*/Caches", "match_type": "dir" },
+    { "id": "container-cachedb", "name": "应用容器 Cache.db", "path": "~/Library/Containers", "action": "find_pattern", "privilege": "never", "confirm": false, "pattern": "*/Cache.db", "match_type": "file" },
+    { "id": "wallpaper-cache", "name": "壁纸缓存", "path": "~/Library/Application Support/com.apple.wallpaper", "action": "purge_children", "privilege": "never", "confirm": true },
+    { "id": "diag-db", "name": "系统诊断数据库", "path": "/private/var/db/diagnostics", "action": "purge_children", "privilege": "required", "confirm": true },
+    { "id": "audit-logs", "name": "系统审计日志", "path": "/private/var/audit", "action": "match_files", "privilege": "required", "confirm": true, "max_depth": 1, "files": [{ "prefix": "^[0-9]", "suffix": "[0-9]$", "confirm": true, "older_than_days": 0 }] },
+    { "id": "diagnostic-reports", "name": "系统诊断报告", "path": "/Library/Logs/DiagnosticReports", "action": "purge_children", "privilege": "auto", "confirm": true },
+    { "id": "software-update-cache", "name": "系统软件更新缓存", "path": "/Library/Caches/com.apple.SoftwareUpdate", "action": "purge_children", "privilege": "required", "confirm": true },
+    { "id": "var-folders-old", "name": "系统临时目录过期文件", "path": "/private/var/folders", "action": "match_files", "privilege": "required", "confirm": true, "max_depth": 20, "files": [{ "prefix": ".*", "suffix": ".*", "confirm": true, "older_than_days": 7 }] }
+  ]
+}
+CLEAN_CONFIG_JSON_EOF
+
+# 解析后的配置行（保留原始 TSV，查询时按字段解析，Bash 3.2 无关联数组）
+CFG_MENU_ROWS=()
+CFG_MENU_HOOK_ROWS=()
+CFG_MENU_SIZEHOOK_ROWS=()
+CFG_RULE_ROWS=()
+CFG_FILE_ROWS=()
+CFG_LOADED=0
+
+# 允许的动作白名单：任何不在其中的 action 都会被拒绝，避免配置写错导致误删
+cfg_action_allowed() {
+    case "$1" in
+        purge_children|delete_self|match_files|purge_named_children|run_command|find_pattern) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# 解析内嵌 JSON 为 TSV：优先 jq，其次 python3；两者都缺时显式失败
+config_parse_to_tsv() {
+    local tmp rc=1
+    tmp=$(mktemp "${TMPDIR:-/tmp}/disk_clean_cfg.XXXXXX") || return 1
+    printf '%s\n' "$CLEAN_CONFIG_JSON" > "$tmp"
+    if command -v jq >/dev/null 2>&1; then
+        # 注意：不用 @tsv，它会转义反斜杠，把正则里的 \. 变成 \\.
+        jq -r '
+          ((.menus // [])[] | ["M", (.num|tostring), .id, (.title // ""), (.category // ""),
+              ((if .default_checked == null then true else .default_checked end)|tostring),
+              (((.platforms // ["both"])|join(","))),
+              (((.rules // [])|join(","))), (((.hooks // [])|join(","))),
+              (((.size_hooks // [])|join(",")))] | join("\t")),
+          ((.rules // [])[] | ["R", .id, (.name // ""), (.path // ""), (.action // ""),
+              ((if .confirm == null then true else .confirm end)|tostring),
+              (((.older_than_days // 0))|tostring),
+              (.privilege // "auto"), (((.max_depth // 1))|tostring), (.age_env // ""),
+              (((.children // [])|join(","))), (((.parent_allow // [])|join(","))),
+              (((.skip_if_running // [])|join(","))), (.command // ""),
+              (.check_command // ""), (.size_command // ""),
+              (.pattern // ""), (.match_type // "dir"),
+              (((.roots // [])|join(",")))] | join("\t")),
+          (((.rules // [])[] | .id as $rid | (.files // [])[] |
+              ["F", $rid, (.prefix // "^"), (.suffix // ""),
+               ((if .confirm == null then true else .confirm end)|tostring),
+               (((.older_than_days // 0))|tostring), (.age_env // "")] | join("\t")))
+        ' "$tmp" 2>/dev/null && rc=0
+    fi
+    if [[ $rc -ne 0 ]] && command -v python3 >/dev/null 2>&1; then
+        python3 - "$tmp" <<'CLEAN_CFG_PY' && rc=0
+import json, sys
+try:
+    with open(sys.argv[1], encoding='utf-8') as fh:
+        data = json.load(fh)
+except Exception:
+    sys.exit(1)
+
+def join(value):
+    return ",".join(str(x) for x in value) if isinstance(value, list) else ""
+
+def low(value, default):
+    return "true" if value is None and default else ("false" if value is False else "true")
+
+for m in data.get("menus", []):
+    print("\t".join(["M", str(m.get("num", "")), str(m.get("id", "")),
+                     str(m.get("title", "")), str(m.get("category", "")),
+                     low(m.get("default_checked"), True),
+                     join(m.get("platforms", ["both"])), join(m.get("rules", [])),
+                     join(m.get("hooks", [])), join(m.get("size_hooks", []))]))
+for r in data.get("rules", []):
+    print("\t".join(["R", str(r.get("id", "")), str(r.get("name", "")),
+                     str(r.get("path", "")), str(r.get("action", "")),
+                     low(r.get("confirm"), True), str(r.get("older_than_days", 0)),
+                     str(r.get("privilege", "auto")), str(r.get("max_depth", 1)),
+                     str(r.get("age_env", "")), join(r.get("children", [])),
+                     join(r.get("parent_allow", [])), join(r.get("skip_if_running", [])),
+                     str(r.get("command", "")), str(r.get("check_command", "")),
+                     str(r.get("size_command", "")), str(r.get("pattern", "")),
+                     str(r.get("match_type", "dir")), join(r.get("roots", []))]))
+    for f in r.get("files", []):
+        print("\t".join(["F", str(r.get("id", "")), str(f.get("prefix", "^")),
+                         str(f.get("suffix", "")), low(f.get("confirm"), True),
+                         str(f.get("older_than_days", 0)), str(f.get("age_env", ""))]))
+CLEAN_CFG_PY
+    fi
+    rm -f -- "$tmp"
+    return $rc
+}
+
+# 按制表符切分一行到全局数组 CFG_FIELDS（保留空字段）
+# 不能用 IFS=$'\t' read：read 会把连续制表符折叠成一个分隔符，
+# 使得空字段（如 run_command 没有 path）之后的所有字段整体前移
+cfg_split_tsv() {
+    CFG_FIELDS=()
+    local rest="$1"
+    while :; do
+        CFG_FIELDS+=("${rest%%$'\t'*}")
+        case "$rest" in
+            *$'\t'*) rest="${rest#*$'\t'}" ;;
+            *) break ;;
+        esac
+    done
+}
+
+# 展开 ~ 与 $HOME；不做通配展开，避免配置被 shell 二次解析
+cfg_expand_path() {
+    local p="$1"
+    case "$p" in
+        "~") p="$HOME" ;;
+        "~/"*)
+            # TMPDIR 等路径可能以斜线结尾；仅规范化 HOME，不放宽规则校验。
+            local base="$HOME"
+            while [[ "$base" == */ ]]; do base=${base%/}; done
+            [[ -n "$base" && "$base" == /* ]] || return 1
+            p="$base/${p#\~/}" ;;
+    esac
+    printf '%s\n' "$p"
+}
+
+# 路径安全校验：拒绝空值、相对路径与顶层系统目录，防止变量为空时误删整盘
+cfg_path_safe() {
+    local p="$1"
+    [[ -n "$p" ]] || return 1
+    [[ "$p" == /* ]] || return 1
+    case "$p" in
+        /|/Users|/Volumes|/System|/Library|/Applications|/bin|/sbin|/usr|/etc|/var|/private|/opt|"$HOME") return 1 ;;
+    esac
+    case "$p" in
+        *..*|*/|*//*|*/./*|*/.|/home|/root|/tmp|/dev|/proc|/sys|/run) return 1 ;;
+    esac
+    return 0
+}
+
+# 在扫描和执行时复核目录，防止通过缓存目录的软链接越界。
+cfg_target_safe() {
+    local p="$1"
+    cfg_path_safe "$p" || return 1
+    while [[ "$p" != / && "$p" != "$HOME" && -n "$p" ]]; do
+        [[ ! -L "$p" ]] || return 1
+        p=${p%/*}
+    done
+}
+
+# 加载并校验配置：解析、去重、引用完整性、动作白名单、路径安全
+config_load() {
+    [[ $CFG_LOADED -eq 1 ]] && return 0
+    local tsv line tag num action path rule_id
+    # Bash 3.2 没有关联数组，用换行分隔完整键，避免每条规则启动 grep 子进程。
+    local menu_nums=$'\n' rule_ids=$'\n'
+    tsv=$(config_parse_to_tsv) || {
+        echo -e "${RED}错误: 配置解析失败${NC}：需要 jq 或 python3 其一，请安装后重试 (macOS: brew install jq / Linux: yum install -y jq)" >&2
+        return 1
+    }
+    if [[ -z "$tsv" ]]; then
+        echo -e "${RED}错误: 内嵌配置为空或格式不正确${NC}" >&2
+        return 1
+    fi
+    while IFS= read -r line; do
+        [[ -n "$line" ]] || continue
+        tag="${line%%$'\t'*}"
+        case "$tag" in
+            M) CFG_MENU_ROWS+=("$line") ;;
+            R) CFG_RULE_ROWS+=("$line") ;;
+            F) CFG_FILE_ROWS+=("$line") ;;
+            *) echo -e "${RED}错误: 未知配置行类型: ${tag}${NC}" >&2; return 1 ;;
+        esac
+    done <<< "$tsv"
+
+    # 规则校验：id 唯一、动作白名单、路径安全
+    for line in "${CFG_RULE_ROWS[@]}"; do
+        cfg_split_tsv "$line"
+        rule_id="${CFG_FIELDS[1]}"
+        path="${CFG_FIELDS[3]}"
+        action="${CFG_FIELDS[4]}"
+        [[ -n "$rule_id" ]] || { echo -e "${RED}错误: 规则缺少 id${NC}" >&2; return 1; }
+        if [[ "$rule_ids" == *$'\n'"$rule_id"$'\n'* ]]; then
+            echo -e "${RED}错误: 规则 id 重复: ${rule_id}${NC}" >&2
+            return 1
+        fi
+        rule_ids+="$rule_id"$'\n'
+        cfg_action_allowed "$action" || {
+            echo -e "${RED}错误: 规则 ${rule_id} 的 action 非法: ${action}${NC}" >&2
+            return 1
+        }
+        # roots 中的每个根目录都要做路径安全校验，任一不安全即拒绝整条规则
+        local roots_field="${CFG_FIELDS[18]}" _r
+        # 命令型规则没有目标路径；配置了 roots 的规则由 roots 逐个校验
+        if [[ "$action" != "run_command" && -z "$roots_field" ]]; then
+            cfg_path_safe "$(cfg_expand_path "$path")" || {
+                echo -e "${RED}错误: 规则 ${rule_id} 的路径不安全: ${path}${NC}" >&2
+                return 1
+            }
+        fi
+        # find_pattern 的模式不允许为空、以 / 开头或含 ..，避免逃出根目录
+        if [[ "$action" == "find_pattern" ]]; then
+            local pat="${CFG_FIELDS[16]}"
+            case "$pat" in
+                ""|/*|*..*)
+                    echo -e "${RED}错误: 规则 ${rule_id} 的 pattern 不安全: ${pat}${NC}" >&2
+                    return 1
+                    ;;
+            esac
+        fi
+        # roots 校验：逐个根目录检查路径安全性
+        if [[ -n "$roots_field" ]]; then
+            while IFS= read -r _r; do
+                [[ -n "$_r" ]] || continue
+                cfg_path_safe "$(cfg_expand_path "$_r")" || {
+                    echo -e "${RED}错误: 规则 ${rule_id} 的 roots 路径不安全: ${_r}${NC}" >&2
+                    return 1
+                }
+            done <<< "$(printf '%s' "$roots_field" | tr ',' '\n')"
+        fi
+    done
+
+    # 文件规则校验：前缀/后缀必须显式给出，空字段会让 TSV 解析错位（用 .* 表示不限）
+    for line in "${CFG_FILE_ROWS[@]}"; do
+        cfg_split_tsv "$line"
+        if [[ -z "${CFG_FIELDS[2]}" || -z "${CFG_FIELDS[3]}" ]]; then
+            echo -e "${RED}错误: 规则 ${CFG_FIELDS[1]} 的文件前缀/后缀不能为空（用 .* 表示不限）${NC}" >&2
+            return 1
+        fi
+    done
+
+    # 菜单校验：编号唯一且为数字、引用规则必须存在
+    for line in "${CFG_MENU_ROWS[@]}"; do
+        cfg_split_tsv "$line"
+        num="${CFG_FIELDS[1]}"
+        refs="${CFG_FIELDS[7]}"
+        [[ "$num" =~ ^[0-9]+$ ]] || { echo -e "${RED}错误: 菜单编号非法: ${num}${NC}" >&2; return 1; }
+        [[ "$num" == "0" ]] && { echo -e "${RED}错误: 菜单编号 0 保留给退出${NC}" >&2; return 1; }
+        if [[ "$menu_nums" == *$'\n'"$num"$'\n'* ]]; then
+            echo -e "${RED}错误: 菜单编号重复: ${num}${NC}" >&2
+            return 1
+        fi
+        menu_nums+="$num"$'\n'
+        local -a ref_arr=()
+        local saved_ifs="$IFS"
+        IFS=','
+        read -r -a ref_arr <<< "$refs"
+        IFS="$saved_ifs"
+        local r
+        for r in "${ref_arr[@]}"; do
+            [[ -n "$r" ]] || continue
+            [[ "$rule_ids" == *$'\n'"$r"$'\n'* ]] || {
+                echo -e "${RED}错误: 菜单 ${num} 引用了不存在的规则: ${r}${NC}" >&2
+                return 1
+            }
+        done
+    done
+    CFG_LOADED=1
+    return 0
+}
+
+# 按编号取菜单行
+cfg_menu_row() {
+    local want="$1" line n
+    for line in "${CFG_MENU_ROWS[@]}"; do
+        IFS=$'\t' read -r _ n _ <<< "$line"
+        [[ "$n" == "$want" ]] && { printf '%s\n' "$line"; return 0; }
+    done
+    return 1
+}
+
+# 按 id 加载规则字段到全局变量 R_*
+cfg_rule_load() {
+    local want="$1" line
+    for line in "${CFG_RULE_ROWS[@]}"; do
+        cfg_split_tsv "$line"
+        R_ID="${CFG_FIELDS[1]}"
+        R_NAME="${CFG_FIELDS[2]}"
+        R_PATH="${CFG_FIELDS[3]}"
+        R_ACTION="${CFG_FIELDS[4]}"
+        R_CONFIRM="${CFG_FIELDS[5]}"
+        R_AGE="${CFG_FIELDS[6]}"
+        R_PRIV="${CFG_FIELDS[7]}"
+        R_DEPTH="${CFG_FIELDS[8]}"
+        R_AGE_ENV="${CFG_FIELDS[9]}"
+        R_CHILDREN="${CFG_FIELDS[10]}"
+        R_PARENT_ALLOW="${CFG_FIELDS[11]}"
+        R_SKIP_RUNNING="${CFG_FIELDS[12]}"
+        R_COMMAND="${CFG_FIELDS[13]}"
+        R_CHECK_COMMAND="${CFG_FIELDS[14]}"
+        R_SIZE_COMMAND="${CFG_FIELDS[15]}"
+        R_PATTERN="${CFG_FIELDS[16]}"
+        R_MATCH_TYPE="${CFG_FIELDS[17]:-dir}"
+        R_ROOTS="${CFG_FIELDS[18]}"
+        [[ "$R_ID" == "$want" ]] && return 0
+    done
+    return 1
+}
+
+# 命令型清理的安全校验：只允许常见包管理器/构建工具，且禁止 shell 元字符
+cfg_command_allowed() {
+    local first="$1"
+    first="${first%% *}"
+    first="${first##*/}"
+    case "$first" in
+        brew|npm|pnpm|yarn|pip|pip3|go|cargo|gem|composer|uv|poetry|conda|\
+        apt|apt-get|dnf|yum|pacman|zypper|snap|flatpak|apk|\
+        git|xcodebuild|docker|podman|journalctl|sqlite3|du) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+cfg_command_has_meta() {
+    case "$1" in
+        *';'*|*'|'*|*'&'*|*'>'*|*'<'*|*'$('*|*'`'*|*$'\n'*) return 0 ;;
+    esac
+    return 1
+}
+
+# 应用是否正在运行（用于 skip_if_running，避免清理运行中软件的缓存）
+cfg_app_running() {
+    local name="$1"
+    [[ -n "$name" ]] || return 1
+    pgrep -f "/${name}.app/" >/dev/null 2>&1 && return 0
+    pgrep -x "$name" >/dev/null 2>&1 && return 0
+    return 1
+}
+
+# 取菜单引用的规则 id 列表
+cfg_menu_rule_ids() {
+    local num="$1" line refs
+    line=$(cfg_menu_row "$num") || return 1
+    cfg_split_tsv "$line"
+    refs="${CFG_FIELDS[7]}"
+    printf '%s\n' "$refs" | tr ',' '\n'
+}
+
+# 取规则的文件筛选行
+cfg_rule_files() {
+    local want="$1" line rid
+    for line in "${CFG_FILE_ROWS[@]}"; do
+        IFS=$'\t' read -r _ rid _ <<< "$line"
+        [[ "$rid" == "$want" ]] && printf '%s\n' "$line"
+    done
+    return 0
+}
+
+# 规则的实际天数：age_env 指定的环境变量优先，保留旧版覆盖能力
+cfg_rule_age() {
+    local age="$1" env_name="$2" override=""
+    if [[ -n "$env_name" ]]; then
+        # 间接展开，不用 eval，避免配置内容被二次解析
+        override="${!env_name:-}"
+        [[ "$override" =~ ^[0-9]+$ ]] && age="$override"
+    fi
+    printf '%s\n' "$age"
+}
+
+# 文件筛选：prefix/suffix 为正则，分别匹配文件名开头与结尾
+cfg_file_match() {
+    local base="$1" prefix="$2" suffix="$3"
+    if [[ -n "$prefix" && "$prefix" != "^" ]]; then
+        [[ "$base" =~ $prefix ]] || return 1
+    fi
+    if [[ -n "$suffix" ]]; then
+        [[ "$base" =~ $suffix ]] || return 1
+    fi
+    return 0
+}
+
+# 收集规则命中的文件（NUL 分隔输出）
+cfg_rule_match_files() {
+    local id="$1" f base prefix suffix age file_row depth
+    # 外层已经选定当前根目录，不能在此重新加载规则覆盖它。
+    local path
+    path=$(cfg_expand_path "$R_PATH")
+    [[ -d "$path" ]] || return 0
+    depth="${R_DEPTH:-1}"
+    [[ "$depth" =~ ^[0-9]+$ ]] || depth=1
+    while IFS= read -r -d '' f; do
+        base=$(basename "$f")
+        local matched=0
+        while IFS= read -r file_row; do
+            [[ -n "$file_row" ]] || continue
+            cfg_split_tsv "$file_row"
+            prefix=${CFG_FIELDS[2]}
+            suffix=${CFG_FIELDS[3]}
+            age=$(cfg_rule_age "${CFG_FIELDS[5]}" "${CFG_FIELDS[6]}")
+            [[ "$age" =~ ^[0-9]+$ ]] || continue
+            if cfg_file_match "$base" "$prefix" "$suffix"; then
+                if [[ "$age" -gt 0 ]]; then
+                    find "$f" -maxdepth 0 -mtime +"$age" -print -quit 2>/dev/null | grep -q . || continue
+                fi
+                matched=1
+                break
+            fi
+        done <<< "$(cfg_rule_files "$id")"
+        [[ $matched -eq 1 ]] && printf '%s\0' "$f"
+    done < <(find "$path" -maxdepth "$depth" -type f -print0 2>/dev/null)
+}
+
+# 规则体积估算（KB）
+# find_pattern 的匹配结果：在规则根目录下按 -path 通配匹配
+# -mindepth 1 保证不会命中根目录自身，pattern 已在配置校验阶段拒绝 / 开头与 ..
+cfg_rule_find_targets() {
+    local root pattern mtype
+    root=$(cfg_expand_path "$R_PATH")
+    pattern="$R_PATTERN"
+    case "${R_MATCH_TYPE:-dir}" in
+        file) mtype="f" ;;
+        *) mtype="d" ;;
+    esac
+    [[ -d "$root" && -n "$pattern" ]] || return 0
+    find "$root" -mindepth 1 -path "$root/$pattern" -type "$mtype" -print0 2>/dev/null
+}
+
+# 规则入口：rules 只需填写一个路径时走单根分支；
+# 配置了 roots 数组时依次把 R_PATH 指向每个根目录再复用同一套 action 实现
+cfg_rule_size_kb() {
+    local id="$1" kb total=0 saved
+    cfg_rule_load "$id" || { printf '0\n'; return 0; }
+    if [[ -z "$R_ROOTS" ]]; then
+        cfg_rule_size_kb_one "$id"
+        return 0
+    fi
+    saved="$R_PATH"
+    local root
+    local -a roots=()
+    IFS=',' read -r -a roots <<< "$R_ROOTS"
+    for root in "${roots[@]}"; do
+        [[ -n "$root" ]] || continue
+        R_PATH="$root"
+        kb=$(cfg_rule_size_kb_one "$id")
+        [[ "$kb" =~ ^[0-9]+$ ]] && total=$((total + kb))
+    done
+    R_PATH="$saved"
+    printf '%s\n' "$total"
+}
+
+# 单根目录估算：依赖调用方已 cfg_rule_load（roots 规则由 cfg_rule_size_kb 逐个根目录调用）
+cfg_rule_size_kb_one() {
+    local id="$1" kb=0 d f sz
+    local path
+    path=$(cfg_expand_path "$R_PATH")
+    if [[ "$R_ACTION" != run_command ]] && ! cfg_target_safe "$path"; then
+        printf '0\n'
+        return 0
+    fi
+    case "$R_ACTION" in
+        match_files)
+            while IFS= read -r -d '' f; do
+                sz=$(du -sk "$f" 2>/dev/null | cut -f1)
+                [[ "$sz" =~ ^[0-9]+$ ]] && kb=$((kb + sz))
+            done < <(cfg_rule_match_files "$id")
+            ;;
+        delete_self)
+            [[ -e "$path" ]] && { sz=$(du -sk "$path" 2>/dev/null | cut -f1); [[ "$sz" =~ ^[0-9]+$ ]] && kb=$sz; }
+            ;;
+        purge_children)
+            if [[ -d "$path" ]]; then
+                while IFS= read -r -d '' d; do
+                    sz=$(du -sk "$d" 2>/dev/null | cut -f1)
+                    [[ "$sz" =~ ^[0-9]+$ ]] && kb=$((kb + sz))
+                done < <(find "$path" -mindepth 1 -maxdepth 1 -print0 2>/dev/null)
+            fi
+            ;;
+        purge_named_children)
+            local depth="${R_DEPTH:-1}" name parent
+            [[ "$depth" =~ ^[0-9]+$ ]] || depth=1
+            [[ -d "$path" ]] && while IFS= read -r -d '' d; do
+                name=$(basename "$d")
+                case ",${R_CHILDREN}," in
+                    *",$name,"*) ;;
+                    *) continue ;;
+                esac
+                if [[ -n "$R_PARENT_ALLOW" ]]; then
+                    parent=$(basename "$(dirname "$d")")
+                    case ",${R_PARENT_ALLOW}," in
+                        *",$parent,"*) ;;
+                        *) continue ;;
+                    esac
+                fi
+                sz=$(du -sk "$d" 2>/dev/null | cut -f1)
+                [[ "$sz" =~ ^[0-9]+$ ]] && kb=$((kb + sz))
+            done < <(find "$path" -mindepth "$depth" -maxdepth "$depth" -type d -print0 2>/dev/null)
+            ;;
+        run_command)
+            if [[ -n "$R_SIZE_COMMAND" ]]; then
+                local out
+                # 只读取 du 的第一列；路径中的数字不是容量，扫描时不执行 shell 命令。
+                [[ "$R_SIZE_COMMAND" == 'du -sk ~/'* ]] || { printf '0\n'; return 0; }
+                local size_path
+                size_path=$(cfg_expand_path "${R_SIZE_COMMAND#du -sk }")
+                cfg_target_safe "$size_path" || { printf '0\n'; return 0; }
+                out=$(du -sk "$size_path" 2>/dev/null | cut -f1)
+                [[ "$out" =~ ^[0-9]+$ ]] && kb=$out
+            fi
+            ;;
+        find_pattern)
+            [[ -n "$R_PATTERN" && -d "$path" ]] && while IFS= read -r -d '' d; do
+                sz=$(du -sk "$d" 2>/dev/null | cut -f1)
+                [[ "$sz" =~ ^[0-9]+$ ]] && kb=$((kb + sz))
+            done < <(cfg_rule_find_targets)
+            ;;
+    esac
+    printf '%s\n' "$kb"
+}
+
+# 菜单体积估算（KB）
+cfg_menu_size_kb() {
+    local num="$1" id kb=0 r hooks h
+    while IFS= read -r id; do
+        [[ -n "$id" ]] || continue
+        r=$(cfg_rule_size_kb "$id")
+        [[ "$r" =~ ^[0-9]+$ ]] && kb=$((kb + r))
+    done <<< "$(cfg_menu_rule_ids "$num")"
+    # 补充体积钩子：钩子实现的可清项（如 Chrome 临时签名副本）也要计入预估
+    hooks=$(cfg_menu_size_hooks "$num")
+    if [[ -n "$hooks" ]]; then
+        local -a hlist=()
+        IFS=',' read -r -a hlist <<< "$hooks"
+        for h in "${hlist[@]}"; do
+            [[ -n "$h" ]] || continue
+            r=$(cfg_size_hook_run "$h")
+            [[ "$r" =~ ^[0-9]+$ ]] && kb=$((kb + r))
+        done
+    fi
+    printf '%s\n' "$kb"
+}
+
+# 规则是否需要管理员权限：required 恒真；auto 探测可写性；never 恒假
+cfg_rule_needs_sudo() {
+    local id="$1" root
+    cfg_rule_load "$id" || return 1
+    if [[ -z "$R_ROOTS" ]]; then
+        cfg_root_needs_sudo "$R_PATH"
+        return $?
+    fi
+    local -a roots=()
+    IFS=',' read -r -a roots <<< "$R_ROOTS"
+    for root in "${roots[@]}"; do
+        [[ -n "$root" ]] || continue
+        cfg_root_needs_sudo "$root" && return 0
+    done
+    return 1
+}
+
+# 只探测当前目录，不重新读取规则覆盖多根目录循环中的 R_PATH。
+cfg_root_needs_sudo() {
+    local path parent
+    case "$R_PRIV" in
+        required) return 0 ;;
+        never) return 1 ;;
+    esac
+    path=$(cfg_expand_path "$1")
+    # 目标存在：可写则无需提权，不可写（含无权限访问）则需要
+    if [[ -e "$path" ]]; then
+        [[ -w "$path" ]] && return 1
+        return 0
+    fi
+    # 目标不存在：以父目录可写性判断；父目录也不可写则保守按需提权处理
+    parent=$(dirname "$path")
+    if [[ -d "$parent" && ! -w "$parent" ]]; then
+        return 0
+    fi
+    return 1
+}
+
+# 菜单是否需要管理员权限
+cfg_menu_needs_sudo() {
+    local num="$1" id
+    while IFS= read -r id; do
+        [[ -n "$id" ]] || continue
+        cfg_rule_needs_sudo "$id" && return 0
+    done <<< "$(cfg_menu_rule_ids "$num")"
+    return 1
+}
+
+# 菜单扫描：输出可读大小描述
+cfg_menu_scan() {
+    local num="$1" kb
+    kb=$(cfg_menu_size_kb "$num")
+    [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
+    printf '%s\n' "$(format_size_kb "$kb")"
+}
+
+# 批量删除：NUL 分隔路径，按批传递给 rm，避免 ARG_MAX 且不做 glob 展开
+cfg_bulk_remove() {
+    local use_sudo="$1" count=0 f
+    local -a batch=()
+    while IFS= read -r -d '' f; do
+        batch+=("$f")
+        count=$((count + 1))
+    done
+    [[ $count -eq 0 ]] && return 0
+    if [[ "$use_sudo" == "1" ]]; then
+        printf '%s\0' "${batch[@]}" | xargs -0 -n 100 sudo -n rm -rf -- 2>/dev/null
+    else
+        printf '%s\0' "${batch[@]}" | xargs -0 -n 100 rm -rf -- 2>/dev/null
+    fi
+}
+
+# 执行单条规则
+# 规则入口（apply）：roots 规则逐个根目录执行
+cfg_rule_apply() {
+    local id="$1"
+    cfg_rule_load "$id" || return 1
+    [[ -n "$R_ROOTS" ]] || { cfg_rule_apply_one "$id"; return $?; }
+    local rc=0 saved="$R_PATH" root
+    local -a roots=()
+    IFS=',' read -r -a roots <<< "$R_ROOTS"
+    for root in "${roots[@]}"; do
+        [[ -n "$root" ]] || continue
+        R_PATH="$root"
+        cfg_rule_apply_one "$id" || rc=1
+    done
+    R_PATH="$saved"
+    return $rc
+}
+
+# 单根目录执行：依赖调用方已 cfg_rule_load
+cfg_rule_apply_one() {
+    local id="$1" path use_sudo=0 kb before after removed=0 rc=0
+    path=$(cfg_expand_path "$R_PATH")
+    if [[ "$R_ACTION" != run_command ]] && ! cfg_target_safe "$path"; then
+        printf '拒绝清理不安全路径或符号链接：%s\n' "$path" >&2
+        return 1
+    fi
+    kb=$(cfg_rule_size_kb_one "$id")
+    [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
+
+    # 目标应用正在运行时不清理，避免破坏活跃缓存
+    if [[ -n "$R_SKIP_RUNNING" ]]; then
+        local _ifs="$IFS" _app
+        local -a _apps=()
+        IFS=','
+        read -r -a _apps <<< "$R_SKIP_RUNNING"
+        IFS="$_ifs"
+        for _app in "${_apps[@]}"; do
+            if cfg_app_running "$_app"; then
+                printf '\n  %s-%s 跳过 %s：应用 %s 正在运行\n' "${YELLOW}" "${NC}" "$R_NAME" "$_app"
+                return 0
+            fi
+        done
+    fi
+
+    printf '\n%s正在清理: %s%s\n' "${YELLOW}" "$R_NAME" "${NC}"
+    [[ -n "$path" ]] && printf '  - 路径: %s\n' "$path"
+    if [[ $kb -eq 0 && "$R_ACTION" != "run_command" ]]; then
+        printf '  %s-%s 无可清理内容，已跳过\n' "${YELLOW}" "${NC}"
+        return 0
+    fi
+    printf '  - 可清理大小: %s%s%s\n' "${YELLOW}" "$(format_size_kb "$kb")" "${NC}"
+
+    # 规则级确认：批量模式或整体确认后不再逐条询问
+    if [[ "$R_CONFIRM" == "true" && $BATCH_MODE -eq 0 && "${CLEANUP_CONFIRMED:-0}" != "1" ]]; then
+        if ! confirm_action "清理 ${R_NAME}" "$(format_size_kb "$kb")"; then
+            printf '  %s-%s 已跳过 %s\n' "${YELLOW}" "${NC}" "$R_NAME"
+            return 0
+        fi
+    fi
+
+    cfg_root_needs_sudo "$R_PATH" && use_sudo=1
+
+    # 预演：只打印将被删除的目标，不执行删除
+    if [[ "${DRY_RUN:-0}" == "true" || "${DRY_RUN:-0}" == "1" || "${DISK_CLEAN_SCAN_ONLY:-0}" == "1" ]]; then
+        local shown=0
+        case "$R_ACTION" in
+            match_files)
+                while IFS= read -r -d '' _f; do
+                    printf '  %s[DRY-RUN]%s 删除 %s\n' "${YELLOW}" "${NC}" "${_f/#$HOME/~}"
+                    shown=$((shown + 1))
+                done < <(cfg_rule_match_files "$id")
+                ;;
+            delete_self)
+                printf '  %s[DRY-RUN]%s 删除 %s\n' "${YELLOW}" "${NC}" "${path/#$HOME/~}"
+                shown=1
+                ;;
+            purge_children)
+                printf '  %s[DRY-RUN]%s 清空 %s 下全部内容\n' "${YELLOW}" "${NC}" "${path/#$HOME/~}"
+                shown=1
+                ;;
+            purge_named_children)
+                printf '  %s[DRY-RUN]%s 清空 %s 下匹配子目录的内容\n' "${YELLOW}" "${NC}" "${path/#$HOME/~}"
+                shown=1
+                ;;
+            run_command)
+                printf '  %s[DRY-RUN]%s 执行命令: %s\n' "${YELLOW}" "${NC}" "$R_COMMAND"
+                shown=1
+                ;;
+            find_pattern)
+                while IFS= read -r -d '' _f; do
+                    printf '  %s[DRY-RUN]%s 删除 %s\n' "${YELLOW}" "${NC}" "${_f/#$HOME/~}"
+                    shown=$((shown + 1))
+                done < <(cfg_rule_find_targets)
+                ;;
+        esac
+        [[ $shown -eq 0 ]] && printf '  %s-%s 无命中目标\n' "${YELLOW}" "${NC}"
+        return 0
+    fi
+
+    case "$R_ACTION" in
+        match_files)
+            cfg_rule_match_files "$id" | cfg_bulk_remove "$use_sudo" || rc=1
+            ;;
+        delete_self)
+            if [[ -e "$path" ]]; then
+                if [[ "$use_sudo" == "1" ]]; then
+                    sudo -n rm -rf -- "$path" 2>/dev/null || rc=1
+                else
+                    rm -rf -- "$path" 2>/dev/null || rc=1
+                fi
+            fi
+            ;;
+        purge_children)
+            if [[ -d "$path" ]]; then
+                if [[ "$use_sudo" == "1" ]]; then
+                    sudo -n find "$path" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null || rc=1
+                else
+                    find "$path" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null || rc=1
+                fi
+            fi
+            ;;
+        purge_named_children)
+            local depth="${R_DEPTH:-1}" d name parent
+            [[ "$depth" =~ ^[0-9]+$ ]] || depth=1
+            local -a targets=()
+            if [[ -d "$path" ]]; then
+                while IFS= read -r -d '' d; do
+                    name=$(basename "$d")
+                    case ",${R_CHILDREN}," in
+                        *",$name,"*) ;;
+                        *) continue ;;
+                    esac
+                    if [[ -n "$R_PARENT_ALLOW" ]]; then
+                        parent=$(basename "$(dirname "$d")")
+                        case ",${R_PARENT_ALLOW}," in
+                            *",$parent,"*) ;;
+                            *) continue ;;
+                        esac
+                    fi
+                    targets+=("$d")
+                done < <(find "$path" -mindepth "$depth" -maxdepth "$depth" -type d -print0 2>/dev/null)
+            fi
+            # 清空匹配子目录的内容但保留子目录本身（部分应用要求目录存在）
+            local t
+            for t in "${targets[@]}"; do
+                if [[ "$use_sudo" == "1" ]]; then
+                    sudo -n find "$t" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null || rc=1
+                else
+                    find "$t" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null || rc=1
+                fi
+            done
+            ;;
+        find_pattern)
+            local ft
+            while IFS= read -r -d '' ft; do
+                # 双保险：跳过空值、根目录与家目录本身
+                [[ -n "$ft" && "$ft" != "/" && "$ft" != "$HOME" ]] || continue
+                if [[ "$use_sudo" == "1" ]]; then
+                    sudo -n rm -rf -- "$ft" 2>/dev/null || rc=1
+                else
+                    rm -rf -- "$ft" 2>/dev/null || rc=1
+                fi
+            done < <(cfg_rule_find_targets)
+            ;;
+        run_command)
+            if [[ -z "$R_COMMAND" ]]; then
+                printf '  %s-%s 未配置 command，已跳过\n' "${YELLOW}" "${NC}"
+                return 0
+            fi
+            if cfg_command_has_meta "$R_COMMAND"; then
+                printf '  %s✗%s 命令含不允许的 shell 元字符，已拒绝执行\n' "${RED}" "${NC}"
+                return 1
+            fi
+            if ! cfg_command_allowed "$R_COMMAND"; then
+                printf '  %s✗%s 命令不在白名单内，已拒绝: %s\n' "${RED}" "${NC}" "${R_COMMAND%% *}"
+                return 1
+            fi
+            if ! command -v "${R_COMMAND%% *}" >/dev/null 2>&1; then
+                printf '  %s-%s 未安装 %s，已跳过\n' "${YELLOW}" "${NC}" "${R_COMMAND%% *}"
+                return 0
+            fi
+            # 内嵌命令均为用户缓存清理，不提升权限、不经 shell 二次解析。
+            [[ "$use_sudo" == 0 ]] || return 1
+            local -a argv=()
+            IFS=' ' read -r -a argv <<< "$R_COMMAND"
+            "${argv[@]}" 2>&1 | tail -5 || rc=1
+            ;;
+    esac
+
+    after=$(cfg_rule_size_kb_one "$id")
+    [[ "$after" =~ ^[0-9]+$ ]] || after=0
+    before=$kb
+    if [[ $after -lt $before ]]; then
+        removed=$((before - after))
+    fi
+    if [[ $rc -eq 0 ]]; then
+        printf '  %s✓%s 已将 %s 从 %s 降为 %s\n' "${GREEN}" "${NC}" "$R_NAME" \
+            "$(format_size_kb "$before")" "$(format_size_kb "$after")"
+        [[ $removed -gt 0 ]] && log_action "SUCCESS" "配置规则 ${id}: 释放 $(format_size_kb "$removed")"
+    else
+        printf '  %s✗%s 清理 %s 未完全成功\n' "${RED}" "${NC}" "$R_NAME"
+        log_action "ERROR" "配置规则 ${id} 清理失败"
+    fi
+    [[ $rc -eq 0 ]]
+}
+
+# 执行整个配置菜单
+cfg_menu_apply() {
+    local num="$1" id failed=0 total=0 hooks hook
+    local -a hook_list=()
+    while IFS= read -r id; do
+        [[ -n "$id" ]] || continue
+        total=$((total + 1))
+        cfg_rule_apply "$id" || failed=$((failed + 1))
+    done <<< "$(cfg_menu_rule_ids "$num")"
+    # 需要多步编排/智能判断的部分以钩子形式保留在代码中，执行完配置规则后调用
+    hooks=$(cfg_menu_hooks "$num")
+    if [[ -n "$hooks" ]]; then
+        IFS=',' read -r -a hook_list <<< "$hooks"
+        for hook in "${hook_list[@]}"; do
+            if [[ "${DRY_RUN:-0}" == "1" || "${DRY_RUN:-0}" == true || "${DISK_CLEAN_SCAN_ONLY:-0}" == 1 ]]; then
+                printf '  %s[DRY-RUN]%s 跳过补充钩子: %s\n' "${YELLOW}" "${NC}" "$hook"
+            else
+                cfg_hook_run "$hook" || failed=$((failed+1))
+            fi
+        done
+    fi
+    if [[ $failed -eq 0 ]]; then
+        printf '\n  %s✓%s 配置规则全部执行完成 (%s 条)\n' "${GREEN}" "${NC}" "$total"
+        return 0
+    fi
+    printf '\n  %s✗%s 配置规则执行完成，失败 %s/%s 条\n' "${RED}" "${NC}" "$failed" "$total"
+    return 1
+}
+
+# 将配置菜单追加到 MENU_ITEMS（保持"退出"始终在最后）
+# 读取某配置菜单绑定的补充钩子（逗号分隔）
+cfg_menu_hooks() {
+    local num="$1" line n h
+    [[ ${#CFG_MENU_HOOK_ROWS[@]} -eq 0 ]] && return 0
+    for line in "${CFG_MENU_HOOK_ROWS[@]}"; do
+        IFS=$'\t' read -r n h <<< "$line"
+        [[ "$n" == "$num" ]] && { printf '%s' "$h"; return 0; }
+    done
+    return 0
+}
+
+# 读取某配置菜单绑定的体积估算钩子（逗号分隔）
+cfg_menu_size_hooks() {
+    local num="$1" line n h
+    [[ ${#CFG_MENU_SIZEHOOK_ROWS[@]} -eq 0 ]] && return 0
+    for line in "${CFG_MENU_SIZEHOOK_ROWS[@]}"; do
+        IFS=$'\t' read -r n h <<< "$line"
+        [[ "$n" == "$num" ]] && { printf '%s' "$h"; return 0; }
+    done
+    return 0
+}
+
+# Chrome 临时签名副本的体积（KB）：只统计超过 1 天的旧副本，与清理口径保持一致
+chrome_clone_size_kb() {
+    local root kb=0 d k
+    root=$(chrome_code_sign_clone_dir 2>/dev/null || true)
+    [[ -n "$root" && -d "$root" ]] || { printf '0\n'; return 0; }
+    shopt -s nullglob
+    for d in "$root"/code_sign_clone.*; do
+        [[ -d "$d" ]] || continue
+        [[ -n "$(find "$d" -prune -type d -mtime +1 -print 2>/dev/null)" ]] || continue
+        k=$(du -sk "$d" 2>/dev/null | cut -f1)
+        [[ "$k" =~ ^[0-9]+$ ]] && kb=$((kb + k))
+    done
+    shopt -u nullglob
+    printf '%s\n' "$kb"
+}
+
+# 用户缓存体积（KB）：只统计非隐藏项，与 cleanup_user_cache 的清理口径一致
+user_cache_size_kb() {
+    local d
+    d="$HOME/Library/Caches"
+    [[ -d "$d" ]] || { printf '0\n'; return 0; }
+    scan_find_kb "$d" -mindepth 1 -maxdepth 1 ! -name ".*"
+}
+
+# 体积估算钩子：仅允许白名单，输出 KB 数字
+cfg_size_hook_run() {
+    case "$1" in
+        chrome_clone_size_kb|user_cache_size_kb) ;;
+        *) printf '0\n'; return 0 ;;
+    esac
+    command -v "$1" >/dev/null 2>&1 || { printf '0\n'; return 0; }
+    "$1"
+}
+
+# 执行配置菜单的补充钩子：仅允许白名单函数，避免配置被篡改成调用任意函数
+cfg_hook_run() {
+    local hook="$1"
+    [[ -n "$hook" ]] || return 0
+    case "$hook" in
+        cleanup_maven_repo|cleanup_pnpm_store_full|cleanup_wechat_cache|cleanup_npx_cache|cleanup_chrome_code_sign_clones|cleanup_user_cache_menu|cleanup_mail_quicklook|cleanup_all_logs_states_macos|cleanup_system_var_logs|cleanup_temp_menu|cleanup_opt_tmp|cleanup_zsh_compdump_dups) ;;
+        *)
+            printf '  %s-%s 未授权的配置钩子已忽略: %s\n' "${YELLOW}" "${NC}" "$hook"
+            return 0
+            ;;
+    esac
+    command -v "$hook" >/dev/null 2>&1 || return 0
+    "$hook"
+}
+
+config_append_menus() {
+    config_load || return 1
+    local os_lc line num title cat default platforms refs hooks func sys_field
+    local -a keep_items=() new_items=() tail_items=() item
+    os_lc=$(printf '%s' "$OS_TYPE" | tr '[:upper:]' '[:lower:]')
+    for line in "${CFG_MENU_ROWS[@]}"; do
+        cfg_split_tsv "$line"
+        num="${CFG_FIELDS[1]}"
+        _menu_id="${CFG_FIELDS[2]}"
+        title="${CFG_FIELDS[3]}"
+        cat="${CFG_FIELDS[4]}"
+        default="${CFG_FIELDS[5]}"
+        platforms="${CFG_FIELDS[6]}"
+        refs="${CFG_FIELDS[7]}"
+        hooks="${CFG_FIELDS[8]}"
+        local shooks="${CFG_FIELDS[9]}"
+        if [[ ",$platforms," == *",both,"* ]]; then
+            sys_field="both"
+        elif [[ ",$platforms," == *",$os_lc,"* ]]; then
+            sys_field="$os_lc"
+        else
+            continue
+        fi
+        # 与内置菜单编号冲突时拒绝加载，避免两个菜单抢同一编号
+        local n
+        for item in "${MENU_ITEMS[@]}"; do
+            IFS='|' read -r n _ <<< "$item"
+            if [[ "$n" == "$num" ]]; then
+                echo -e "${RED}错误: 配置菜单编号 ${num} 与内置菜单冲突${NC}" >&2
+                return 1
+            fi
+        done
+        func="cfgmenu:${num}"
+        new_items+=("${num}|${title}|${default}|${sys_field}|${func}|${cat}")
+        [[ -n "$hooks" ]] && CFG_MENU_HOOK_ROWS+=("${num}"$'\t'"${hooks}")
+        [[ -n "$shooks" ]] && CFG_MENU_SIZEHOOK_ROWS+=("${num}"$'\t'"${shooks}")
+    done
+    [[ ${#new_items[@]} -eq 0 ]] && return 0
+    # 暂存"退出"项，配置菜单插在其前
+    for item in "${MENU_ITEMS[@]}"; do
+        case "$item" in
+            "0|"*) tail_items+=("$item") ;;
+            *) keep_items+=("$item") ;;
+        esac
+    done
+    MENU_ITEMS=("${keep_items[@]}" "${new_items[@]}" "${tail_items[@]}")
+    return 0
+}
+
+# 打印并校验内嵌配置（只读，不做任何删除，也不扫描磁盘）
+show_config() {
+    if ! config_load; then
+        printf '配置校验失败\n' >&2
+        return 2
+    fi
+    printf '配置来源: 内嵌于 %s\n\n' "${BASH_SOURCE[0]}"
+    local line num menu_id title cat default platforms refs hooks
+    printf '== 菜单 ==\n'
+    for line in "${CFG_MENU_ROWS[@]}"; do
+        cfg_split_tsv "$line"
+        num="${CFG_FIELDS[1]}"; menu_id="${CFG_FIELDS[2]}"; title="${CFG_FIELDS[3]}"
+        cat="${CFG_FIELDS[4]}"; default="${CFG_FIELDS[5]}"; platforms="${CFG_FIELDS[6]}"
+        refs="${CFG_FIELDS[7]}"; hooks="${CFG_FIELDS[8]}"
+        printf '[%s] %s | 分类: %s | 平台: %s | 默认勾选: %s | 规则: %s\n' \
+            "$num" "$title" "$cat" "$platforms" "$default" "$refs"
+        [[ -n "$hooks" ]] && printf '     补充钩子: %s (多步编排逻辑保留在代码中)\n' "$hooks"
+        local shooks="${CFG_FIELDS[9]}"
+        [[ -n "$shooks" ]] && printf '     体积钩子: %s (仅参与预估)\n' "$shooks"
+    done
+    local rid name path action confirm age priv depth age_env children command
+    printf '\n== 规则 ==\n'
+    for line in "${CFG_RULE_ROWS[@]}"; do
+        cfg_split_tsv "$line"
+        rid="${CFG_FIELDS[1]}"; name="${CFG_FIELDS[2]}"; path="${CFG_FIELDS[3]}"
+        action="${CFG_FIELDS[4]}"; confirm="${CFG_FIELDS[5]}"; age="${CFG_FIELDS[6]}"
+        priv="${CFG_FIELDS[7]}"; depth="${CFG_FIELDS[8]}"; age_env="${CFG_FIELDS[9]}"
+        children="${CFG_FIELDS[10]}"; command="${CFG_FIELDS[13]}"
+        local extra="" fline fp fs fc fa fe
+        if [[ "$action" == "match_files" ]]; then
+            fline=$(cfg_rule_files "$rid" | head -1)
+            if [[ -n "$fline" ]]; then
+                IFS=$'\t' read -r _ _ fp fs fc fa fe <<< "$fline"
+                extra=" | 文件匹配: 前缀 ${fp} 后缀 ${fs} 天数 ${fa}"
+            fi
+        elif [[ "$action" == "purge_named_children" ]]; then
+            extra=" | 子目录: ${children}"
+        elif [[ "$action" == "run_command" ]]; then
+            extra=" | 命令: ${command}"
+            path="(无路径)"
+        fi
+        printf '%s | %s | 路径: %s | 动作: %s | 天数: %s | 提权: %s | 确认: %s%s\n' \
+            "$rid" "$name" "$path" "$action" "$age" "$priv" "$confirm" "$extra"
+    done
+    printf '\n校验通过: 菜单 %s 个，规则 %s 条\n' "${#CFG_MENU_ROWS[@]}" "${#CFG_RULE_ROWS[@]}"
+    return 0
+}
+
 # 定义菜单项数组（编号 名称 默认选中 适用系统 执行函数 分类）
 # 适用系统: both/macos/linux
 declare -a MENU_ITEMS=(
@@ -2456,25 +3883,15 @@ declare -a MENU_ITEMS=(
 if [[ "$OS_TYPE" == "macOS" ]]; then
     MENU_ITEMS=(
         # 一、应用缓存 (可重建, 默认勾选)
-        "2|清理应用缓存与容器|true|macos|cleanup_app_caches_all_macos|缓存垃圾"
         "7|清理 AI 客户端缓存|true|macos|cleanup_ai_clients|缓存垃圾"
-        "9|清理浏览器缓存|true|macos|cleanup_browsers|缓存垃圾"
-        "11|清理办公与通讯缓存|true|macos|cleanup_office_im_apps|缓存垃圾"
-        "12|清理其他常用软件缓存|true|macos|cleanup_misc_app_caches|缓存垃圾"
         # 二、开发缓存 (可重建, 默认勾选)
-        "1|清理 IDE 缓存|true|macos|cleanup_ide_caches|开发缓存"
-        "5|清理开发环境缓存|true|macos|cleanup_dev_caches_all|开发缓存"
-        "6|清理构建工具缓存|true|macos|cleanup_build_tool_caches|开发缓存"
         # 三、系统清理 (默认勾选)
-        "3|清理日志与诊断|true|macos|cleanup_logs_diagnostics_audit|系统垃圾"
-        "4|清理系统临时与部署残留|true|macos|cleanup_temp_all|系统垃圾"
         "10|按配置清理扩展目录|true|macos|cleanup_custom_rules|系统垃圾"
         "15|清理更新器残留与旧版本备份|true|macos|cleanup_updater_and_backup_residue|系统垃圾"
         # 四、存储整理 (默认勾选)
         "8|清理过期备份与残留数据|true|macos|cleanup_residue_all_macos|存储整理"
         "13|清理 Git 仓库垃圾|true|both|cleanup_git_repos|存储整理"
         "14|清理空目录|true|both|cleanup_empty_dirs|存储整理"
-        "16|清理旧安装包|true|both|cleanup_old_installers|存储整理"
         "25|扫描大文件与重复文件|false|both|scan_large_and_duplicates|存储整理"
         # 五、深度清理 (默认不勾选, 需重装/重建)
         "20|清理大型开发缓存|false|both|cleanup_trash_dev_caches|深度清理"
@@ -2507,12 +3924,16 @@ else
         "13|清理空目录|false|both|cleanup_empty_dirs|存储整理"
         "14|清理 Git 仓库垃圾|false|both|cleanup_git_repos|存储整理"
         "17|清理失效启动器入口|false|linux|cleanup_desktop_entries|存储整理"
-        "19|清理旧安装包|true|both|cleanup_old_installers|存储整理"
         "15|清理回收站与大型开发缓存|false|both|cleanup_trash_dev_caches|深度清理"
         "16|清理 Jenkins 任务历史|false|both|cleanup_jenkins|深度清理"
         "20|执行全部清理|false|both|cleanup_all_linux|控制"
         "0|退出|false|both|exit_script|控制"
     )
+fi
+
+# 追加配置驱动菜单（配置解析失败时降级为只用内置菜单，并给出明确告警）
+if ! config_append_menus; then
+    echo -e "${RED}警告: 配置菜单加载失败，本次仅使用内置菜单${NC}" >&2
 fi
 
 # 菜单项在当前系统是否可用（系统匹配 + 依赖存在）
@@ -2523,6 +3944,8 @@ menu_item_available() {
     os_lc=$(echo "$OS_TYPE" | tr '[:upper:]' '[:lower:]')
     [[ "$system" != "both" && "$system" != "$os_lc" ]] && return 1
     case "$func" in
+        # 配置菜单：可用性由配置中的 platforms 字段决定，已在加载时过滤
+        cfgmenu:*) return 0 ;;
         cleanup_homebrew|cleanup_homebrew_menu)
             command -v brew >/dev/null 2>&1 || return 1
             ;;
@@ -6662,10 +8085,40 @@ cleanup_logs_diagnostics_audit() {
     cleanup_system_var_logs
 }
 
+# 清理 zsh 补全缓存的多余副本：~/.zcompdump.<主机名>.<pid>
+# 多个 zsh 并发启动时各自写一份带 PID 后缀的副本，长期累积在用户目录；
+# 主文件 .zcompdump 与 .zcompdump.zwc 保留，zsh 下次启动会自动重建，删除无副作用。
+cleanup_zsh_compdump_dups() {
+    local f files=() kb=0 count=0
+    for f in "$HOME"/.zcompdump.*; do
+        [[ -f "$f" ]] || continue
+        # 仅匹配末端为数字 PID 的副本，避免误删 .zwc 等其他文件
+        [[ "$(basename "$f")" =~ \.[0-9]+$ ]] || continue
+        files+=("$f")
+    done
+    if [[ ${#files[@]} -eq 0 ]]; then
+        echo -e "  - 未发现 zsh 补全缓存副本，跳过"
+        return 0
+    fi
+    local size_kb
+    for f in "${files[@]}"; do
+        size_kb=$(du -sk "$f" 2>/dev/null | cut -f1)
+        [[ "$size_kb" =~ ^[0-9]+$ ]] && kb=$((kb + size_kb))
+    done
+    if ! confirm_subitem "清理 zsh 补全缓存副本 (${#files[@]} 个, 主文件保留)" "$(format_size_kb "$kb")"; then
+        return 0
+    fi
+    for f in "${files[@]}"; do
+        rm -f "$f" 2>/dev/null && count=$((count + 1))
+    done
+    echo -e "  ${GREEN}✓${NC} 已清理 zsh 补全缓存副本: ${count} 个，释放 $(format_size_kb "$kb")"
+}
+
 cleanup_temp_all() {
     cleanup_sys_tmp_update
     cleanup_var_folders_tmp
     cleanup_opt_tmp
+    cleanup_zsh_compdump_dups
 }
 
 cleanup_dev_caches_all() {
@@ -7328,6 +8781,12 @@ scan_item() {
     SCAN_RESULT_NAMES[$idx]="$name"
     
     case "$func" in
+
+        cfgmenu:*)
+            # 配置菜单：按规则聚合估算，动作类型由配置决定
+            SCAN_RESULT_SIZES[$idx]=$(cfg_menu_scan "${func#cfgmenu:}")
+            return 0
+            ;;
 
         "cleanup_launchpad_entries")
             local launchpad_count
@@ -8785,7 +10244,18 @@ Jenkins 专项（在线 API，不直接删除数据目录；需要管理员权�
   SCAN_PROGRESS_INTERVAL=60       扫描心跳间隔秒数，仅在长时间无输出时提示（0 关闭心跳）
   ./disk-clean.sh --json           stdout 仅输出单行 JSON 摘要；进度/日志输出到 stderr
   ./disk-clean.sh --quiet          静默模式: 减少输出, 仅输出摘要 (配合非交互)
+  ./disk-clean.sh --check-config   只校验并打印内嵌清理配置（菜单/规则/提权/确认），不扫描不删除
   ./disk-clean.sh --help           显示此帮助
+
+配置驱动清理 (新增清理项只改配置, 不写函数):
+  规则与菜单内嵌在脚本顶部的 CLEAN_CONFIG_JSON，可整份拷贝到其他主机直接运行。
+  菜单字段: id / num / title / category / platforms / default_checked / rules
+  规则字段: id / name / path / action / confirm / older_than_days / age_env /
+            max_depth / children / privilege / files[]
+  动作类型: purge_children (清空目录内容) / delete_self (删除目录或文件本身) /
+            match_files (按文件名前后缀正则+天数匹配) / purge_named_children (按子目录名白名单)
+  提权三态: required 固定提权 / auto 扫描时探测可写性 / never 不提权
+  依赖: 解析配置需要 jq 或 python3 之一；两者都缺时给出安装提示并仅使用内置菜单。
 
 定时任务管理 (使用 crontab):
   ./disk-clean.sh --install-cron                    安装默认定时任务 (每周日凌晨3点, --safe)
@@ -9216,6 +10686,8 @@ parse_cli_args() {
                 JENKINS_CLEAN_GENERATED=1 ;;
             --dry-run)
                 DRY_RUN=1 ;;
+            --check-config)
+                ACTION="check-config" ;;
             --json)
                 JSON_OUTPUT=1 ;;
             --quiet|-q)
@@ -9270,7 +10742,7 @@ fi
 # 仅对实际清理/预演流程生效，避免影响 help/list/install/remove 等管理命令输出。
 if [[ "$JSON_OUTPUT" -eq 1 ]]; then
     case "$ACTION" in
-        help|list-menu|list-cron|remove-cron|install-cron) ;;
+        help|list-menu|list-cron|remove-cron|install-cron|check-config) ;;
         *) exec 3>&1; exec 1>&2 ;;
     esac
 fi
@@ -9287,6 +10759,9 @@ case "$ACTION" in
     help)
         show_help
         exit 0 ;;
+    check-config)
+        show_config
+        exit $? ;;
     list-menu)
         list_menu_items
         exit 0 ;;
@@ -9315,7 +10790,11 @@ execute_single_item() {
                 LAST_ITEM_STATUS="skip"
                 return 0
             fi
-            "$func"
+            if [[ "$func" == cfgmenu:* ]]; then
+                cfg_menu_apply "${func#cfgmenu:}"
+            else
+                "$func"
+            fi
             local ret=$?
             if [[ "$ret" -ne 0 ]]; then
                 LAST_ITEM_STATUS="fail"
@@ -9338,6 +10817,19 @@ execute_single_item() {
 selected_items_need_sudo() {
     local choice item num name default system func line sudo_funcs="" call_graph=""
     local all_funcs graph neighbors cur queue visited tok
+
+    # 配置菜单：直接按规则的 privilege 字段判定，无需静态分析函数体
+    local _pick _iname _idef _isys _ifunc _icat
+    for choice in "$@"; do
+        for item in "${MENU_ITEMS[@]}"; do
+            IFS='|' read -r num _iname _idef _isys _ifunc _icat <<< "$item"
+            [[ "$num" == "$choice" ]] || continue
+            if [[ "$_ifunc" == cfgmenu:* ]]; then
+                cfg_menu_needs_sudo "${_ifunc#cfgmenu:}" && return 0
+            fi
+            break
+        done
+    done
 
     # awk -v 不能携带换行，函数名清单用空格分隔传入
     all_funcs=$(declare -F | awk '{print $3}' | tr '\n' ' ')
