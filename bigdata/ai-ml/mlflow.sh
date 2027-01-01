@@ -210,7 +210,7 @@ services:
     container_name: mlflow-postgres
     environment:
       POSTGRES_USER: mlflow
-      POSTGRES_PASSWORD: mlflow
+      POSTGRES_PASSWORD: ${MLFLOW_POSTGRES_PASSWORD:?请设置 MLFLOW_POSTGRES_PASSWORD}
       POSTGRES_DB: mlflow
     ports:
       - "5432:5432"

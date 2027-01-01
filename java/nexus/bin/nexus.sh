@@ -158,7 +158,7 @@ Nexus Repository 是强大的仓库管理器，支持：
     sudo ./bin/nexus.sh
     
     # 指定端口和密码
-    sudo ./bin/nexus.sh --port 8081 --admin-password MyPwd123
+    sudo ./bin/nexus.sh --port 8081 --admin-password "<外部提供的密码>"
     
     # 主机模式
     sudo ./bin/nexus.sh --mode host --java-home /usr/lib/jvm/java-11

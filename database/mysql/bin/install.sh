@@ -156,7 +156,7 @@ MySQL 安装脚本
   --exporter-user=USER      mysqld_exporter MySQL账号 (默认: exporter)
   --exporter-password=PASS  mysqld_exporter MySQL密码 (不指定则自动生成)
   --exporter-listen=ADDR    mysqld_exporter监听地址 (默认: :9104)
-  --install-service         只安装/刷新自启动服务，不重新安装 MySQL
+  --install-service         补齐自启动服务（保留已有配置），不重新安装 MySQL
   --uninstall-service       只卸载自启动服务
   --upgrade                 原地升级现有 MySQL，保留配置和数据
   --upgrade-backup-dir=DIR  升级前完整备份目录（默认: 安装目录同级 upgrade-backups）
@@ -168,8 +168,8 @@ MySQL 安装脚本
   $0 --version=8.4                            # 安装MySQL 8.4（精确匹配）
   MYSQL_UPGRADE_PASSWORD='***' $0 --upgrade --version=8.4 --install-dir=~/mysql
   $0 --version=9                              # 安装MySQL 9.x最新版
-  $0 --mysql-user=admin --mysql-password=123456  # 指定用户名和密码
-  $0 --mysql-password=123456 --enable-exporter    # 安装MySQL并启用 MySQL 指标采集
+  $0 --mysql-user=admin                      # 未指定密码时使用随机密码
+  $0 --enable-exporter                      # 同时安装 MySQL 指标采集
   $0 --version=8 --log-level=debug            # 安装MySQL 8到默认目录，使用debug级别
   sudo $0 --install-dir /opt/mysql            # （不推荐）系统目录安装；Deepin 25 的 /opt 可能重启还原
 
@@ -1194,27 +1194,83 @@ startup() {
   ps -ef | grep mysql
 }
 
+ensure_mysql_user_service() {
+    local dir="$HOME/.config/systemd/user" file="$HOME/.config/systemd/user/mysql.service"
+    [[ "$install_dir" == "$HOME/mysql" && -O "$install_dir" && ! -L "$install_dir" ]] || return 1
+    [[ -x "$install_dir/bin/mysqld" && -f "$install_dir/conf/my.cnf" && -d "$install_dir/data/mysql" ]] || { echo "mysql 实例不完整或配置异常，不注册服务" >&2; return 1; }
+    systemctl --user is-active --quiet default.target || return 1
+    mkdir -p "$dir" || return 1
+    if [[ ! -e "$file" && ! -L "$file" ]]; then
+        (umask 077; set -C; cat > "$file" <<EOF
+[Unit]
+Description=mysql (user)
+[Service]
+WorkingDirectory=%h/mysql
+UMask=0077
+Type=simple
+ExecStart=%h/mysql/bin/mysqld --defaults-file=%h/mysql/conf/my.cnf --bind-address=127.0.0.1 --mysqlx=OFF
+TimeoutStopSec=120
+[Install]
+WantedBy=default.target
+EOF
+        ) || return 1
+        systemctl --user daemon-reload || return 1
+    fi
+    systemctl --user is-enabled --quiet mysql.service || systemctl --user enable mysql.service || return 1
+    systemctl --user is-active --quiet mysql.service || systemctl --user start mysql.service || return 1
+    local attempt
+    for ((attempt=0; attempt<60; attempt++)); do
+        "$install_dir/bin/mysqladmin" --no-defaults --connect-timeout=2 -h 127.0.0.1 ping >/dev/null 2>&1 && return 0
+        systemctl --user is-active --quiet mysql.service || break
+        sleep 1
+    done
+    echo "MySQL 尚未就绪，请检查错误日志" >&2
+    return 1
+}
+
 setup_service() {
   if [ "$OS" == "Linux" ]; then
-    if [ `ls /usr/lib/systemd/system/ | grep mysql | grep -v grep | wc -l` -eq 0 ] && [ `ls /etc/systemd/system/ | grep mysql | grep -v grep | wc -l` -eq 0 ]; then
-      info "安装mysqld服务:/usr/lib/systemd/system/mysqld.service"
-      cat >> /usr/lib/systemd/system/mysqld.service << EOF
+      local unit state rc
+      for unit in mysqld.service mysql.service; do
+          state=$(systemctl show -p LoadState --value "$unit") || {
+              rc=$?
+              [[ "$rc" == 4 && "$state" == not-found ]] || return "$rc"
+          }
+          case "$state" in
+              not-found)
+                  if [[ -e "$HOME/.config/systemd/user/$unit" || -L "$HOME/.config/systemd/user/$unit" ]]; then
+                      systemctl --user daemon-reload || return 1
+                      systemctl --user is-enabled --quiet "$unit" || systemctl --user enable "$unit" || return 1
+                      systemctl --user is-active --quiet "$unit" || systemctl --user start "$unit" || return 1
+                      return 0
+                  fi
+                  continue ;;
+              loaded) ;;
+              *) echo "$unit 状态异常：$state，不覆盖" >&2; return 1 ;;
+          esac
+          if ! systemctl is-enabled --quiet "$unit"; then sudo systemctl enable "$unit" || return 1; fi
+          if ! systemctl is-active --quiet "$unit"; then sudo systemctl start "$unit" || return 1; fi
+          return 0
+      done
+    if [[ "$install_dir" == "$HOME/mysql" && $EUID != 0 ]]; then
+        ensure_mysql_user_service
+        return $?
+    fi
+    local file=/etc/systemd/system/mysqld.service
+    [[ -x "$install_dir/bin/startup.sh" && -x "$install_dir/bin/stop.sh" ]] || return 1
+    sudo bash -c 'set -C; cat > "$1"' _ "$file" << EOF || return 1
 [Unit]
 Description=mysql service
 [Service]
 Type=forking
 ExecStart=$install_dir/bin/startup.sh
 ExecStop=$install_dir/bin/stop.sh
-User=$usr
+User=${usr:-$(id -un)}
 [Install]
 WantedBy=multi-user.target
 EOF
-      systemctl daemon-reload
-      systemctl enable mysqld.service
-      debug "MySQL服务已安装并启用"
-    else
-      debug "MySQL服务已存在，跳过安装"
-    fi
+    sudo systemctl daemon-reload || return 1
+    sudo systemctl enable --now mysqld.service || return 1
   elif [ "$OS" == "Darwin" ]; then
     install_macos_mysql_launchagent
   fi
@@ -1225,6 +1281,16 @@ install_macos_mysql_launchagent() {
 
   local plist_dir="$HOME/Library/LaunchAgents"
   local plist_file="$plist_dir/$MYSQL_LAUNCHAGENT_LABEL.plist"
+    if [[ -e "$plist_file" || -L "$plist_file" ]]; then
+        [[ -f "$plist_file" && ! -L "$plist_file" ]] || return 1
+        local domain="gui/$(id -u)"
+        launchctl enable "$domain/$MYSQL_LAUNCHAGENT_LABEL" || return 1
+        launchctl print "$domain/$MYSQL_LAUNCHAGENT_LABEL" >/dev/null 2>&1 || launchctl bootstrap "$domain" "$plist_file" || return 1
+        if ! launchctl print "$domain/$MYSQL_LAUNCHAGENT_LABEL" | grep -q 'state = running'; then
+            launchctl kickstart "$domain/$MYSQL_LAUNCHAGENT_LABEL" || return 1
+        fi
+        return 0
+    fi
   local mysql_home="$install_dir"
   local mysql_data="$data_dir"
   local mysqld_safe="$install_dir/bin/mysqld_safe"
@@ -2188,11 +2254,6 @@ check_brew_mysql_auth() {
         return 0
     fi
     
-    # 尝试使用常见默认密码
-    if $mysql_cmd -u root -p"root" -e "SELECT 1" &>/dev/null; then
-        echo "default_root"
-        return 0
-    fi
     
     # 检查是否有临时密码（从日志）
     local temp_pass=$(get_brew_temp_password)
@@ -2308,11 +2369,6 @@ install_with_brew() {
             info "当前为无密码状态，将设置新密码"
             current_pass=""
             ;;
-        "default_root")
-            # 使用默认密码 root
-            info "检测到默认密码 'root'，将修改为新密码"
-            current_pass="root"
-            ;;
         temp_password:*)
             # 有临时密码
             current_pass="${auth_status#temp_password:}"
@@ -2377,15 +2433,6 @@ install_with_brew() {
                     # 无密码状态，重新设置密码
                     info "检测到无密码状态，重新设置密码..."
                     if set_mysql_root_password "$mysql_cmd" "" "$root_password" "$major_version"; then
-                        info "密码重新设置成功"
-                    else
-                        warn "密码重新设置失败"
-                    fi
-                    ;;
-                "default_root")
-                    # 使用默认密码 root 重新设置
-                    info "检测到默认密码，使用 root 重新设置..."
-                    if set_mysql_root_password "$mysql_cmd" "root" "$root_password" "$major_version"; then
                         info "密码重新设置成功"
                     else
                         warn "密码重新设置失败"

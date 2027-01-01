@@ -398,11 +398,12 @@ defaults
     timeout server  50000
 
 frontend stats
-    bind *:8404
+    bind 127.0.0.1:8404
     stats enable
     stats uri /stats
     stats refresh 10s
-    stats auth admin:admin
+    http-request deny unless { env(HAPROXY_STATS_PASSWORD) -m len gt 0 }
+    stats auth "admin:${HAPROXY_STATS_PASSWORD}"
 
 frontend main
     bind *:80
@@ -454,7 +455,7 @@ EOF
     echo "  版本: $haproxy_home/sbin/haproxy -v"
     echo ""
     echo "访问地址: http://localhost:80"
-    echo "监控地址: http://localhost:8404/stats (admin/admin)"
+    echo "监控地址: http://127.0.0.1:8404/stats（需配置 HAPROXY_STATS_PASSWORD）"
 }
 
 # 主程序

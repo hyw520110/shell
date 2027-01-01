@@ -27,8 +27,8 @@ cd cicd/spug
 # Docker 模式（推荐，自动检测 Docker）
 ./bin/spug.sh
 
-# 指定端口和密码
-./bin/spug.sh --port 8080 --admin-password MyPwd123
+# 指定端口，密码通过安全方式提供
+./bin/spug.sh --port 8080
 
 # 配置自启动
 ./bin/spug.sh --auto-start
@@ -42,7 +42,7 @@ cd cicd/spug
 ```
 访问地址：http://localhost:<PORT>
 管理员账号：admin
-默认密码：spug.cc
+登录密码请使用安装时单独配置或生成的凭据。
 ```
 
 > ⚠️ **首次登录后请立即修改管理员密码！**
@@ -71,8 +71,8 @@ cd cicd/spug
 | `-h, --help` | 显示帮助信息 | - |
 | `-d, --dir DIR` | 安装目录 | `/data/spug` |
 | `-p, --port PORT` | 访问端口（仅 Docker 模式） | `80` |
-| `--admin-password PWD` | 管理员初始密码 | `spug.cc` |
-| `--mysql-password PWD` | MySQL 密码 | `spug.cc` |
+| `--admin-password PWD` | 管理员初始密码 | 安装时设置 |
+| `--mysql-password PWD` | MySQL 密码 | 安装时设置 |
 | `--mode MODE` | 安装模式 (auto\|docker\|host) | `auto` |
 | `--auto-start` | 配置自启动服务 | `false` |
 | `--dry-run` | 试运行模式 | `false` |
@@ -245,27 +245,27 @@ docker compose logs -f spug-db
 docker exec -it spug bash
 
 # 进入数据库容器
-docker exec -it spug-db mysql -uspug -pspug.cc
+docker exec -it spug-db mysql -uspug -p
 ```
 
 ### 数据库操作
 
 ```bash
 # 备份数据库
-docker exec spug-db mysqldump -uroot -pspug.cc spug > spug_backup.sql
+docker exec spug-db mysqldump --defaults-extra-file=/run/secrets/mysql-client.cnf -uroot spug > spug_backup.sql
 
 # 恢复数据库
-docker exec -i spug-db mysql -uroot -pspug.cc spug < spug_backup.sql
+docker exec -i spug-db mysql --defaults-extra-file=/run/secrets/mysql-client.cnf -uroot spug < spug_backup.sql
 
 # 查看数据库
-docker exec -it spug-db mysql -uspug -pspug.cc
+docker exec -it spug-db mysql -uspug -p
 ```
 
 ### 重新初始化
 
 ```bash
 # 重新初始化管理员密码
-docker exec spug init_spug admin new_password
+docker exec -it spug init_spug admin "$ADMIN_PASSWORD"
 ```
 
 ### 数据备份
@@ -275,7 +275,7 @@ docker exec spug init_spug admin new_password
 tar -czf spug_backup_$(date +%Y%m%d).tar.gz /data/spug
 
 # 备份数据库
-docker exec spug-db mysqldump -uroot -pspug.cc spug > spug_$(date +%Y%m%d).sql
+docker exec spug-db mysqldump --defaults-extra-file=/run/secrets/mysql-client.cnf -uroot spug > spug_$(date +%Y%m%d).sql
 ```
 
 ### 系统管理
@@ -300,9 +300,9 @@ find /data/spug/logs -name "*.log" -mtime +30 -delete
 | 变量 | 说明 | 默认值 |
 |------|------|--------|
 | `SPUG_PORT` | Spug 访问端口 | `80` |
-| `ADMIN_PASSWORD` | 管理员初始密码 | `spug.cc` |
-| `MYSQL_PASSWORD` | MySQL 用户密码 | `spug.cc` |
-| `MYSQL_ROOT_PASSWORD` | MySQL root 密码 | `spug.cc` |
+| `ADMIN_PASSWORD` | 管理员初始密码 | 安装时设置 |
+| `MYSQL_PASSWORD` | MySQL 用户密码 | 安装时设置 |
+| `MYSQL_ROOT_PASSWORD` | MySQL root 密码 | 安装时设置 |
 
 ### 目录结构
 
@@ -410,7 +410,7 @@ docker compose restart spug
 docker compose ps spug-db
 
 # 2. 测试数据库连接
-docker exec spug-db mysqladmin ping -uroot -pspug.cc
+docker exec spug-db mysqladmin --defaults-extra-file=/run/secrets/mysql-client.cnf ping -uroot
 
 # 3. 查看数据库日志
 docker compose logs spug-db
@@ -426,7 +426,7 @@ docker compose restart spug-db
 sleep 30
 
 # 2. 手动执行初始化
-docker exec spug init_spug admin spug.cc
+docker exec spug init_spug admin "$ADMIN_PASSWORD"
 
 # 3. 查看日志
 docker compose logs spug
@@ -439,7 +439,7 @@ docker compose logs spug
 du -sh /data/spug/*
 
 # 2. 清理 MySQL 二进制日志
-docker exec spug-db mysql -uroot -pspug.cc -e "RESET MASTER;"
+docker exec spug-db mysql --defaults-extra-file=/run/secrets/mysql-client.cnf -uroot -e "RESET MASTER;"
 
 # 3. 清理旧日志
 find /data/spug/logs -name "*.log" -mtime +30 -delete

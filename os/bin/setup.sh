@@ -712,7 +712,7 @@ user_macos() {
 
         # 设置临时密码并强制首次登录修改
         local temp_pw
-        temp_pw=$(openssl rand -base64 12 2>/dev/null || echo "ChangeMeNow!")
+        temp_pw=$(openssl rand -base64 12 2>/dev/null) || { echo "随机密码生成失败，停止设置账号密码" >&2; return 1; }
         sudo dscl . -passwd "/Users/${user}" "$temp_pw" 2>/dev/null || \
             log_warn "无法为 ${user} 设置密码，请手动执行: sudo passwd ${user}"
         sudo pwpolicy -u "$user" -setpolicy "newPasswordRequired=1" 2>/dev/null || \

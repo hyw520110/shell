@@ -34,5 +34,5 @@
     "monitor": "检查 One API 的运行状态和日志"
   },
 
-  "notes": "One API 是目前功能最全的模型网关，默认访问地址为 http://localhost:3000，默认账号密码为 root/123456。"
+  "notes": "One API 是目前功能最全的模型网关，默认访问地址为 http://localhost:3000，默认账号密码为 root/<首次登录时配置>。"
 }

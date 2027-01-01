@@ -10,7 +10,7 @@
 NACOS_SERVER=${NACOS_SERVER:-"nacos-server:8848"} # Nacos 服务器地址:端口
 NACOS_CONTEXT_PATH=${NACOS_CONTEXT_PATH:-"/nacos"}       # Nacos 的 Context Path
 NACOS_USERNAME=${NACOS_USERNAME:-"nacos"}
-NACOS_PASSWORD=${NACOS_PASSWORD:-"nacos"}
+NACOS_PASSWORD=${NACOS_PASSWORD:-}
 CONFIG_DIR=${CONFIG_DIR:-"config"}      
 
 # --- API Endpoints ---
@@ -382,19 +382,17 @@ function login() {
         echo -e "${C_YELLOW}Token 文件格式无效，将强制重新登录...${C_NC}"
     fi
   fi
+  [[ -n "$NACOS_PASSWORD" ]] || { echo "请提供 NACOS_PASSWORD" >&2; return 1; }
   echo "正在登录 Nacos..."
   local login_url="http://$NACOS_SERVER$NACOS_CONTEXT_PATH$LOGIN_ENDPOINT_V3"
   echo "  登录URL: $login_url"
-  local response; response=$(curl --noproxy "*" -s -X POST "$login_url" -d "username=$NACOS_USERNAME" -d "password=$NACOS_PASSWORD")
+  local response
+  response=$(printf %s "$NACOS_PASSWORD" | curl -q --noproxy "*" -fsS --max-time 15 -X POST "$login_url" --data-urlencode "username=$NACOS_USERNAME" --data-urlencode 'password@-') || return 1
   ACCESS_TOKEN=$(echo "$response" | jq -r '.accessToken // empty')
   TOKEN_TTL=$(echo "$response" | jq -r '.tokenTtl // 18000')
   if [ -z "$ACCESS_TOKEN" ]; then 
-    echo -e "${C_YELLOW}警告: 正在打印凭据用于调试...${C_NC}"
-    echo "  服务器: $NACOS_SERVER"
-    echo "  用户名: $NACOS_USERNAME"
-    echo "  密码: $NACOS_PASSWORD"
     echo -e "${C_RED}Nacos 登录失败! 请检查用户名和密码.${C_NC}"
-    echo "响应: $response"
+    # 不打印可能包含敏感信息的认证响应。
     exit 1
   fi
   echo -e "$TOKEN_TTL\n$ACCESS_TOKEN\n$(date +%s)" > "$ACCESS_TOKEN_FILE"

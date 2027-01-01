@@ -47,7 +47,7 @@ DB_HOST=db
 DB_PORT=5432
 POSTGRES_PORT=$POSTGRES_PORT
 DB_USER=bettafish
-DB_PASSWORD=bettafish
+DB_PASSWORD=${DB_PASSWORD:?请设置 DB_PASSWORD}
 DB_NAME=bettafish
 DB_CHARSET=utf8mb4
 DB_DIALECT=postgresql
@@ -167,7 +167,7 @@ services:
       - .env
     environment:
       POSTGRES_USER: \${DB_USER:-\${POSTGRES_USER:-bettafish}}
-      POSTGRES_PASSWORD: \${DB_PASSWORD:-\${POSTGRES_PASSWORD:-bettafish}}
+      POSTGRES_PASSWORD: \${DB_PASSWORD:?请设置 DB_PASSWORD}
       POSTGRES_DB: \${DB_NAME:-\${POSTGRES_DB:-bettafish}}
     ports:
       - "\${POSTGRES_PORT:-5444}:5432"

@@ -141,7 +141,7 @@ Sentinel是面向分布式服务架构的流量控制组件，主要以流量为
 使用指南:
     1. 启动Sentinel: cd $INSTALL_DIR && docker-compose up -d
     2. 访问控制台: http://localhost:8858
-    3. 默认账号密码: sentinel / sentinel
+    3. 启动前提供 SENTINEL_DASHBOARD_AUTH_PASSWORD
     4. 客户端接入: 在应用中引入sentinel依赖
 
 更多信息: https://github.com/alibaba/Sentinel
@@ -229,6 +229,7 @@ services:
       - "${SENTINEL_PORT}:8858"
     environment:
       - TZ=Asia/Shanghai
+      - SENTINEL_DASHBOARD_AUTH_PASSWORD=\${SENTINEL_DASHBOARD_AUTH_PASSWORD:?请设置 SENTINEL_DASHBOARD_AUTH_PASSWORD}
       - JAVA_OPTS=-Dserver.port=8858 -Dcsp.sentinel.dashboard.server=localhost:8858 -Dproject.name=sentinel-dashboard -Dcsp.sentinel.api.port=8719 -Dcsp.sentinel.app.type=1
     volumes:
       - ./logs:/root/logs/csp
@@ -283,7 +284,7 @@ echo ""
 echo "启动完成"
 echo "访问地址: http://localhost:$(grep -A 5 "ports:" "$SCRIPT_DIR/docker-compose.yml" | grep -oP '\d+(?=:8858)')"
 echo "默认账号: sentinel"
-echo "默认密码: sentinel"
+echo "登录密码由 SENTINEL_DASHBOARD_AUTH_PASSWORD 提供"
 echo ""
 echo "查看日志: docker logs -f sentinel-dashboard"
 echo "停止服务: cd $SCRIPT_DIR && docker-compose down"
@@ -388,6 +389,7 @@ fi
 
 # 启动Sentinel
 echo "正在后台启动Sentinel Dashboard..."
+export SENTINEL_DASHBOARD_AUTH_PASSWORD="\${SENTINEL_DASHBOARD_AUTH_PASSWORD:?请设置 SENTINEL_DASHBOARD_AUTH_PASSWORD}"
 nohup java -Dserver.port=\$PORT \\
      -Dcsp.sentinel.dashboard.server=localhost:\$PORT \\
      -Dproject.name=sentinel-dashboard \\
@@ -399,7 +401,7 @@ echo ""
 echo "启动完成"
 echo "访问地址: http://localhost:\$PORT"
 echo "默认账号: sentinel"
-echo "默认密码: sentinel"
+echo "登录密码由 SENTINEL_DASHBOARD_AUTH_PASSWORD 提供"
 echo "日志文件: sentinel.log"
 EOF
     
@@ -471,7 +473,7 @@ verify_installation() {
     print_header "使用说明"
     print_info "1. 启动Sentinel: cd $INSTALL_DIR && ./start.sh"
     print_info "2. 访问控制台: http://localhost:$SENTINEL_PORT"
-    print_info "3. 默认账号密码: sentinel / sentinel"
+    print_info "3. 启动前提供 SENTINEL_DASHBOARD_AUTH_PASSWORD"
     print_info "4. 查看日志: docker logs -f sentinel-dashboard"
     print_info "5. 停止服务: cd $INSTALL_DIR && ./stop.sh"
     

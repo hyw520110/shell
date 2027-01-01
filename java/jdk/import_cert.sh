@@ -3,8 +3,8 @@
 # 默认的API端口
 API_PORT=443
 
-# JDK cacerts 默认密码
-CACERTS_PASSWORD="changeit"
+# 从环境变量获取信任库密码，禁止命令行传递明文
+[[ -n "${CACERTS_PASSWORD:-}" ]] || { echo "请先设置 CACERTS_PASSWORD" >&2; exit 1; }
 
 # 查找 JDK 安装路径
 function find_jdk_path() {
@@ -61,7 +61,7 @@ function check_and_import_certificates() {
     echo "提取的主题名称: $subject"
 
     # 检查证书是否已经存在于cacerts中
-    alias=$(keytool -list -keystore $cacerts_file -storepass $CACERTS_PASSWORD -v | grep -B 10000 "$subject" | grep Alias)
+    alias=$(keytool -list -keystore $cacerts_file -storepass:env CACERTS_PASSWORD -v | grep -B 10000 "$subject" | grep Alias)
     if [ -z "$alias" ]; then
       # 证书不存在于 cacerts 中，提供手动检测和导入步骤
       echo "证书未找到在 JDK cacerts 中:"
@@ -84,11 +84,11 @@ function manual_check_and_import() {
 
   echo "请按照以下步骤手动检测和导入证书："
   echo "1. 检测证书是否在 cacerts 中："
-  echo "   keytool -list -keystore $cacerts_file -storepass $CACERTS_PASSWORD -alias \"$subject\""
+  echo "   keytool -list -keystore $cacerts_file -storepass:env CACERTS_PASSWORD -alias \"$subject\""
   read -p "按任意键继续... " dummy
 
   echo "2. 如果证书不存在，使用以下命令导入证书："
-  echo "   keytool -import -trustcacerts -alias \"$subject\" -file $cert_file -keystore $cacerts_file -storepass $CACERTS_PASSWORD"
+  echo "   keytool -import -trustcacerts -alias \"$subject\" -file $cert_file -keystore $cacerts_file -storepass:env CACERTS_PASSWORD"
   read -p "按任意键继续... " dummy
 }
 

@@ -33,9 +33,7 @@ usage() {
 
 示例:
   $0 --status
-  $0 --reset --new-password root
-  $0 --reset --current-password oldpass --new-password newpass
-  $0 --reset --new-password root --force
+  $0 --reset                              # 交互输入或生成随机密码
 EOF
 }
 
@@ -208,10 +206,6 @@ detect_auth_status() {
     return 0
   fi
 
-  if mysql_exec_with_password "root"; then
-    echo "password:root"
-    return 0
-  fi
 
   temp_pass="$(get_brew_temp_password)"
   if [ -n "$temp_pass" ] && "$MYSQL_CMD" --socket="$MYSQL_SOCKET" -u root -p"$temp_pass" --connect-expired-password -e "SELECT 1" >/dev/null 2>&1; then
@@ -228,16 +222,13 @@ print_status() {
   status="$(detect_auth_status || true)"
   echo "MySQL目录: $MYSQL_DIR"
   [ -n "$BREW_PKG" ] && echo "Homebrew包: $BREW_PKG"
-  echo "认证状态: $status"
+  echo "认证检测完成（不显示凭据）"
   case "$status" in
     no_password)
       echo "root 当前可无密码登录"
       ;;
-    password:root)
-      echo "root 当前密码可能是: root"
-      ;;
     temp_password:*)
-      echo "检测到临时密码: ${status#temp_password:}"
+      echo "检测到临时密码（不显示明文）"
       ;;
     unknown)
       echo "无法自动判断密码，可能已设置自定义密码"
@@ -401,14 +392,14 @@ case "$status" in
     ;;
   password:*)
     set_root_password_online "${status#password:}" "$NEW_PASSWORD"
-    echo "root 密码已修改为: $NEW_PASSWORD"
+    echo "root 密码已修改"
     configure_remote_root "$NEW_PASSWORD" || true
     ensure_remote_bind_address || true
     test_mysql_connection "$NEW_PASSWORD"
     ;;
   temp_password:*)
     set_root_password_online "${status#temp_password:}" "$NEW_PASSWORD"
-    echo "root 临时密码已修改为: $NEW_PASSWORD"
+    echo "root 临时密码已修改"
     configure_remote_root "$NEW_PASSWORD" || true
     ensure_remote_bind_address || true
     test_mysql_connection "$NEW_PASSWORD"
@@ -416,7 +407,7 @@ case "$status" in
   unknown)
     if [ -n "$CURRENT_PASSWORD" ]; then
       set_root_password_online "$CURRENT_PASSWORD" "$NEW_PASSWORD"
-      echo "root 密码已修改为: $NEW_PASSWORD"
+      echo "root 密码已修改"
       configure_remote_root "$NEW_PASSWORD" || true
       ensure_remote_bind_address || true
       test_mysql_connection "$NEW_PASSWORD"

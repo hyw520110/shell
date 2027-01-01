@@ -27,8 +27,8 @@ cd harbor
 # 使用默认设置安装
 sudo ./bin/harbor.sh
 
-# 指定域名和密码
-sudo ./bin/harbor.sh --domain registry.example.com --password MyPwd123
+# 指定域名，密码通过安全方式提供
+sudo ./bin/harbor.sh --domain registry.example.com
 
 # 不安装漏洞扫描
 sudo ./bin/harbor.sh --without-trivy
@@ -42,7 +42,7 @@ sudo ./bin/harbor.sh --auto-start
 ```
 访问地址：http://<domain>:80
 管理员账号：admin
-默认密码：Harbor12345 (或安装时自定义)
+登录密码请使用安装时单独配置或生成的凭据。
 ```
 
 > ⚠️ **首次登录后请立即修改管理员密码！**
@@ -86,7 +86,7 @@ sudo ./bin/unharbor.sh --keep-data
 | `--domain DOMAIN` | Harbor 访问域名 | `harbor.local` |
 | `--port PORT` | HTTP 端口 | `80` |
 | `--https-port PORT` | HTTPS 端口 | `443` |
-| `--password PWD` | admin 初始密码 | `Harbor12345` |
+| `--password PWD` | admin 初始密码 | 安装时设置 |
 | `--with-trivy` | 安装 Trivy 漏洞扫描 | `true` |
 | `--without-trivy` | 不安装 Trivy | `false` |
 | `--with-notary` | 安装 Notary 镜像签名 | `false` |
@@ -205,7 +205,7 @@ curl -X POST "http://registry.example.com/api/v2.0/projects" \
 curl -X POST "http://registry.example.com/api/v2.0/users" \
   -H "Authorization: Bearer <token>" \
   -H "Content-Type: application/json" \
-  -d '{"username":"newuser","email":"user@example.com","password":"Password123","realname":"New User"}'
+  -d '{"username":"newuser","email":"user@example.com","password":"<由密钥管理器注入>","realname":"New User"}'
 ```
 
 ### 漏洞扫描
@@ -257,7 +257,7 @@ docker exec -i harbor-db psql -U postgres registry < registry_backup.sql
 | `HARBOR_DOMAIN` | Harbor 访问域名 | `harbor.local` |
 | `HARBOR_PORT` | HTTP 端口 | `80` |
 | `HARBOR_HTTPS_PORT` | HTTPS 端口 | `443` |
-| `HARBOR_PASSWORD` | admin 初始密码 | `Harbor12345` |
+| `HARBOR_PASSWORD` | admin 初始密码 | 安装时设置 |
 | `WITH_TRIVY` | 是否安装 Trivy | `true` |
 
 ### 目录结构

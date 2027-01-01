@@ -55,9 +55,9 @@ readonly SPUG_INIT_SCRIPT="/etc/init.d/spug"
 # 全局变量
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 SPUG_PORT="$DEFAULT_SPUG_PORT"
-ADMIN_PASSWORD="spug.cc"
-MYSQL_PASSWORD="spug.cc"
-MYSQL_ROOT_PASSWORD="spug.cc"
+ADMIN_PASSWORD="${ADMIN_PASSWORD:-}"
+MYSQL_PASSWORD="${MYSQL_PASSWORD:-}"
+MYSQL_ROOT_PASSWORD="${MYSQL_ROOT_PASSWORD:-}"
 INSTALL_MODE="auto"  # auto, docker, host
 DRY_RUN=false
 UNINSTALL_MODE=false
@@ -102,8 +102,8 @@ Spug 是轻量级自动化运维平台，由 Python + Vue3 开发。
     -h, --help                  显示此帮助信息
     -d, --dir DIR               安装目录 (默认：$HOME/spug)
     -p, --port PORT             访问端口 (默认：80，仅 Docker 模式有效)
-    --admin-password PWD        管理员初始密码 (默认：spug.cc)
-    --mysql-password PWD        MySQL 密码 (默认：spug.cc)
+    --admin-password PWD        管理员初始密码 (由 ADMIN_PASSWORD 提供)
+    --mysql-password PWD        MySQL 密码 (由 MYSQL_PASSWORD 提供)
     --mode MODE                 安装模式 (auto|docker|host，默认：auto)
     --auto-start                安装完成后自动启动并配置自启动
     --dry-run                   试运行模式（不实际安装）
@@ -113,8 +113,8 @@ Spug 是轻量级自动化运维平台，由 Python + Vue3 开发。
     # Docker 模式（推荐）
     ./bin/spug.sh
     
-    # 指定端口和密码
-    ./bin/spug.sh --port 8080 --admin-password MyPwd123
+    # 指定端口，密码通过安全方式提供
+    ./bin/spug.sh --port 8080
     
     # 主机模式安装
     ./bin/spug.sh --mode host
@@ -380,13 +380,14 @@ networks:
 EOF
     
     # 创建 .env 文件
-    cat > "$INSTALL_DIR/.env" << EOF
+    (umask 077; cat > "$INSTALL_DIR/.env" << EOF
 SPUG_PORT=${SPUG_PORT}
 MYSQL_PASSWORD=${MYSQL_PASSWORD}
 MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD}
 SPUG_IMAGE=${SPUG_IMAGE}
 DB_IMAGE=${DB_IMAGE}
 EOF
+    )
     
     print_success "Docker Compose 文件创建完成"
 }
@@ -566,7 +567,7 @@ ADMIN_PASS="\${2:-${ADMIN_PASSWORD}}"
 
 echo "Spug 初始化"
 echo "管理员账号：\$ADMIN_USER"
-echo "管理员密码：\$ADMIN_PASS"
+echo "管理员密码已配置，不显示明文"
 echo ""
 
 # 等待 Spug 容器启动
@@ -596,7 +597,7 @@ echo ""
 echo "初始化完成！"
 echo "访问地址：http://localhost:${SPUG_PORT}"
 echo "管理员账号：\$ADMIN_USER"
-echo "管理员密码：\$ADMIN_PASS"
+echo "管理员密码已配置，不显示明文"
 EOF
     
     chmod +x "$INSTALL_DIR/bin/init.sh"
@@ -639,7 +640,7 @@ start_docker_service() {
         print_success "初始化完成"
     else
         print_warning "Spug 服务未就绪，请稍后手动执行初始化："
-        echo "  docker exec spug init_spug admin $ADMIN_PASSWORD"
+        echo "  请使用安全保管的管理员凭据"
     fi
     
     print_success "Spug 服务已启动"
@@ -1122,7 +1123,7 @@ ${GREEN}Spug 安装成功！${NC}
 ${BOLD}安装目录:${NC} $INSTALL_DIR
 ${BOLD}访问地址:${NC} http://localhost:${SPUG_PORT}
 ${BOLD}管理员账号:${NC} admin
-${BOLD}管理员密码:${NC} $ADMIN_PASSWORD
+管理员密码：已设置（不显示明文）
 
 ${BOLD}常用命令:${NC}
 EOF
@@ -1177,8 +1178,9 @@ main() {
     echo "  安装目录：$INSTALL_DIR"
     echo "  访问端口：$SPUG_PORT"
     echo "  安装模式：$INSTALL_MODE"
-    echo "  管理员密码：$ADMIN_PASSWORD"
-    echo "  MySQL 密码：$MYSQL_PASSWORD"
+    [[ -n "$ADMIN_PASSWORD" && -n "$MYSQL_PASSWORD" && -n "$MYSQL_ROOT_PASSWORD" ]] || {
+        echo "请先配置 ADMIN_PASSWORD、MYSQL_PASSWORD 和 MYSQL_ROOT_PASSWORD" >&2; return 1;
+    }
     echo "  自动启动：$AUTO_START"
     echo "  试运行：$DRY_RUN"
     echo ""

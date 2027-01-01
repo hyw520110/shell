@@ -115,7 +115,7 @@ GitLab 是完整的 DevOps 平台，支持：
     --domain DOMAIN             GitLab 访问域名 (默认：gitlab.local)
     --port PORT                 HTTP 端口 (默认：80)
     --ssh-port PORT             SSH 端口 (默认：22)
-    --root-password PWD         root 初始密码 (默认：gitlab123)
+    --root-password PWD         root 初始密码 (默认：随机生成)
     --email EMAIL               管理员邮箱 (默认：admin@example.com)
     --mode MODE                 安装模式 (auto|docker|host，默认：auto)
     --auto-start                配置自启动服务

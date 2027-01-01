@@ -299,7 +299,7 @@ Redis是开源的内存数据结构存储，用作数据库、缓存和消息中
 选项:
     -h, --help                  显示此帮助信息
     -v, --version               检测Redis是否已安装
-    --install-service           只安装/刷新自启动服务，不重新初始化配置
+    --install-service           补齐自启动服务（保留已有配置），不重新初始化配置
     --uninstall-service         卸载自启动服务
     --require-tls               源码编译必须支持 TLS，缺少依赖时停止（不自动配置证书）
     --local-apt [目录]          Debian/Deepin 用户安装，仅监听回环，不注册系统服务
@@ -386,6 +386,16 @@ redis_install_macos_launchagent() {
     local runtime_logs="$runtime_root/logs"
     local runtime_run="$runtime_root/run"
     local real_home
+    if [[ -e "$launchagent_file" || -L "$launchagent_file" ]]; then
+        [[ -f "$launchagent_file" && ! -L "$launchagent_file" ]] || return 1
+        local domain="gui/$(id -u)"
+        launchctl enable "$domain/$launchagent_label" || return 1
+        launchctl print "$domain/$launchagent_label" >/dev/null 2>&1 || launchctl bootstrap "$domain" "$launchagent_file" || return 1
+        if ! launchctl print "$domain/$launchagent_label" | grep -q 'state = running'; then
+            launchctl kickstart "$domain/$launchagent_label" || return 1
+        fi
+        return 0
+    fi
 
     real_home="$(cd "$redis_home" && pwd -P)"
     mkdir -p "$runtime_bin" "$runtime_conf" "$runtime_data" "$runtime_logs" "$runtime_run" "$HOME/Library/LaunchAgents"
@@ -412,8 +422,6 @@ redis_install_macos_launchagent() {
         xattr -cr "$runtime_data" "$runtime_conf" 2>/dev/null || true
     fi
 
-    launchctl bootout "gui/$(id -u)/$launchagent_label" >/dev/null 2>&1 || true
-    launchctl unload "$launchagent_file" >/dev/null 2>&1 || true
     cat > "$launchagent_file" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -447,6 +455,94 @@ EOF
     echo "运行数据目录: $runtime_data"
 }
 
+ensure_redis_user_service() {
+    local dir="$HOME/.config/systemd/user" file="$HOME/.config/systemd/user/redis.service"
+    [[ "$BASE_DIR" == "$HOME/redis" && -O "$BASE_DIR" && ! -L "$BASE_DIR" ]] || return 1
+    [[ -x "$BASE_DIR/bin/redis-server" && -d "$BASE_DIR/data" && -f "$conf_file" ]] || { echo "redis 实例不完整或配置异常，不注册服务" >&2; return 1; }
+    systemctl --user is-active --quiet default.target || return 1
+    mkdir -p "$dir" || return 1
+    if [[ ! -e "$file" && ! -L "$file" ]]; then
+        (umask 077; set -C; cat > "$file" <<EOF
+[Unit]
+Description=redis (user)
+[Service]
+WorkingDirectory=%h/redis
+UMask=0077
+Type=simple
+ExecStart=%h/redis/bin/redis-server %h/redis/conf/redis.conf --bind 127.0.0.1 --protected-mode yes --daemonize no --dir %h/redis/data
+[Install]
+WantedBy=default.target
+EOF
+        ) || return 1
+        systemctl --user daemon-reload || return 1
+    fi
+    systemctl --user is-enabled --quiet redis.service || systemctl --user enable redis.service || return 1
+    systemctl --user is-active --quiet redis.service || systemctl --user start redis.service || return 1
+}
+
+install-service(){
+    if [[ "$OS_TYPE" == "Darwin" ]]; then
+        local BASE_DIR=$1
+        local conf_file=$2
+        redis_install_macos_launchagent "$BASE_DIR" "$conf_file"
+        return 0
+    fi
+
+    local BASE_DIR=$1
+    local conf_file=$2
+    local service_name=$3
+    local p=$4
+
+    local alias_unit=""
+    [[ "$service_name" != redis ]] || alias_unit=redis-server.service
+    local unit state rc
+    for unit in "$service_name.service" ${alias_unit:+"$alias_unit"}; do
+        state=$(systemctl show -p LoadState --value "$unit") || {
+            rc=$?
+            [[ "$rc" == 4 && "$state" == not-found ]] || return "$rc"
+        }
+        case "$state" in
+            not-found)
+                if [[ -e "$HOME/.config/systemd/user/$unit" || -L "$HOME/.config/systemd/user/$unit" ]]; then
+                    systemctl --user daemon-reload || return 1
+                    systemctl --user is-enabled --quiet "$unit" || systemctl --user enable "$unit" || return 1
+                    systemctl --user is-active --quiet "$unit" || systemctl --user start "$unit" || return 1
+                    return 0
+                fi
+                continue ;;
+            loaded) ;;
+            *) echo "$unit 状态异常：$state，不覆盖" >&2; return 1 ;;
+        esac
+        if ! systemctl is-enabled --quiet "$unit"; then sudo systemctl enable "$unit" || return 1; fi
+        if ! systemctl is-active --quiet "$unit"; then sudo systemctl start "$unit" || return 1; fi
+        return 0
+    done
+    if [[ "$BASE_DIR" == "$HOME/redis" && $EUID != 0 && "$service_name" == redis ]]; then
+        ensure_redis_user_service
+        return $?
+    fi
+    [[ -x "$BASE_DIR/bin/redis-server" && -f "$conf_file" ]] || return 1
+    sudo mkdir -p "$service_dir" || return 1
+    sudo bash -c 'set -C; cat > "$1"' _ "$service_dir/$service_name.service" << EOF || return 1
+[Unit]
+Description=redis
+After=network.target
+
+[Service]
+Type=forking
+User=$(id -un)
+WorkingDirectory=$BASE_DIR
+ExecStart=$BASE_DIR/bin/redis-server $conf_file
+ExecStop=$BASE_DIR/bin/stop.sh $p
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    sudo systemctl daemon-reload || return 1
+    sudo systemctl enable --now "$service_name.service"
+}
+
 install_existing_service_only() {
     local conf_file="$INSTALL_DIR/conf/redis.conf"
     local escaped_password
@@ -457,46 +553,20 @@ install_existing_service_only() {
         sed_i '/^[[:space:]]*masterauth[[:space:]]/d' "$conf_file"
         if [ "$REDIS_PASSWORD_MODE" = "explicit" ] && [ -n "$REDIS_REQUIREPASS" ]; then
             escaped_password=$(printf '%s\n' "$REDIS_REQUIREPASS" | sed -e 's/[\/&]/\\&/g')
-            if grep -q "# requirepass foobared" "$conf_file"; then
-                sed_i "/# requirepass foobared/a\\
+            if grep -q "# requirepass <由安装器生成>" "$conf_file"; then
+                sed_i "/# requirepass <由安装器生成>/a\\
 requirepass $escaped_password" "$conf_file"
             else
                 printf '\nrequirepass %s\n' "$REDIS_REQUIREPASS" >> "$conf_file"
             fi
-            if grep -q "# masterauth foobared" "$conf_file"; then
-                sed_i "s/# masterauth foobared/masterauth $escaped_password/" "$conf_file"
+            if grep -q "# masterauth <由安装器生成>" "$conf_file"; then
+                sed_i "s/# masterauth <由安装器生成>/masterauth $escaped_password/" "$conf_file"
             fi
         fi
     fi
 
-    if [[ "$OS_TYPE" == "Darwin" ]]; then
-        redis_install_macos_launchagent "$INSTALL_DIR" "$conf_file"
-        exit 0
-    fi
-
-    if command -v systemctl >/dev/null 2>&1; then
-        sudo mkdir -p "$service_dir" 2>/dev/null || mkdir -p "$service_dir" 2>/dev/null || true
-        sudo tee "$service_dir/redis.service" > /dev/null << EOF
-[Unit]
-Description=redis
-After=network.target
-
-[Service]
-Type=forking
-ExecStart=$INSTALL_DIR/bin/redis-server $conf_file
-ExecStop=$INSTALL_DIR/bin/stop.sh $port
-PrivateTmp=true
-
-[Install]
-WantedBy=multi-user.target
-EOF
-        sudo systemctl daemon-reload 2>/dev/null || systemctl daemon-reload 2>/dev/null || true
-        sudo systemctl enable redis.service 2>/dev/null || systemctl enable redis.service 2>/dev/null || true
-        echo "systemd 服务已安装: redis"
-        exit 0
-    fi
-    echo "错误: 当前系统不支持自动安装 Redis 自启动服务" >&2
-    exit 1
+    install-service "$INSTALL_DIR" "$conf_file" redis "$port" || exit 1
+    exit 0
 }
 
 uninstall_existing_service_only() {
@@ -769,70 +839,6 @@ else
 fi
 chmod +x $INSTALL_DIR/bin/*.sh 2>/dev/null 
 
-# 安装自启动服务
-install-service(){
-    if [[ "$OS_TYPE" == "Darwin" ]]; then
-        local BASE_DIR=$1
-        local conf_file=$2
-        redis_install_macos_launchagent "$BASE_DIR" "$conf_file"
-        return 0
-    fi
-    
-    local BASE_DIR=$1
-    local conf_file=$2
-    local service_name=$3
-    local p=$4
-    
-    # 确保service目录存在
-    if [ ! -d "$service_dir" ]; then
-        if ! sudo mkdir -p "$service_dir" 2>/dev/null && ! mkdir -p "$service_dir" 2>/dev/null; then
-            echo "警告: 无法创建服务目录 $service_dir"
-            return 1
-        fi
-    fi
-    
-    if [ ! -f $service_dir/$service_name.service ];then
-        # 使用sudo tee命令创建服务文件，避免直接写入系统目录的权限问题
-        sudo tee "$service_dir/$service_name.service" > /dev/null << EOF
-[Unit]
-Description=redis
-After=network.target
-
-[Service]
-Type=forking
-ExecStart=$BASE_DIR/bin/redis-server $conf_file
-ExecStop=$BASE_DIR/bin/stop.sh $p
-PrivateTmp=true
-
-[Install]
-WantedBy=multi-user.target
-EOF
-        
-        # 检查服务文件是否创建成功
-        if [ $? -ne 0 ]; then
-            echo "警告: 无法创建systemd服务文件 $service_dir/$service_name.service"
-            return 1
-        else
-            echo "systemd服务文件已创建到 $service_dir/$service_name.service"
-        fi
-        
-        # 重新加载systemd
-        if ! sudo systemctl daemon-reload 2>/dev/null && ! systemctl daemon-reload 2>/dev/null; then
-            echo "警告: 无法重新加载systemd守护进程"
-            return 1
-        else
-            echo "systemd守护进程已重新加载"
-        fi
-            
-        # 启用服务
-        if ! sudo systemctl enable "$service_name.service" 2>/dev/null && ! systemctl enable "$service_name.service" 2>/dev/null; then
-            echo "警告: 无法启用服务 $service_name"
-            return 1
-        else
-            echo "服务 $service_name 已启用"
-        fi
-    fi
-}
 
 uninstall-service(){
     local service_name="${1:-redis}"
@@ -865,19 +871,21 @@ apply_password_policy() {
 
     [ -f "$conf_file" ] || { echo "错误: 配置文件不存在: $conf_file"; return 1; }
 
+    [[ -n "$password" || "${REDIS_PASSWORD_MODE:-}" == none ]] || { echo "生成实例密码失败" >&2; return 1; }
+    sed_i '/^include __INSTANCE_AUTH_REQUIRED__$/d' "$conf_file"
     sed_i '/^[[:space:]]*requirepass[[:space:]]/d' "$conf_file"
     sed_i '/^[[:space:]]*masterauth[[:space:]]/d' "$conf_file"
 
     if [ -n "$password" ]; then
         escaped_password=$(printf '%s\n' "$password" | sed -e 's/[\/&]/\\&/g')
-        if grep -q "# requirepass foobared" "$conf_file"; then
-            sed_i "/# requirepass foobared/a\\
+        if grep -q "# requirepass <由安装器生成>" "$conf_file"; then
+            sed_i "/# requirepass <由安装器生成>/a\\
 requirepass $escaped_password" "$conf_file"
         else
             printf '\nrequirepass %s\n' "$password" >> "$conf_file"
         fi
-        if grep -q "# masterauth foobared" "$conf_file"; then
-            sed_i "s/# masterauth foobared/masterauth $escaped_password/" "$conf_file"
+        if grep -q "# masterauth <由安装器生成>" "$conf_file"; then
+            sed_i "s/# masterauth <由安装器生成>/masterauth $escaped_password/" "$conf_file"
         fi
     fi
 }
@@ -1015,8 +1023,8 @@ handle_config() {
         sed_i "s/# cluster-config-file nodes.conf/cluster-config-file nodes-$port.conf/" "$conf_file"
         sed_i "s/# cluster-node-timeout 15000/cluster-node-timeout 15000/" "$conf_file"
         sed_i "s/protected-mode yes/protected-mode no/" "$conf_file"
-        if [ -n "$password" ] && grep -q "# masterauth foobared" "$conf_file"; then
-            sed_i "s/# masterauth foobared/masterauth $escaped_password/" "$conf_file"
+        if [ -n "$password" ] && grep -q "# masterauth <由安装器生成>" "$conf_file"; then
+            sed_i "s/# masterauth <由安装器生成>/masterauth $escaped_password/" "$conf_file"
         fi
     else
         # 单机模式下，如果bind 0.0.0.0，也禁用保护模式

@@ -3,7 +3,7 @@ global:
   smtp_smarthost: 'xxx@xxx:587'
   smtp_from: 'zhaoysz@xxx'
   smtp_auth_username: 'xxx@xxx'
-  smtp_auth_password: 'xxxx'
+  smtp_auth_password_file: /run/secrets/alertmanager_smtp_password
   smtp_require_tls: true
 route:
   group_by: ['alertname']

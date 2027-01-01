@@ -49,6 +49,6 @@ bash ai/fastgpt/fastgpt.sh --uninstall --yes
 
 ## 注意事项
 
-- 首次登录账号 `root`，初始密码写在 compose 的 `DEFAULT_ROOT_PSW`，**部署后请立即修改**
+- 部署前提供 `FASTGPT_ADMIN_PASSWORD`、`FASTGPT_MINIO_PASSWORD`、`FASTGPT_PG_PASSWORD`，分别用于管理、对象存储和数据库。
 - 数据库/minio 口令为初始化默认值，生产使用请修改后再启动
 - 仅监听 `127.0.0.1`，需要外网访问请自行加反向代理与鉴权

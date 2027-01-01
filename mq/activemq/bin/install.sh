@@ -60,7 +60,7 @@ print_usage() {
     echo "  -u, --uninstall    卸载MQ"
     echo "  --remove-data      与-u一起使用时，删除数据目录"
     echo "  --disable-external-access  禁止Web控制台外部访问（默认允许外部访问）"
-    echo "  --generate-random-password  生成并修改随机密码（默认使用admin/admin）"
+    echo "  --generate-random-password  启用认证时自动生成随机密码"
     echo "  --log-level LEVEL  设置日志级别 (DEBUG, INFO, WARN, ERROR)（默认: ${DEFAULT_LOG_LEVEL}）"
     echo "  -h, --help         显示此帮助信息"
     echo ""
@@ -1111,17 +1111,13 @@ configure_security() {
     cp "$activemq_conf_file" "$activemq_conf_file.bak" 2>/dev/null || true
 
     
-    # 生成随机密码（如果需要）
-    local admin_password="admin"
-    local user_password="user"
-    local guest_password="password"
-    
-    if [[ "$GENERATE_RANDOM_PASSWORD" == true ]]; then
-        admin_password=$(generate_random_password 16)
-        user_password=$(generate_random_password 12)
-        guest_password=$(generate_random_password 10)
-        log_info "生成随机密码: admin/$admin_password, user/$user_password, guest/$guest_password"
-    fi
+    # 每个用户使用独立随机密码，不回退到固定值。
+    local admin_password user_password guest_password system_password
+    system_password=$(openssl rand -hex 16) || return 1
+    admin_password=$(openssl rand -hex 16) || return 1
+    user_password=$(openssl rand -hex 16) || return 1
+    guest_password=$(openssl rand -hex 16) || return 1
+    [[ -n $system_password && -n $admin_password && -n $user_password && -n $guest_password ]] || return 1
     
     # 查找broker标签的行号
     local broker_line=$(grep -n "<broker " "$activemq_conf_file" | head -n1 | cut -d: -f1)
@@ -1136,7 +1132,8 @@ configure_security() {
         else
             # 从conf目录下的plugins模板文件读取配置并替换密码
             if [[ -f "$MQ_CONF_PATH/plugins.xml.template" ]]; then
-                local plugins_config=$(cat "$MQ_CONF_PATH/plugins.xml.template" | sed "s/manager/$admin_password/g" | sed "s/admin/$user_password/g" | sed "s/password/$guest_password/g")
+                local plugins_config
+                plugins_config=$(sed "s/__SYSTEM_PWD__/$system_password/g; s/__ADMIN_PWD__/$admin_password/g; s/__USER_PWD__/$user_password/g; s/__GUEST_PWD__/$guest_password/g" "$MQ_CONF_PATH/plugins.xml.template") || return 1
                 
                 # 在broker标签后插入plugins配置
                 local temp_file=$(mktemp)
@@ -1727,7 +1724,7 @@ cleanup() {
 # 安全提示
 security_recommendations() {
     log_info "安全建议："
-    log_info "1. 生产环境中不要使用默认的admin/admin账户"
+    log_info "1. 请使用独立凭据并妥善保管"
     log_info "2. 定期更新密码"
     log_info "3. 限制网络访问权限"
     log_info "4. 启用SSL/TLS加密连接"
@@ -1873,7 +1870,7 @@ main() {
 
     
     log_info "访问 http://localhost:$JETTY_PORT 或 http://$(hostname -I | awk '{print $1}'):$JETTY_PORT 查看管理界面"
-    log_info "默认用户名/密码: admin/admin (请在生产环境中修改)"
+    log_info "登录凭据请查看实例的认证配置"
     
     log_info ""
     log_info "客户端连接信息："
@@ -1883,7 +1880,7 @@ main() {
     log_info "  MQTT连接URL: mqtt://localhost:$MQTT_PORT"
     log_info "  WebSocket连接URL: ws://localhost:$WS_PORT"
     log_info "  用户名: admin (或创建的其他用户)"
-    log_info "  密码: $([ "$GENERATE_RANDOM_PASSWORD" == true ] && echo "请查看上面生成的随机密码" || echo "admin (或设置的密码)")"
+    log_info "  密码：请查看实例的认证配置"
 }
 
 # 执行主函数

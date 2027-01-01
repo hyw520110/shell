@@ -2,10 +2,10 @@
     <!-- 简单认证插件 -->
     <simpleAuthenticationPlugin>
         <users>
-            <authenticationUser username="system" password="manager" groups="users,admins"/>
-            <authenticationUser username="admin" password="admin" groups="admins"/>  
-            <authenticationUser username="user" password="password" groups="users"/> 
-            <authenticationUser username="guest" password="password" groups="guests"/> 
+            <authenticationUser username="system" password="__SYSTEM_PWD__" groups="users,admins"/>
+            <authenticationUser username="admin" password="__ADMIN_PWD__" groups="admins"/>
+            <authenticationUser username="user" password="__USER_PWD__" groups="users"/>
+            <authenticationUser username="guest" password="__GUEST_PWD__" groups="guests"/>
         </users>
     </simpleAuthenticationPlugin>
     

@@ -345,15 +345,15 @@ cleanup_database() {
     if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
         print_info "删除数据库和用户..."
         
-        # 尝试使用默认密码
-        local passwords=("spug.cc" "" "root" "123456")
-        for pwd in "${passwords[@]}"; do
-            if mysql -uroot -p"${pwd}" -e "DROP DATABASE IF EXISTS spug;" 2>/dev/null; then
-                mysql -uroot -p"${pwd}" -e "DROP USER IF EXISTS 'spug'@'localhost';" 2>/dev/null || true
-                print_success "数据库已清理"
-                break
-            fi
-        done
+        # 只使用明确指定的管理凭据，不猜测默认密码。
+        [[ -n "${MYSQL_ROOT_PASSWORD:-}" ]] || { print_info "未指定 MYSQL_ROOT_PASSWORD，保留数据库"; return 1; }
+        local pwd="$MYSQL_ROOT_PASSWORD"
+    if MYSQL_PWD="$pwd" mysql -uroot -e "DROP DATABASE IF EXISTS spug;" 2>/dev/null; then
+        MYSQL_PWD="$pwd" mysql -uroot -e "DROP USER IF EXISTS 'spug'@'localhost';" 2>/dev/null || return 1
+        print_success "数据库已清理"
+    else
+        echo "清理数据库失败" >&2; return 1
+    fi
     else
         print_info "保留数据库"
     fi

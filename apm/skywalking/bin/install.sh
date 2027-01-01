@@ -1411,7 +1411,7 @@ setup_storage_defaults() {
             STORAGE_HOST="${STORAGE_HOST:-localhost}"
             STORAGE_PORT="${STORAGE_PORT:-$DEFAULT_MYSQL_PORT}"
             STORAGE_USER="${STORAGE_USER:-root}"
-            STORAGE_PASSWORD="${STORAGE_PASSWORD:-root@1234}"
+            STORAGE_PASSWORD="${STORAGE_PASSWORD:-}"
             STORAGE_DATABASE="${STORAGE_DATABASE:-swtest}"
             ;;
         "elasticsearch")
@@ -1426,7 +1426,7 @@ setup_storage_defaults() {
             STORAGE_HOST="${STORAGE_HOST:-localhost}"
             STORAGE_PORT="${STORAGE_PORT:-$DEFAULT_POSTGRESQL_PORT}"
             STORAGE_USER="${STORAGE_USER:-postgres}"
-            STORAGE_PASSWORD="${STORAGE_PASSWORD:-123456}"
+            STORAGE_PASSWORD="${STORAGE_PASSWORD:-}"
             STORAGE_DATABASE="${STORAGE_DATABASE:-skywalking}"
             ;;
         "banyandb")

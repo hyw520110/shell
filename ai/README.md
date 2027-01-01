@@ -1153,7 +1153,7 @@ AI 短视频生产的工具选型和两条部署路线见：[AI 短视频工具�
 | `SENTRY_AUTH_TOKEN` | Sentry | 在 Sentry 组织的 Developer Settings 获取 |
 | `BRAVE_API_KEY` | Brave Search | 访问 brave.com/search/api 注册免费层获取 |
 | `GITHUB_TOKEN` | GitHub | GitHub Personal Access Token (classic 推荐) |
-| `DATABASE_URL` | PostgreSQL | 格式: `postgresql://user:pass@host/dbname` |
+| `DATABASE_URL` | PostgreSQL | 格式: `postgresql://user:<凭据>@host/dbname` |
 | `SSH_HOST` / `SSH_USER` | SSH MCP | 要连接的远程主机的 IP 地址和登录用户名 |
 | `SLACK_BOT_TOKEN` / `SLACK_TEAM_ID` | Slack MCP | 在 Slack API 控制台创建 App 并获取 Bot OAuth Token |
 | `N8N_API_URL` / `N8N_API_KEY` | n8n MCP | n8n 工作流平台的 API 端点地址和个人访问令牌 |

@@ -3,6 +3,8 @@
 # 功能：根据用户选择的环境类型，推荐并自动安装所需的软件
 # 使用：./java-env-setup.sh [--dev|--server|--auto]
 
+# 解析密码模板时禁止将实参写入跟踪日志。
+set +x
 set -e
 
 # 获取脚本所在目录
@@ -443,6 +445,33 @@ detect_rocketmq_home() {
     fi
 }
 
+configure_ssh_paths() (
+    local rc="$HOME/.bashrc" tmp backup
+    [[ "${SHELL:-}" == */bash && "$(uname -s)" == Linux ]] || return 0
+    [[ -f "$rc" && -O "$rc" && ! -L "$rc" ]] || return 0
+    umask 077
+    tmp=$(mktemp "$rc.java.XXXXXX") || return 1
+    trap 'rm -f -- "$tmp"' EXIT
+    {
+        echo '# >>> java-env-setup:ssh >>>'
+        echo 'if [ -n "${SSH_CONNECTION:-}" ] && [ -n "${BASH_VERSION:-}" ]; then'
+        declare -f bootstrap_java_env
+        echo 'bootstrap_java_env'
+        echo 'unset -f bootstrap_java_env'
+        echo 'fi'
+        echo '# <<< java-env-setup:ssh <<<'
+        awk '/^# >>> java-env-setup:ssh >>>$/{if (block || seen++) exit 2; block=1;next}
+             /^# <<< java-env-setup:ssh <<<$/{if (!block) exit 2; block=0;next}
+             !block{print} END{if(block)exit 2}' "$rc"
+    } > "$tmp" || return 1
+    bash -n "$tmp" || return 1
+    cmp -s "$rc" "$tmp" && return 0
+    backup=$(mktemp "$rc.before-java.XXXXXX") || return 1
+    cat "$rc" > "$backup" || return 1
+    echo "SSH 环境备份：$backup"
+    mv "$tmp" "$rc"
+)
+
 configure_java_tool_envs() {
     local rc_file="${1:-$(get_shell_config_file)}"
     local java_home maven_home gradle_home mvnd_home arthas_home
@@ -647,7 +676,7 @@ SERVER_APPS=(
     "SonarQube:../sonarqube/bin/sonarqube.sh:代码质量管控:推荐"
     "Dubbo Admin:dubbo-admin/dubbo-admin.sh:服务治理:推荐"
     "SkyWalking:../apm/skywalking/bin/install.sh:链路追踪:可选"
-    "Jenkins:../cicd/jenkins/jenkins.sh:持续集成/CI:可选"
+    "Jenkins:../cicd/jenkins/jenkins.sh:持续集成/CI:推荐"
     "Spug:../cicd/spug/bin/spug.sh:自动化发布/运维平台:可选"
     "ZooKeeper:zookeeper/zookeeper.sh:分布式协调服务:可选"
     "ActiveMQ:../mq/activemq/bin/install.sh:传统消息队列:可选"
@@ -665,10 +694,16 @@ show_help() {
     echo "    --dev          安装Java开发环境"
     echo "    --status           只读检查安装和运行状态，可与 --check 联用；服务未启动、部分启动或状态不明时返回失败"
     echo "    --check        只读检测安装和启动状态，不下载、不写配置、不启停服务"
+    echo '    --reset-pwd [模板]  指定 --apps Redis 或 Nacos（MySQL 业务账号）；默认随机 8 位'
+    echo '    --reset-pwd -       隐藏输入或从标准输入读取；首尾 * 随机补位，模板请加单引号'
+    echo '    JAVA_WEAK_PWD_FILE  本地弱口令词典，默认 ~/.local/share/java-env/weak-passwords.txt，缺失时仅用规则'
+    echo '    --dry-run           预演改密，不写配置；--yes 确认账号独占及改密'
     echo "    示例：bash java/java-env-setup.sh --dev-server --check"
     echo "          bash java/java-env-setup.sh --check --apps MySQL,Redis,Nacos"
-    echo "    --dev-server   JDK、Arthas、MySQL、Redis、Nacos；Maven 和 Seata 按需指定"
+    echo "    --dev-server   JDK、Arthas、MySQL、Redis、Nacos、Jenkins；Maven 和 Seata 按需指定"
     echo "    --verify [--host 主机]  业务验证，默认 MySQL、Redis、Nacos；不安装或修改配置"
+    echo "    开发服务器 Jenkins 仅监听本机，默认 8081，可用 JENKINS_HTTP_PORT 调整。"
+    echo "    用户级服务随登录启动；无人登录时请检查 loginctl show-user \$USER -p Linger。"
     echo "    --remote tailscale | --frontend | --containers | --maintenance  专项巡检"
     echo "    --install-extras  仅安装显式选择的远程、前端或容器组件，不自动登录 VPN"
     echo "    --server       安装Java服务器环境"
@@ -723,7 +758,19 @@ parse_args() {
                 [[ $# -ge 2 && "$2" != -* && -n "$2" ]] || return 2
                 verify_host=$2; shift 2 ;;
             --status|--require-running) CHECK_ONLY=true; REQUIRE_RUNNING=true; shift ;;
+            --reset-pwd|--reset-pwd=*)
+                [[ "$reset_pwd" == false ]] || return 2
+                reset_pwd=true
+                if [[ "$1" == --reset-pwd=* ]]; then
+                    pwd_pattern=${1#*=}
+                elif [[ $# -gt 1 && "$2" != --* ]]; then
+                    pwd_pattern=$2
+                    shift
+                fi
+                shift ;;
+            --yes) pwd_yes=true; shift ;;
             --check)
+                audit_pwd=true
                 CHECK_ONLY=true
                 shift
                 ;;
@@ -1630,6 +1677,14 @@ apply_app_dependencies() {
 }
 
 # 安装软件
+ensure_component_service() {
+    case "$1" in
+        Redis) bash "$2" --install-service "$3" ;;
+        Jenkins) bash "$2" --install-service -d "$3" --bind 127.0.0.1 --port "${JENKINS_HTTP_PORT:-8081}" ;;
+        MySQL|Nacos) bash "$2" --install-service --install-dir "$3" ;;
+    esac
+}
+
 install_apps() {
     local apps=("$@")
     local mysql_failed=false
@@ -1697,7 +1752,21 @@ install_apps() {
                     continue
                 fi
                 if probe_result=$(LC_ALL=C bash "$script_path" --check "$probe_root"); then
-                    echo "  跳过：$probe_result"
+                    echo "  $probe_result"
+                    case "$name" in
+                        MySQL|Redis|Nacos|Jenkins)
+                            if [[ "$name" == Nacos && "$mysql_failed" == true && -z "${MYSQL_HOST:-}" ]]; then
+                                echo "MySQL 未就绪，跳过 Nacos" >&2
+                                fail_count=$((fail_count + 1))
+                                continue
+                            fi
+                            if ! ensure_component_service "$name" "$script_path" "$probe_root"; then
+                                fail_count=$((fail_count + 1))
+                                if [[ "$name" == MySQL ]]; then mysql_failed=true; fi
+                                continue
+                            fi
+                            ;;
+                    esac
                     skip_count=$((skip_count + 1))
                     continue
                 else
@@ -1706,7 +1775,13 @@ install_apps() {
                         echo "  检测异常：$probe_result" >&2
                         echo "  请先核实已有配置。Nacos 可使用 --repair-db 单独修复，不自动重装。" >&2
                     fi
-                    if [ "$probe_rc" != 1 ] || [ -e "$probe_root" ] || [ -L "$probe_root" ]; then
+                    local empty_jenkins=false
+                    if [[ "$name" == Jenkins && "$probe_rc" == 1 && -d "$probe_root" && -O "$probe_root" &&
+                          ! -L "$probe_root" && -r "$probe_root" && -x "$probe_root" ]] &&
+                       [[ -z "$(find "$probe_root" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
+                        empty_jenkins=true
+                    fi
+                    if [[ "$empty_jenkins" != true ]] && { [ "$probe_rc" != 1 ] || [ -e "$probe_root" ] || [ -L "$probe_root" ]; }; then
                         echo "  状态不明确，请核实后再安装：$probe_root" >&2
                         fail_count=$((fail_count + 1))
                         if [ "$name" = MySQL ]; then mysql_failed=true; fi
@@ -1748,10 +1823,13 @@ install_apps() {
                     fi
                     ;;
                 "Jenkins")
+                    if [[ "$DEV_SERVER_PROFILE" == true ]]; then
+                        install_cmd+=(--mode host --bind 127.0.0.1 --port "${JENKINS_HTTP_PORT:-8081}")
+                    fi
                     if [ -n "$app_install_dir" ]; then
                         install_cmd+=(-d "$app_install_dir")
                     fi
-                    if [ "$AUTO_START" == "true" ]; then
+                    if [ "$AUTO_START" == "true" ] && [ "$DEV_SERVER_PROFILE" != true ]; then
                         install_cmd+=(--auto-start)
                     fi
                     if [ -n "$APPS_LIST" ] || [ "$AUTO_INSTALL" == "true" ]; then
@@ -1823,6 +1901,11 @@ install_apps() {
                     fi
                 fi
                 # 安装成功后立即回灌新写入的环境变量，保证后续子脚本（如 Arthas 依赖 java）可见
+                if [[ "$DEV_SERVER_PROFILE" == true ]] && ! ensure_component_service "$name" "$script_path" "$app_install_dir"; then
+                    fail_count=$((fail_count + 1))
+                    if [[ "$name" == MySQL ]]; then mysql_failed=true; fi
+                    continue
+                fi
                 refresh_java_env
                 echo -e "${GREEN}  ✓ $name 安装成功${NC}"
                 success_count=$((success_count+1))
@@ -2105,6 +2188,222 @@ EOF
     echo ""
 }
 
+# 密码仅在子 Shell 内处理，隔离临时变量、退出清理和权限设置。
+manage_java_credentials() (
+    set +x
+    set -euo pipefail
+    export LC_ALL=C
+    umask 077
+    fail() { echo "$1" >&2; exit 1; }
+    mode=$1
+    parent=${2:?需要安装父目录}
+    apps=$(printf %s "${3:-}" | tr '[:upper:]' '[:lower:]' | tr -d ' ')
+    dir_for() {
+        if [[ ${parent%/} == */"$1" ]]; then echo "${parent%/}"; else echo "${parent%/}/$1"; fi
+    }
+    nacos=$(dir_for nacos)
+    redis=$(dir_for redis)
+    mysql=$(dir_for mysql)
+    props="$nacos/conf/application.properties"
+    conf="$redis/conf/redis.conf"
+    rc=0
+    local dict=${JAVA_WEAK_PWD_FILE:-"$HOME/.local/share/java-env/weak-passwords.txt"}
+    if [[ ! -f "$dict" || ! -r "$dict" || ! -s "$dict" ]]; then
+        echo '弱口令词典缺失、为空或不可读，仅使用结构规则。' >&2
+        dict=''
+    elif [[ "$dict" != /* ]]; then
+        dict="$PWD/$dict"
+    fi
+    selected() { [[ -z "$apps" || ",$apps," == *",$1,"* ]]; }
+    # 仅读简单的本机单值，不执行配置，不把未解析的引用当成空密码。
+    read_key() {
+        awk -v key="$2" '
+            /^[[:space:]]*[#!]/ {next}
+            {sub(/\r$/,"");sub(/^[[:space:]]+/,""); i=index($0,"=")
+             if(key=="requirepass"){if(tolower($1)!=key)next;sub(/^[^[:space:]]+[[:space:]]*/,"")}
+             else {if(!i)next;k=substr($0,1,i-1);sub(/[[:space:]]+$/,"",k);if(k!=key)next
+                   $0=substr($0,i+1);sub(/^[[:space:]]+/,"")}
+             n++;v=$0}
+            END {if(n!=1)exit 1;print v}' "$1"
+    }
+    # 基于结构识别，不把软件名或样例密码当作固定黑名单。可叠加单位的本地词典。
+    weak() {
+        local value=$1 lower i chunk
+        (( ${#value} >= 6 )) || return 0
+        [[ $value =~ [a-zA-Z] && $value =~ [^a-zA-Z] ]] || return 0
+        lower=$(printf %s "$value" | tr '[:upper:]' '[:lower:]') || fail '无法计算口令特征'
+        # 单个字母串仅在首尾添加数字或标点，以及连续、重复片段。
+        [[ $lower =~ ^[^a-z]*[a-z]{3,}[^a-z]*$ ]] && return 0
+        (( ${#lower} <= 128 )) || { echo '凭据超出当前策略支持长度' >&2; return 0; }
+        for ((i=1;i<=${#lower}/2;i++)); do
+            (( ${#lower}%i == 0 )) || continue
+            chunk=${lower:0:i}
+            while [[ ${#chunk} -lt ${#lower} ]]; do chunk="$chunk${lower:0:i}"; done
+            [[ $chunk != "$lower" ]] || return 0
+        done
+        if ! printf %s "$lower" | awk '
+            {for(i=1;i<=length($0);i++){
+                c=substr($0,i,1);seen[c]=1
+                pos=index("abcdefghijklmnopqrstuvwxyz",c)
+                if(!pos && c~/[0-9]/)pos=100+c
+                d=pos-prev
+                run=(pos && prev && (d==1 || d==-1) ? (d==step ? run+1 : 2) : 1)
+                if(run>=4)bad=1
+                prev=pos;step=d
+            }}
+            END{for(c in seen)n++;exit (bad || n<5)}'; then return 0; fi
+        if [[ -n $dict ]]; then
+            # 从标准输入读取待查值，避免将密码放入外部命令参数。
+            local result
+            if result=$(printf '%s\n' "$lower" | awk '
+                NR==1{p=$0;next} {sub(/\r$/,"");if(tolower($0)==p){print "hit";exit}}' - "$dict"); then
+                [[ "$result" != hit ]] || return 0
+            else
+                echo '词典读取失败，本次仅使用结构规则。' >&2
+                dict=''
+            fi
+        fi
+        return 1
+    }
+    audit() {
+        local label="$1" file="$2" key="$3" v bits
+        if [[ ! -f $file || -L $file || ! -r $file ]]; then echo "$label：待核实（配置不可读）"; return 0; fi
+        bits=$(stat -c %a "$file" 2>/dev/null || stat -f %Lp "$file") || return 1
+        if (( (8#$bits & 077) != 0 )); then echo "$label：配置对其他用户开放，建议限制为 600"; rc=1; fi
+        if ! v=$(read_key "$file" "$key") || [[ "$v" == *'${'* || "$v" == *\\* ]]; then
+            echo "$label：待核实（缺少唯一明文配置、使用引用或转义）"; return 0
+        fi
+        if [[ "$key" == requirepass && ${#v} -ge 2 && "$v" == \"*\" ]]; then v=${v:1:${#v}-2};fi
+        if [[ "$v" == *[[:space:]]* || "$v" == *\"* || "$v" == *"'"* ]]; then
+            echo "$label：待核实（复杂格式）"; return 0
+        fi
+        if weak "$v"; then echo "$label：弱口令"; rc=1; else echo "$label：未命中弱口令规则"; fi
+        if [[ -n "$v" && "$v" == "$previous" ]]; then echo "$label：发现跨组件口令复用"; rc=1; fi
+        previous=$v
+    }
+    if [[ "$mode" == --check ]]; then
+        previous=''
+        if selected nacos || selected mysql; then
+            if [[ -d $nacos ]]; then
+            audit "Nacos → MySQL（db.password.0）" "$props" db.password.0
+            if [[ -f $props && ! -L $props && -r $props ]]; then
+                while IFS= read -r key; do
+                    audit "Nacos → MySQL（$key）" "$props" "$key"
+                done < <(awk -F '[[:space:]=:]+' '{sub(/^[[:space:]]+/,""); if($1 ~ /^db\.password\.[1-9][0-9]*$/ && !seen[$1]++)print $1}' "$props")
+            fi
+        fi
+            if [[ -d $mysql ]]; then echo "MySQL：不能从服务端推断其他账号的密码强度"; fi
+        fi
+        if selected redis && [[ -d $redis ]]; then audit 'Redis（requirepass）' "$conf" requirepass; fi
+        exit "$rc"
+    fi
+
+    # 每个首尾星号至少占一位；不带星号的短模板默认在右侧补齐。
+    generate() {
+        local pattern=$1 left=0 right=0 count random i
+        [[ ${#pattern} -le 128 ]] || return 2
+        while [[ $pattern == \** ]]; do left=$((left+1)); pattern=${pattern#?}; done
+        while [[ $pattern == *\* ]]; do right=$((right+1)); pattern=${pattern%?}; done
+        [[ "$pattern" =~ ^[A-Za-z0-9_@%+=.,:!-]*$ ]] || { echo '模板只允许字母、数字、_@%+=.,:!- 和首尾 *' >&2; return 2; }
+        if (( left+right==0 && ${#pattern}>=6 )); then
+            if weak "$pattern"; then echo '拒绝使用弱口令' >&2; return 2; fi
+            new=$pattern
+            return 0
+        fi
+        count=$((8-${#pattern}))
+        (( count >= left+right )) || count=$((left+right))
+        if (( left>0 && right==0 )); then left=$count
+        elif (( left>0 )); then left=$((left+(count-left-right)/2)); fi
+        for ((i=0;i<64;i++)); do
+            random=$(openssl rand -base64 48 | tr -cd 'A-Za-z0-9' | cut -c1-"$count") || return 1
+            [[ ${#random} == "$count" ]] || continue
+            new="${random:0:left}$pattern${random:left}"
+            if ! weak "$new"; then return 0; fi
+        done
+        fail '未生成符合策略的密码，请更换模板'
+    }
+    case "$apps" in
+        redis) file=$conf; key=requirepass; label='Redis 默认用户' ;;
+        nacos|mysql) file=$props; key=db.password.0; label='Nacos 使用的本机 MySQL 专用账号（不是 Nacos 控制台）' ;;
+        *) echo '--reset-pwd 请用 --apps 指定单个组件：Redis、Nacos 或 MySQL（仅 Nacos 专用账号）' >&2; exit 2 ;;
+    esac
+    preview=${4:-false}
+    yes=${5:-false}
+    template=''
+    if [[ ${6:-} == pattern ]]; then
+        IFS= read -r template <&3 || exit 2
+    elif [[ ${6:-} == stdin ]]; then
+        if [[ -t 0 ]]; then
+            IFS= read -rs -p '新密码或模板（留空随机生成）：' template || exit 2
+            echo >&2
+        else
+            IFS= read -r template || [[ -n $template ]] || exit 2
+        fi
+    fi
+    generate "$template" || exit $?
+    [[ -f $file && -O $file && -r $file && ! -L $file ]] || fail '只处理当前用户拥有的普通配置文件'
+    old=$(read_key "$file" "$key") || fail '凭据缺失或重复，不自动改密'
+    [[ "$old" =~ ^[A-Za-z0-9_@%+=.,:!#-]+$ && "$old" != "$new" ]] || fail '原密码相同、为空或格式复杂，未修改'
+    if [[ $apps == redis ]]; then
+        cli="$redis/bin/redis-cli"
+        [[ $preview == true || -x "$cli" ]] || fail '缺少实例对应的 redis-cli'
+        if grep -Eiq '^[[:space:]]*(include|aclfile|user|replicaof|slaveof|masterauth)[[:space:]]|^[[:space:]]*cluster-enabled[[:space:]]+yes' "$file"; then
+            fail '存在 ACL、集群、复制或外部配置，不自动修改'
+        fi
+        port=$(awk '$1=="port"{print $2}' "$file")
+        [[ "$port" == 6379 ]] || fail '目前仅支持本机单实例 6379'
+        redis_cmd() { REDISCLI_AUTH=$1 "$cli" -h 127.0.0.1 -p "$port" --raw "${@:2}" 2>/dev/null; }
+        check_live() { [[ $(redis_cmd "$1" PING) == PONG ]]; }
+        change_live() { [[ $(printf %s "$2" | redis_cmd "$1" -x CONFIG SET requirepass) == OK ]]; }
+    else
+        user=$(read_key "$props" db.user.0) || fail '无法确认数据库账号'
+        url=$(read_key "$props" db.url.0) || fail '无法确认数据库地址'
+        case "$(printf %s "$user" | tr '[:upper:]' '[:lower:]')" in root|admin|mysql|administrator) fail '禁止自动重置管理账号' ;; esac
+        [[ $user =~ ^[a-zA-Z0-9_-]+$ &&
+           $url =~ ^jdbc:mysql://(localhost|127\.0\.0\.1)(:3306)?/nacos(\?.*)?$ ]] || fail '仅允许本机 nacos 库非管理账号'
+        if grep -Eq '^[[:space:]]*db\.(url|user|password)\.[1-9]' "$props"; then fail '多个数据源需人工确认'; fi
+        cli="$mysql/bin/mysql"
+        [[ $preview == true || -x $cli ]] || fail '缺少本机 mysql 客户端'
+        sql() {
+            MYSQL_PWD=$1 MYSQL_HISTFILE=/dev/null "$cli" --no-defaults --protocol=TCP --connect-timeout=4 -h 127.0.0.1 -P 3306 -u "$user" -NB nacos 2>/dev/null
+        }
+        check_live() { [[ $(printf 'SELECT 1; SELECT 1 FROM config_info LIMIT 0;\n' | sql "$1") == 1 ]]; }
+        change_live() { printf "ALTER USER USER() IDENTIFIED BY '%s';\n" "$2" | sql "$1" >/dev/null; }
+    fi
+    echo "目标：$label；配置：$file。需确认此账号无其他使用方。"
+    if [[ $preview == true ]]; then echo '预演：密码策略已通过，不连接服务、不写文件'; exit 0; fi
+    [[ -O ${file%/*} && -w ${file%/*} && ! -L ${file%/*} ]] || fail '配置目录不允许更新'
+    if [[ $yes != true ]]; then
+        [[ -t 0 ]] || fail '非交互操作必须明确指定 --yes 确认独占账号'
+        read -r -p '确认是独占账号且允许更新服务和配置？[y/N] ' answer
+        [[ "$answer" == y || "$answer" == Y ]] || fail '已取消'
+    fi
+    check_live "$old" || fail '原凭据验证失败，未修改'
+    work=$(mktemp -d "${file%/*}/.pwd.XXXXXXXX")
+    trap 'rm -f -- "$work/new"; rmdir "$work" 2>/dev/null || :' EXIT
+    backup="$work/original"
+    cat "$file" > "$backup"
+    printf '受保护的原配置：%s\n' "$backup"
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        if [[ $apps == redis && $line =~ ^[[:space:]]*requirepass[[:space:]]+ ]]; then
+            printf 'requirepass %s\n' "$new"
+        elif [[ $apps != redis && $line =~ ^[[:space:]]*db\.password\.0[[:space:]]*= ]]; then
+            printf 'db.password.0=%s\n' "$new"
+        else printf '%s\n' "$line"; fi
+    done < "$backup" > "$work/new"
+    [[ $(read_key "$work/new" "$key") == "$new" ]] && cmp -s "$file" "$backup" || fail '配置发生变化或无法安全更新'
+    # 同时保留精确的新旧配置，连接中断时可由管理员核对实际状态。
+    cp "$work/new" "$work/candidate"
+    change_live "$old" "$new" || fail '服务端改密未确认，请核对受保护备份目录，未覆盖配置'
+    if ! check_live "$new" || ! cmp -s "$file" "$backup" || ! mv "$work/new" "$file"; then
+        if change_live "$new" "$old" && check_live "$old"; then fail '验证或写入失败，服务端密码已回退'; fi
+        fail '回退未确认，请使用受保护目录中的 original、candidate 人工核对'
+    fi
+    echo '已更新本机服务及配置并验证新凭据。请核对其他客户端；未自动重启任何应用。'
+    echo '验证业务后请安全清理备份目录内的 original 和 candidate，二者都含明文密码。'
+    if [[ $apps != redis ]]; then echo '请安排重启 Nacos 并检查业务健康状态。'; fi
+)
+
 # 仅调用明确实现只读协议的脚本，避免旧安装器把未知参数当作安装请求。
 check_environment() {
     local entry name script desc priority dir path child status rc target
@@ -2120,6 +2419,9 @@ check_environment() {
         IFS=',' read -r -a requested <<< "$APPS_LIST"
     fi
     printf '只读检测：%s（主机进程不区分多实例，不代表服务健康）\n' "$INSTALL_PARENT_DIR"
+    if [[ "$audit_pwd" == true ]]; then
+        manage_java_credentials --check "$INSTALL_PARENT_DIR" "$APPS_LIST" || failures=1
+    fi
     local total=0 detected=0 active=0 stopped=0 uncertain=0
     for entry in "${entries[@]}"; do
         IFS=: read -r name script desc priority <<< "$entry"
@@ -2252,15 +2554,35 @@ reinstall_nacos() (
 
 main() {
     # 解析参数
+    local audit_pwd=false reset_pwd=false pwd_yes=false pwd_pattern=''
     local CHECK_ONLY=false REQUIRE_RUNNING=false DEV_SERVER_PROFILE=false REINSTALL_ONE=false
     local DEV_BACKUP="" DEV_PACKAGE="" REDIS_DEV_BIND="" REDIS_DEV_CACHE="" UNINSTALL_PREVIEW=false
     local verify=false verify_host="" extra_install=false extra_flags=() extra_mode=--check extra_rc=0
     parse_args "$@"
+    if [[ "$reset_pwd" == true ]]; then
+        local arg
+        for arg in "$@"; do
+            case "$arg" in
+                --apps|--dev-server|--server|--base-dir|--install-parent|--reset-pwd|--reset-pwd=*|--yes|--dry-run) ;;
+                --*|-h) echo "改密不能和其他操作组合" >&2; return 2 ;;
+            esac
+        done
+        [[ "$CHECK_ONLY" == false && "$UNINSTALL_MODE" == false && "$AUTO_INSTALL" == false ]] || return 2
+        [[ "$pwd_pattern" != *$'\n'* && "$pwd_pattern" != *$'\r'* ]] || return 2
+        local -a reset_args=(--reset-pwd "$INSTALL_PARENT_DIR" "$APPS_LIST" "$UNINSTALL_PREVIEW" "$pwd_yes")
+        if [[ "$pwd_pattern" == - ]]; then
+            manage_java_credentials "${reset_args[@]}" stdin
+        else
+            manage_java_credentials "${reset_args[@]}" pattern 3<<< "$pwd_pattern"
+        fi
+        return $?
+    fi
+    [[ "$pwd_yes" == false ]] || { echo "--yes 仅用于 --reset-pwd" >&2; return 2; }
     if [[ "$DEV_SERVER_PROFILE" == true && ( "$ENV_TYPE" != server || "$UNINSTALL_MODE" == true || "$UNINSTALL_ALL" == true ) ]]; then
         echo "--dev-server 不与开发机或卸载操作组合" >&2; return 2
     fi
     if [[ "$DEV_SERVER_PROFILE" == true && -z "$APPS_LIST" ]]; then
-        APPS_LIST="JDK,Arthas,MySQL,Redis,Nacos"
+        APPS_LIST="JDK,Arthas,MySQL,Redis,Nacos,Jenkins"
     fi
     if [[ "$ENV_TYPE" == dev && -z "$APPS_LIST" && "$UNINSTALL_MODE" == false && ( "$AUTO_INSTALL" == true || "$CHECK_ONLY" == true ) ]]; then
         APPS_LIST="JDK,Git,Maven,Arthas"
@@ -2525,6 +2847,7 @@ main() {
 
         # 已安装但未加载到 PATH 的工具也在这里统一补齐。
         [ "$only_local_redis" = true ] || configure_java_tool_envs
+        [ "$only_local_redis" = true ] || configure_ssh_paths || return 1
 
         # 显示配置建议
         show_post_install_suggestions

@@ -393,15 +393,15 @@ spring:
   datasource:
     url: jdbc:mysql://localhost:3306/mydb
     username: root
-    password: password
+    password: ${DB_PASSWORD}
     driver-class-name: com.mysql.cj.jdbc.Driver
 ```
 
 **连接字符串示例**:
 ```
-MySQL:        mysql://user:pass@localhost:3306/dbname
-PostgreSQL:   postgresql://user:pass@localhost:5432/dbname
-MongoDB:      mongodb://user:pass@localhost:27017/dbname
+MySQL:        mysql://user:<凭据>@localhost:3306/dbname
+PostgreSQL:   postgresql://user:<凭据>@localhost:5432/dbname
+MongoDB:      mongodb://user:<凭据>@localhost:27017/dbname
 Redis:        redis://localhost:6379
 Neo4j:        bolt://localhost:7687
 ```

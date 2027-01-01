@@ -174,7 +174,7 @@ function print_common_commands() {
     echo "4. 验证证书是否匹配私钥: openssl x509 -noout -modulus -in $CRT_FILE | openssl md5 && openssl pkey -noout -modulus -in $KEY_FILE | openssl md5"
     # 导入到 Java 运行时的信任库 (cacerts) 中
     # openssl s_client -connect localhost:8095 -showcerts </dev/null 2>/dev/null | openssl x509 -outform PEM > server_chain.pem
-    # sudo su - && keytool -importcert -trustcacerts -file server_chain.pem -alias funasr_server_chain -keystore /opt/jdk-11.0.1.jdk/Contents/Home/lib/security/cacerts -storepass 'changeit'
+    # sudo su - && keytool -importcert -trustcacerts -file server_chain.pem -alias funasr_server_chain -keystore /opt/jdk-11.0.1.jdk/Contents/Home/lib/security/cacerts -storepass:env CACERTS_PASSWORD
 }
 
 # 添加信任命令提示

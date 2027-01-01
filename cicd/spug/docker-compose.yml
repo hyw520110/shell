@@ -11,12 +11,12 @@ services:
     environment:
       - MYSQL_DATABASE=spug
       - MYSQL_USER=spug
-      - MYSQL_PASSWORD=${MYSQL_PASSWORD:-spug.cc}
-      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD:-spug.cc}
+      - MYSQL_PASSWORD=${MYSQL_PASSWORD:?请设置 MYSQL_PASSWORD}
+      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD:?请设置 MYSQL_ROOT_PASSWORD}
     networks:
       - spug-network
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD:-spug.cc}"]
+      test: ["CMD-SHELL", 'MYSQL_PWD="$$MYSQL_ROOT_PASSWORD" mysqladmin ping -h localhost -u root']
       interval: 10s
       timeout: 5s
       retries: 5
@@ -34,7 +34,7 @@ services:
     environment:
       - MYSQL_DATABASE=spug
       - MYSQL_USER=spug
-      - MYSQL_PASSWORD=${MYSQL_PASSWORD:-spug.cc}
+      - MYSQL_PASSWORD=${MYSQL_PASSWORD:?请设置 MYSQL_PASSWORD}
       - MYSQL_HOST=db
       - MYSQL_PORT=3306
     depends_on:

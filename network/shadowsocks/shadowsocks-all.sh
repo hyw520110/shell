@@ -626,10 +626,10 @@ install_select(){
 
 install_prepare_password(){
     echo "Please enter password for ${software[${selected}-1]}"
-    read -p '(Default password: teddysun.com):' shadowsockspwd
-    [ -z "${shadowsockspwd}" ] && shadowsockspwd='teddysun.com'
+    read -rs -p '请输入独立密码（不显示输入）: ' shadowsockspwd
+    [[ -n "$shadowsockspwd" ]] || { echo "密码不能为空" >&2; exit 1; }
     echo
-    echo "password = ${shadowsockspwd}"
+    echo "已读取密码，不显示明文"
     echo
 }
 

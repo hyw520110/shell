@@ -84,8 +84,8 @@ MYSQL_PORT=${MYSQL_PORT:-3306}
 read -p "MySQL用户名 (默认: canal): " MYSQL_USER
 MYSQL_USER=${MYSQL_USER:-canal}
 
-read -p "MySQL密码 (默认: canal): " MYSQL_PASSWORD
-MYSQL_PASSWORD=${MYSQL_PASSWORD:-canal}
+read -rs -p "MySQL 密码: " MYSQL_PASSWORD; echo
+[[ -n "$MYSQL_PASSWORD" ]] || { echo "MySQL 密码不能为空" >&2; exit 1; }
 
 # 创建安装和数据目录
 sudo mkdir -p ${CANAL_INSTALL_DIR} ${CANAL_DATA_DIR}/{conf,logs,meta}
@@ -242,7 +242,7 @@ services:
       - canal.destinations=example
       - canal.instance.master.address=mysql:3306
       - canal.instance.dbUsername=canal
-      - canal.instance.dbPassword=canal
+      - canal.instance.dbPassword=${CANAL_MYSQL_PASSWORD:?请设置 CANAL_MYSQL_PASSWORD}
       - canal.mq.topic=example
     volumes:
       - ./canal-data/conf:/home/admin/canal-server/conf
@@ -256,10 +256,10 @@ services:
     image: mysql:8.0
     container_name: canal-mysql
     environment:
-      MYSQL_ROOT_PASSWORD: root
+      MYSQL_ROOT_PASSWORD: ${CANAL_MYSQL_ROOT_PASSWORD:?请设置 CANAL_MYSQL_ROOT_PASSWORD}
       MYSQL_DATABASE: canal_test
       MYSQL_USER: canal
-      MYSQL_PASSWORD: canal
+      MYSQL_PASSWORD: ${CANAL_MYSQL_PASSWORD:?请设置 CANAL_MYSQL_PASSWORD}
     ports:
       - "3306:3306"
     volumes:
@@ -348,7 +348,7 @@ kafka.topic=canal_binlog
 # Canal配置
 canal.instance.master.address=localhost:3306
 canal.instance.dbUsername=canal
-canal.instance.dbPassword=canal
+canal.instance.dbPassword=${canal.mysql.password}
 
 # 数据过滤
 canal.mq.topic=canal_binlog

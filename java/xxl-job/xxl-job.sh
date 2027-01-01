@@ -278,7 +278,7 @@ XXL-JOB一键安装配置脚本
 
 使用指南:
     1. 安装完成后，访问: http://localhost:18080/xxl-job-admin
-    2. 初始账号: admin / 123456（官方初始化默认值，首次登录后请立即在界面修改）
+    2. 初始账号: admin（首次登录时按部署说明设置密码）（官方初始化默认值，首次登录后请立即在界面修改）
     3. 在业务项目中集成 Executor 执行器
     4. 在管理界面创建任务并配置调度规则
 
@@ -596,7 +596,7 @@ start_xxl_job() {
     
     print_success "XXL-JOB 启动成功"
     print_info "访问地址: http://localhost:${XXL_JOB_PORT}/xxl-job-admin"
-    print_info "初始账号: admin / 123456（首次登录后请立即修改）"
+    print_info "初始账号: admin（首次登录时按部署说明设置密码）（首次登录后请立即修改）"
 }
 
 install_host_xxl_job() {
@@ -838,7 +838,7 @@ main() {
     print_header "安装完成!"
     print_success "XXL-JOB 已成功安装并启动"
     print_info "访问地址: http://localhost:${XXL_JOB_PORT}/xxl-job-admin"
-    print_info "初始账号: admin / 123456（首次登录后请立即修改）"
+    print_info "初始账号: admin（首次登录时按部署说明设置密码）（首次登录后请立即修改）"
     print_info "安装目录: $INSTALL_DIR"
     
     print_info "常用命令:"

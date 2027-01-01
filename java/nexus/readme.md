@@ -27,8 +27,8 @@ cd nexus
 # Docker 模式（推荐）
 sudo ./bin/nexus.sh
 
-# 指定端口和密码
-sudo ./bin/nexus.sh --port 8081 --admin-password MyPwd123
+# 指定端口，密码通过安全方式提供
+sudo ./bin/nexus.sh --port 8081
 
 # 主机模式
 sudo ./bin/nexus.sh --mode host --java-home /usr/lib/jvm/java-11
@@ -42,7 +42,7 @@ sudo ./bin/nexus.sh --auto-start
 ```
 访问地址：http://localhost:8081
 管理员账号：admin
-默认密码：admin123 (或安装时自定义)
+登录密码请使用安装时单独配置或生成的凭据。
 ```
 
 > ⚠️ **首次登录后请立即修改管理员密码！**
@@ -71,7 +71,7 @@ sudo ./bin/unnexus.sh --keep-data
 | `-h, --help` | 显示帮助信息 | - |
 | `-d, --dir DIR` | 安装目录 | `/data/nexus` |
 | `-p, --port PORT` | 访问端口 | `8081` |
-| `--admin-password PWD` | admin 初始密码 | `admin123` |
+| `--admin-password PWD` | admin 初始密码 | 安装时设置 |
 | `--mode MODE` | 安装模式 (auto\|docker\|host) | `auto` |
 | `--java-home PATH` | Java 安装路径（主机模式） | 自动检测 |
 | `--auto-start` | 配置自启动服务 | `false` |
@@ -243,12 +243,12 @@ tail -f /data/nexus/data/log/nexus.log
   <server>
     <id>nexus-releases</id>
     <username>admin</username>
-    <password>admin123</password>
+    <password>${env.NEXUS_PASSWORD}</password>
   </server>
   <server>
     <id>nexus-snapshots</id>
     <username>admin</username>
-    <password>admin123</password>
+    <password>${env.NEXUS_PASSWORD}</password>
   </server>
 </servers>
 ```
@@ -352,7 +352,7 @@ du -sh /data/nexus/data/*
 |------|------|--------|
 | `NEXUS_PORT` | 访问端口 | `8081` |
 | `NEXUS_VERSION` | Nexus 版本 | `3.65.0` |
-| `ADMIN_PASSWORD` | admin 初始密码 | `admin123` |
+| `ADMIN_PASSWORD` | admin 初始密码 | 安装时设置 |
 
 ### 目录结构
 

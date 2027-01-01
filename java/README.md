@@ -56,6 +56,35 @@ bash java/java-env-setup.sh --apps Nacos --reinstall --package "$HOME/Downloads/
 
 预演通过后将 `--dry-run` 换成 `--auto`。脚本移走原目录、确认检测为缺失，再恢复配置与数据并复查，不自动启动。若恢复失败且目标路径仍为空，脚本尝试还原原目录；若路径已被占用，按提示核对备份，不要直接覆盖。备份含凭据，验收前请妥善保管。
 
+### 弱口令巡检和改密
+
+巡检和改密共用口令规则。默认读取 `~/.local/share/java-env/weak-passwords.txt`，可用 `JAVA_WEAK_PWD_FILE` 指定其他文件，每行一项，不区分大小写。词典缺失、不可读或为空时仅检查结构并提示，不自动下载。没有命中不等于密码安全。
+
+可选下载 SecLists 的常用口令词典到用户目录（不要提交到仓库）。请仅在本机离线匹配，不上传待查密码。先下载到临时文件，成功后再替换：
+
+```bash
+(
+  set -eu
+  umask 077
+  dir="$HOME/.local/share/java-env"
+  mkdir -p "$dir"
+  tmp=$(mktemp "$dir/wordlist.XXXXXXXX")
+  trap 'rm -f "$tmp"' EXIT
+  curl -q -fsSL --proto '=https' --retry 2 --max-time 60 -o "$tmp" \
+    'https://raw.githubusercontent.com/danielmiessler/SecLists/master/Passwords/Common-Credentials/10k-most-common.txt'
+  [[ $(wc -l < "$tmp") -ge 9000 ]] && ! grep -qi '<html' "$tmp" || exit 1
+  mv "$tmp" "$dir/weak-passwords.txt"
+)
+```
+
+```bash
+bash java/java-env-setup.sh --dev-server --check
+bash java/java-env-setup.sh --apps Redis --reset-pwd --dry-run
+bash java/java-env-setup.sh --apps Nacos --reset-pwd - --dry-run
+```
+
+不传模板随机生成 8 位；完整输入满 6 位须通过规则，短输入向右补齐。首尾的 `*` 表示随机补位，每个至少一位，默认补至 8 位。推荐用 `-` 隐藏输入，避免把密码写入命令历史。仅支持本机单实例 Redis 默认用户或 Nacos 专用的本机 MySQL 账号，不重置数据库管理员或 Nacos 控制台密码。实际改密前确认没有其他客户端共用，非交互时需显式 `--yes`。改密后按提示核实业务并安全清理受保护的配置备份。
+
 ### 允许开发网段访问 Nacos
 
 先在本机完成管理员初始化，确认开发网段防火墙规则已生效，再停止实例。将 `addr` 设为服务器开发网卡的 IPv4 地址，不能填客户端地址。
@@ -66,9 +95,11 @@ bash java/nacos/nacos.sh --bind-dev "$HOME/nacos" "$addr" --dry-run
 
 确认后去掉 `--dry-run` 写入配置，随后单独启动并检查。开发网段可访问控制台、HTTP 和客户端 RPC 端口；单机部署的内部通信端口不对外开放。
 
-确认范围后执行 `bash java/java-env-setup.sh --dev-server --jdk-version 21`。该组合只补缺，不重装已有组件，遇到残留目录提示手工核实。已有 Nacos 未启动时，先确认数据库账号和库表，再启动。不要用 `--server --auto` 代替，它会选择更多推荐组件。
+开发服务器执行 `bash java/java-env-setup.sh --dev-server --auto`，默认检查 JDK、Arthas、MySQL、Redis、Nacos、Jenkins。已安装实例不重装，服务缺失时注册，已启用且运行的服务不重启。Nacos 先检查数据库，不自动修表。非空残留目录需人工核实。不要用 `--server --auto` 代替，它会安装更多推荐组件。
 
-只补装 Redis：`bash java/java-env-setup.sh --dev-server --apps Redis --auto`。通过 APT 下载并解包到用户目录，不需要 sudo。仅监听 127.0.0.1，配置保存在 `~/redis/conf/redis.conf`（600），不注册开机自启。重启后可用 `(cd "$HOME/redis" && ./bin/redis-server ./conf/redis.conf)` 启动。
+Linux 用户目录安装使用 systemd 用户服务，`systemctl --user is-enabled mysql redis nacos jenkins` 检查自启。用 `loginctl show-user "$USER" -p Linger` 确认是否支持无人登录启动。Jenkins 主机模式默认监听本机 8081，避开 Nacos 控制台 8080；首次安装可指定 `JENKINS_HTTP_PORT`。从开发机通过 SSH 端口转发访问，不要公开初始化页面。使用 `--dev-server --status` 检查运行状态，`--verify --apps Jenkins,Nacos` 验证登录页和健康接口。
+
+只补装 Redis：`bash java/java-env-setup.sh --dev-server --apps Redis --auto`。通过 APT 下载并解包到用户目录，不需要 sudo。仅监听 127.0.0.1，配置保存在 `~/redis/conf/redis.conf`（600）。环境脚本会调用 Redis 安装脚本补齐自启。
 
 ## 📋 目录说明
 
@@ -185,7 +216,7 @@ cd java
 
 **服务器环境推荐软件**：
 - **必需**：JDK
-- **推荐**：Maven、Arthas、Nacos、Sentinel、Seata、RocketMQ、Redis、MySQL、Prometheus、Grafana、SkyWalking
+- **推荐**：Maven、Arthas、Nacos、Sentinel、Seata、RocketMQ、Redis、MySQL、Prometheus、Grafana、Jenkins、SkyWalking
 - **可选**：ZooKeeper
 
 ### JDK 安装

@@ -108,7 +108,7 @@ cat << 'EOF' | sudo tee ${HIVE_CONF}/hive-site.xml > /dev/null
 
     <property>
         <name>javax.jdo.option.ConnectionPassword</name>
-        <value>hive</value>
+        <value>${env.HIVE_MYSQL_PASSWORD}</value>
         <description>Password to use against metastore database</description>
     </property>
 
@@ -323,10 +323,10 @@ services:
     image: mysql:8.0
     container_name: hive-mysql
     environment:
-      MYSQL_ROOT_PASSWORD: root
+      MYSQL_ROOT_PASSWORD: ${HIVE_MYSQL_ROOT_PASSWORD:?请设置 HIVE_MYSQL_ROOT_PASSWORD}
       MYSQL_DATABASE: metastore
       MYSQL_USER: hive
-      MYSQL_PASSWORD: hive
+      MYSQL_PASSWORD: ${HIVE_MYSQL_PASSWORD:?请设置 HIVE_MYSQL_PASSWORD}
     ports:
       - "3306:3306"
     volumes:
@@ -345,7 +345,7 @@ services:
       HIVE_SITE_CONF_javax_jdo_option_ConnectionURL: "jdbc:mysql://mysql:3306/metastore?createDatabaseIfNotExist=true&amp;useSSL=false"
       HIVE_SITE_CONF_javax_jdo_option_ConnectionDriverName: "com.mysql.cj.jdbc.Driver"
       HIVE_SITE_CONF_javax_jdo_option_ConnectionUserName: "hive"
-      HIVE_SITE_CONF_javax_jdo_option_ConnectionPassword: "hive"
+      HIVE_SITE_CONF_javax_jdo_option_ConnectionPassword: "${HIVE_MYSQL_PASSWORD:?请设置 HIVE_MYSQL_PASSWORD}"
       HIVE_SITE_CONF_hive_metastore_warehouse_dir: "/user/hive/warehouse"
     volumes:
       - ./hive-data:/user/hive/warehouse
@@ -361,7 +361,7 @@ services:
       HIVE_SITE_CONF_javax_jdo_option_ConnectionURL: "jdbc:mysql://mysql:3306/metastore?createDatabaseIfNotExist=true&amp;useSSL=false"
       HIVE_SITE_CONF_javax_jdo_option_ConnectionDriverName: "com.mysql.cj.jdbc.Driver"
       HIVE_SITE_CONF_javax_jdo_option_ConnectionUserName: "hive"
-      HIVE_SITE_CONF_javax_jdo_option_ConnectionPassword: "hive"
+      HIVE_SITE_CONF_javax_jdo_option_ConnectionPassword: "${HIVE_MYSQL_PASSWORD:?请设置 HIVE_MYSQL_PASSWORD}"
       SERVICE_OPTS: "-Dhive.metastore.schema.verification=false"
     command: /opt/hive/bin/hive --service metastore
     restart: unless-stopped

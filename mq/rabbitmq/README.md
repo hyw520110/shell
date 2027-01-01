@@ -42,7 +42,7 @@ bash mq/rabbitmq/rabbitmq.sh
 bash mq/rabbitmq/rabbitmq.sh install
 
 # 指定版本/端口/账号密码
-RABBITMQ_VERSION=3.13 RABBITMQ_DEFAULT_USER=admin RABBITMQ_DEFAULT_PASS='S3cret!' \
+RABBITMQ_VERSION=3.13 RABBITMQ_DEFAULT_USER=admin RABBITMQ_DEFAULT_PASS="${RABBITMQ_DEFAULT_PASS:?请设置密码}" \
   bash mq/rabbitmq/rabbitmq.sh install
 
 # 启停与状态

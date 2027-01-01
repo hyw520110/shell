@@ -3,11 +3,11 @@
 # 跨平台磁盘清理脚本
 # 安全清理用户缓存、临时文件和下载内容
 # 支持Linux和macOS系统
-# 不会删除系统文件或重要数据
+# 清理前建议先预演；全部清理包含可能无法恢复的数据。
 #
 # 用法:
 #   交互模式:    ./disk-clean.sh
-#   安全清理:    ./disk-clean.sh --safe          (执行所有默认选中的安全清理项, 纯缓存无风险; --auto 为别名)
+#   安全清理:    ./disk-clean.sh --safe          (执行所有默认选中的安全清理项, 仍建议先预演; --auto 为别名)
 #   全部清理:    ./disk-clean.sh --all           (执行所有项, 含高风险)
 #   自定义编号:  ./disk-clean.sh --run 1,2,6     (按编号执行)
 #   预演不删:    ./disk-clean.sh --dry-run --safe
@@ -21,155 +21,8 @@
 
 set -o pipefail  # 只对管道的返回值进行严格检查，不因单个命令失败退出
 
-# 颜色定义
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-NC='\033[0m' # No Color
-
-# 系统检测函数
-detect_os() {
-    case "$(uname -s)" in
-        Darwin*)
-            echo "macOS"
-            ;;
-        Linux*)
-            echo "Linux"
-            ;;
-        *)
-            echo "Unknown"
-            ;;
-    esac
-}
-
-# 系统详细检测函数（用于检测不同Linux发行版）
-detect_distro() {
-    if [[ "$OS_TYPE" != "Linux" ]]; then
-        return 1
-    fi
-    
-    if [ -f /etc/os-release ]; then
-        . /etc/os-release
-        echo "$ID"
-    else
-        echo "unknown"
-    fi
-}
-
-OS_TYPE=$(detect_os)
-DISTRO=$(detect_distro || echo "unknown")  # 确保即使函数返回非零值也不会导致脚本退出
+# ===== 公共变量与配置：运行参数 =====
 SCRIPT_NAME="磁盘清理工具"
-
-# 早期 CLI 分流: 纯信息/管理类参数 (help/list/list-cron/install/remove) 跳过 banner/df
-EARLY_ACTION=""
-EARLY_MODE=""
-EARLY_QUIET=0
-EARLY_JSON=0
-EARLY_SCHEDULE="0 3 * * 0"
-EARLY_CRON_MODE="safe"
-{
-    _early_args=("$@")
-    _i=0
-    while (( _i < ${#_early_args[@]} )); do
-        _a="${_early_args[_i]}"
-        case "$_a" in
-            -h|--help)                EARLY_ACTION="help" ;;
-            --list|--list-menu)       EARLY_ACTION="list-menu" ;;
-            --list-cron)              EARLY_ACTION="list-cron" ;;
-            --install-cron)           EARLY_ACTION="install-cron" ;;
-            --remove-cron|--uninstall-cron) EARLY_ACTION="remove-cron" ;;
-            --auto|--default|--safe)    EARLY_MODE="safe" ;;
-            --all)                    EARLY_MODE="all" ;;
-            --run)                    EARLY_MODE="${_early_args[_i+1]}"; ((_i++)) ;;
-            --jenkins)                EARLY_MODE="jenkins" ;;
-            --jenkins-url|--jenkins-jobs|--jenkins-keep|--jenkins-days) ((_i++)) ;;
-            --jenkins-generated)      : ;;
-            --dry-run)                : ;;
-            --json)                   EARLY_JSON=1 ;;
-            --quiet|-q)               EARLY_QUIET=1 ;;
-            --schedule)               EARLY_SCHEDULE="${_early_args[_i+1]}"; ((_i++)) ;;
-            --mode)                   EARLY_CRON_MODE="${_early_args[_i+1]}"; ((_i++)) ;;
-        esac
-        ((_i++))
-    done
-}
-
-# 对于纯管理/信息 ACTION, 不打 banner，直接跳到完整解析
-case "$EARLY_ACTION" in
-    help|list-menu|list-cron|remove-cron|install-cron) ;;
-    *)
-        if [[ "$EARLY_QUIET" -eq 1 || "$EARLY_JSON" -eq 1 ]]; then
-            # quiet/json 模式仍需提供函数，避免后续 run_non_interactive 调用未定义
-            show_disk_usage() { :; }
-        else
-            # 启动时只打标题；快速命令见 --help，磁盘情况移到扫描完成后再显示
-            echo -e "${BLUE}${SCRIPT_NAME}${NC}"
-
-            # 一次 df 输出一行摘要，供扫描完成/清理结束时显示
-            show_disk_usage() {
-                df -h "$HOME" 2>/dev/null | awk 'NR==2 {printf "  当前可用: %s (已用 %s)\n", $4, $5}'
-            }
-        fi
-        ;;
-esac
-
-# 检查是否有足够权限执行某些操作
-check_permissions() {
-    # 检查是否可以访问用户目录
-    if [[ ! -r "$HOME" ]]; then
-        echo -e "${RED}错误: 没有权限访问 $HOME 目录${NC}"
-        exit 1
-    fi
-}
-
-check_permissions
-
-# 单次提权机制 - 避免多次输入 sudo 密码
-
-# 是否已完成一次管理员授权
-SUDO_READY=0
-
-# 确保已获得一次管理员授权（仅首次请求密码，之后复用 sudo 时间戳缓存）
-# 并在后台定时刷新时间戳，保证长时间清理过程中不再提示密码
-# 用法: ensure_sudo [hint_command]  — 非交互模式下如传入 hint 命令则只输出不执行
-ensure_sudo() {
-    if [[ $SUDO_READY -eq 1 ]]; then
-        return 0
-    fi
-    # 已以 root 运行则无需提权
-    if [[ $EUID -eq 0 ]]; then
-        SUDO_READY=1
-        return 0
-    fi
-    # 已有缓存授权或配置了无密码 sudo，直接标记就绪
-    if sudo -n true 2>/dev/null; then
-        SUDO_READY=1
-        return 0
-    fi
-    # 非交互模式不能安全读取密码，避免 sudo -v 阻塞或输出误导性提示
-    # 策略: 不执行提权命令, 仅输出需要手动运行的命令
-    if [[ ! -t 0 || ! -t 1 ]]; then
-        if [[ -n "${1:-}" ]]; then
-            echo -e "  ${YELLOW}⏭ 需要提权 (非交互模式已跳过)，请手动执行:${NC}"
-            echo -e "    ${GREEN}sudo ${1}${NC}"
-        else
-            echo -e "  ${YELLOW}-${NC} 非交互模式未检测到可用 sudo 授权，跳过需要提权的操作"
-        fi
-        return 1
-    fi
-    echo -e "\n${YELLOW}以下操作需要管理员权限，请输入密码 (仅需一次):${NC}"
-    if ! sudo -v; then
-        echo -e "  ${RED}✗${NC} 管理员授权失败，跳过需要提权的操作"
-        return 1
-    fi
-    SUDO_READY=1
-    # 后台每 60 秒刷新一次 sudo 时间戳，避免长时间清理时再次提示密码
-    ( while kill -0 $$ 2>/dev/null; do sudo -n true 2>/dev/null; sleep 60; done ) &
-}
-
-# 大小缓存机制 - 提升扫描性能
-
 # 缓存有效时间（秒）
 CACHE_TTL=30
 
@@ -178,2165 +31,164 @@ CACHE_TTL=30
 # 写入缓存时报“没有那个文件或目录”。放到用户缓存区并加隐藏前缀，避免被
 # “清理用户应用缓存”的 -not -name '.*' 规则扫到。
 CACHE_DIR="${HOME}/.cache/.disk_cleanup_cache"
-mkdir -p "$CACHE_DIR" 2>/dev/null || CACHE_DIR="${TMPDIR:-/tmp}/.disk_cleanup_cache_$$"
-mkdir -p "$CACHE_DIR" 2>/dev/null || true
-
-# 获取当前时间戳（兼容 macOS/BSD）
-get_timestamp() {
-    date +%s
-}
-
-format_size_kb() {
-    local size_kb="${1:-0}"
-    [[ "$size_kb" =~ ^[0-9]+$ ]] || size_kb=0
-    awk -v k="$size_kb" 'BEGIN {
-        if (k >= 1048576) printf "%.1fGB", k/1048576;
-        else if (k >= 1024) printf "%.1fMB", k/1024;
-        else printf "%dKB", k;
-    }'
-}
-
-is_estimated_size() {
-    [[ "${1:-}" =~ ^[0-9]+(\.[0-9]+)?(KB|MB|GB)$ ]]
-}
-
-normalize_scan_size() {
-    local size="${1:-}"
-    case "$size" in
-        ""|"N/A"|"unknown"|"Unknown"|"未知") echo "未估算" ;;
-        *) echo "$size" ;;
-    esac
-}
-
-is_selectable_scan_size() {
-    local size
-    size=$(normalize_scan_size "${1:-}")
-    case "$size" in
-        ""|"0KB"|"未估算"|"工具"|"批量"|"扫描失败"|"权限不足/未估算"|超时*) return 1 ;;
-        *) return 0 ;;
-    esac
-}
-
-# 扫描阶段不申请交互式管理员授权；仅使用现有授权。
-scan_protected_dir_size() {
-    local dir="$1" output
-    if output=$(du -sk "$dir" 2>/dev/null) || output=$(sudo -n du -sk "$dir" 2>/dev/null); then
-        local kb
-        kb=$(printf '%s\n' "$output" | awk 'NR==1 {print $1}')
-        if [[ "$kb" =~ ^[0-9]+$ ]]; then
-            format_size_kb "$kb"
-            return
-        fi
-    fi
-    printf '%s\n' '权限不足/未估算'
-}
-
-app_cleanup_label() {
-    local sub_path="$1"
-    case "$sub_path" in
-        logs|Logs|*/logs|*/Logs) echo "日志目录 ($sub_path)" ;;
-        vm/images|*/vm/images|*/ai-agent/vm/images|ModularData/ai-agent/vm/images) echo "虚拟机镜像目录 ($sub_path)" ;;
-        Caches|*/Caches|cache|Cache|*/cache|*/Cache) echo "缓存目录 ($sub_path)" ;;
-        *) echo "规则匹配目录 ($sub_path)" ;;
-    esac
-}
-
-# 获取文件修改时间（秒）。注意 GNU stat 的 -f 是 --file-system，
-# 在 Linux 上会输出整段文件系统信息而非时间戳；BSD/macOS 的 -f 才是取时间戳。
-stat_mtime() {
-    local file="$1"
-    if [[ "$OS_TYPE" == "Linux" ]]; then
-        stat -c %Y "$file" 2>/dev/null
-    else
-        stat -f %m "$file" 2>/dev/null
-    fi
-}
-
-# 清理过期缓存
-clean_expired_cache() {
-    local current_time=$(get_timestamp)
-    find "$CACHE_DIR" -type f -name "*.cache" 2>/dev/null | while read -r cache_file; do
-        local cache_time=$(stat_mtime "$cache_file")
-        [[ "$cache_time" =~ ^[0-9]+$ ]] || continue
-        if (( current_time - cache_time > CACHE_TTL )); then
-            rm -f "$cache_file" 2>/dev/null
-        fi
-    done
-}
-
-# 获取目录大小的函数，兼容不同系统的 du 命令行为
-# 支持缓存以提升性能
-get_dir_size() {
-    local dir="$1"
-    local use_cache="${2:-true}"
-
-    [[ -e "$dir" ]] || { echo "0KB"; return; }
-    
-    # 生成缓存键（目录路径的哈希）
-    local cache_key
-    if command -v md5sum >/dev/null 2>&1; then
-        cache_key=$(echo "$dir" | md5sum 2>/dev/null | cut -d' ' -f1)
-    elif command -v md5 >/dev/null 2>&1; then
-        cache_key=$(echo "$dir" | md5 -q 2>/dev/null)
-    else
-        cache_key=$(echo "$dir" | tr '/' '_')
-    fi
-    local cache_file="$CACHE_DIR/${cache_key}.cache"
-    
-    # 检查缓存
-    if [[ "$use_cache" == "true" && -f "$cache_file" ]]; then
-        local cache_time=$(stat_mtime "$cache_file")
-        local current_time=$(get_timestamp)
-        if [[ "$cache_time" =~ ^[0-9]+$ ]] && (( current_time - cache_time <= CACHE_TTL )); then
-            normalize_scan_size "$(cat "$cache_file" 2>/dev/null)"
-            return
-        fi
-    fi
-    
-    # 获取 KB 大小（比字节更精确，避免大数溢出）
-    local size_kb
-    size_kb=$(du -sk "$dir" 2>/dev/null | cut -f1)
-    [[ "$size_kb" =~ ^[0-9]+$ ]] || { echo "0KB"; return; }
-    
-    # 使用 awk 进行单位转换（比 bc 更快且无需外部依赖）
-    local result
-    result=$(format_size_kb "$size_kb")
-    
-    # 存入缓存
-    echo "$result" > "$cache_file"
-    
-    echo "$result"
-}
-
-# 获取目录大小（KB 数值，用于排序比较）
-get_dir_size_kb() {
-    local dir="$1"
-    [[ -d "$dir" ]] || { echo "0"; return; }
-    du -sk "$dir" 2>/dev/null | cut -f1 || echo "0"
-}
-
-# 合并 du 调用，减少大量小目录/文件的进程启动开销。
-scan_paths_kb() {
-    local path paths=()
-    for path in "$@"; do
-        [[ -e "$path" || -L "$path" ]] && paths+=("$path")
-    done
-    if [[ ${#paths[@]} -eq 0 ]]; then
-        echo 0
-        return
-    fi
-    printf '%s\0' "${paths[@]}" | xargs -0 du -sk 2>/dev/null |
-        awk '$1 ~ /^[0-9]+$/ {sum+=$1} END {printf "%.0f\n", sum+0}'
-}
-
-scan_find_kb() {
-    local root="$1"
-    shift
-    [[ -d "$root" ]] || { echo 0; return; }
-    # find -exec ... + 自行按系统参数长度限制分批，避免逐文件启动 du。
-    find "$root" "$@" -exec du -sk {} + 2>/dev/null |
-        awk '$1 ~ /^[0-9]+$/ {sum+=$1} END {printf "%.0f\n", sum+0}'
-}
-
-# 辅助函数 - 减少代码重复
-
-# 统一的确认函数
-confirm_action() {
-    local message="$1"
-    local size="${2:-}"
-
-    # 扫描结果已整体确认 (用户按回车执行) 后, 执行阶段不再逐项重复确认
-    [[ "${CLEANUP_CONFIRMED:-0}" == "1" ]] && { echo -e "  - ${YELLOW}✓${NC} ${message}${size:+ (大小: ${YELLOW}${size}${NC})}"; return 0; }
-
-    # 先显示带颜色的消息
-    if [[ -n "$size" ]]; then
-        echo -ne "  - 确认${message} (大小: ${YELLOW}${size}${NC})"
-    else
-        echo -ne "  - 确认${message}"
-    fi
-
-    # 再读取输入
-    read -r -p "? [y/N] " response
-    [[ "$response" =~ ^[Yy]$ ]]
-}
-
-# 必须显式确认的操作：忽略 CLEANUP_CONFIRMED（即使扫描结果已整体确认也不自动放行）。
-# 用于不可逆/会中断工具的操作（如删除会话历史、删除 Hermes 安装目录）：
-# 即使主流程已按回车整体确认，仍逐项询问，避免误删。
-confirm_action_always() {
-    local message="$1"
-    local size="${2:-}"
-    # 非交互终端无法读取确认，保守跳过需显式确认的操作
-    if [[ ! -t 0 ]]; then
-        echo -e "  ${YELLOW}⏭${NC} ${message} (非交互模式跳过需显式确认的操作)"
-        return 1
-    fi
-    if [[ -n "$size" ]]; then
-        echo -ne "  - 确认${message} (大小: ${YELLOW}${size}${NC})"
-    else
-        echo -ne "  - 确认${message}"
-    fi
-    read -r -p "? [y/N] " response
-    [[ "$response" =~ ^[Yy]$ ]]
-}
-
-# 组合项内部的“附加项”确认（仅限可恢复/可重建的缓存类操作）：
-# 扫描清单已整体确认 (CLEANUP_CONFIRMED=1) 时自动通过，不再逐项重复询问；
-# 单独运行该菜单项时才询问。不可逆操作请用 confirm_action_always。
-confirm_subitem() {
-    local message="$1"
-    local size="${2:-}"
-    if [[ "${CLEANUP_CONFIRMED:-0}" == "1" ]]; then
-        echo -e "  - ${YELLOW}✓${NC} ${message}${size:+ (大小: ${YELLOW}${size}${NC})}"
-        return 0
-    fi
-    if [[ -n "$size" ]]; then
-        echo -ne "  - 确认${message} (大小: ${YELLOW}${size}${NC})"
-    else
-        echo -ne "  - 确认${message}"
-    fi
-    read -r -p "? [y/N] " response
-    [[ "$response" =~ ^[Yy]$ ]]
-}
-
-# 清理项内部的细粒度确认：批量执行（主循环已整体验证过一次）时自动通过，
-# 避免每个子项再问一遍 y/N；单独运行某菜单项时仍保留询问。
-confirm_internal() {
-    local message="$1"
-    if [[ $BATCH_MODE -eq 1 || "${CLEANUP_CONFIRMED:-0}" == "1" ]]; then
-        return 0
-    fi
-    local response
-    read -r -p "  - 确认${message}? [y/N] " response
-    [[ "$response" =~ ^[Yy]$ ]]
-}
-
-# 进度条函数
-
-# 显示进度条
-# 参数: current(当前进度) total(总数) width(宽度,默认50)
-show_progress() {
-    local current="$1"
-    local total="$2"
-    local width="${3:-50}"
-    
-    # 边界检查
-    [[ $total -eq 0 ]] && return
-    [[ $current -gt $total ]] && current=$total
-    
-    local percent=$((current * 100 / total))
-    local filled=$((current * width / total))
-    local empty=$((width - filled))
-    
-    # 构建进度条
-    local bar=""
-    for ((i=0; i<filled; i++)); do bar+="█"; done
-    for ((i=0; i<empty; i++)); do bar+="░"; done
-    
-    printf "\r  ${BLUE}进度:${NC} [%s] %3d%% (%d/%d)" "$bar" "$percent" "$current" "$total"
-}
-
-# 带进度显示的目录清理
-cleanup_with_progress() {
-    local dir="$1"
-    local name="$2"
-    
-    # 统计文件数量
-    local total_files
-    total_files=$(find "$dir" -mindepth 1 -maxdepth 1 -type f 2>/dev/null | wc -l)
-    local total_dirs
-    total_dirs=$(find "$dir" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)
-    local total=$((total_files + total_dirs))
-    
-    if [[ $total -eq 0 ]]; then
-        echo -e "  ${YELLOW}-${NC} $name 为空，已跳过"
-        return 0
-    fi
-    
-    local current=0
-    local deleted=0
-    local failed=0
-    
-    # 清理文件
-    while IFS= read -r -d '' item; do
-        ((current++))
-        show_progress "$current" "$total"
-        
-        if rm -rf "$item" 2>/dev/null; then
-            ((deleted++))
-        else
-            ((failed++))
-        fi
-    done < <(find "$dir" -mindepth 1 -maxdepth 1 -not -name ".*" -print0 2>/dev/null)
-    
-    echo ""  # 换行
-    echo -e "  ${GREEN}✓${NC} $name: 已删除 $deleted 项" $([[ $failed -gt 0 ]] && echo -e "${RED}(失败 $failed 项)${NC}")
-    
-    return $failed
-}
-
-# 跨平台超时执行函数
-
-# @description 带超时执行命令（macOS 无 timeout 命令，用后台进程+kill 替代）
-# @param timeout_sec 超时秒数；<=0 表示不设超时，前台直接执行（无 Terminated 噪音）
-# @param ... 要执行的命令及参数
-# @return 0=成功, 124=超时, 其他=命令自身退出码
-run_with_timeout() {
-    local timeout_sec="$1"
-    shift
-    local cmd="$*"
-
-    # 无超时模式：前台直接执行，不做后台/kill（避免 eval "$cmd" 被信号波及报 Terminated: 15）
-    if [[ "$timeout_sec" -le 0 ]]; then
-        eval "$cmd"
-        return $?
-    fi
-
-    # 优先使用系统 timeout（Linux）或 gtimeout（macOS + coreutils）
-    if command -v timeout &> /dev/null; then
-        timeout "$timeout_sec" "$@"
-        return $?
-    elif command -v gtimeout &> /dev/null; then
-        gtimeout "$timeout_sec" "$@"
-        return $?
-    fi
-    
-    # 回退方案：后台执行 + sleep + kill 整个进程组
-    local pid_file="/tmp/.disk_clean_timeout_$$.pid"
-    eval "$cmd" &
-    local pid=$!
-    echo "$pid" > "$pid_file"
-    
-    local i=0
-    while [ $i -lt "$timeout_sec" ]; do
-        if ! kill -0 "$pid" 2>/dev/null; then
-            wait "$pid" 2>/dev/null
-            local rc=$?
-            rm -f "$pid_file"
-            return $rc
-        fi
-        sleep 1
-        ((i++))
-    done
-    
-    # 超时：先 SIGTERM 再 SIGKILL，杀整个进程组
-    kill -TERM "$pid" 2>/dev/null
-    sleep 1
-    kill -9 "$pid" 2>/dev/null
-    # 清理可能残留的子进程
-    pkill -9 -P "$pid" 2>/dev/null || true
-    rm -f "$pid_file"
-    return 124
-}
-
-# 通用清理模板函数 - 减少重复代码
-
-# @description 通用的目录清理函数模板
-# @param dir 目标目录
-# @param name 显示名称
-# @param find_pattern find 命令的额外参数（可选）
-# @param need_sudo 是否需要 sudo 权限（可选，默认 false）
-cleanup_generic() {
-    local dir="$1"
-    local name="$2"
-    local find_pattern="${3:- -mindepth 1 -maxdepth 1 -not -name '.*'}"
-    local need_sudo="${4:-false}"
-    
-    # 验证目录
-    if [[ ! -d "$dir" ]]; then
-        echo -e "  ${YELLOW}-${NC} $name 目录不存在，跳过 ($dir)"
-        return 1
-    fi
-    
-    # 获取大小
-    local size
-    size=$(get_dir_size "$dir")
-    local count
-    count=$(eval "find \"$dir\" $find_pattern 2>/dev/null" | wc -l)
-    
-    echo -e "  - 检测到 ${GREEN}$name${NC}，大小: ${YELLOW}$size${NC}，项目数: $count"
-    
-    # 跳过空目录
-    if [[ "$size" == "N/A" || "$size" == "0KB" || $count -eq 0 ]]; then
-        echo -e "  ${YELLOW}-${NC} $name 为空，已跳过"
-        return 0
-    fi
-    
-    # 批量模式跳过确认
-    if [[ $BATCH_MODE -eq 0 ]]; then
-        if ! confirm_action "清理 $name" "$size"; then
-            echo -e "  ${YELLOW}-${NC} 已跳过 $name"
-            log_action "SKIP" "跳过清理: $name ($dir)"
-            return 0
-        fi
-    fi
-    
-    # 执行清理（带进度显示）
-    local size_before="$size"
-    
-    if [[ "$need_sudo" == "true" ]]; then
-        ensure_sudo "find \"$dir\" -mindepth 1 -maxdepth 1 -not -name '.*' -exec rm -rf {} +" || return 1
-        if sudo find "$dir" -mindepth 1 -maxdepth 1 -not -name ".*" -exec rm -rf {} + 2>/dev/null; then
-            local size_after
-            size_after=$(get_dir_size "$dir")
-            echo -e "  ${GREEN}✓${NC} 已清理 $name: $size_before → $size_after"
-            log_action "SUCCESS" "清理 $name: $size_before → $size_after"
-            return 0
-        else
-            echo -e "  ${RED}✗${NC} 清理 $name 失败"
-            log_action "ERROR" "清理 $name 失败"
-            return 1
-        fi
-    else
-        # 使用进度条清理
-        cleanup_with_progress "$dir" "$name"
-        local ret=$?
-        local size_after
-        size_after=$(get_dir_size "$dir")
-        log_action "SUCCESS" "清理 $name: $size_before → $size_after"
-        return $ret
-    fi
-}
-
-# @description 通用文件清理函数（按文件名模式）
-# @param dir 目标目录
-# @param name 显示名称
-# @param pattern 文件匹配模式（如 "*.log"）
-cleanup_by_pattern() {
-    local dir="$1"
-    local name="$2"
-    local pattern="$3"
-    
-    if [[ ! -d "$dir" ]]; then
-        echo -e "  ${YELLOW}-${NC} $name 目录不存在，跳过"
-        return 1
-    fi
-    
-    local count
-    count=$(find "$dir" -name "$pattern" 2>/dev/null | wc -l)
-    
-    if [[ $count -eq 0 ]]; then
-        echo -e "  ${YELLOW}-${NC} $name 无匹配文件，已跳过"
-        return 0
-    fi
-    
-    local size
-    size=$(get_dir_size "$dir")
-    echo -e "  - 检测到 $name: 匹配文件 $count 个"
-    
-    if [[ $BATCH_MODE -eq 0 ]]; then
-        if ! confirm_action "清理 $name 匹配的文件"; then
-            echo -e "  ${YELLOW}-${NC} 已跳过 $name"
-            return 0
-        fi
-    fi
-    
-    local deleted=0
-    while IFS= read -r -d '' file; do
-        if rm -f "$file" 2>/dev/null; then
-            ((deleted++))
-        fi
-        show_progress "$deleted" "$count"
-    done < <(find "$dir" -name "$pattern" -print0 2>/dev/null)
-    
-    echo ""
-    echo -e "  ${GREEN}✓${NC} 已清理 $name: 删除 $deleted 个文件"
-    log_action "SUCCESS" "清理 $name: 删除 $deleted 个文件"
-}
-
-# 目录安全验证
-validate_dir() {
-    local dir="$1"
-    local name="$2"
-    
-    # 基本检查
-    [[ -z "$dir" ]] && { echo -e "${RED}错误: 目录路径为空${NC}"; return 1; }
-    [[ "$dir" == "/" ]] && { echo -e "${RED}错误: 不能删除根目录${NC}"; return 1; }
-    [[ "$dir" == "$HOME" ]] && { echo -e "${RED}错误: 不能删除用户主目录${NC}"; return 1; }
-    [[ "$dir" =~ \.\./ || "$dir" =~ \.\.\\ ]] && { echo -e "${RED}错误: 路径包含 '..' 可能导致路径穿越${NC}"; return 1; }
-    
-    # 存在性检查
-    if [[ ! -d "$dir" ]]; then
-        echo -e "  ${YELLOW}-${NC} ${name:-目录} 不存在 ($dir)"
-        return 1
-    fi
-    
-    return 0
-}
-
-# 日志记录函数 (日志不可写时自动降级，避免污染输出)
 LOG_FILE="${DISK_CLEAN_LOG_FILE:-${HOME}/.disk_cleanup.log}"
 LOG_ENABLED=1
-log_action() {
-    local level="$1"
-    local message="$2"
-    [[ "$LOG_ENABLED" -eq 1 ]] || return 0
-    echo "[$(date '+%Y-%m-%d %H:%M:%S')] [$level] $message" >> "$LOG_FILE" 2>/dev/null || {
-        LOG_ENABLED=0
-        echo "  - 日志文件不可写，已关闭日志记录: $LOG_FILE" >&2
-    }
-}
-
-# 初始化日志
-init_log() {
-    [[ "$LOG_ENABLED" -eq 1 ]] || return 0
-    {
-        echo "磁盘清理工具启动 - $(date)"
-        echo "系统: $OS_TYPE"
-    } >> "$LOG_FILE" 2>/dev/null || {
-        LOG_ENABLED=0
-        echo "  - 日志文件不可写，已关闭日志记录: $LOG_FILE" >&2
-    }
-}
-
-# 安全清理函数
-
-# 核心清理函数 - 使用辅助函数减少重复
-# @param dir 目标目录
-# @param name 显示名称
-# @param need_sudo 是否需要 sudo 权限（可选，默认 false）
-cleanup() {
-    local dir="$1"
-    local name="$2"
-    local need_sudo="${3:-false}"
-    
-    # 使用辅助函数验证目录
-    validate_dir "$dir" "$name" || return
-    
-    # 需要提权时先完成单次授权
-    if [[ "$need_sudo" == "true" ]]; then
-        ensure_sudo "find \"$dir\" -mindepth 1 -maxdepth 1 -not -name '.*' -exec rm -rf {} +" || return 1
-    fi
-    
-    local size_before size_after count
-    if [[ "$need_sudo" == "true" ]]; then
-        size_before=$(sudo du -sh "$dir" 2>/dev/null | awk '{print $1}')
-        count=$(sudo find "$dir" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l)
-    else
-        size_before=$(get_dir_size "$dir")
-        count=$(find "$dir" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l)
-    fi
-    
-    echo -e "  - ${GREEN}$name${NC} ($dir)"
-    echo -e "  - 大小: ${YELLOW}$size_before${NC}, 项目数: $count"
-    
-    # 自动跳过空目录、0KB 或 N/A
-    if [[ "$size_before" == "N/A" || "$size_before" == "0KB" || "$size_before" == "0B" || $count -eq 0 ]]; then
-        echo -e "  ${YELLOW}-${NC} $name 为空或无需清理，已跳过"
-        return
-    fi
-    
-    # 批量模式下跳过确认
-    if [[ $BATCH_MODE -eq 0 ]]; then
-        confirm_action "清理 $name" "$size_before" || {
-            echo -e "  ${YELLOW}-${NC} 已跳过 $name"
-            log_action "SKIP" "跳过清理: $name ($dir)"
-            return
-        }
-    fi
-    
-    if [[ "$need_sudo" == "true" ]]; then
-        if sudo find "$dir" -mindepth 1 -maxdepth 1 -not -name ".*" -exec rm -rf {} + 2>/dev/null; then
-            size_after=$(sudo du -sh "$dir" 2>/dev/null | awk '{print $1}')
-            echo -e "  ${GREEN}✓${NC} 已清理 $name: $size_before → $size_after (删除了 $count 个项目)"
-            log_action "SUCCESS" "清理 $name: $size_before → $size_after"
-        else
-            echo -e "  ${RED}✗${NC} 清理 $name 时出现错误"
-            log_action "ERROR" "清理 $name 失败"
-            return 1
-        fi
-    else
-        if find "$dir" -mindepth 1 -maxdepth 1 -not -name ".*" -exec rm -rf {} + 2>/dev/null; then
-            size_after=$(get_dir_size "$dir")
-            echo -e "  ${GREEN}✓${NC} 已清理 $name: $size_before → $size_after (删除了 $count 个项目)"
-            log_action "SUCCESS" "清理 $name: $size_before → $size_after"
-        else
-            echo -e "  ${RED}✗${NC} 清理 $name 时出现错误"
-            log_action "ERROR" "清理 $name 失败"
-            return 1
-        fi
-    fi
-}
-
-# 清理用户缓存（安全版本）
-cleanup_user_cache() {
-    local cache_dir="$1"
-    local name="$2"
-    
-    if [[ -d "$cache_dir" ]]; then
-        echo -e "  - 扫描 ${GREEN}$name${NC} ($cache_dir)..."
-        local size_before
-        size_before=$(get_dir_size "$cache_dir")
-        echo -e "  - 当前大小: ${YELLOW}$size_before${NC}"
-        
-        # 批量模式或清单已整体确认时跳过逐项确认
-        if [[ $BATCH_MODE -eq 0 && "${CLEANUP_CONFIRMED:-0}" != "1" ]]; then
-            read -r -p "  - 确认清理 $name? [y/N] " response
-            if [[ ! "$response" =~ ^[Yy]$ ]]; then
-                echo -e "  ${YELLOW}-${NC} 已跳过 $name"
-                return
-            fi
-        fi
-        
-        # 只删除非隐藏目录/文件以避免删除重要的缓存结构
-        local rm_err
-        rm_err=$(find "$cache_dir" -mindepth 1 -maxdepth 1 \( -type f -o -type d \) -not -name ".*" -exec rm -rf {} + 2>&1 >/dev/null | head -n 3)
-        if [[ -z "$rm_err" ]]; then
-            local size_after
-            size_after=$(get_dir_size "$cache_dir")
-            echo -e "  ${GREEN}✓${NC} 已清理 $name: $size_before -> $size_after"
-        else
-            echo -e "  ${RED}✗${NC} 清理 $name 未完全成功:"
-            printf '%s\n' "$rm_err" | sed 's/^/    /'
-            if [[ "$rm_err" == *"Operation not permitted"* ]]; then
-                echo -e "    ${YELLOW}提示: 若为 Operation not permitted, 可在 系统设置 → 隐私与安全性 → 完全磁盘访问 中授权所用终端后重试${NC}"
-            fi
-        fi
-    else
-        echo -e "  ${YELLOW}-${NC} 警告: $name 目录不存在，跳过 ($cache_dir)"
-    fi
-}
-
-# 清理 macOS 专用文件
-cleanup_macos_specific() {
-    if [[ "$OS_TYPE" == "macOS" ]]; then
-        echo -e "\\n正在清理 macOS 专用缓存..."
-        
-        # 清理 Safari 下载历史
-        local safari_file="$HOME/Library/Safari/Downloads.plist"
-        if [[ -f "$safari_file" ]]; then
-            echo -e "  - 找到 Safari 下载历史: $safari_file"
-            read -r -p "  - 确认清理 Safari 下载历史? [y/N] " response
-            if [[ "$response" =~ ^[Yy]$ ]]; then
-                if rm -f "$safari_file" 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清理 Safari 下载历史"
-                else
-                    echo -e "  ${RED}✗${NC} 清理 Safari 下载历史时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过 Safari 下载历史清理"
-            fi
-        else
-            echo -e "  - Safari 下载历史文件不存在，跳过"
-        fi
-        
-        # 清理系统诊断报告
-        echo -e "\\n正在清理系统诊断报告 (/Library/Logs/DiagnosticReports)..."
-        cleanup "/Library/Logs/DiagnosticReports" "系统诊断报告" "true"
-        
-        # 清理软件更新缓存
-        echo -e "\\n正在清理软件更新缓存 (/Library/Caches/com.apple.SoftwareUpdate)..."
-        if [[ -d "/Library/Caches/com.apple.SoftwareUpdate" ]]; then
-            echo -e "  - 检测到软件更新缓存，需要管理员权限"
-            ensure_sudo "rm -rf /Library/Caches/com.apple.SoftwareUpdate/*" || return 1
-            read -r -p "  - 确认清理软件更新缓存? [y/N] " response
-            if [[ "$response" =~ ^[Yy]$ ]]; then
-                if sudo rm -rf /Library/Caches/com.apple.SoftwareUpdate/* 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清理软件更新缓存"
-                else
-                    echo -e "  ${RED}✗${NC} 清理软件更新缓存时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过软件更新缓存清理"
-            fi
-        else
-            echo -e "  - 软件更新缓存目录不存在，跳过"
-        fi
-        
-        # 清理 Trash（macOS 回收站）
-        local trash_dir="$HOME/.Trash"
-        if [[ -d "$trash_dir" ]]; then
-            echo -e "\\n正在清理用户回收站..."
-            local trash_size
-            trash_size=$(get_dir_size "$trash_dir")
-            echo -e "  - 当前回收站大小: ${YELLOW}$trash_size${NC}"
-            read -r -p "  - 确认清空回收站? [y/N] " response
-            if [[ "$response" =~ ^[Yy]$ ]]; then
-                if rm -rf "$trash_dir"/* 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清空回收站"
-                    # 重建目录
-                    mkdir -p "$trash_dir" 2>/dev/null
-                else
-                    echo -e "  ${RED}✗${NC} 清空回收站时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过回收站清理"
-            fi
-        fi
-        
-        # 清理系统临时文件
-        echo -e "\\n正在清理系统临时文件..."
-        if [[ -d "/private/tmp" ]]; then
-            read -r -p "  - 确认清理 /private/tmp? [y/N] " response
-            if [[ "$response" =~ ^[Yy]$ ]]; then
-                cleanup "/private/tmp" "系统临时文件"
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过 /private/tmp 清理"
-            fi
-        fi
-        
-        # 清理系统缓存 (/System/Volumes/Data/Volumes/Data/com.apple.MachineLearning 等)
-        echo -e "\\n正在清理系统缓存..."
-        if [[ -d "/System/Volumes/Data/com.apple.MachineLearning" ]]; then
-            local ml_cache="/System/Volumes/Data/com.apple.MachineLearning"
-            local ml_cache_size
-            ml_cache_size=$(get_dir_size "$ml_cache")
-            echo -e "  - 检测到机器学习模型缓存，大小: ${YELLOW}$ml_cache_size${NC}"
-            read -r -p "  - 确认清理机器学习模型缓存? [y/N] " response
-            if [[ "$response" =~ ^[Yy]$ ]]; then
-                if sudo rm -rf "$ml_cache"/* 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清理机器学习模型缓存"
-                else
-                    echo -e "  ${RED}✗${NC} 清理机器学习模型缓存时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过机器学习模型缓存清理"
-            fi
-        fi
-        
-        # 清理用户日志文件
-        echo -e "\\n正在清理用户日志文件..."
-        if [[ -d "$HOME/Library/Logs" ]]; then
-            local logs_dir="$HOME/Library/Logs"
-            local logs_size
-            logs_size=$(get_dir_size "$logs_dir")
-            echo -e "  - 检测到用户日志目录，大小: ${YELLOW}$logs_size${NC}"
-            read -r -p "  - 确认清理用户日志文件? [y/N] " response
-            if [[ "$response" =~ ^[Yy]$ ]]; then
-                if find "$logs_dir" -mindepth 1 -maxdepth 2 -name "*.log" -not -path "*/Containers/*" -exec rm -f {} + 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清理用户日志文件"
-                else
-                    echo -e "  ${RED}✗${NC} 清理用户日志文件时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过用户日志文件清理"
-            fi
-        fi
-        
-        # 清理自动保存信息
-        echo -e "\\n正在清理自动保存文件..."
-        if [[ -d "$HOME/Library/Autosave Information" ]]; then
-            local autosave_dir="$HOME/Library/Autosave Information"
-            local autosave_size
-            autosave_size=$(get_dir_size "$autosave_dir")
-            echo -e "  - 检测到自动保存目录，大小: ${YELLOW}$autosave_size${NC}"
-            read -r -p "  - 确认清理自动保存文件? [y/N] " response
-            if [[ "$response" =~ ^[Yy]$ ]]; then
-                if rm -rf "$autosave_dir"/* 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清理自动保存文件"
-                else
-                    echo -e "  ${RED}✗${NC} 清理自动保存文件时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过自动保存文件清理"
-            fi
-        fi
-        
-        # 清理保存的应用状态
-        echo -e "\\n正在清理保存的应用状态..."
-        if [[ -d "$HOME/Library/Saved Application State" ]]; then
-            local saved_state_dir="$HOME/Library/Saved Application State"
-            local saved_state_size
-            saved_state_size=$(get_dir_size "$saved_state_dir")
-            echo -e "  - 检测到保存应用状态目录，大小: ${YELLOW}$saved_state_size${NC}"
-            read -r -p "  - 确认清理保存的应用状态? [y/N] " response
-            if [[ "$response" =~ ^[Yy]$ ]]; then
-                if rm -rf "$saved_state_dir"/* 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清理保存的应用状态"
-                else
-                    echo -e "  ${RED}✗${NC} 清理保存的应用状态时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过保存应用状态清理"
-            fi
-        fi
-        
-        # 清理容器缓存（应用程序沙盒缓存）
-        echo -e "\\n正在清理应用容器缓存..."
-        if [[ -d "$HOME/Library/Containers" ]]; then
-            local containers_dir="$HOME/Library/Containers"
-            local containers_size
-            containers_size=$(get_dir_size "$containers_dir")
-            echo -e "  - 检测到应用容器目录，大小: ${YELLOW}$containers_size${NC}"
-            read -r -p "  - 确认清理部分应用容器缓存? [y/N] " response
-            if [[ "$response" =~ ^[Yy]$ ]]; then
-                # 只清理缓存文件，而不是整个应用数据
-                if find "$containers_dir" -name "Cache.db" -exec rm -f {} + 2>/dev/null && 
-                   find "$containers_dir" -name "Caches" -type d -exec rm -rf {} + 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清理应用容器缓存"
-                else
-                    echo -e "  ${RED}✗${NC} 清理应用容器缓存时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过应用容器缓存清理"
-            fi
-        fi
-        
-        # 清理邮件缓存
-        echo -e "\\n正在清理邮件缓存..."
-        local mail_cache_dirs=("$HOME/Library/Mail" "$HOME/Library/Containers/com.apple.mail/Data/Library/Caches")
-        for mail_cache_dir in "${mail_cache_dirs[@]}"; do
-            if [[ -d "$mail_cache_dir" ]]; then
-                local mail_cache_size
-                mail_cache_size=$(get_dir_size "$mail_cache_dir")
-                echo -e "  - 检测到邮件缓存目录: $mail_cache_dir, 大小: ${YELLOW}$mail_cache_size${NC}"
-                read -r -p "  - 确认清理邮件缓存? [y/N] " response
-                if [[ "$response" =~ ^[Yy]$ ]]; then
-                    if find "$mail_cache_dir" -name "Cache" -type d -exec rm -rf {} + 2>/dev/null; then
-                        echo -e "  ${GREEN}✓${NC} 已清理邮件缓存"
-                    else
-                        echo -e "  ${RED}✗${NC} 清理邮件缓存时出现错误"
-                    fi
-                else
-                    echo -e "  ${YELLOW}-${NC} 已跳过邮件缓存清理"
-                fi
-                break  # 只处理找到的第一个邮件缓存目录
-            fi
-        done
-        
-        # 清理 QuickLook 缓存
-        echo -e "\\n正在清理 QuickLook 缓存..."
-        if [[ -d "$HOME/Library/Caches/com.apple.quicklook" ]]; then
-            local quicklook_cache="$HOME/Library/Caches/com.apple.quicklook"
-            local quicklook_size
-            quicklook_size=$(get_dir_size "$quicklook_cache")
-            echo -e "  - 检测到 QuickLook 缓存，大小: ${YELLOW}$quicklook_size${NC}"
-            read -r -p "  - 确认清理 QuickLook 缓存? [y/N] " response
-            if [[ "$response" =~ ^[Yy]$ ]]; then
-                if sudo rm -rf "$quicklook_cache"/* 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清理 QuickLook 缓存"
-                    # 重启 QuickLook 服务
-                    sudo qlmanage -r 2>/dev/null
-                    echo -e "  - 已重启 QuickLook 服务"
-                else
-                    echo -e "  ${RED}✗${NC} 清理 QuickLook 缓存时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过 QuickLook 缓存清理"
-            fi
-        fi
-        
-        # 清理 Xcode 缓存（如果安装了开发工具）
-        if [[ -d "$HOME/Library/Developer/Xcode/DerivedData" ]]; then
-            echo -e "\\n正在清理 Xcode 编译缓存..."
-            local xcode_cache="$HOME/Library/Developer/Xcode/DerivedData"
-            local xcode_cache_size
-            xcode_cache_size=$(get_dir_size "$xcode_cache")
-            echo -e "  - 检测到 Xcode 编译缓存，大小: ${YELLOW}$xcode_cache_size${NC}"
-            read -r -p "  - 确认清理 Xcode 编译缓存? [y/N] " response
-            if [[ "$response" =~ ^[Yy]$ ]]; then
-                if rm -rf "$xcode_cache"/* 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清理 Xcode 编译缓存"
-                else
-                    echo -e "  ${RED}✗${NC} 清理 Xcode 编译缓存时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过 Xcode 缓存清理"
-            fi
-        fi
-        
-        # 清理 iOS 模拟器缓存（如果存在 Xcode）
-        if [[ -d "$HOME/Library/Developer/CoreSimulator" ]]; then
-            echo -e "\\n正在清理 iOS 模拟器缓存..."
-            local simulator_cache="$HOME/Library/Developer/CoreSimulator"
-            local simulator_size
-            simulator_size=$(get_dir_size "$simulator_cache")
-            echo -e "  - 检测到 iOS 模拟器缓存，大小: ${YELLOW}$simulator_size${NC}"
-            read -r -p "  - 确认清理 iOS 模拟器缓存? [y/N] " response
-            if [[ "$response" =~ ^[Yy]$ ]]; then
-                # 只删除缓存和临时文件，保留设备配置
-                if find "$simulator_cache" -name "data" -type d -path "*/Caches/*" -exec rm -rf {} + 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清理 iOS 模拟器缓存"
-                else
-                    echo -e "  ${RED}✗${NC} 清理 iOS 模拟器缓存时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过 iOS 模拟器缓存清理"
-            fi
-        fi
-        
-        # 清理系统范围内的垃圾邮件缓存
-        if [[ -d "/Library/Caches" ]]; then
-            echo -e "\\n正在清理系统缓存..."
-            local system_caches="/Library/Caches"
-            local cache_dirs=($(find "$system_caches" -mindepth 1 -maxdepth 1 -type d | head -10))  # 限制显示前10个目录
-            for dir in "${cache_dirs[@]}"; do
-                local dir_name=$(basename "$dir")
-                local dir_size
-                dir_size=$(get_dir_size "$dir")
-                echo -e "  - 检测到系统缓存: $dir_name, 大小: ${YELLOW}$dir_size${NC}"
-                read -r -p "  - 确认清理 $dir_name 缓存? [y/N] " response
-                if [[ "$response" =~ ^[Yy]$ ]]; then
-                    if sudo rm -rf "$dir"/* 2>/dev/null; then
-                        echo -e "  ${GREEN}✓${NC} 已清理 $dir_name 缓存"
-                    else
-                        echo -e "  ${RED}✗${NC} 清理 $dir_name 缓存时出现错误"
-                    fi
-                else
-                    echo -e "  ${YELLOW}-${NC} 已跳过 $dir_name 缓存清理"
-                fi
-            done
-        fi
-
-        # 清理浏览器缓存
-        echo -e "\\n正在清理浏览器缓存..."
-        
-        # Safari 缓存
-        if [[ -d "$HOME/Library/Caches/com.apple.Safari" ]]; then
-            local safari_cache="$HOME/Library/Caches/com.apple.Safari"
-            local safari_cache_size
-            safari_cache_size=$(get_dir_size "$safari_cache")
-            echo -e "  - 检测到 Safari 缓存，大小: ${YELLOW}$safari_cache_size${NC}"
-            read -r -p "  - 确认清理 Safari 缓存? [y/N] " response
-            if [[ "$response" =~ ^[Yy]$ ]]; then
-                if rm -rf "$safari_cache"/* 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清理 Safari 缓存"
-                else
-                    echo -e "  ${RED}✗${NC} 清理 Safari 缓存时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过 Safari 缓存清理"
-            fi
-        fi
-
-        # Chrome 缓存
-        if [[ -d "$HOME/Library/Caches/Google/Chrome" ]]; then
-            local chrome_cache="$HOME/Library/Caches/Google/Chrome"
-            local chrome_cache_size
-            chrome_cache_size=$(get_dir_size "$chrome_cache")
-            echo -e "  - 检测到 Chrome 缓存，大小: ${YELLOW}$chrome_cache_size${NC}"
-            read -r -p "  - 确认清理 Chrome 缓存? [y/N] " response
-            if [[ "$response" =~ ^[Yy]$ ]]; then
-                if rm -rf "$chrome_cache"/* 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清理 Chrome 缓存"
-                else
-                    echo -e "  ${RED}✗${NC} 清理 Chrome 缓存时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过 Chrome 缓存清理"
-            fi
-        fi
-
-        # Firefox 缓存
-        if [[ -d "$HOME/Library/Caches/Firefox" ]]; then
-            local firefox_cache="$HOME/Library/Caches/Firefox"
-            local firefox_cache_size
-            firefox_cache_size=$(get_dir_size "$firefox_cache")
-            echo -e "  - 检测到 Firefox 缓存，大小: ${YELLOW}$firefox_cache_size${NC}"
-            read -r -p "  - 确认清理 Firefox 缓存? [y/N] " response
-            if [[ "$response" =~ ^[Yy]$ ]]; then
-                if rm -rf "$firefox_cache"/* 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清理 Firefox 缓存"
-                else
-                    echo -e "  ${RED}✗${NC} 清理 Firefox 缓存时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过 Firefox 缓存清理"
-            fi
-        fi
-
-        # 清理 Homebrew 缓存
-        if command -v brew &> /dev/null; then
-            echo -e "\\n正在清理 Homebrew 缓存..."
-            read -r -p "  - 确认清理 Homebrew 缓存? [y/N] " response
-            if [[ "$response" =~ ^[Yy]$ ]]; then
-                if brew cleanup --prune=all 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清理 Homebrew 缓存"
-                else
-                    echo -e "  ${RED}✗${NC} 清理 Homebrew 缓存时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过 Homebrew 缓存清理"
-            fi
-        fi
-
-        # 清理 Docker 容器和镜像缓存
-        if command -v docker &> /dev/null; then
-            echo -e "\\n正在清理 Docker 缓存..."
-            read -r -p "  - 确认清理 Docker 容器和镜像缓存? [y/N] " response
-            if [[ "$response" =~ ^[Yy]$ ]]; then
-                if docker system prune -f 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清理 Docker 缓存"
-                else
-                    echo -e "  ${RED}✗${NC} 清理 Docker 缓存时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过 Docker 缓存清理"
-            fi
-        fi
-
-        # 清理 pip 缓存
-        if command -v pip3 &> /dev/null; then
-            echo -e "\\n正在清理 pip 缓存..."
-            local pip_cache_dir="$HOME/Library/Caches/pip"
-            if [[ -d "$pip_cache_dir" ]]; then
-                local pip_cache_size
-                pip_cache_size=$(get_dir_size "$pip_cache_dir")
-                echo -e "  - 检测到 pip 缓存，大小: ${YELLOW}$pip_cache_size${NC}"
-                read -r -p "  - 确认清理 pip 缓存? [y/N] " response
-                if [[ "$response" =~ ^[Yy]$ ]]; then
-                    if rm -rf "$pip_cache_dir"/* 2>/dev/null; then
-                        echo -e "  ${GREEN}✓${NC} 已清理 pip 缓存"
-                    else
-                        echo -e "  ${RED}✗${NC} 清理 pip 缓存时出现错误"
-                    fi
-                else
-                    echo -e "  ${YELLOW}-${NC} 已跳过 pip 缓存清理"
-                fi
-            fi
-        fi
-
-        # 清理 npm 缓存
-        if command -v npm &> /dev/null; then
-            echo -e "\\n正在清理 npm 缓存..."
-            read -r -p "  - 确认清理 npm 缓存? [y/N] " response
-            if [[ "$response" =~ ^[Yy]$ ]]; then
-                if npm cache clean --force 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清理 npm 缓存"
-                else
-                    echo -e "  ${RED}✗${NC} 清理 npm 缓存时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过 npm 缓存清理"
-            fi
-        fi
-
-        # 清理 yarn 缓存
-        if command -v yarn &> /dev/null; then
-            echo -e "\\n正在清理 yarn 缓存..."
-            read -r -p "  - 确认清理 yarn 缓存? [y/N] " response
-            if [[ "$response" =~ ^[Yy]$ ]]; then
-                if yarn cache clean 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清理 yarn 缓存"
-                else
-                    echo -e "  ${RED}✗${NC} 清理 yarn 缓存时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过 yarn 缓存清理"
-            fi
-        fi
-
-        # 清理系统字体缓存
-        echo -e "\\n正在清理系统字体缓存..."
-        if [[ -d "/Library/Caches/com.apple.ats" ]]; then
-            local font_cache="/Library/Caches/com.apple.ats"
-            local font_cache_size
-            font_cache_size=$(get_dir_size "$font_cache")
-            echo -e "  - 检测到字体缓存，大小: ${YELLOW}$font_cache_size${NC}"
-            read -r -p "  - 确认清理字体缓存? [y/N] " response
-            if [[ "$response" =~ ^[Yy]$ ]]; then
-                if sudo rm -rf "$font_cache"/* 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清理字体缓存"
-                    sudo atsutil databases -remove 2>/dev/null
-                    echo -e "  - 已重建字体数据库"
-                else
-                    echo -e "  ${RED}✗${NC} 清理字体缓存时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过字体缓存清理"
-            fi
-        fi
-
-        # 清理 iCloud Drive 缓存
-        if [[ -d "$HOME/Library/Mobile Documents" ]]; then
-            local icloud_dir="$HOME/Library/Mobile Documents"
-            local icloud_size
-            icloud_size=$(get_dir_size "$icloud_dir")
-            echo -e "  - 检测到 iCloud Drive 目录，大小: ${YELLOW}$icloud_size${NC}"
-            read -r -p "  - 确认清理 iCloud Drive 缓存? [y/N] " response
-            if [[ "$response" =~ ^[Yy]$ ]]; then
-                if find "$icloud_dir" -name ".cache" -type d -exec rm -rf {} + 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清理 iCloud Drive 缓存"
-                else
-                    echo -e "  ${RED}✗${NC} 清理 iCloud Drive 缓存时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过 iCloud Drive 缓存清理"
-            fi
-        fi
-
-        # 清理 Photos 缓存
-        if [[ -d "$HOME/Pictures/Photos Library.photoslibrary" ]]; then
-            local photos_dir="$HOME/Pictures/Photos Library.photoslibrary"
-            local photos_size
-            photos_size=$(get_dir_size "$photos_dir")
-            echo -e "  - 检测到 Photos 库，大小: ${YELLOW}$photos_size${NC}"
-            read -r -p "  - 确认清理 Photos 缓存? [y/N] " response
-            if [[ "$response" =~ ^[Yy]$ ]]; then
-                if find "$photos_dir" -name "iCloud Photo Cache" -type d -exec rm -rf {} + 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清理 Photos 缓存"
-                else
-                    echo -e "  ${RED}✗${NC} 清理 Photos 缓存时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过 Photos 缓存清理"
-            fi
-        fi
-
-        # 清理 Time Machine 本地快照
-        echo -e "\\n正在检查 Time Machine 本地快照..."
-        if command -v tmutil &> /dev/null; then
-            local snapshots
-            snapshots=$(tmutil listlocalsnapshots / 2>/dev/null | grep -v "No local snapshots" || echo "")
-            if [[ -n "$snapshots" ]]; then
-                echo -e "  - 检测到 Time Machine 本地快照:"
-                echo "$snapshots"
-                read -r -p "  - 确认删除所有本地快照? [y/N] " response
-                if [[ "$response" =~ ^[Yy]$ ]]; then
-                    if tmutil deletelocalsnapshots / 2>/dev/null; then
-                        echo -e "  ${GREEN}✓${NC} 已删除 Time Machine 本地快照"
-                    else
-                        echo -e "  ${RED}✗${NC} 删除 Time Machine 本地快照时出现错误"
-                    fi
-                else
-                    echo -e "  ${YELLOW}-${NC} 已跳过 Time Machine 本地快照清理"
-                fi
-            else
-                echo -e "  - 未检测到 Time Machine 本地快照"
-            fi
-        fi
-
-        # 清理 Spotlight 索引缓存
-        echo -e "\\n正在清理 Spotlight 索引缓存..."
-        if [[ -d "/.Spotlight-V100" ]]; then
-            read -r -p "  - 确认清理 Spotlight 索引缓存? [y/N] " response
-            if [[ "$response" =~ ^[Yy]$ ]]; then
-                if sudo rm -rf /.Spotlight-V100 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清理 Spotlight 索引缓存"
-                    sudo mdutil -E / 2>/dev/null
-                    echo -e "  - 已重建 Spotlight 索引"
-                else
-                    echo -e "  ${RED}✗${NC} 清理 Spotlight 索引缓存时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过 Spotlight 索引缓存清理"
-            fi
-        fi
-
-        # 通用应用数据清理已迁移至 cleanup_app_data_cache
-    fi
-}
-
-# 清理应用数据 (日志/缓存/VM镜像)
-cleanup_app_data_cache() {
-    echo -e "\n正在基于通用规则扫描应用缓存、日志和虚拟机镜像..."
-    local rule_based_dirs=()
-    
-    # 启用扩展的 glob 匹配
-    shopt -s nullglob
-    
-    # 定义要扫描的规则模式 (相对于 Application Support/<AppName>/ 的子路径)
-    local sub_patterns=(
-        "logs"
-        "Logs"
-        "*/logs"
-        "*/Logs"
-        "vm/images"
-        "*/vm/images"
-        "*/ai-agent/vm/images"
-        "ModularData/ai-agent/vm/images"
-    )
-    
-    for app_dir in "$HOME/Library/Application Support/"*; do
-        if [[ -d "$app_dir" ]]; then
-            for pattern in "${sub_patterns[@]}"; do
-                for target_dir in "$app_dir"/$pattern; do
-                    if [[ -d "$target_dir" ]]; then
-                        # 去重
-                        local is_duplicate=0
-                        for existing in "${rule_based_dirs[@]}"; do
-                            if [[ "$existing" == "$target_dir" ]]; then
-                                is_duplicate=1
-                                break
-                            fi
-                        done
-                        if [[ $is_duplicate -eq 0 ]]; then
-                            rule_based_dirs+=("$target_dir")
-                        fi
-                    fi
-                done
-            done
-        fi
-    done
-    shopt -u nullglob
-    
-    local found_items=0
-    for target_dir in "${rule_based_dirs[@]}"; do
-        local target_size
-        target_size=$(get_dir_size "$target_dir")
-        
-        # 只处理有大小的目录
-        if [[ "$target_size" != "0KB" ]]; then
-            found_items=1
-            local app_name
-            app_name=$(echo "$target_dir" | awk -F'/Application Support/' '{print $2}' | awk -F'/' '{print $1}')
-            local sub_path
-            sub_path=$(echo "$target_dir" | awk -F"/Application Support/$app_name/" '{print $2}')
-            local target_label
-            target_label=$(app_cleanup_label "$sub_path")
-            
-            local do_clean=0
-            if [[ $BATCH_MODE -eq 0 ]]; then
-                if confirm_action "清理 [$app_name] 的 $target_label" "$target_size"; then
-                    do_clean=1
-                fi
-            else
-                echo -e "  - 检测到应用 [$app_name] 的 $target_label: 大小 ${YELLOW}$target_size${NC}"
-                do_clean=1
-            fi
-            
-            if [[ $do_clean -eq 1 ]]; then
-                if rm -rf "$target_dir"/* 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清理 [$app_name] $target_label"
-                else
-                    echo -e "  ${RED}✗${NC} 清理 [$app_name] $target_label 时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过清理"
-            fi
-        fi
-    done
-    
-    if [[ $found_items -eq 0 ]]; then
-        echo -e "  - 未检测到需要清理的规则匹配目录"
-    fi
-}
-
-
-# 清理 Linux 专用文件
-cleanup_linux_specific() {
-    if [[ "$OS_TYPE" == "Linux" ]]; then
-        echo -e "\\n正在清理系统缓存 (Linux)..."
-        ensure_sudo || return 1
-        
-        # 清理系统缓存目录
-        if [[ -d "/var/cache" ]]; then
-            echo -e "  - 检测到系统缓存目录 /var/cache"
-            if confirm_internal "确认清理系统缓存(/var/cache)"; then
-                if sudo find /var/cache -mindepth 1 -maxdepth 1 -not -name ".*" -exec rm -rf {} + 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清理系统缓存"
-                else
-                    echo -e "  ${RED}✗${NC} 清理系统缓存时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过系统缓存清理"
-            fi
-        fi
-        
-        # 清理用户应用缓存
-        if [[ -d "$HOME/.cache" ]]; then
-            echo -e "\\n正在清理用户应用缓存 ($HOME/.cache)..."
-            local cache_dir="$HOME/.cache"
-            local size_before
-            size_before=$(get_dir_size "$cache_dir")
-            echo -e "  - 当前大小: ${YELLOW}$size_before${NC}"
-            if confirm_internal "确认清理用户应用缓存"; then
-                if find "$cache_dir" -mindepth 1 -maxdepth 1 \( -type f -o -type d \) -not -name ".*" -exec rm -rf {} + 2>/dev/null; then
-                    local size_after
-                    size_after=$(get_dir_size "$cache_dir")
-                    echo -e "  ${GREEN}✓${NC} 已清理用户应用缓存: $size_before -> $size_after"
-                else
-                    echo -e "  ${RED}✗${NC} 清理用户应用缓存时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过用户应用缓存清理"
-            fi
-        else
-            echo -e "  - 用户应用缓存目录不存在，跳过 ($HOME/.cache)"
-        fi
-        
-        # 检测并清理不同 Linux 发行版的包管理器缓存
-        case "$DISTRO" in
-            ubuntu|debian)
-                # 清理 APT 缓存 (Ubuntu/Debian)
-                if command -v apt &> /dev/null || command -v apt-get &> /dev/null; then
-                    echo -e "\\n检测到 APT 包管理器"
-                    if confirm_internal "确认清理 APT 缓存"; then
-                        if sudo apt-get clean 2>/dev/null; then
-                            echo -e "  ${GREEN}✓${NC} 已清理 APT 缓存"
-                        else
-                            echo -e "  ${RED}✗${NC} 清理 APT 缓存时出现错误"
-                        fi
-                    else
-                        echo -e "  ${YELLOW}-${NC} 已跳过 APT 缓存清理"
-                    fi
-                fi
-                ;;
-            centos|rhel|fedora)
-                # 清理 YUM/DNF 缓存 (CentOS/RHEL/Fedora)
-                if command -v yum &> /dev/null || command -v dnf &> /dev/null; then
-                    echo -e "\\n检测到 YUM/DNF 包管理器"
-                    if confirm_internal "确认清理 YUM/DNF 缓存"; then
-                        if command -v dnf &> /dev/null; then
-                            if sudo dnf clean all 2>/dev/null; then
-                                echo -e "  ${GREEN}✓${NC} 已清理 DNF 缓存"
-                            else
-                                echo -e "  ${RED}✗${NC} 清理 DNF 缓存时出现错误"
-                            fi
-                        elif command -v yum &> /dev/null; then
-                            if sudo yum clean all 2>/dev/null; then
-                                echo -e "  ${GREEN}✓${NC} 已清理 YUM 缓存"
-                            else
-                                echo -e "  ${RED}✗${NC} 清理 YUM 缓存时出现错误"
-                            fi
-                        fi
-                    else
-                        echo -e "  ${YELLOW}-${NC} 已跳过 YUM/DNF 缓存清理"
-                    fi
-                fi
-                ;;
-            arch|manjaro)
-                # 清理 Pacman 缓存 (Arch Linux/Manjaro)
-                if command -v pacman &> /dev/null; then
-                    echo -e "\\n检测到 Pacman 包管理器"
-                    if confirm_internal "确认清理 Pacman 缓存"; then
-                        if sudo pacman -Sc 2>/dev/null; then
-                            echo -e "  ${GREEN}✓${NC} 已清理 Pacman 缓存"
-                        else
-                            echo -e "  ${RED}✗${NC} 清理 Pacman 缓存时出现错误"
-                        fi
-                    else
-                        echo -e "  ${YELLOW}-${NC} 已跳过 Pacman 缓存清理"
-                    fi
-                fi
-                ;;
-            opensuse)
-                # 清理 Zypper 缓存 (openSUSE)
-                if command -v zypper &> /dev/null; then
-                    echo -e "\\n检测到 Zypper 包管理器"
-                    if confirm_internal "确认清理 Zypper 缓存"; then
-                        if sudo zypper clean 2>/dev/null; then
-                            echo -e "  ${GREEN}✓${NC} 已清理 Zypper 缓存"
-                        else
-                            echo -e "  ${RED}✗${NC} 清理 Zypper 缓存时出现错误"
-                        fi
-                    else
-                        echo -e "  ${YELLOW}-${NC} 已跳过 Zypper 缓存清理"
-                    fi
-                fi
-                ;;
-            *)
-                # 检查是否有其他包管理器
-                if command -v apt &> /dev/null || command -v apt-get &> /dev/null; then
-                    echo -e "\\n检测到 APT 包管理器"
-                    if confirm_internal "确认清理 APT 缓存"; then
-                        if sudo apt-get clean 2>/dev/null; then
-                            echo -e "  ${GREEN}✓${NC} 已清理 APT 缓存"
-                        else
-                            echo -e "  ${RED}✗${NC} 清理 APT 缓存时出现错误"
-                        fi
-                    else
-                        echo -e "  ${YELLOW}-${NC} 已跳过 APT 缓存清理"
-                    fi
-                elif command -v yum &> /dev/null || command -v dnf &> /dev/null; then
-                    echo -e "\\n检测到 YUM/DNF 包管理器"
-                    if confirm_internal "确认清理 YUM/DNF 缓存"; then
-                        if command -v dnf &> /dev/null; then
-                            if sudo dnf clean all 2>/dev/null; then
-                                echo -e "  ${GREEN}✓${NC} 已清理 DNF 缓存"
-                            else
-                                echo -e "  ${RED}✗${NC} 清理 DNF 缓存时出现错误"
-                            fi
-                        elif command -v yum &> /dev/null; then
-                            if sudo yum clean all 2>/dev/null; then
-                                echo -e "  ${GREEN}✓${NC} 已清理 YUM 缓存"
-                            else
-                                echo -e "  ${RED}✗${NC} 清理 YUM 缓存时出现错误"
-                            fi
-                        fi
-                    else
-                        echo -e "  ${YELLOW}-${NC} 已跳过 YUM/DNF 缓存清理"
-                    fi
-                elif command -v pacman &> /dev/null; then
-                    echo -e "\\n检测到 Pacman 包管理器"
-                    if confirm_internal "确认清理 Pacman 缓存"; then
-                        if sudo pacman -Sc 2>/dev/null; then
-                            echo -e "  ${GREEN}✓${NC} 已清理 Pacman 缓存"
-                        else
-                            echo -e "  ${RED}✗${NC} 清理 Pacman 缓存时出现错误"
-                        fi
-                    else
-                        echo -e "  ${YELLOW}-${NC} 已跳过 Pacman 缓存清理"
-                    fi
-                elif command -v zypper &> /dev/null; then
-                    echo -e "\\n检测到 Zypper 包管理器"
-                    if confirm_internal "确认清理 Zypper 缓存"; then
-                        if sudo zypper clean 2>/dev/null; then
-                            echo -e "  ${GREEN}✓${NC} 已清理 Zypper 缓存"
-                        else
-                            echo -e "  ${RED}✗${NC} 清理 Zypper 缓存时出现错误"
-                        fi
-                    else
-                        echo -e "  ${YELLOW}-${NC} 已跳过 Zypper 缓存清理"
-                    fi
-                fi
-                ;;
-        esac
-
-        # 清理 Docker 容器和镜像缓存
-        if command -v docker &> /dev/null; then
-            echo -e "\\n正在清理 Docker 缓存..."
-            if confirm_internal "确认清理 Docker 容器和镜像缓存"; then
-                if docker system prune -f 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清理 Docker 缓存"
-                else
-                    echo -e "  ${RED}✗${NC} 清理 Docker 缓存时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过 Docker 缓存清理"
-            fi
-        fi
-
-        # 清理系统日志文件
-        echo -e "\\n正在清理系统日志文件..."
-        if [[ -d "/var/log" ]]; then
-            local log_size
-            log_size=$(get_dir_size "/var/log")
-            echo -e "  - 检测到系统日志目录，大小: ${YELLOW}$log_size${NC}"
-            if confirm_internal "确认清理旧日志文件 (保留最近)"; then
-                if sudo find /var/log -type f -name "*.log" -mtime +30 -delete 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清理旧日志文件"
-                else
-                    echo -e "  ${RED}✗${NC} 清理日志文件时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过日志文件清理"
-            fi
-        fi
-
-        # 清理旧的内核文件 (仅适用于 Debian/Ubuntu)
-        if [[ "$DISTRO" == "ubuntu" || "$DISTRO" == "debian" ]]; then
-            echo -e "\\n正在检查旧内核..."
-            if command -v dpkg &> /dev/null; then
-                local old_kernels
-                old_kernels=$(dpkg -l 'linux-*' | sed '/^ii/!d;/'"$(uname -r | sed "s/\(.*\)-\([^0-9]\+\)/\1/")"'/d;s/^[^ ]* [^ ]* \([^ ]*\).*/\1/;/[0-9]/!d' | head -n -1)
-                if [[ -n "$old_kernels" ]]; then
-                    echo -e "  - 检测到旧内核:"
-                    echo "$old_kernels"
-                    if confirm_internal "确认删除旧内核"; then
-                        if echo "$old_kernels" | xargs sudo apt-get purge -y 2>/dev/null; then
-                            echo -e "  ${GREEN}✓${NC} 已删除旧内核"
-                        else
-                            echo -e "  ${RED}✗${NC} 删除旧内核时出现错误"
-                        fi
-                    else
-                        echo -e "  ${YELLOW}-${NC} 已跳过旧内核删除"
-                    fi
-                else
-                    echo -e "  - 未检测到旧内核"
-                fi
-            fi
-        fi
-
-        # 清理 Snap 缓存
-        if command -v snap &> /dev/null; then
-            echo -e "\\n正在清理 Snap 缓存..."
-            if confirm_internal "确认清理 Snap 缓存"; then
-                if snap set system refresh.retain=2 2>/dev/null && snap run --shell snap-store -c 'rm -rf /var/lib/snapd/cache/*' 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清理 Snap 缓存"
-                else
-                    echo -e "  ${RED}✗${NC} 清理 Snap 缓存时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过 Snap 缓存清理"
-            fi
-        fi
-
-        # 清理 Flatpak 缓存
-        if command -v flatpak &> /dev/null; then
-            echo -e "\\n正在清理 Flatpak 缓存..."
-            if confirm_internal "确认清理 Flatpak 缓存"; then
-                if flatpak uninstall --unused 2>/dev/null && flatpak cache cleanup 2>/dev/null; then
-                    echo -e "  ${GREEN}✓${NC} 已清理 Flatpak 缓存"
-                else
-                    echo -e "  ${RED}✗${NC} 清理 Flatpak 缓存时出现错误"
-                fi
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过 Flatpak 缓存清理"
-            fi
-        fi
-    fi
-}
-
-# 清理 Homebrew 缓存（在 Linux 和 macOS 上都可用）
-cleanup_homebrew() {
-    if command -v brew &> /dev/null; then
-        # 显示将要清理的内容但不执行，除非确认
-        local brew_cache_dir
-        brew_cache_dir=$(brew --cache 2>/dev/null)
-        if [[ -z "$brew_cache_dir" || ! -e "$brew_cache_dir" ]]; then
-            echo -e "  ${YELLOW}-${NC} Homebrew 缓存目录不可用，已跳过"
-            return
-        fi
-        local cache_size
-        cache_size=$(get_dir_size "$brew_cache_dir")
-        echo -e "  - 当前 Homebrew 缓存大小: ${YELLOW}$cache_size${NC}"
-        
-        # 自动跳过空缓存
-        if [[ "$cache_size" == "0KB" ]]; then
-            echo -e "  ${YELLOW}-${NC} Homebrew 缓存为空，已跳过"
-            return
-        fi
-        
-        if [[ $BATCH_MODE -eq 0 ]]; then
-            if ! confirm_action "清理 Homebrew 缓存" "$cache_size"; then
-                echo -e "  ${YELLOW}-${NC} 已跳过 Homebrew 缓存清理"
-                return
-            fi
-        fi
-        
-        if run_with_timeout 0 brew cleanup --prune=all -s 2>&1; then
-            local cache_size_after
-            cache_size_after=$(get_dir_size "$brew_cache_dir")
-            echo -e "  ${GREEN}✓${NC} 已清理 Homebrew 缓存: $cache_size -> $cache_size_after"
-            log_action "SUCCESS" "清理 Homebrew 缓存: $cache_size -> $cache_size_after"
-        else
-            local rc=$?
-            echo -e "  ${RED}✗${NC} 清理 Homebrew 缓存时出现错误 (exit=$rc)"
-            log_action "ERROR" "清理 Homebrew 缓存失败 (exit=$rc)"
-        fi
-    else
-        echo -e "  ${YELLOW}-${NC} 未检测到 Homebrew，跳过"
-    fi
-}
-
-# 扫描大文件
-scan_large_files() {
-    echo -e "\n${YELLOW}正在扫描大文件 (>100MB)...${NC}"
-    local min_size_mb=100
-    local max_files=20
-    local count=0
-    
-    echo -e "\n${YELLOW}找到的大文件:${NC}"
-    find "$HOME" -type f -size +"${min_size_mb}M" -not -path "*/\.*" -not -path "*/Library/*" -not -path "*/node_modules/*" -not -path "*/.git/*" 2>/dev/null | while read -r file; do
-        if [[ $count -lt $max_files ]]; then
-            local file_size
-            file_size=$(du -h "$file" 2>/dev/null | cut -f1)
-            echo -e "  ${YELLOW}$file_size${NC} - $file"
-            ((count++))
-        fi
-    done
-    
-    echo -e "\n${YELLOW}提示: 手动删除不需要的大文件可以释放大量空间${NC}"
-}
-
-# 检测重复文件
-detect_duplicate_files() {
-    echo -e "\n${YELLOW}正在检测重复文件...${NC}"
-    
-    if command -v fdupes &> /dev/null; then
-        echo -e "  - 使用 fdupes 扫描重复文件..."
-        fdupes -r "$HOME" 2>/dev/null | head -n 50
-    else
-        echo -e "  ${YELLOW}未安装 fdupes，跳过重复文件检测${NC}"
-        echo -e "  安装: brew install fdupes (macOS) 或 apt install fdupes (Linux)"
-    fi
-}
-
-# 清理空目录
-cleanup_empty_dirs() {
-    echo -e "\n${YELLOW}正在清理空目录...${NC}"
-    
-    local empty_count=0
-    find "$HOME" -type d -empty -not -path "*/\.*" 2>/dev/null | while read -r dir; do
-        if [[ $BATCH_MODE -eq 0 ]]; then
-            read -r -p "  - 删除空目录: $dir? [y/N] " response
-            if [[ "$response" =~ ^[Yy]$ ]]; then
-                rmdir "$dir" 2>/dev/null && echo -e "  ${GREEN}✓${NC} 已删除: $dir" && ((empty_count++))
-            fi
-        else
-            rmdir "$dir" 2>/dev/null && ((empty_count++))
-        fi
-    done
-    
-    echo -e "  ${GREEN}✓${NC} 已清理 $empty_count 个空目录"
-}
-
-# 清理 Git 仓库
-cleanup_git_repos() {
-    echo -e "\n${YELLOW}正在清理 Git 仓库...${NC}"
-    
-    local git_count=0
-    find "$HOME" -name ".git" -type d 2>/dev/null | while read -r git_dir; do
-        local repo_dir=$(dirname "$git_dir")
-        echo -e "  - 扫描: $repo_dir"
-        
-        if [[ $BATCH_MODE -eq 0 ]]; then
-            read -r -p "  - 清理 Git 垃圾: $repo_dir? [y/N] " response
-            if [[ "$response" =~ ^[Yy]$ ]]; then
-                if (cd "$repo_dir" && git gc --prune=now 2>/dev/null); then
-                    echo -e "  ${GREEN}✓${NC} 已清理: $repo_dir"
-                    ((git_count++))
-                fi
-            fi
-        else
-            if (cd "$repo_dir" && git gc --prune=now 2>/dev/null); then
-                echo -e "  ${GREEN}✓${NC} 已清理: $repo_dir"
-                ((git_count++))
-            fi
-        fi
-    done
-    
-    echo -e "  ${GREEN}✓${NC} 已清理 $git_count 个 Git 仓库"
-}
-
-# Python 版本管理 (检测多版本 → 升级项目引用 → 删除旧版本)
-#   目标版本: 环境变量 PYTHON_TARGET_VERSION (默认 3.12)
-#   工作区:   环境变量 PYTHON_WORKSPACE_ROOT (默认 $HOME/workspace)
-#   仅删除"无项目引用"的旧版本; 删除前逐项确认 (不受 BATCH_MODE 影响)
-#   CommandLineTools 系统级 Python (3.8/3.9) 不属于管理范围
-
-# 辅助: 检测所有非目标 Python 版本, 结果写入全局数组 PY_OLD_VERSIONS (格式: 类型|版本|路径)
-python_detect_old_versions() {
-    local target="${PYTHON_TARGET_VERSION:-3.12}"
-    PY_OLD_VERSIONS=()
-    local v=""
-    # pyenv 已装版本
-    if command -v pyenv >/dev/null 2>&1; then
-        while read -r v; do
-            [[ -n "$v" && "$v" != "system" && "$v" != "$target" ]] && \
-                PY_OLD_VERSIONS+=("pyenv|$v|$HOME/.pyenv/versions/$v")
-        done < <(pyenv versions --bare 2>/dev/null)
-    fi
-    # brew 已装版本 (macOS)
-    if [[ "$OS_TYPE" == "macOS" ]] && command -v brew >/dev/null 2>&1; then
-        while read -r v; do
-            [[ -n "$v" && "$v" != "$target" ]] && PY_OLD_VERSIONS+=("brew|$v|/usr/local/opt/python@$v")
-        done < <(brew list --formula 2>/dev/null | grep -E '^python@[0-9]+\.[0-9]+$' | sed 's/^python@//' || true)
-    fi
-    # 用户包目录 ~/Library/Python/<版本>
-    local d=""
-    shopt -s nullglob
-    for d in "$HOME"/Library/Python/[0-9]*; do
-        local dv="${d##*/}"
-        [[ "$dv" != "$target" ]] && PY_OLD_VERSIONS+=("site|$dv|$d")
-    done
-    shopt -u nullglob
-}
-
-# 辅助: 汇总旧版本总大小 (供扫描阶段报告)
-python_versions_total_size() {
-    python_detect_old_versions
-    local total_kb=0 size_kb="" p="" path=""
-    for p in "${PY_OLD_VERSIONS[@]}"; do
-        path="${p##*|}"
-        if [[ -e "$path" ]]; then
-            size_kb=$(du -sk "$path" 2>/dev/null | cut -f1)
-            [[ "$size_kb" =~ ^[0-9]+$ ]] && total_kb=$((total_kb + size_kb))
-        fi
-    done
-    if [[ $total_kb -ge 1048576 ]]; then
-        awk -v k="$total_kb" 'BEGIN { printf "%.1fGB", k/1048576 }'
-    elif [[ $total_kb -ge 1024 ]]; then
-        awk -v k="$total_kb" 'BEGIN { printf "%.0fMB", k/1024 }'
-    else
-        echo "${total_kb}KB"
-    fi
-}
-
-cleanup_python_versions() {
-    local target="${PYTHON_TARGET_VERSION:-3.12}"
-    local ws_root="${PYTHON_WORKSPACE_ROOT:-$HOME/workspace}"
-    echo -e "\n${YELLOW}Python 版本管理${NC}"
-    echo -e "  - 目标版本: ${YELLOW}${target}${NC}  工作区: ${ws_root}"
-
-    # ---------- 阶段1: 检测已安装的旧版本 ----------
-    python_detect_old_versions
-    if [[ ${#PY_OLD_VERSIONS[@]} -eq 0 ]]; then
-        echo -e "  ${GREEN}✓${NC} 未检测到需要移除的 Python 旧版本 (已统一为 ${target})"
-        return 0
-    fi
-    echo -e "  - 检测到旧版本:"
-    local p="" ptype="" pver="" ppath="" rest=""
-    for p in "${PY_OLD_VERSIONS[@]}"; do
-        ptype="${p%%|*}"; rest="${p#*|}"; pver="${rest%%|*}"; ppath="${rest#*|}"
-        printf "    %-6s %s  (%s)\n" "$ptype" "$pver" "$ppath"
-    done
-
-    # ---------- 阶段2: 扫描项目 .python-version 引用 ----------
-    local -a upgrade_files=()   # 格式: 文件|旧版本
-    local -a ref_versions=()    # 被项目引用的旧版本 (删除时保留判断用)
-    if [[ -d "$ws_root" ]]; then
-        local f="" line="" old_ver="" dup="" rv=""
-        while IFS= read -r -d '' f; do
-            old_ver=""
-            while IFS= read -r line; do
-                line="${line%%#*}"                # 去注释
-                line="${line//[[:space:]]/}"       # 去空白
-                [[ "$line" =~ ^3\.[0-9]+(\.[0-9]+)?$ ]] && { old_ver="$line"; break; }
-            done < "$f"
-            if [[ -n "$old_ver" && "$old_ver" != "$target" ]]; then
-                upgrade_files+=("$f|$old_ver")
-                dup=1
-                for rv in "${ref_versions[@]}"; do
-                    [[ "$rv" == "$old_ver" ]] && { dup=0; break; }
-                done
-                [[ "$dup" -eq 1 ]] && ref_versions+=("$old_ver")
-            fi
-        done < <(find "$ws_root" -maxdepth 4 -name '.python-version' \
-            -not -path '*/node_modules/*' -not -path '*/.git/*' -print0 2>/dev/null)
-    fi
-
-    echo -e "  - 项目引用: ${#upgrade_files[@]} 个待升级"
-    local u="" uf=""
-    for u in "${upgrade_files[@]}"; do
-        echo -e "    ${YELLOW}升级${NC}: ${u%%|*} (${u##*|} → ${target})"
-    done
-
-    # ---------- 阶段3: 升级项目引用 (整组确认) ----------
-    if [[ ${#upgrade_files[@]} -gt 0 ]]; then
-        if confirm_action_always "将 ${#upgrade_files[@]} 个项目 .python-version 升级到 ${target}?"; then
-            local upgraded=0
-            for u in "${upgrade_files[@]}"; do
-                uf="${u%%|*}"
-                if echo "${target}" > "$uf" 2>/dev/null; then
-                    upgraded=$((upgraded + 1))
-                else
-                    echo -e "    ${RED}✗${NC} 写入失败: $uf"
-                fi
-            done
-            echo -e "  ${GREEN}✓${NC} 已升级 ${upgraded} 个项目到 ${target}"
-        else
-            echo -e "  ${YELLOW}-${NC} 已跳过项目升级 (对应旧版本将保留)"
-        fi
-    fi
-
-    # ---------- 阶段3.5: 同步 pyenv 全局版本 ----------
-    local pyenv_global="$HOME/.pyenv/version"
-    if [[ -f "$pyenv_global" ]]; then
-        local gv=""
-        gv=$(cat "$pyenv_global" 2>/dev/null | tr -d '[:space:]')
-        if [[ -n "$gv" && "$gv" != "$target" && "$gv" != "system" ]]; then
-            if confirm_action_always "将 pyenv 全局版本 ${gv} 改为 ${target}?"; then
-                echo "${target}" > "$pyenv_global" && \
-                    echo -e "  ${GREEN}✓${NC} pyenv 全局版本已改为 ${target}"
-            fi
-        fi
-    fi
-
-    # ---------- 阶段4: 删除无引用旧版本 (逐项确认, 安全优先) ----------
-    local del_count=0
-    for p in "${PY_OLD_VERSIONS[@]}"; do
-        ptype="${p%%|*}"; rest="${p#*|}"; pver="${rest%%|*}"; ppath="${rest#*|}"
-        # 仍为项目引用 (用户跳过升级) 的版本保留
-        local still_ref=0 rv2=""
-        for rv2 in "${ref_versions[@]}"; do
-            [[ "$rv2" == "$pver" ]] && { still_ref=1; break; }
-        done
-        if [[ $still_ref -eq 1 ]]; then
-            echo -e "    ${YELLOW}保留${NC}: ${pver} (仍有项目引用)"
-            continue
-        fi
-        local size_str=""
-        size_str=$(du -sh "$ppath" 2>/dev/null | cut -f1)
-        [[ -z "$size_str" || "$size_str" == "N/A" ]] && size_str="大小未知"
-        if confirm_action_always "删除 ${ptype} Python ${pver} (${size_str})?"; then
-            case "$ptype" in
-                pyenv|site)
-                    if rm -rf "$ppath" 2>/dev/null; then
-                        echo -e "    ${GREEN}✓${NC} 已删除: ${pver}"
-                        del_count=$((del_count + 1))
-                    else
-                        echo -e "    ${RED}✗${NC} 删除失败: ${pver}"
-                    fi
-                    ;;
-                brew)
-                    # --ignore-dependencies: 版本间依赖不阻塞卸载
-                    if brew uninstall --ignore-dependencies "python@${pver}" >/dev/null 2>&1; then
-                        echo -e "    ${GREEN}✓${NC} 已删除: ${pver}"
-                        del_count=$((del_count + 1))
-                    else
-                        echo -e "    ${RED}✗${NC} 删除失败: ${pver} (可手动 brew uninstall --ignore-dependencies python@${pver})"
-                    fi
-                    ;;
-            esac
-        else
-            echo -e "    ${YELLOW}-${NC} 已跳过: ${pver}"
-        fi
-    done
-    echo -e "  ${GREEN}✓${NC} Python 版本管理完成 (删除 ${del_count} 个旧版本)"
-}
-
-# 清理 NPM 缓存
-cleanup_npm() {
-    if command -v npm &> /dev/null; then
-        local cache_dir
-        cache_dir=$(npm config get cache 2>/dev/null)
-        if [[ -n "$cache_dir" && -d "$cache_dir" ]]; then
-            local cache_size
-            cache_size=$(get_dir_size "$cache_dir")
-            echo -e "  - 当前 NPM 缓存大小: ${YELLOW}$cache_size${NC}"
-            
-            # 自动跳过空缓存
-            if [[ "$cache_size" == "N/A" || "$cache_size" == "0KB" ]]; then
-                echo -e "  ${YELLOW}-${NC} NPM 缓存为空，已跳过"
-                return
-            fi
-            
-            # 批量模式下跳过确认
-            if [[ $BATCH_MODE -eq 0 ]]; then
-                read -r -p "  - 确认清理 NPM 缓存? [y/N] " response
-                if [[ ! "$response" =~ ^[Yy]$ ]]; then
-                    echo -e "  ${YELLOW}-${NC} 已跳过 NPM 缓存清理"
-                    return
-                fi
-            fi
-            
-            if npm cache clean --force 2>/dev/null; then
-                echo -e "  ${GREEN}✓${NC} 已清理 NPM 缓存"
-            else
-                echo -e "  ${RED}✗${NC} 清理 NPM 缓存时出现错误"
-            fi
-        else
-            echo -e "  - NPM 缓存目录不存在或未配置"
-        fi
-    else
-        echo -e "  - 未检测到 NPM，跳过"
-    fi
-}
-
-# 在线清理 Jenkins 历史记录和生成目录；安全校验由 Jenkins 端完成。
-run_jenkins_cleanup() {
-    local helper="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/jenkins-clean.py"
-    command -v python3 >/dev/null 2>&1 || { echo 'Jenkins 清理需要 Python 3' >&2; return 1; }
-    [[ -f "$helper" ]] || { echo '缺少 Jenkins 清理配套脚本' >&2; return 1; }
-    [[ -n "${JENKINS_CLEAN_JOBS:-}" ]] || { echo '请用 --jenkins-jobs 明确指定任务全名' >&2; return 1; }
-    local args=(--url "${JENKINS_CLEAN_URL:-${JENKINS_URL:-http://localhost:8080}}"
-        --jobs "$JENKINS_CLEAN_JOBS" --keep "${JENKINS_CLEAN_KEEP:-2}" --days "${JENKINS_CLEAN_DAYS:-7}")
-    [[ "${JENKINS_CLEAN_GENERATED:-0}" == 1 ]] && args+=(--generated)
-    python3 "$helper" "${args[@]}" "$@"
-}
-
-cleanup_jenkins() {
-    # 未指定任务全名时给出可操作提示 (交互菜单/--jenkins 入口共用)
-    if [[ -z "${JENKINS_CLEAN_JOBS:-}" ]]; then
-        echo -e "  ${RED}✗${NC} 未指定 Jenkins 任务全名, 无法清理"
-        echo -e "  ${BLUE}用法${NC}: ./disk-clean.sh --jenkins --jenkins-jobs 任务全名 [--dry-run]"
-        echo -e "  ${BLUE}示例${NC}: ./disk-clean.sh --jenkins --jenkins-jobs my-folder/my-job --dry-run"
-        return 1
-    fi
-    if [[ "${DRY_RUN:-0}" == 1 ]]; then
-        run_jenkins_cleanup --dry-run
-    else
-        if [[ "${BATCH_MODE:-0}" == 0 ]]; then
-            confirm_action '清理指定 Jenkins 任务的历史记录和制品（保留最近成功及永久保留记录）' '' || return 0
-        fi
-        run_jenkins_cleanup --apply
-    fi
-}
-
-# 24. 清废纸篓与大型开发缓存
-# macOS: ~/.Trash; Linux: ~/.local/share/Trash
-# Playwright/Ollama/HuggingFace/Rustup: 大型可重建缓存/模型
-cleanup_trash_dev_caches() {
-    echo -e "\n${YELLOW}正在清理废纸篓与大型开发缓存...${NC}"
-    local cleaned=0 kb total=0
-
-    # 废纸篓
-    local trash_dir=""
-    if [[ "$OS_TYPE" == "macOS" ]]; then
-        trash_dir="$HOME/.Trash"
-    else
-        trash_dir="$HOME/.local/share/Trash"
-    fi
-    if [[ -d "$trash_dir" ]]; then
-        kb=$(du -sk "$trash_dir" 2>/dev/null | cut -f1)
-        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
-        if [[ "$kb" -gt 0 ]]; then
-            # 废纸篓内容不可恢复: 整体确认后也不自动清空, 必须单独确认
-            if confirm_action_always "清空废纸篓 ($trash_dir, 不可恢复)" "$(format_size_kb "$kb")"; then
-                rm -rf "${trash_dir:?}/"* 2>/dev/null && { echo -e "  ${GREEN}✓${NC} 已清空废纸篓 ($(format_size_kb "$kb"))"; total=$((total + kb)); ((cleaned++)); }
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过废纸篓"
-            fi
-        fi
-    fi
-
-    # Playwright 浏览器 (~/.cache/ms-playwright)
-    local pw_dir="$HOME/.cache/ms-playwright"
-    if [[ -d "$pw_dir" ]]; then
-        kb=$(du -sk "$pw_dir" 2>/dev/null | cut -f1)
-        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
-        if [[ "$kb" -gt 0 ]]; then
-            if [[ $BATCH_MODE -eq 0 ]]; then
-                if ! confirm_action "清理 Playwright 浏览器 ($pw_dir)" "$(format_size_kb "$kb")"; then
-                    echo -e "  ${YELLOW}-${NC} 已跳过 Playwright"
-                else
-                    rm -rf "${pw_dir:?}" 2>/dev/null && { echo -e "  ${GREEN}✓${NC} 已清理 Playwright ($(format_size_kb "$kb"))"; total=$((total + kb)); ((cleaned++)); }
-                fi
-            else
-                rm -rf "${pw_dir:?}" 2>/dev/null && { echo -e "  ${GREEN}✓${NC} 已清理 Playwright ($(format_size_kb "$kb"))"; total=$((total + kb)); ((cleaned++)); }
-            fi
-        fi
-    fi
-
-    # Ollama 模型 (~/.ollama) - 体积大, 强制确认
-    local ollama_dir="$HOME/.ollama"
-    if [[ -d "$ollama_dir" ]]; then
-        kb=$(du -sk "$ollama_dir" 2>/dev/null | cut -f1)
-        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
-        if [[ "$kb" -gt 0 ]]; then
-            if ! confirm_action "清理 Ollama 模型 ($ollama_dir, 需重新下载)" "$(format_size_kb "$kb")"; then
-                echo -e "  ${YELLOW}-${NC} 已跳过 Ollama"
-            else
-                rm -rf "${ollama_dir:?}/models" 2>/dev/null && { echo -e "  ${GREEN}✓${NC} 已清理 Ollama 模型 ($(format_size_kb "$kb"))"; total=$((total + kb)); ((cleaned++)); }
-            fi
-        fi
-    fi
-
-    # HuggingFace 缓存 (~/.cache/huggingface)
-    local hf_dir="$HOME/.cache/huggingface"
-    if [[ -d "$hf_dir" ]]; then
-        kb=$(du -sk "$hf_dir" 2>/dev/null | cut -f1)
-        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
-        if [[ "$kb" -gt 0 ]]; then
-            if ! confirm_action "清理 HuggingFace 缓存 ($hf_dir)" "$(format_size_kb "$kb")"; then
-                echo -e "  ${YELLOW}-${NC} 已跳过 HuggingFace"
-            else
-                rm -rf "${hf_dir:?}/hub" 2>/dev/null && { echo -e "  ${GREEN}✓${NC} 已清理 HuggingFace hub ($(format_size_kb "$kb"))"; total=$((total + kb)); ((cleaned++)); }
-            fi
-        fi
-    fi
-
-    # Rustup 工具链下载缓存 (~/.rustup/downloads)
-    local rustup_dir="$HOME/.rustup/downloads"
-    if [[ -d "$rustup_dir" ]]; then
-        kb=$(du -sk "$rustup_dir" 2>/dev/null | cut -f1)
-        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
-        if [[ "$kb" -gt 0 ]]; then
-            rm -rf "${rustup_dir:?}/"* 2>/dev/null && { echo -e "  ${GREEN}✓${NC} 已清理 Rustup 下载缓存 ($(format_size_kb "$kb"))"; total=$((total + kb)); ((cleaned++)); }
-        fi
-    fi
-
-    # Spotify 缓存
-    local spotify_cache="$HOME/Library/Application Support/Spotify/Cache"
-    if [[ -d "$spotify_cache" ]]; then
-        kb=$(du -sk "$spotify_cache" 2>/dev/null | cut -f1)
-        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
-        if [[ "$kb" -gt 0 ]]; then
-            rm -rf "${spotify_cache:?}/"* 2>/dev/null && { echo -e "  ${GREEN}✓${NC} 已清理 Spotify 缓存 ($(format_size_kb "$kb"))"; total=$((total + kb)); ((cleaned++)); }
-        fi
-    fi
-
-    (( cleaned == 0 )) && echo -e "  ${YELLOW}-${NC} 无可清理的废纸篓或大型开发缓存"
-    return 0
-}
-
-# Linux: 应用残留与旧配置（保守：只提示+确认已知安全缓存目录）
-cleanup_linux_app_residue() {
-    echo -e "\n${YELLOW}正在扫描 Linux 应用残留/缓存...${NC}"
-    local found=0
-
-    # JetBrains 旧版本缓存/日志（保留当前配置，清理 system/log/caches）
-    if [[ -d "$HOME/.cache/JetBrains" ]]; then
-        local sz; sz=$(get_dir_size "$HOME/.cache/JetBrains")
-        if [[ "$sz" != "0KB" && "$sz" != "N/A" ]]; then
-            echo -e "  - JetBrains 缓存: ${YELLOW}$sz${NC} ($HOME/.cache/JetBrains)"
-            if confirm_internal "清理 JetBrains 缓存"; then
-                rm -rf "${HOME}/.cache/JetBrains/"* 2>/dev/null && echo -e "  ${GREEN}✓${NC} 已清理 JetBrains 缓存"
-                found=1
-            fi
-        fi
-    fi
-    # JetBrains 系统索引/缓存（~/.local/share/JetBrains/*/system）
-    local jb_sys_kb=0
-    while IFS= read -r -d '' d; do
-        local k; k=$(du -sk "$d" 2>/dev/null | cut -f1)
-        [[ "$k" =~ ^[0-9]+$ ]] && jb_sys_kb=$((jb_sys_kb + k))
-    done < <(find "$HOME/.local/share/JetBrains" -maxdepth 2 -type d -name "system" -print0 2>/dev/null)
-    if [[ $jb_sys_kb -gt 102400 ]]; then
-        echo -e "  - JetBrains IDE system 缓存/索引: ${YELLOW}$(format_size_kb "$jb_sys_kb")${NC} (可重建，但下次打开项目会重建索引)"
-        if [[ $BATCH_MODE -eq 0 ]]; then
-            if confirm_action "清理 JetBrains system 缓存 (会触发重建索引)" "$(format_size_kb "$jb_sys_kb")"; then
-                find "$HOME/.local/share/JetBrains" -maxdepth 2 -type d -name "system" -exec rm -rf {} + 2>/dev/null
-                echo -e "  ${GREEN}✓${NC} 已清理 JetBrains system 缓存"
-                found=1
-            fi
-        else
-            echo -e "  ${YELLOW}-${NC} 非交互模式跳过 JetBrains system 缓存（影响索引）"
-        fi
-    fi
-
-    # Wine/Deepin-Wine 缓存
-    for wdir in "$HOME/.deepinwine" "$HOME/.cache/wine" "$HOME/.wine/drive_c/users/$USER/Temp"; do
-        [[ -d "$wdir" ]] || continue
-        local wsz; wsz=$(get_dir_size "$wdir")
-        [[ "$wsz" == "0KB" || "$wsz" == "N/A" ]] && continue
-        echo -e "  - Wine 目录: ${YELLOW}$wsz${NC} $wdir (可能含应用数据，请谨慎)"
-        if [[ $BATCH_MODE -eq 0 ]]; then
-            if confirm_action "清理 $wdir (仅清理缓存/临时内容)" "$wsz"; then
-                # 只清理明显的缓存/临时子目录
-                find "$wdir" -type d \( -name "Cache" -o -name "cache" -o -name "Temp" -o -name "tmp" \) -exec rm -rf {} + 2>/dev/null
-                echo -e "  ${GREEN}✓${NC} 已清理 $wdir 中的缓存/临时目录"
-                found=1
-            fi
-        fi
-    done
-
-    # 旧的下载残留安装包（保守：只列出，不自动删）
-    local -a pkg_files=()
-    while IFS= read -r -d '' f; do pkg_files+=("$f"); done < <(find "$HOME/Downloads" -maxdepth 1 -type f \( -name "*.deb" -o -name "*.rpm" -o -name "*.AppImage" -o -name "*.tar.gz" -o -name "*.zip" \) -mtime +30 -print0 2>/dev/null)
-    if [[ ${#pkg_files[@]} -gt 0 ]]; then
-        local pkg_kb=0
-        for f in "${pkg_files[@]}"; do
-            local k; k=$(du -k "$f" 2>/dev/null | cut -f1); [[ "$k" =~ ^[0-9]+$ ]] && pkg_kb=$((pkg_kb + k))
-        done
-        echo -e "  - 下载目录中 ${YELLOW}${#pkg_files[@]}${NC} 个超过 30 天的安装包/压缩包: ${YELLOW}$(format_size_kb "$pkg_kb")${NC}"
-        echo -e "    ${YELLOW}提示:${NC} 可通过菜单 3(清理下载文件夹) 或手动清理"
-        found=1
-    fi
-
-    [[ $found -eq 0 ]] && echo -e "  ${YELLOW}-${NC} 未发现明显的可安全清理的应用残留"
-    return 0
-}
-
-# Linux: Snap/Flatpak 残留
-cleanup_snap_flatpak_residue() {
-    echo -e "\n${YELLOW}正在清理 Snap/Flatpak 残留...${NC}"
-    local did=0
-
-    if command -v snap &> /dev/null; then
-        echo -e "  - 检测到 Snap"
-        # 禁用旧版本保留
-        local snap_cache="/var/lib/snapd/cache"
-        [[ -d /opt/var/lib/snapd/cache ]] && snap_cache="/opt/var/lib/snapd/cache"
-        if [[ -d "$snap_cache" ]]; then
-            local ssize; ssize=$(du -sh "$snap_cache" 2>/dev/null | awk '{print $1}')
-            echo -e "  - Snap cache: ${YELLOW}${ssize:-0}${NC}"
-        fi
-        if confirm_internal "清理 Snap 旧修订版本并精简缓存"; then
-            ensure_sudo "snap cleanup" && {
-                # 保留 2 个修订
-                sudo snap set system refresh.retain=2 >/dev/null 2>&1 || true
-                # 删除 disabled revisions
-                local disabled
-                disabled=$(snap list --all 2>/dev/null | awk '/disabled/{print $1, $3}')
-                if [[ -n "$disabled" ]]; then
-                    while read -r name rev; do
-                        [[ -z "$name" || -z "$rev" ]] && continue
-                        sudo snap remove "$name" --revision="$rev" >/dev/null 2>&1 && echo -e "    已移除 $name rev $rev"
-                    done <<< "$disabled"
-                fi
-                # 清理 snapd cache
-                for sc in /var/lib/snapd/cache /opt/var/lib/snapd/cache; do
-                    [[ -d "$sc" ]] && sudo rm -rf "${sc:?}/"* 2>/dev/null
-                done
-                echo -e "  ${GREEN}✓${NC} 已清理 Snap 残留"
-                did=1
-            }
-        fi
-    fi
-
-    if command -v flatpak &> /dev/null; then
-        echo -e "  - 检测到 Flatpak"
-        local fsize; fsize=$(du -sh "$HOME/.local/share/flatpak" 2>/dev/null | awk '{print $1}')
-        [[ -n "$fsize" ]] && echo -e "  - Flatpak 用户数据: ${YELLOW}$fsize${NC}"
-        if confirm_internal "清理 Flatpak 未使用的运行时/应用"; then
-            flatpak uninstall --unused -y >/dev/null 2>&1 && echo -e "  ${GREEN}✓${NC} 已清理 Flatpak 未使用运行时"
-            # 清理 flatpak 缓存
-            rm -rf "$HOME/.cache/flatpak"/* 2>/dev/null || true
-            did=1
-        fi
-    fi
-
-    [[ $did -eq 0 ]] && echo -e "  ${YELLOW}-${NC} 未检测到 Snap/Flatpak 或已跳过"
-    return 0
-}
-
-# 清理 PNPM 缓存
-cleanup_pnpm() {
-    if ! command -v pnpm &> /dev/null; then
-        echo -e "  - 未检测到 PNPM，跳过"
-        return 0
-    fi
-    echo -e "  - ${GREEN}检测到 PNPM${NC}，准备清理 Store..."
-
-    # 批量模式下跳过确认
-    if [[ $BATCH_MODE -eq 0 ]]; then
-        read -r -p "  - 确认清理 PNPM 无效包 (store prune)? [y/N] " response
-        if [[ ! "$response" =~ ^[Yy]$ ]]; then
-            echo -e "  ${YELLOW}-${NC} 已跳过 PNPM 缓存清理"
-            return
-        fi
-    fi
-
-    # pnpm 常由 corepack 代理；离线/网络受限时 corepack 会直接抛 Node 堆栈。
-    # 这里把输出重定向到临时文件，失败时只给简洁提示，避免刷屏。
-    local out rc
-    out=$(mktemp 2>/dev/null || echo "/tmp/pnpm_prune.$$")
-    run_with_timeout 30 env COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm store prune >"$out" 2>&1
-    rc=$?
-    if [[ $rc -eq 0 ]]; then
-        echo -e "  ${GREEN}✓${NC} 已清理 PNPM 孤儿包"
-    elif [[ $rc -eq 124 ]]; then
-        echo -e "  ${YELLOW}⚠${NC} PNPM store prune 超时（30s），已跳过"
-        echo -e "     可手动执行: pnpm store prune"
-    elif grep -qiE 'corepack|registry\.npmjs|fetch failed|ECONN|ENOTFOUND|ETIMEDOUT|ConnectTimeout' "$out" 2>/dev/null; then
-        echo -e "  ${YELLOW}⚠${NC} pnpm 由 corepack 代理且无法访问网络，已跳过"
-        echo -e "     可安装独立 pnpm 或联网后手动执行: pnpm store prune"
-    else
-        echo -e "  ${RED}✗${NC} 清理 PNPM 时出现错误 (exit=$rc)"
-        tail -n 1 "$out" 2>/dev/null | sed 's/^/     /'
-    fi
-    rm -f "$out"
-}
-
-# 清理 Docker 缓存
-# 安全边界: 清单整体确认/批量模式只做保守 prune (不动卷和所有未使用镜像);
-# 带 -a --volumes 或清空虚拟机数据属于高风险, 必须单独确认。
-cleanup_docker() {
-    if ! command -v docker &> /dev/null; then
-        echo -e "  - 未检测到 Docker，跳过"
-        return 0
-    fi
-
-    if docker info > /dev/null 2>&1; then
-        echo -e "  - Docker 系统信息:"
-        docker system df 2>/dev/null || true
-        if [[ "${CLEANUP_CONFIRMED:-0}" == "1" || $BATCH_MODE -eq 1 ]]; then
-            echo -e "  ${BLUE}批量模式使用保守清理: 保留卷与未使用镜像${NC}"
-            if run_with_timeout 120 docker system prune --force 2>&1; then
-                echo -e "  ${GREEN}✓${NC} 已清理 Docker 悬空镜像/停止容器/网络/构建缓存"
-            else
-                local rc=$?
-                if [[ $rc -eq 124 ]]; then
-                    echo -e "  ${YELLOW}⚠${NC} Docker prune 超时（120s），已跳过"
-                else
-                    echo -e "  ${RED}✗${NC} Docker 保守清理失败 (exit=$rc)"
-                fi
-            fi
-        elif confirm_action_always "彻底清理 Docker 镜像/容器/卷 (prune -a --volumes, 会删除未使用卷数据)"; then
-            if run_with_timeout 120 docker system prune -a --volumes --force 2>&1; then
-                echo -e "  ${GREEN}✓${NC} 已彻底清理 Docker 缓存"
-            else
-                local rc=$?
-                if [[ $rc -eq 124 ]]; then
-                    echo -e "  ${YELLOW}⚠${NC} Docker prune 超时（120s），已跳过"
-                    echo -e "     可手动执行: docker system prune -a --volumes --force"
-                else
-                    echo -e "  ${RED}✗${NC} 清理 Docker 缓存时出现错误 (exit=$rc)"
-                fi
-            fi
-        else
-            echo -e "  ${YELLOW}-${NC} 已跳过 Docker 高风险清理"
-        fi
-    else
-        echo -e "  ${YELLOW}!${NC} Docker 服务未运行，无法执行常规瘦身清理(prune)。"
-        if [[ $BATCH_MODE -eq 0 && "${CLEANUP_CONFIRMED:-0}" != "1" ]]; then
-            if confirm_action_always "彻底删除所有 Docker 虚拟机数据 (将清空所有镜像和容器!)"; then
-                echo -e "  - 正在清空 Docker 虚拟机数据..."
-                rm -rf "$HOME/Library/Containers/com.docker.docker/Data/vms"/* 2>/dev/null
-                rm -rf "$HOME/.docker/machine"/* 2>/dev/null
-                echo -e "  ${GREEN}✓${NC} 已彻底清空 Docker 数据"
-            else
-                echo -e "  ${YELLOW}-${NC} 已跳过 Docker 清理"
-            fi
-        else
-            echo -e "  ${YELLOW}-${NC} Docker 未运行且处于非交互/整体确认模式，已跳过高风险清理"
-        fi
-    fi
-}
-
+CRON_SCHEDULE_DEFAULT="0 3 * * 0"   # 默认: 每周日 03:00
+CRON_MODE_DEFAULT="safe"            # 默认: --safe 模式 (最保守)
+CLI_MODE=""        # auto | safe | all | <编号列表> | "" (交互)
+CLI_QUIET=0
+ACTION=""          # "" | install-cron | remove-cron | list-cron | list-menu | help
+CRON_SCHEDULE="$CRON_SCHEDULE_DEFAULT"
+CRON_MODE="$CRON_MODE_DEFAULT"
+# 环境变量优先；未指定并发数时，启动后按机器资源计算。
+SCAN_ITEM_TIMEOUT="${SCAN_ITEM_TIMEOUT:-300}"
+SCAN_MAX_JOBS="${SCAN_MAX_JOBS:-}"
+SCAN_PROGRESS_INTERVAL="${SCAN_PROGRESS_INTERVAL:-60}"
+
+# 工具版本和清理阈值（可由同名环境变量覆盖）。
+PYTHON_TARGET_VERSION="${PYTHON_TARGET_VERSION:-3.12}"
+OLD_INSTALLER_DAYS="${OLD_INSTALLER_DAYS:-30}"
+UNINSTALLED_RESIDUE_MIN_MB="${UNINSTALLED_RESIDUE_MIN_MB:-100}"
+ORPHAN_IDE_MAX_KB="${ORPHAN_IDE_MAX_KB:-1024}"
+ORPHAN_IDE_IDLE_DAYS="${ORPHAN_IDE_IDLE_DAYS:-90}"
+
+# 构建仓库与项目目录。
+MAVEN_CLEAN_MIN_DAYS="${MAVEN_CLEAN_MIN_DAYS:-60}"
+MAVEN_REPO="${MAVEN_REPO:-$HOME/.m2/repository}"
+PYTHON_WORKSPACE_ROOT="${PYTHON_WORKSPACE_ROOT:-$HOME/workspace}"
+
+# Jenkins 在线清理：命令行参数覆盖环境变量，任务名留空时不执行。
+JENKINS_CLEAN_URL="${JENKINS_CLEAN_URL:-${JENKINS_URL:-http://localhost:8080}}"
+JENKINS_CLEAN_DAYS="${JENKINS_CLEAN_DAYS:-7}"
+JENKINS_CLEAN_KEEP="${JENKINS_CLEAN_KEEP:-2}"
+JENKINS_CLEAN_GENERATED="${JENKINS_CLEAN_GENERATED:-0}"
+JENKINS_CLEAN_JOBS="${JENKINS_CLEAN_JOBS:-}"
+
+# ===== 公共变量：运行状态（函数内只更新，不分散定义） =====
+# 颜色定义
+RED=$'\033[0;31m'
+GREEN=$'\033[0;32m'
+YELLOW=$'\033[1;33m'
+BLUE=$'\033[0;34m'
+NC=$'\033[0m' # 恢复默认颜色
+OS_TYPE=""
+OS_PLATFORM=""  # 菜单平台键：macos / linux / unknown
+DISTRO=""
+MENU_ITEMS=()
+CLEANUP_CONFIRMED="${CLEANUP_CONFIRMED:-0}"
+SUDO_READY=0
+BATCH_MODE=0
+# 预演模式（只扫描不删除）
+DRY_RUN=0
+DISK_CLEAN_SCAN_ONLY="${DISK_CLEAN_SCAN_ONLY:-0}"  # 扫描子进程设置为 1，禁止写入
+# JSON 摘要输出（仅 stdout 输出单行 JSON，其他输出走 stderr）
+JSON_OUTPUT=0
+# cron 任务唯一标识（用于 install/remove/list 匹配）
+CRON_MARKER="disk-clean.sh-auto"
+SELECTED_ITEMS=()
+declare -a SCAN_RESULT_NAMES
+declare -a SCAN_RESULT_SIZES
+CLEAN_REQUESTED_MODE=""
+declare -a CLEAN_ITEM_STATUS
+JSON_SUMMARY_EMITTED=0
+LAST_ITEM_STATUS="ok"
+TUI_ROWS_TYPE=()
+TUI_ROWS_NUM=()
+TUI_ROWS_NAME=()
+TUI_ROWS_MARK=()
+TUI_ROWS_CAT=()
+TUI_CAT_ORDER=()
+TUI_CAT_EXPANDED=()
+
+declare -a PY_OLD_VERSIONS=()
+declare -a CFG_FIELDS=() SORTED_ITEM_INDICES=()
+COUNT_SUCCESS=0
+COUNT_FAIL=0
+COUNT_SKIPPED=0
+NEED_SUDO_FOR_BATCH=false
+# 配置解析函数的共享输出（兼容 Bash 3.2）。
+declare R_ID R_NAME R_PATH R_ACTION R_CONFIRM
+declare R_AGE R_PRIV R_DEPTH R_AGE_ENV R_CHILDREN
+declare R_PARENT_ALLOW R_SKIP_RUNNING R_COMMAND R_CHECK_COMMAND R_SIZE_COMMAND
+declare R_PATTERN R_MATCH_TYPE R_ROOTS
+declare -a R_ROOT_LIST=()  # 当前规则的有效根目录，命令型规则允许空路径。
+declare OFF_LABEL OFF_PATH OFF_CONFIRM OFF_NOTE
+declare RES_LABEL RES_PATH_RE RES_ID_RE RES_NOTE
+
+# ===== 公共配置：目录、应用与保护规则 =====
+# 注意: macOS 默认大小写不敏感, 只保留 logs 一个条目, 避免重复统计/重复删除
+ELECTRON_SAFE_SUBS=("Cache" "CachedData" "CachedExtensions" "CachedExtensionVSIXs" "Code Cache" "GPUCache" "DawnGraphiteCache" "DawnWebGPUCache" "GrShaderCache" "GraphiteDawnCache" "ShaderCache" "logs" "Crashpad")
+# IDE 类 (VS Code 系 / Cursor / TRAE 等)
+IDE_ELECTRON_APPS=("TRAE SOLO CN" "Trae CN" "Code" "Code - Insiders" "Windsurf" "Cursor" "VSCodium")
+# AI 客户端类 (Codex/Comate/ChatGPT/豆包等)
+AI_ELECTRON_APPS=("Codex" "cloud-code" "Comate" "CodeBuddy" "chatglm" "ChatGPT" "Doubao")
+# 其他常用软件 (办公/输入法/网盘/代理/游戏启动器): 只清运行时缓存子目录, 未安装则自动跳过
+MISC_ELECTRON_APPS=("Xmind" "Notion" "Obsidian" "Devin" "Sogou" "com.baidu.BaiduNetdisk-mac" \
+    "io.github.clash-verge-rev.clash-verge-rev" "com.metacubex.ClashX.meta" "Surge" "Tailscale" \
+    "Steam" "Epic Games" "com.epicgames.EpicGamesLauncher")
+# 只清理缓存与临时副本, 不触碰历史记录/书签/Cookie/登录态
+CHROMIUM_ROOT_CACHE_SUBS=("component_crx_cache" "extensions_crx_cache" "optimization_guide_model_store" "screen_ai" "WasmTtsEngine" "ShaderCache" "GrShaderCache" "GraphiteDawnCache" "DawnGraphiteCache" "DawnWebGPUCache")
+CHROMIUM_PROFILE_CACHE_SUBS=("Cache" "Code Cache" "GPUCache" "Media Cache" "Service Worker/CacheStorage" "Service Worker/ScriptCache" "DawnGraphiteCache" "DawnWebGPUCache" "GrShaderCache" "ShaderCache")
+# JetBrains 可重建目录白名单: 只列索引/缓存/日志/临时目录, 不含 config/plugins/项目文件
+JETBRAINS_CACHE_SUBS=(caches index log logs tmp compile-server system)
+
+# ===== 公共配置：菜单与清理规则 =====
+# 内置菜单格式：编号|名称|默认勾选|平台|函数|分类。平台配置在 init_menu 中合并。
+# 增加配置规则请修改下面的内嵌 JSON，并运行 --check-config 校验。
+MENU_COMMON=(
+    "1|清理用户缓存|true|both|cleanup_user_cache_menu|缓存垃圾"
+    "2|清理临时文件|true|both|cleanup_temp_menu|系统垃圾"
+    "3|清理下载文件夹|false|both|cleanup_downloads|深度清理"
+)
+
+# macOS 专用菜单项
+MENU_MACOS=(
+    # 一、应用缓存 (可重建, 默认勾选)
+    "7|清理 AI 客户端缓存|true|macos|cleanup_ai_clients|缓存垃圾"
+    # 二、开发缓存 (可重建, 默认勾选)
+    # 三、系统清理 (默认勾选)
+    "10|按配置清理扩展目录|true|macos|cleanup_custom_rules|系统垃圾"
+    "15|清理更新器残留与旧版本备份|true|macos|cleanup_updater_and_backup_residue|系统垃圾"
+    # 四、存储整理 (默认勾选)
+    "8|清理过期备份与残留数据|true|macos|cleanup_residue_all_macos|存储整理"
+    "13|清理 Git 仓库垃圾|true|both|cleanup_git_repos|存储整理"
+    "14|清理空目录|true|both|cleanup_empty_dirs|存储整理"
+    "25|扫描大文件与重复文件|false|both|scan_large_and_duplicates|存储整理"
+    # 五、深度清理 (默认不勾选, 需重装/重建)
+    "20|清理大型开发缓存|false|both|cleanup_trash_dev_caches|深度清理"
+    "17|清理 Xcode 缓存与组件|false|macos|cleanup_xcode_all|深度清理"
+    "21|清理项目依赖与编译产物|false|macos|cleanup_rebuildable_artifacts|深度清理"
+    "24|清理开发工具安装残留|false|macos|cleanup_hermes_all|深度清理"
+    "22|清理旧版 Python 运行时|false|macos|cleanup_python_versions|深度清理"
+    "27|清理孤儿 IDE 配置残留|false|macos|cleanup_orphan_ide_configs|深度清理"
+    # 六、数据与历史 (默认不勾选)
+    "18|清理下载目录与浏览历史|false|both|cleanup_downloads_history|隐私与数据"
+    "19|清理音乐创作资源库|false|macos|cleanup_garageband_logic|隐私与数据"
+    "23|清理 Jenkins 任务历史|false|both|cleanup_jenkins|隐私与数据"
+    # 组合操作
+    "26|执行全部清理|false|both|cleanup_all_macos|控制"
+    "0|退出|false|both|exit_script|控制"
+)
+    # Linux 专用菜单项（通用名称，按系统/依赖自动隐藏不适用项）
+MENU_LINUX=(
+    "4|清理系统缓存|true|linux|cleanup_linux_system_cache|系统垃圾"
+    "5|清理包管理器缓存|true|linux|cleanup_package_manager_cache|系统垃圾"
+    "6|清理系统日志与崩溃转储|true|linux|cleanup_linux_logs_crash|系统垃圾"
+    "9|清理临时目录|true|linux|cleanup_system_tmp_linux|系统垃圾"
+    "7|清理用户缩略图缓存|true|linux|cleanup_linux_user_caches|缓存垃圾"
+    "8|清理开发工具缓存|true|both|cleanup_npm_docker|缓存垃圾"
+    "10|清理应用残留缓存|false|linux|cleanup_linux_app_residue|缓存垃圾"
+    "18|清理 Maven 过期下载标记|false|linux|cleanup_maven_old_versions|缓存垃圾"
+    "11|清理 Snap/Flatpak 残留|false|linux|cleanup_snap_flatpak_residue|存储整理"
+    "12|扫描大文件与重复文件|false|both|scan_large_and_duplicates|存储整理"
+    "13|清理空目录|false|both|cleanup_empty_dirs|存储整理"
+    "14|清理 Git 仓库垃圾|false|both|cleanup_git_repos|存储整理"
+    "17|清理失效启动器入口|false|linux|cleanup_desktop_entries|存储整理"
+    "15|清理回收站与大型开发缓存|false|both|cleanup_trash_dev_caches|深度清理"
+    "16|清理 Jenkins 任务历史|false|both|cleanup_jenkins|深度清理"
+    "20|执行全部清理|false|both|cleanup_all_linux|控制"
+    "0|退出|false|both|exit_script|控制"
+)
 # 可配置清理目标 (新增目录/文件只需在 CLEAN_RULES 追加一行)
 # 字段(用 | 分隔): 名称|路径|类型|递归|确认|保留天数|说明
 #   类型: dir  = 清理目录内容(保留目录本身)
@@ -2884,6 +736,1743 @@ CFG_RULE_ROWS=()
 CFG_FILE_ROWS=()
 CFG_LOADED=0
 
+# ===== 公共函数 =====
+# 预演与仅扫描都不能执行配置动作或补充钩子。
+is_preview_mode() {
+    [[ "$DRY_RUN" == 1 || "$DRY_RUN" == true || "$DISK_CLEAN_SCAN_ONLY" == 1 ]]
+}
+
+show_disk_usage() {
+    [[ "$CLI_QUIET" == 1 || "$JSON_OUTPUT" == 1 ]] && return 0
+    df -h "$HOME" 2>/dev/null | awk 'NR==2 {printf "  当前可用: %s (已用 %s)\n", $4, $5}'
+}
+
+init_menu() {
+    case "$OS_TYPE" in
+        macOS) MENU_ITEMS=("${MENU_MACOS[@]}") ;;
+        *) MENU_ITEMS=("${MENU_COMMON[@]}" "${MENU_LINUX[@]}") ;;
+    esac
+    if ! config_append_menus; then
+        echo -e "${RED}警告: 配置菜单加载失败，本次仅使用内置菜单${NC}" >&2
+    fi
+}
+
+init_runtime() {
+    check_permissions || return 1
+    [[ -n "$SCAN_MAX_JOBS" ]] || SCAN_MAX_JOBS=$(default_scan_jobs)
+    mkdir -p "$CACHE_DIR" 2>/dev/null || CACHE_DIR="${TMPDIR:-/tmp}/.disk_cleanup_cache_$$"
+    mkdir -p "$CACHE_DIR" 2>/dev/null || true
+}
+
+# 系统检测函数
+detect_os() {
+    case "$(uname -s)" in
+        Darwin*)
+            echo "macOS"
+            ;;
+        Linux*)
+            echo "Linux"
+            ;;
+        *)
+            echo "Unknown"
+            ;;
+    esac
+}
+
+# 系统详细检测函数（用于检测不同Linux发行版）
+detect_distro() {
+    if [[ "$OS_TYPE" != "Linux" ]]; then
+        return 1
+    fi
+
+    if [ -f /etc/os-release ]; then
+        . /etc/os-release
+        echo "$ID"
+    else
+        echo "unknown"
+    fi
+}
+
+check_permissions() {
+    # 检查是否可以访问用户目录
+    if [[ ! -r "$HOME" ]]; then
+        echo -e "${RED}错误: 没有权限访问 $HOME 目录${NC}"
+        exit 1
+    fi
+}
+
+# 确保已获得一次管理员授权（仅首次请求密码，之后复用 sudo 时间戳缓存）
+# 并在后台定时刷新时间戳，保证长时间清理过程中不再提示密码
+# 用法: ensure_sudo [hint_command]  — 非交互模式下如传入 hint 命令则只输出不执行
+ensure_sudo() {
+    if [[ $SUDO_READY -eq 1 ]]; then
+        return 0
+    fi
+    # 已以 root 运行则无需提权
+    if [[ $EUID -eq 0 ]]; then
+        SUDO_READY=1
+        return 0
+    fi
+    # 已有缓存授权或配置了无密码 sudo，直接标记就绪
+    if sudo -n true 2>/dev/null; then
+        SUDO_READY=1
+        return 0
+    fi
+    # 非交互模式不能安全读取密码，避免 sudo -v 阻塞或输出误导性提示
+    # 策略: 不执行提权命令, 仅输出需要手动运行的命令
+    if [[ ! -t 0 || ! -t 1 ]]; then
+        if [[ -n "${1:-}" ]]; then
+            echo -e "  ${YELLOW}⏭ 需要提权 (非交互模式已跳过)，请手动执行:${NC}"
+            echo -e "    ${GREEN}sudo ${1}${NC}"
+        else
+            echo -e "  ${YELLOW}-${NC} 非交互模式未检测到可用 sudo 授权，跳过需要提权的操作"
+        fi
+        return 1
+    fi
+    echo -e "\n${YELLOW}以下操作需要管理员权限，请输入密码 (仅需一次):${NC}"
+    if ! sudo -v; then
+        echo -e "  ${RED}✗${NC} 管理员授权失败，跳过需要提权的操作"
+        return 1
+    fi
+    SUDO_READY=1
+    # 后台每 60 秒刷新一次 sudo 时间戳，避免长时间清理时再次提示密码
+    ( while kill -0 $$ 2>/dev/null; do sudo -n true 2>/dev/null; sleep 60; done ) &
+}
+
+# 获取当前时间戳（兼容 macOS/BSD）
+get_timestamp() {
+    date +%s
+}
+
+format_size_kb() {
+    local size_kb="${1:-0}"
+    [[ "$size_kb" =~ ^[0-9]+$ ]] || size_kb=0
+    awk -v k="$size_kb" 'BEGIN {
+        if (k >= 1048576) printf "%.1fGB", k/1048576;
+        else if (k >= 1024) printf "%.1fMB", k/1024;
+        else printf "%dKB", k;
+    }'
+}
+
+is_estimated_size() {
+    [[ "${1:-}" =~ ^[0-9]+(\.[0-9]+)?(KB|MB|GB)$ ]]
+}
+
+normalize_scan_size() {
+    local size="${1:-}"
+    case "$size" in
+        ""|"N/A"|"unknown"|"Unknown"|"未知") echo "未估算" ;;
+        *) echo "$size" ;;
+    esac
+}
+
+is_selectable_scan_size() {
+    local size
+    size=$(normalize_scan_size "${1:-}")
+    case "$size" in
+        ""|"0KB"|"未估算"|"工具"|"批量"|"扫描失败"|"权限不足/未估算"|超时*) return 1 ;;
+        *) return 0 ;;
+    esac
+}
+
+# 扫描阶段不申请交互式管理员授权；仅使用现有授权。
+scan_protected_dir_size() {
+    local dir="$1" output
+    if output=$(du -sk "$dir" 2>/dev/null) || output=$(sudo -n du -sk "$dir" 2>/dev/null); then
+        local kb
+        kb=$(printf '%s\n' "$output" | awk 'NR==1 {print $1}')
+        if [[ "$kb" =~ ^[0-9]+$ ]]; then
+            format_size_kb "$kb"
+            return
+        fi
+    fi
+    printf '%s\n' '权限不足/未估算'
+}
+
+app_cleanup_label() {
+    local sub_path="$1"
+    case "$sub_path" in
+        logs|Logs|*/logs|*/Logs) echo "日志目录 ($sub_path)" ;;
+        vm/images|*/vm/images|*/ai-agent/vm/images|ModularData/ai-agent/vm/images) echo "虚拟机镜像目录 ($sub_path)" ;;
+        Caches|*/Caches|cache|Cache|*/cache|*/Cache) echo "缓存目录 ($sub_path)" ;;
+        *) echo "规则匹配目录 ($sub_path)" ;;
+    esac
+}
+
+# 获取文件修改时间（秒）。注意 GNU stat 的 -f 是 --file-system，
+# 在 Linux 上会输出整段文件系统信息而非时间戳；BSD/macOS 的 -f 才是取时间戳。
+stat_mtime() {
+    local file="$1"
+    if [[ "$OS_TYPE" == "Linux" ]]; then
+        stat -c %Y "$file" 2>/dev/null
+    else
+        stat -f %m "$file" 2>/dev/null
+    fi
+}
+
+# 清理过期缓存
+clean_expired_cache() {
+    local current_time=$(get_timestamp)
+    find "$CACHE_DIR" -type f -name "*.cache" 2>/dev/null | while read -r cache_file; do
+        local cache_time=$(stat_mtime "$cache_file")
+        [[ "$cache_time" =~ ^[0-9]+$ ]] || continue
+        if (( current_time - cache_time > CACHE_TTL )); then
+            rm -f "$cache_file" 2>/dev/null
+        fi
+    done
+}
+
+# 获取目录大小的函数，兼容不同系统的 du 命令行为
+# 支持缓存以提升性能
+get_dir_size() {
+    local dir="$1"
+    local use_cache="${2:-true}"
+
+    [[ -e "$dir" ]] || { echo "0KB"; return; }
+
+    # 生成缓存键（目录路径的哈希）
+    local cache_key
+    if command -v md5sum >/dev/null 2>&1; then
+        cache_key=$(echo "$dir" | md5sum 2>/dev/null | cut -d' ' -f1)
+    elif command -v md5 >/dev/null 2>&1; then
+        cache_key=$(echo "$dir" | md5 -q 2>/dev/null)
+    else
+        cache_key=$(echo "$dir" | tr '/' '_')
+    fi
+    local cache_file="$CACHE_DIR/${cache_key}.cache"
+
+    # 检查缓存
+    if [[ "$use_cache" == "true" && -f "$cache_file" ]]; then
+        local cache_time=$(stat_mtime "$cache_file")
+        local current_time=$(get_timestamp)
+        if [[ "$cache_time" =~ ^[0-9]+$ ]] && (( current_time - cache_time <= CACHE_TTL )); then
+            normalize_scan_size "$(cat "$cache_file" 2>/dev/null)"
+            return
+        fi
+    fi
+
+    # 获取 KB 大小（比字节更精确，避免大数溢出）
+    local size_kb
+    size_kb=$(du -sk "$dir" 2>/dev/null | cut -f1)
+    [[ "$size_kb" =~ ^[0-9]+$ ]] || { echo "0KB"; return; }
+
+    # 使用 awk 进行单位转换（比 bc 更快且无需外部依赖）
+    local result
+    result=$(format_size_kb "$size_kb")
+
+    # 存入缓存
+    echo "$result" > "$cache_file"
+
+    echo "$result"
+}
+
+# 获取目录大小（KB 数值，用于排序比较）
+get_dir_size_kb() {
+    local dir="$1"
+    [[ -d "$dir" ]] || { echo "0"; return; }
+    du -sk "$dir" 2>/dev/null | cut -f1 || echo "0"
+}
+
+# 合并 du 调用，减少大量小目录/文件的进程启动开销。
+scan_paths_kb() {
+    local path paths=()
+    for path in "$@"; do
+        [[ -e "$path" || -L "$path" ]] && paths+=("$path")
+    done
+    if [[ ${#paths[@]} -eq 0 ]]; then
+        echo 0
+        return
+    fi
+    printf '%s\0' "${paths[@]}" | xargs -0 du -sk 2>/dev/null |
+        awk '$1 ~ /^[0-9]+$/ {sum+=$1} END {printf "%.0f\n", sum+0}'
+}
+
+scan_find_kb() {
+    local root="$1"
+    shift
+    [[ -d "$root" ]] || { echo 0; return; }
+    # find -exec ... + 自行按系统参数长度限制分批，避免逐文件启动 du。
+    find "$root" "$@" -exec du -sk {} + 2>/dev/null |
+        awk '$1 ~ /^[0-9]+$/ {sum+=$1} END {printf "%.0f\n", sum+0}'
+}
+
+# 统一的确认函数
+confirm_action() {
+    local message="$1"
+    local size="${2:-}"
+
+    # 扫描结果已整体确认 (用户按回车执行) 后, 执行阶段不再逐项重复确认
+    [[ "${CLEANUP_CONFIRMED:-0}" == "1" ]] && { echo -e "  - ${YELLOW}✓${NC} ${message}${size:+ (大小: ${YELLOW}${size}${NC})}"; return 0; }
+
+    # 先显示带颜色的消息
+    if [[ -n "$size" ]]; then
+        echo -ne "  - 确认${message} (大小: ${YELLOW}${size}${NC})"
+    else
+        echo -ne "  - 确认${message}"
+    fi
+
+    # 再读取输入
+    read -r -p "? [y/N] " response
+    [[ "$response" =~ ^[Yy]$ ]]
+}
+
+# 必须显式确认的操作：忽略 CLEANUP_CONFIRMED（即使扫描结果已整体确认也不自动放行）。
+# 用于不可逆/会中断工具的操作（如删除会话历史、删除 Hermes 安装目录）：
+# 即使主流程已按回车整体确认，仍逐项询问，避免误删。
+confirm_action_always() {
+    local message="$1"
+    local size="${2:-}"
+    # 非交互终端无法读取确认，保守跳过需显式确认的操作
+    if [[ ! -t 0 ]]; then
+        echo -e "  ${YELLOW}⏭${NC} ${message} (非交互模式跳过需显式确认的操作)"
+        return 1
+    fi
+    if [[ -n "$size" ]]; then
+        echo -ne "  - 确认${message} (大小: ${YELLOW}${size}${NC})"
+    else
+        echo -ne "  - 确认${message}"
+    fi
+    read -r -p "? [y/N] " response
+    [[ "$response" =~ ^[Yy]$ ]]
+}
+
+# 组合项内部的“附加项”确认（仅限可恢复/可重建的缓存类操作）：
+# 扫描清单已整体确认 (CLEANUP_CONFIRMED=1) 时自动通过，不再逐项重复询问；
+# 单独运行该菜单项时才询问。不可逆操作请用 confirm_action_always。
+confirm_subitem() {
+    local message="$1"
+    local size="${2:-}"
+    if [[ "${CLEANUP_CONFIRMED:-0}" == "1" ]]; then
+        echo -e "  - ${YELLOW}✓${NC} ${message}${size:+ (大小: ${YELLOW}${size}${NC})}"
+        return 0
+    fi
+    if [[ -n "$size" ]]; then
+        echo -ne "  - 确认${message} (大小: ${YELLOW}${size}${NC})"
+    else
+        echo -ne "  - 确认${message}"
+    fi
+    read -r -p "? [y/N] " response
+    [[ "$response" =~ ^[Yy]$ ]]
+}
+
+# 清理项内部的细粒度确认：批量执行（主循环已整体验证过一次）时自动通过，
+# 避免每个子项再问一遍 y/N；单独运行某菜单项时仍保留询问。
+confirm_internal() {
+    local message="$1"
+    if [[ $BATCH_MODE -eq 1 || "${CLEANUP_CONFIRMED:-0}" == "1" ]]; then
+        return 0
+    fi
+    local response
+    read -r -p "  - 确认${message}? [y/N] " response
+    [[ "$response" =~ ^[Yy]$ ]]
+}
+
+# 进度条函数
+
+# 显示进度条
+# 参数: current(当前进度) total(总数) width(宽度,默认50)
+show_progress() {
+    local current="$1"
+    local total="$2"
+    local width="${3:-50}"
+
+    # 边界检查
+    [[ $total -eq 0 ]] && return
+    [[ $current -gt $total ]] && current=$total
+
+    local percent=$((current * 100 / total))
+    local filled=$((current * width / total))
+    local empty=$((width - filled))
+
+    # 构建进度条
+    local bar=""
+    for ((i=0; i<filled; i++)); do bar+="█"; done
+    for ((i=0; i<empty; i++)); do bar+="░"; done
+
+    printf "\r  ${BLUE}进度:${NC} [%s] %3d%% (%d/%d)" "$bar" "$percent" "$current" "$total"
+}
+
+# 带进度显示的目录清理
+cleanup_with_progress() {
+    local dir="$1"
+    local name="$2"
+
+    # 统计文件数量
+    local total_files
+    total_files=$(find "$dir" -mindepth 1 -maxdepth 1 -type f 2>/dev/null | wc -l)
+    local total_dirs
+    total_dirs=$(find "$dir" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)
+    local total=$((total_files + total_dirs))
+
+    if [[ $total -eq 0 ]]; then
+        echo -e "  ${YELLOW}-${NC} $name 为空，已跳过"
+        return 0
+    fi
+
+    local current=0
+    local deleted=0
+    local failed=0
+
+    # 清理文件
+    while IFS= read -r -d '' item; do
+        ((current++))
+        show_progress "$current" "$total"
+
+        if rm -rf "$item" 2>/dev/null; then
+            ((deleted++))
+        else
+            ((failed++))
+        fi
+    done < <(find "$dir" -mindepth 1 -maxdepth 1 -not -name ".*" -print0 2>/dev/null)
+
+    echo ""  # 换行
+    echo -e "  ${GREEN}✓${NC} $name: 已删除 $deleted 项" $([[ $failed -gt 0 ]] && echo -e "${RED}(失败 $failed 项)${NC}")
+
+    return $failed
+}
+
+# 跨平台超时执行函数
+
+# @description 带超时执行命令（macOS 无 timeout 命令，用后台进程+kill 替代）
+# @param timeout_sec 超时秒数；<=0 表示不设超时，前台直接执行（无 Terminated 噪音）
+# @param ... 要执行的命令及参数
+# @return 0=成功, 124=超时, 其他=命令自身退出码
+run_with_timeout() {
+    local timeout_sec="$1"
+    shift
+    local cmd="$*"
+
+    # 无超时模式：前台直接执行，不做后台/kill（避免 eval "$cmd" 被信号波及报 Terminated: 15）
+    if [[ "$timeout_sec" -le 0 ]]; then
+        eval "$cmd"
+        return $?
+    fi
+
+    # 优先使用系统 timeout（Linux）或 gtimeout（macOS + coreutils）
+    if command -v timeout &> /dev/null; then
+        timeout "$timeout_sec" "$@"
+        return $?
+    elif command -v gtimeout &> /dev/null; then
+        gtimeout "$timeout_sec" "$@"
+        return $?
+    fi
+
+    # 回退方案：后台执行 + sleep + kill 整个进程组
+    local pid_file="/tmp/.disk_clean_timeout_$$.pid"
+    eval "$cmd" &
+    local pid=$!
+    echo "$pid" > "$pid_file"
+
+    local i=0
+    while [ $i -lt "$timeout_sec" ]; do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            wait "$pid" 2>/dev/null
+            local rc=$?
+            rm -f "$pid_file"
+            return $rc
+        fi
+        sleep 1
+        ((i++))
+    done
+
+    # 超时：先 SIGTERM 再 SIGKILL，杀整个进程组
+    kill -TERM "$pid" 2>/dev/null
+    sleep 1
+    kill -9 "$pid" 2>/dev/null
+    # 清理可能残留的子进程
+    pkill -9 -P "$pid" 2>/dev/null || true
+    rm -f "$pid_file"
+    return 124
+}
+
+# 通用清理模板函数 - 减少重复代码
+
+# @description 通用的目录清理函数模板
+# @param dir 目标目录
+# @param name 显示名称
+# @param find_pattern find 命令的额外参数（可选）
+# @param need_sudo 是否需要 sudo 权限（可选，默认 false）
+cleanup_generic() {
+    local dir="$1"
+    local name="$2"
+    local find_pattern="${3:- -mindepth 1 -maxdepth 1 -not -name '.*'}"
+    local need_sudo="${4:-false}"
+
+    # 验证目录
+    if [[ ! -d "$dir" ]]; then
+        echo -e "  ${YELLOW}-${NC} $name 目录不存在，跳过 ($dir)"
+        return 1
+    fi
+
+    # 获取大小
+    local size
+    size=$(get_dir_size "$dir")
+    local count
+    count=$(eval "find \"$dir\" $find_pattern 2>/dev/null" | wc -l)
+
+    echo -e "  - 检测到 ${GREEN}$name${NC}，大小: ${YELLOW}$size${NC}，项目数: $count"
+
+    # 跳过空目录
+    if [[ "$size" == "N/A" || "$size" == "0KB" || $count -eq 0 ]]; then
+        echo -e "  ${YELLOW}-${NC} $name 为空，已跳过"
+        return 0
+    fi
+
+    # 批量模式跳过确认
+    if [[ $BATCH_MODE -eq 0 ]]; then
+        if ! confirm_action "清理 $name" "$size"; then
+            echo -e "  ${YELLOW}-${NC} 已跳过 $name"
+            log_action "SKIP" "跳过清理: $name ($dir)"
+            return 0
+        fi
+    fi
+
+    # 执行清理（带进度显示）
+    local size_before="$size"
+
+    if [[ "$need_sudo" == "true" ]]; then
+        ensure_sudo "find \"$dir\" -mindepth 1 -maxdepth 1 -not -name '.*' -exec rm -rf {} +" || return 1
+        if sudo find "$dir" -mindepth 1 -maxdepth 1 -not -name ".*" -exec rm -rf {} + 2>/dev/null; then
+            local size_after
+            size_after=$(get_dir_size "$dir")
+            echo -e "  ${GREEN}✓${NC} 已清理 $name: $size_before → $size_after"
+            log_action "SUCCESS" "清理 $name: $size_before → $size_after"
+            return 0
+        else
+            echo -e "  ${RED}✗${NC} 清理 $name 失败"
+            log_action "ERROR" "清理 $name 失败"
+            return 1
+        fi
+    else
+        # 使用进度条清理
+        cleanup_with_progress "$dir" "$name"
+        local ret=$?
+        local size_after
+        size_after=$(get_dir_size "$dir")
+        log_action "SUCCESS" "清理 $name: $size_before → $size_after"
+        return $ret
+    fi
+}
+
+# @description 通用文件清理函数（按文件名模式）
+# @param dir 目标目录
+# @param name 显示名称
+# @param pattern 文件匹配模式（如 "*.log"）
+cleanup_by_pattern() {
+    local dir="$1"
+    local name="$2"
+    local pattern="$3"
+
+    if [[ ! -d "$dir" ]]; then
+        echo -e "  ${YELLOW}-${NC} $name 目录不存在，跳过"
+        return 1
+    fi
+
+    local count
+    count=$(find "$dir" -name "$pattern" 2>/dev/null | wc -l)
+
+    if [[ $count -eq 0 ]]; then
+        echo -e "  ${YELLOW}-${NC} $name 无匹配文件，已跳过"
+        return 0
+    fi
+
+    local size
+    size=$(get_dir_size "$dir")
+    echo -e "  - 检测到 $name: 匹配文件 $count 个"
+
+    if [[ $BATCH_MODE -eq 0 ]]; then
+        if ! confirm_action "清理 $name 匹配的文件"; then
+            echo -e "  ${YELLOW}-${NC} 已跳过 $name"
+            return 0
+        fi
+    fi
+
+    local deleted=0
+    while IFS= read -r -d '' file; do
+        if rm -f "$file" 2>/dev/null; then
+            ((deleted++))
+        fi
+        show_progress "$deleted" "$count"
+    done < <(find "$dir" -name "$pattern" -print0 2>/dev/null)
+
+    echo ""
+    echo -e "  ${GREEN}✓${NC} 已清理 $name: 删除 $deleted 个文件"
+    log_action "SUCCESS" "清理 $name: 删除 $deleted 个文件"
+}
+
+# 目录安全验证
+validate_dir() {
+    local dir="$1"
+    local name="$2"
+
+    # 基本检查
+    [[ -z "$dir" ]] && { echo -e "${RED}错误: 目录路径为空${NC}"; return 1; }
+    [[ "$dir" == "/" ]] && { echo -e "${RED}错误: 不能删除根目录${NC}"; return 1; }
+    [[ "$dir" == "$HOME" ]] && { echo -e "${RED}错误: 不能删除用户主目录${NC}"; return 1; }
+    [[ "$dir" =~ \.\./ || "$dir" =~ \.\.\\ ]] && { echo -e "${RED}错误: 路径包含 '..' 可能导致路径穿越${NC}"; return 1; }
+
+    # 存在性检查
+    if [[ ! -d "$dir" ]]; then
+        echo -e "  ${YELLOW}-${NC} ${name:-目录} 不存在 ($dir)"
+        return 1
+    fi
+
+    return 0
+}
+
+# 日志记录函数 (日志不可写时自动降级，避免污染输出)
+
+log_action() {
+    local level="$1"
+    local message="$2"
+    [[ "$LOG_ENABLED" -eq 1 ]] || return 0
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] [$level] $message" >> "$LOG_FILE" 2>/dev/null || {
+        LOG_ENABLED=0
+        echo "  - 日志文件不可写，已关闭日志记录: $LOG_FILE" >&2
+    }
+}
+
+# 初始化日志
+init_log() {
+    [[ "$LOG_ENABLED" -eq 1 ]] || return 0
+    {
+        echo "磁盘清理工具启动 - $(date)"
+        echo "系统: $OS_TYPE"
+    } >> "$LOG_FILE" 2>/dev/null || {
+        LOG_ENABLED=0
+        echo "  - 日志文件不可写，已关闭日志记录: $LOG_FILE" >&2
+    }
+}
+
+# 安全清理函数
+
+# 核心清理函数 - 使用辅助函数减少重复
+# @param dir 目标目录
+# @param name 显示名称
+# @param need_sudo 是否需要 sudo 权限（可选，默认 false）
+cleanup() {
+    local dir="$1"
+    local name="$2"
+    local need_sudo="${3:-false}"
+
+    # 使用辅助函数验证目录
+    validate_dir "$dir" "$name" || return
+
+    # 需要提权时先完成单次授权
+    if [[ "$need_sudo" == "true" ]]; then
+        ensure_sudo "find \"$dir\" -mindepth 1 -maxdepth 1 -not -name '.*' -exec rm -rf {} +" || return 1
+    fi
+
+    local size_before size_after count
+    if [[ "$need_sudo" == "true" ]]; then
+        size_before=$(sudo du -sh "$dir" 2>/dev/null | awk '{print $1}')
+        count=$(sudo find "$dir" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l)
+    else
+        size_before=$(get_dir_size "$dir")
+        count=$(find "$dir" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l)
+    fi
+
+    echo -e "  - ${GREEN}$name${NC} ($dir)"
+    echo -e "  - 大小: ${YELLOW}$size_before${NC}, 项目数: $count"
+
+    # 自动跳过空目录、0KB 或 N/A
+    if [[ "$size_before" == "N/A" || "$size_before" == "0KB" || "$size_before" == "0B" || $count -eq 0 ]]; then
+        echo -e "  ${YELLOW}-${NC} $name 为空或无需清理，已跳过"
+        return
+    fi
+
+    # 批量模式下跳过确认
+    if [[ $BATCH_MODE -eq 0 ]]; then
+        confirm_action "清理 $name" "$size_before" || {
+            echo -e "  ${YELLOW}-${NC} 已跳过 $name"
+            log_action "SKIP" "跳过清理: $name ($dir)"
+            return
+        }
+    fi
+
+    if [[ "$need_sudo" == "true" ]]; then
+        if sudo find "$dir" -mindepth 1 -maxdepth 1 -not -name ".*" -exec rm -rf {} + 2>/dev/null; then
+            size_after=$(sudo du -sh "$dir" 2>/dev/null | awk '{print $1}')
+            echo -e "  ${GREEN}✓${NC} 已清理 $name: $size_before → $size_after (删除了 $count 个项目)"
+            log_action "SUCCESS" "清理 $name: $size_before → $size_after"
+        else
+            echo -e "  ${RED}✗${NC} 清理 $name 时出现错误"
+            log_action "ERROR" "清理 $name 失败"
+            return 1
+        fi
+    else
+        if find "$dir" -mindepth 1 -maxdepth 1 -not -name ".*" -exec rm -rf {} + 2>/dev/null; then
+            size_after=$(get_dir_size "$dir")
+            echo -e "  ${GREEN}✓${NC} 已清理 $name: $size_before → $size_after (删除了 $count 个项目)"
+            log_action "SUCCESS" "清理 $name: $size_before → $size_after"
+        else
+            echo -e "  ${RED}✗${NC} 清理 $name 时出现错误"
+            log_action "ERROR" "清理 $name 失败"
+            return 1
+        fi
+    fi
+}
+
+# ===== 业务函数：通用及平台专项清理 =====
+# 清理用户缓存（安全版本）
+cleanup_user_cache() {
+    local cache_dir="$1"
+    local name="$2"
+
+    if [[ -d "$cache_dir" ]]; then
+        echo -e "  - 扫描 ${GREEN}$name${NC} ($cache_dir)..."
+        local size_before
+        size_before=$(get_dir_size "$cache_dir")
+        echo -e "  - 当前大小: ${YELLOW}$size_before${NC}"
+
+        # 批量模式或清单已整体确认时跳过逐项确认
+        if [[ $BATCH_MODE -eq 0 && "${CLEANUP_CONFIRMED:-0}" != "1" ]]; then
+            read -r -p "  - 确认清理 $name? [y/N] " response
+            if [[ ! "$response" =~ ^[Yy]$ ]]; then
+                echo -e "  ${YELLOW}-${NC} 已跳过 $name"
+                return
+            fi
+        fi
+
+        # 只删除非隐藏目录/文件以避免删除重要的缓存结构
+        local rm_err
+        rm_err=$(find "$cache_dir" -mindepth 1 -maxdepth 1 \( -type f -o -type d \) -not -name ".*" -exec rm -rf {} + 2>&1 >/dev/null | head -n 3)
+        if [[ -z "$rm_err" ]]; then
+            local size_after
+            size_after=$(get_dir_size "$cache_dir")
+            echo -e "  ${GREEN}✓${NC} 已清理 $name: $size_before -> $size_after"
+        else
+            echo -e "  ${RED}✗${NC} 清理 $name 未完全成功:"
+            printf '%s\n' "$rm_err" | sed 's/^/    /'
+            if [[ "$rm_err" == *"Operation not permitted"* ]]; then
+                echo -e "    ${YELLOW}提示: 若为 Operation not permitted, 可在 系统设置 → 隐私与安全性 → 完全磁盘访问 中授权所用终端后重试${NC}"
+            fi
+        fi
+    else
+        echo -e "  ${YELLOW}-${NC} 警告: $name 目录不存在，跳过 ($cache_dir)"
+    fi
+}
+
+# 清理应用数据 (日志/缓存/VM镜像)
+cleanup_app_data_cache() {
+    echo -e "\n正在基于通用规则扫描应用缓存、日志和虚拟机镜像..."
+    local rule_based_dirs=()
+
+    # 启用扩展的 glob 匹配
+    shopt -s nullglob
+
+    # 定义要扫描的规则模式 (相对于 Application Support/<AppName>/ 的子路径)
+    local sub_patterns=(
+        "logs"
+        "Logs"
+        "*/logs"
+        "*/Logs"
+        "vm/images"
+        "*/vm/images"
+        "*/ai-agent/vm/images"
+        "ModularData/ai-agent/vm/images"
+    )
+
+    for app_dir in "$HOME/Library/Application Support/"*; do
+        if [[ -d "$app_dir" ]]; then
+            for pattern in "${sub_patterns[@]}"; do
+                for target_dir in "$app_dir"/$pattern; do
+                    if [[ -d "$target_dir" ]]; then
+                        # 去重
+                        local is_duplicate=0
+                        for existing in "${rule_based_dirs[@]}"; do
+                            if [[ "$existing" == "$target_dir" ]]; then
+                                is_duplicate=1
+                                break
+                            fi
+                        done
+                        if [[ $is_duplicate -eq 0 ]]; then
+                            rule_based_dirs+=("$target_dir")
+                        fi
+                    fi
+                done
+            done
+        fi
+    done
+    shopt -u nullglob
+
+    local found_items=0
+    for target_dir in "${rule_based_dirs[@]}"; do
+        local target_size
+        target_size=$(get_dir_size "$target_dir")
+
+        # 只处理有大小的目录
+        if [[ "$target_size" != "0KB" ]]; then
+            found_items=1
+            local app_name
+            app_name=$(echo "$target_dir" | awk -F'/Application Support/' '{print $2}' | awk -F'/' '{print $1}')
+            local sub_path
+            sub_path=$(echo "$target_dir" | awk -F"/Application Support/$app_name/" '{print $2}')
+            local target_label
+            target_label=$(app_cleanup_label "$sub_path")
+
+            local do_clean=0
+            if [[ $BATCH_MODE -eq 0 ]]; then
+                if confirm_action "清理 [$app_name] 的 $target_label" "$target_size"; then
+                    do_clean=1
+                fi
+            else
+                echo -e "  - 检测到应用 [$app_name] 的 $target_label: 大小 ${YELLOW}$target_size${NC}"
+                do_clean=1
+            fi
+
+            if [[ $do_clean -eq 1 ]]; then
+                if rm -rf "$target_dir"/* 2>/dev/null; then
+                    echo -e "  ${GREEN}✓${NC} 已清理 [$app_name] $target_label"
+                else
+                    echo -e "  ${RED}✗${NC} 清理 [$app_name] $target_label 时出现错误"
+                fi
+            else
+                echo -e "  ${YELLOW}-${NC} 已跳过清理"
+            fi
+        fi
+    done
+
+    if [[ $found_items -eq 0 ]]; then
+        echo -e "  - 未检测到需要清理的规则匹配目录"
+    fi
+}
+
+# 清理 Linux 专用文件
+cleanup_linux_specific() {
+    if [[ "$OS_TYPE" == "Linux" ]]; then
+        echo -e "\\n正在清理系统缓存 (Linux)..."
+        ensure_sudo || return 1
+
+        # 清理系统缓存目录
+        if [[ -d "/var/cache" ]]; then
+            echo -e "  - 检测到系统缓存目录 /var/cache"
+            if confirm_internal "确认清理系统缓存(/var/cache)"; then
+                if sudo find /var/cache -mindepth 1 -maxdepth 1 -not -name ".*" -exec rm -rf {} + 2>/dev/null; then
+                    echo -e "  ${GREEN}✓${NC} 已清理系统缓存"
+                else
+                    echo -e "  ${RED}✗${NC} 清理系统缓存时出现错误"
+                fi
+            else
+                echo -e "  ${YELLOW}-${NC} 已跳过系统缓存清理"
+            fi
+        fi
+
+        # 清理用户应用缓存
+        if [[ -d "$HOME/.cache" ]]; then
+            echo -e "\\n正在清理用户应用缓存 ($HOME/.cache)..."
+            local cache_dir="$HOME/.cache"
+            local size_before
+            size_before=$(get_dir_size "$cache_dir")
+            echo -e "  - 当前大小: ${YELLOW}$size_before${NC}"
+            if confirm_internal "确认清理用户应用缓存"; then
+                if find "$cache_dir" -mindepth 1 -maxdepth 1 \( -type f -o -type d \) -not -name ".*" -exec rm -rf {} + 2>/dev/null; then
+                    local size_after
+                    size_after=$(get_dir_size "$cache_dir")
+                    echo -e "  ${GREEN}✓${NC} 已清理用户应用缓存: $size_before -> $size_after"
+                else
+                    echo -e "  ${RED}✗${NC} 清理用户应用缓存时出现错误"
+                fi
+            else
+                echo -e "  ${YELLOW}-${NC} 已跳过用户应用缓存清理"
+            fi
+        else
+            echo -e "  - 用户应用缓存目录不存在，跳过 ($HOME/.cache)"
+        fi
+
+        # 检测并清理不同 Linux 发行版的包管理器缓存
+        case "$DISTRO" in
+            ubuntu|debian)
+                # 清理 APT 缓存 (Ubuntu/Debian)
+                if command -v apt &> /dev/null || command -v apt-get &> /dev/null; then
+                    echo -e "\\n检测到 APT 包管理器"
+                    if confirm_internal "确认清理 APT 缓存"; then
+                        if sudo apt-get clean 2>/dev/null; then
+                            echo -e "  ${GREEN}✓${NC} 已清理 APT 缓存"
+                        else
+                            echo -e "  ${RED}✗${NC} 清理 APT 缓存时出现错误"
+                        fi
+                    else
+                        echo -e "  ${YELLOW}-${NC} 已跳过 APT 缓存清理"
+                    fi
+                fi
+                ;;
+            centos|rhel|fedora)
+                # 清理 YUM/DNF 缓存 (CentOS/RHEL/Fedora)
+                if command -v yum &> /dev/null || command -v dnf &> /dev/null; then
+                    echo -e "\\n检测到 YUM/DNF 包管理器"
+                    if confirm_internal "确认清理 YUM/DNF 缓存"; then
+                        if command -v dnf &> /dev/null; then
+                            if sudo dnf clean all 2>/dev/null; then
+                                echo -e "  ${GREEN}✓${NC} 已清理 DNF 缓存"
+                            else
+                                echo -e "  ${RED}✗${NC} 清理 DNF 缓存时出现错误"
+                            fi
+                        elif command -v yum &> /dev/null; then
+                            if sudo yum clean all 2>/dev/null; then
+                                echo -e "  ${GREEN}✓${NC} 已清理 YUM 缓存"
+                            else
+                                echo -e "  ${RED}✗${NC} 清理 YUM 缓存时出现错误"
+                            fi
+                        fi
+                    else
+                        echo -e "  ${YELLOW}-${NC} 已跳过 YUM/DNF 缓存清理"
+                    fi
+                fi
+                ;;
+            arch|manjaro)
+                # 清理 Pacman 缓存 (Arch Linux/Manjaro)
+                if command -v pacman &> /dev/null; then
+                    echo -e "\\n检测到 Pacman 包管理器"
+                    if confirm_internal "确认清理 Pacman 缓存"; then
+                        if sudo pacman -Sc 2>/dev/null; then
+                            echo -e "  ${GREEN}✓${NC} 已清理 Pacman 缓存"
+                        else
+                            echo -e "  ${RED}✗${NC} 清理 Pacman 缓存时出现错误"
+                        fi
+                    else
+                        echo -e "  ${YELLOW}-${NC} 已跳过 Pacman 缓存清理"
+                    fi
+                fi
+                ;;
+            opensuse)
+                # 清理 Zypper 缓存 (openSUSE)
+                if command -v zypper &> /dev/null; then
+                    echo -e "\\n检测到 Zypper 包管理器"
+                    if confirm_internal "确认清理 Zypper 缓存"; then
+                        if sudo zypper clean 2>/dev/null; then
+                            echo -e "  ${GREEN}✓${NC} 已清理 Zypper 缓存"
+                        else
+                            echo -e "  ${RED}✗${NC} 清理 Zypper 缓存时出现错误"
+                        fi
+                    else
+                        echo -e "  ${YELLOW}-${NC} 已跳过 Zypper 缓存清理"
+                    fi
+                fi
+                ;;
+            *)
+                # 检查是否有其他包管理器
+                if command -v apt &> /dev/null || command -v apt-get &> /dev/null; then
+                    echo -e "\\n检测到 APT 包管理器"
+                    if confirm_internal "确认清理 APT 缓存"; then
+                        if sudo apt-get clean 2>/dev/null; then
+                            echo -e "  ${GREEN}✓${NC} 已清理 APT 缓存"
+                        else
+                            echo -e "  ${RED}✗${NC} 清理 APT 缓存时出现错误"
+                        fi
+                    else
+                        echo -e "  ${YELLOW}-${NC} 已跳过 APT 缓存清理"
+                    fi
+                elif command -v yum &> /dev/null || command -v dnf &> /dev/null; then
+                    echo -e "\\n检测到 YUM/DNF 包管理器"
+                    if confirm_internal "确认清理 YUM/DNF 缓存"; then
+                        if command -v dnf &> /dev/null; then
+                            if sudo dnf clean all 2>/dev/null; then
+                                echo -e "  ${GREEN}✓${NC} 已清理 DNF 缓存"
+                            else
+                                echo -e "  ${RED}✗${NC} 清理 DNF 缓存时出现错误"
+                            fi
+                        elif command -v yum &> /dev/null; then
+                            if sudo yum clean all 2>/dev/null; then
+                                echo -e "  ${GREEN}✓${NC} 已清理 YUM 缓存"
+                            else
+                                echo -e "  ${RED}✗${NC} 清理 YUM 缓存时出现错误"
+                            fi
+                        fi
+                    else
+                        echo -e "  ${YELLOW}-${NC} 已跳过 YUM/DNF 缓存清理"
+                    fi
+                elif command -v pacman &> /dev/null; then
+                    echo -e "\\n检测到 Pacman 包管理器"
+                    if confirm_internal "确认清理 Pacman 缓存"; then
+                        if sudo pacman -Sc 2>/dev/null; then
+                            echo -e "  ${GREEN}✓${NC} 已清理 Pacman 缓存"
+                        else
+                            echo -e "  ${RED}✗${NC} 清理 Pacman 缓存时出现错误"
+                        fi
+                    else
+                        echo -e "  ${YELLOW}-${NC} 已跳过 Pacman 缓存清理"
+                    fi
+                elif command -v zypper &> /dev/null; then
+                    echo -e "\\n检测到 Zypper 包管理器"
+                    if confirm_internal "确认清理 Zypper 缓存"; then
+                        if sudo zypper clean 2>/dev/null; then
+                            echo -e "  ${GREEN}✓${NC} 已清理 Zypper 缓存"
+                        else
+                            echo -e "  ${RED}✗${NC} 清理 Zypper 缓存时出现错误"
+                        fi
+                    else
+                        echo -e "  ${YELLOW}-${NC} 已跳过 Zypper 缓存清理"
+                    fi
+                fi
+                ;;
+        esac
+
+        # 清理 Docker 容器和镜像缓存
+        if command -v docker &> /dev/null; then
+            echo -e "\\n正在清理 Docker 缓存..."
+            if confirm_internal "确认清理 Docker 容器和镜像缓存"; then
+                if docker system prune -f 2>/dev/null; then
+                    echo -e "  ${GREEN}✓${NC} 已清理 Docker 缓存"
+                else
+                    echo -e "  ${RED}✗${NC} 清理 Docker 缓存时出现错误"
+                fi
+            else
+                echo -e "  ${YELLOW}-${NC} 已跳过 Docker 缓存清理"
+            fi
+        fi
+
+        # 清理系统日志文件
+        echo -e "\\n正在清理系统日志文件..."
+        if [[ -d "/var/log" ]]; then
+            local log_size
+            log_size=$(get_dir_size "/var/log")
+            echo -e "  - 检测到系统日志目录，大小: ${YELLOW}$log_size${NC}"
+            if confirm_internal "确认清理旧日志文件 (保留最近)"; then
+                if sudo find /var/log -type f -name "*.log" -mtime +30 -delete 2>/dev/null; then
+                    echo -e "  ${GREEN}✓${NC} 已清理旧日志文件"
+                else
+                    echo -e "  ${RED}✗${NC} 清理日志文件时出现错误"
+                fi
+            else
+                echo -e "  ${YELLOW}-${NC} 已跳过日志文件清理"
+            fi
+        fi
+
+        # 清理旧的内核文件 (仅适用于 Debian/Ubuntu)
+        if [[ "$DISTRO" == "ubuntu" || "$DISTRO" == "debian" ]]; then
+            echo -e "\\n正在检查旧内核..."
+            if command -v dpkg &> /dev/null; then
+                local old_kernels
+                old_kernels=$(dpkg -l 'linux-*' | sed '/^ii/!d;/'"$(uname -r | sed "s/\(.*\)-\([^0-9]\+\)/\1/")"'/d;s/^[^ ]* [^ ]* \([^ ]*\).*/\1/;/[0-9]/!d' | head -n -1)
+                if [[ -n "$old_kernels" ]]; then
+                    echo -e "  - 检测到旧内核:"
+                    echo "$old_kernels"
+                    if confirm_internal "确认删除旧内核"; then
+                        if echo "$old_kernels" | xargs sudo apt-get purge -y 2>/dev/null; then
+                            echo -e "  ${GREEN}✓${NC} 已删除旧内核"
+                        else
+                            echo -e "  ${RED}✗${NC} 删除旧内核时出现错误"
+                        fi
+                    else
+                        echo -e "  ${YELLOW}-${NC} 已跳过旧内核删除"
+                    fi
+                else
+                    echo -e "  - 未检测到旧内核"
+                fi
+            fi
+        fi
+
+        # 清理 Snap 缓存
+        if command -v snap &> /dev/null; then
+            echo -e "\\n正在清理 Snap 缓存..."
+            if confirm_internal "确认清理 Snap 缓存"; then
+                if snap set system refresh.retain=2 2>/dev/null && snap run --shell snap-store -c 'rm -rf /var/lib/snapd/cache/*' 2>/dev/null; then
+                    echo -e "  ${GREEN}✓${NC} 已清理 Snap 缓存"
+                else
+                    echo -e "  ${RED}✗${NC} 清理 Snap 缓存时出现错误"
+                fi
+            else
+                echo -e "  ${YELLOW}-${NC} 已跳过 Snap 缓存清理"
+            fi
+        fi
+
+        # 清理 Flatpak 缓存
+        if command -v flatpak &> /dev/null; then
+            echo -e "\\n正在清理 Flatpak 缓存..."
+            if confirm_internal "确认清理 Flatpak 缓存"; then
+                if flatpak uninstall --unused 2>/dev/null && flatpak cache cleanup 2>/dev/null; then
+                    echo -e "  ${GREEN}✓${NC} 已清理 Flatpak 缓存"
+                else
+                    echo -e "  ${RED}✗${NC} 清理 Flatpak 缓存时出现错误"
+                fi
+            else
+                echo -e "  ${YELLOW}-${NC} 已跳过 Flatpak 缓存清理"
+            fi
+        fi
+    fi
+}
+
+# 清理 Homebrew 缓存（在 Linux 和 macOS 上都可用）
+cleanup_homebrew() {
+    if command -v brew &> /dev/null; then
+        # 显示将要清理的内容但不执行，除非确认
+        local brew_cache_dir
+        brew_cache_dir=$(brew --cache 2>/dev/null)
+        if [[ -z "$brew_cache_dir" || ! -e "$brew_cache_dir" ]]; then
+            echo -e "  ${YELLOW}-${NC} Homebrew 缓存目录不可用，已跳过"
+            return
+        fi
+        local cache_size
+        cache_size=$(get_dir_size "$brew_cache_dir")
+        echo -e "  - 当前 Homebrew 缓存大小: ${YELLOW}$cache_size${NC}"
+
+        # 自动跳过空缓存
+        if [[ "$cache_size" == "0KB" ]]; then
+            echo -e "  ${YELLOW}-${NC} Homebrew 缓存为空，已跳过"
+            return
+        fi
+
+        if [[ $BATCH_MODE -eq 0 ]]; then
+            if ! confirm_action "清理 Homebrew 缓存" "$cache_size"; then
+                echo -e "  ${YELLOW}-${NC} 已跳过 Homebrew 缓存清理"
+                return
+            fi
+        fi
+
+        if run_with_timeout 0 brew cleanup --prune=all -s 2>&1; then
+            local cache_size_after
+            cache_size_after=$(get_dir_size "$brew_cache_dir")
+            echo -e "  ${GREEN}✓${NC} 已清理 Homebrew 缓存: $cache_size -> $cache_size_after"
+            log_action "SUCCESS" "清理 Homebrew 缓存: $cache_size -> $cache_size_after"
+        else
+            local rc=$?
+            echo -e "  ${RED}✗${NC} 清理 Homebrew 缓存时出现错误 (exit=$rc)"
+            log_action "ERROR" "清理 Homebrew 缓存失败 (exit=$rc)"
+        fi
+    else
+        echo -e "  ${YELLOW}-${NC} 未检测到 Homebrew，跳过"
+    fi
+}
+
+# 扫描大文件
+scan_large_files() {
+    echo -e "\n${YELLOW}正在扫描大文件 (>100MB)...${NC}"
+    local min_size_mb=100
+    local max_files=20
+    local count=0
+
+    echo -e "\n${YELLOW}找到的大文件:${NC}"
+    find "$HOME" -type f -size +"${min_size_mb}M" -not -path "*/\.*" -not -path "*/Library/*" -not -path "*/node_modules/*" -not -path "*/.git/*" 2>/dev/null | while read -r file; do
+        if [[ $count -lt $max_files ]]; then
+            local file_size
+            file_size=$(du -h "$file" 2>/dev/null | cut -f1)
+            echo -e "  ${YELLOW}$file_size${NC} - $file"
+            ((count++))
+        fi
+    done
+
+    echo -e "\n${YELLOW}提示: 手动删除不需要的大文件可以释放大量空间${NC}"
+}
+
+# 检测重复文件
+detect_duplicate_files() {
+    echo -e "\n${YELLOW}正在检测重复文件...${NC}"
+
+    if command -v fdupes &> /dev/null; then
+        echo -e "  - 使用 fdupes 扫描重复文件..."
+        fdupes -r "$HOME" 2>/dev/null | head -n 50
+    else
+        echo -e "  ${YELLOW}未安装 fdupes，跳过重复文件检测${NC}"
+        echo -e "  安装: brew install fdupes (macOS) 或 apt install fdupes (Linux)"
+    fi
+}
+
+# 清理空目录
+cleanup_empty_dirs() {
+    echo -e "\n${YELLOW}正在清理空目录...${NC}"
+
+    local empty_count=0
+    find "$HOME" -type d -empty -not -path "*/\.*" 2>/dev/null | while read -r dir; do
+        if [[ $BATCH_MODE -eq 0 ]]; then
+            read -r -p "  - 删除空目录: $dir? [y/N] " response
+            if [[ "$response" =~ ^[Yy]$ ]]; then
+                rmdir "$dir" 2>/dev/null && echo -e "  ${GREEN}✓${NC} 已删除: $dir" && ((empty_count++))
+            fi
+        else
+            rmdir "$dir" 2>/dev/null && ((empty_count++))
+        fi
+    done
+
+    echo -e "  ${GREEN}✓${NC} 已清理 $empty_count 个空目录"
+}
+
+# 清理 Git 仓库
+cleanup_git_repos() {
+    echo -e "\n${YELLOW}正在清理 Git 仓库...${NC}"
+
+    local git_count=0
+    find "$HOME" -name ".git" -type d 2>/dev/null | while read -r git_dir; do
+        local repo_dir=$(dirname "$git_dir")
+        echo -e "  - 扫描: $repo_dir"
+
+        if [[ $BATCH_MODE -eq 0 ]]; then
+            read -r -p "  - 清理 Git 垃圾: $repo_dir? [y/N] " response
+            if [[ "$response" =~ ^[Yy]$ ]]; then
+                if (cd "$repo_dir" && git gc --prune=now 2>/dev/null); then
+                    echo -e "  ${GREEN}✓${NC} 已清理: $repo_dir"
+                    ((git_count++))
+                fi
+            fi
+        else
+            if (cd "$repo_dir" && git gc --prune=now 2>/dev/null); then
+                echo -e "  ${GREEN}✓${NC} 已清理: $repo_dir"
+                ((git_count++))
+            fi
+        fi
+    done
+
+    echo -e "  ${GREEN}✓${NC} 已清理 $git_count 个 Git 仓库"
+}
+
+# Python 版本管理 (检测多版本 → 升级项目引用 → 删除旧版本)
+#   目标版本: 环境变量 PYTHON_TARGET_VERSION (默认 3.12)
+#   工作区:   环境变量 PYTHON_WORKSPACE_ROOT (默认 $HOME/workspace)
+#   仅删除"无项目引用"的旧版本; 删除前逐项确认 (不受 BATCH_MODE 影响)
+#   CommandLineTools 系统级 Python (3.8/3.9) 不属于管理范围
+
+# 辅助: 检测所有非目标 Python 版本, 结果写入全局数组 PY_OLD_VERSIONS (格式: 类型|版本|路径)
+python_detect_old_versions() {
+    local target="$PYTHON_TARGET_VERSION"
+    PY_OLD_VERSIONS=()
+    local v=""
+    # pyenv 已装版本
+    if command -v pyenv >/dev/null 2>&1; then
+        while read -r v; do
+            [[ -n "$v" && "$v" != "system" && "$v" != "$target" ]] && \
+                PY_OLD_VERSIONS+=("pyenv|$v|$HOME/.pyenv/versions/$v")
+        done < <(pyenv versions --bare 2>/dev/null)
+    fi
+    # brew 已装版本 (macOS)
+    if [[ "$OS_TYPE" == "macOS" ]] && command -v brew >/dev/null 2>&1; then
+        while read -r v; do
+            [[ -n "$v" && "$v" != "$target" ]] && PY_OLD_VERSIONS+=("brew|$v|/usr/local/opt/python@$v")
+        done < <(brew list --formula 2>/dev/null | grep -E '^python@[0-9]+\.[0-9]+$' | sed 's/^python@//' || true)
+    fi
+    # 用户包目录 ~/Library/Python/<版本>
+    local d=""
+    shopt -s nullglob
+    for d in "$HOME"/Library/Python/[0-9]*; do
+        local dv="${d##*/}"
+        [[ "$dv" != "$target" ]] && PY_OLD_VERSIONS+=("site|$dv|$d")
+    done
+    shopt -u nullglob
+}
+
+# 辅助: 汇总旧版本总大小 (供扫描阶段报告)
+python_versions_total_size() {
+    python_detect_old_versions
+    local total_kb=0 size_kb="" p="" path=""
+    for p in "${PY_OLD_VERSIONS[@]}"; do
+        path="${p##*|}"
+        if [[ -e "$path" ]]; then
+            size_kb=$(du -sk "$path" 2>/dev/null | cut -f1)
+            [[ "$size_kb" =~ ^[0-9]+$ ]] && total_kb=$((total_kb + size_kb))
+        fi
+    done
+    if [[ $total_kb -ge 1048576 ]]; then
+        awk -v k="$total_kb" 'BEGIN { printf "%.1fGB", k/1048576 }'
+    elif [[ $total_kb -ge 1024 ]]; then
+        awk -v k="$total_kb" 'BEGIN { printf "%.0fMB", k/1024 }'
+    else
+        echo "${total_kb}KB"
+    fi
+}
+
+cleanup_python_versions() {
+    local target="$PYTHON_TARGET_VERSION"
+    local ws_root="$PYTHON_WORKSPACE_ROOT"
+    echo -e "\n${YELLOW}Python 版本管理${NC}"
+    echo -e "  - 目标版本: ${YELLOW}${target}${NC}  工作区: ${ws_root}"
+
+    # ---------- 阶段1: 检测已安装的旧版本 ----------
+    python_detect_old_versions
+    if [[ ${#PY_OLD_VERSIONS[@]} -eq 0 ]]; then
+        echo -e "  ${GREEN}✓${NC} 未检测到需要移除的 Python 旧版本 (已统一为 ${target})"
+        return 0
+    fi
+    echo -e "  - 检测到旧版本:"
+    local p="" ptype="" pver="" ppath="" rest=""
+    for p in "${PY_OLD_VERSIONS[@]}"; do
+        ptype="${p%%|*}"; rest="${p#*|}"; pver="${rest%%|*}"; ppath="${rest#*|}"
+        printf "    %-6s %s  (%s)\n" "$ptype" "$pver" "$ppath"
+    done
+
+    # ---------- 阶段2: 扫描项目 .python-version 引用 ----------
+    local -a upgrade_files=()   # 格式: 文件|旧版本
+    local -a ref_versions=()    # 被项目引用的旧版本 (删除时保留判断用)
+    if [[ -d "$ws_root" ]]; then
+        local f="" line="" old_ver="" dup="" rv=""
+        while IFS= read -r -d '' f; do
+            old_ver=""
+            while IFS= read -r line; do
+                line="${line%%#*}"                # 去注释
+                line="${line//[[:space:]]/}"       # 去空白
+                [[ "$line" =~ ^3\.[0-9]+(\.[0-9]+)?$ ]] && { old_ver="$line"; break; }
+            done < "$f"
+            if [[ -n "$old_ver" && "$old_ver" != "$target" ]]; then
+                upgrade_files+=("$f|$old_ver")
+                dup=1
+                for rv in "${ref_versions[@]}"; do
+                    [[ "$rv" == "$old_ver" ]] && { dup=0; break; }
+                done
+                [[ "$dup" -eq 1 ]] && ref_versions+=("$old_ver")
+            fi
+        done < <(find "$ws_root" -maxdepth 4 -name '.python-version' \
+            -not -path '*/node_modules/*' -not -path '*/.git/*' -print0 2>/dev/null)
+    fi
+
+    echo -e "  - 项目引用: ${#upgrade_files[@]} 个待升级"
+    local u="" uf=""
+    for u in "${upgrade_files[@]}"; do
+        echo -e "    ${YELLOW}升级${NC}: ${u%%|*} (${u##*|} → ${target})"
+    done
+
+    # ---------- 阶段3: 升级项目引用 (整组确认) ----------
+    if [[ ${#upgrade_files[@]} -gt 0 ]]; then
+        if confirm_action_always "将 ${#upgrade_files[@]} 个项目 .python-version 升级到 ${target}?"; then
+            local upgraded=0
+            for u in "${upgrade_files[@]}"; do
+                uf="${u%%|*}"
+                if echo "${target}" > "$uf" 2>/dev/null; then
+                    upgraded=$((upgraded + 1))
+                else
+                    echo -e "    ${RED}✗${NC} 写入失败: $uf"
+                fi
+            done
+            echo -e "  ${GREEN}✓${NC} 已升级 ${upgraded} 个项目到 ${target}"
+        else
+            echo -e "  ${YELLOW}-${NC} 已跳过项目升级 (对应旧版本将保留)"
+        fi
+    fi
+
+    # ---------- 阶段3.5: 同步 pyenv 全局版本 ----------
+    local pyenv_global="$HOME/.pyenv/version"
+    if [[ -f "$pyenv_global" ]]; then
+        local gv=""
+        gv=$(cat "$pyenv_global" 2>/dev/null | tr -d '[:space:]')
+        if [[ -n "$gv" && "$gv" != "$target" && "$gv" != "system" ]]; then
+            if confirm_action_always "将 pyenv 全局版本 ${gv} 改为 ${target}?"; then
+                echo "${target}" > "$pyenv_global" && \
+                    echo -e "  ${GREEN}✓${NC} pyenv 全局版本已改为 ${target}"
+            fi
+        fi
+    fi
+
+    # ---------- 阶段4: 删除无引用旧版本 (逐项确认, 安全优先) ----------
+    local del_count=0
+    for p in "${PY_OLD_VERSIONS[@]}"; do
+        ptype="${p%%|*}"; rest="${p#*|}"; pver="${rest%%|*}"; ppath="${rest#*|}"
+        # 仍为项目引用 (用户跳过升级) 的版本保留
+        local still_ref=0 rv2=""
+        for rv2 in "${ref_versions[@]}"; do
+            [[ "$rv2" == "$pver" ]] && { still_ref=1; break; }
+        done
+        if [[ $still_ref -eq 1 ]]; then
+            echo -e "    ${YELLOW}保留${NC}: ${pver} (仍有项目引用)"
+            continue
+        fi
+        local size_str=""
+        size_str=$(du -sh "$ppath" 2>/dev/null | cut -f1)
+        [[ -z "$size_str" || "$size_str" == "N/A" ]] && size_str="大小未知"
+        if confirm_action_always "删除 ${ptype} Python ${pver} (${size_str})?"; then
+            case "$ptype" in
+                pyenv|site)
+                    if rm -rf "$ppath" 2>/dev/null; then
+                        echo -e "    ${GREEN}✓${NC} 已删除: ${pver}"
+                        del_count=$((del_count + 1))
+                    else
+                        echo -e "    ${RED}✗${NC} 删除失败: ${pver}"
+                    fi
+                    ;;
+                brew)
+                    # --ignore-dependencies: 版本间依赖不阻塞卸载
+                    if brew uninstall --ignore-dependencies "python@${pver}" >/dev/null 2>&1; then
+                        echo -e "    ${GREEN}✓${NC} 已删除: ${pver}"
+                        del_count=$((del_count + 1))
+                    else
+                        echo -e "    ${RED}✗${NC} 删除失败: ${pver} (可手动 brew uninstall --ignore-dependencies python@${pver})"
+                    fi
+                    ;;
+            esac
+        else
+            echo -e "    ${YELLOW}-${NC} 已跳过: ${pver}"
+        fi
+    done
+    echo -e "  ${GREEN}✓${NC} Python 版本管理完成 (删除 ${del_count} 个旧版本)"
+}
+
+# 清理 NPM 缓存
+cleanup_npm() {
+    if command -v npm &> /dev/null; then
+        local cache_dir
+        cache_dir=$(npm config get cache 2>/dev/null)
+        if [[ -n "$cache_dir" && -d "$cache_dir" ]]; then
+            local cache_size
+            cache_size=$(get_dir_size "$cache_dir")
+            echo -e "  - 当前 NPM 缓存大小: ${YELLOW}$cache_size${NC}"
+
+            # 自动跳过空缓存
+            if [[ "$cache_size" == "N/A" || "$cache_size" == "0KB" ]]; then
+                echo -e "  ${YELLOW}-${NC} NPM 缓存为空，已跳过"
+                return
+            fi
+
+            # 批量模式下跳过确认
+            if [[ $BATCH_MODE -eq 0 ]]; then
+                read -r -p "  - 确认清理 NPM 缓存? [y/N] " response
+                if [[ ! "$response" =~ ^[Yy]$ ]]; then
+                    echo -e "  ${YELLOW}-${NC} 已跳过 NPM 缓存清理"
+                    return
+                fi
+            fi
+
+            if npm cache clean --force 2>/dev/null; then
+                echo -e "  ${GREEN}✓${NC} 已清理 NPM 缓存"
+            else
+                echo -e "  ${RED}✗${NC} 清理 NPM 缓存时出现错误"
+            fi
+        else
+            echo -e "  - NPM 缓存目录不存在或未配置"
+        fi
+    else
+        echo -e "  - 未检测到 NPM，跳过"
+    fi
+}
+
+# 在线清理 Jenkins 历史记录和生成目录；安全校验由 Jenkins 端完成。
+run_jenkins_cleanup() {
+    local helper="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/jenkins-clean.py"
+    command -v python3 >/dev/null 2>&1 || { echo 'Jenkins 清理需要 Python 3' >&2; return 1; }
+    [[ -f "$helper" ]] || { echo '缺少 Jenkins 清理配套脚本' >&2; return 1; }
+    [[ -n "$JENKINS_CLEAN_JOBS" ]] || { echo '请用 --jenkins-jobs 明确指定任务全名' >&2; return 1; }
+    local args=(--url "$JENKINS_CLEAN_URL"
+        --jobs "$JENKINS_CLEAN_JOBS" --keep "$JENKINS_CLEAN_KEEP" --days "$JENKINS_CLEAN_DAYS")
+    [[ "$JENKINS_CLEAN_GENERATED" == 1 ]] && args+=(--generated)
+    python3 "$helper" "${args[@]}" "$@"
+}
+
+cleanup_jenkins() {
+    # 未指定任务全名时给出可操作提示 (交互菜单/--jenkins 入口共用)
+    if [[ -z "$JENKINS_CLEAN_JOBS" ]]; then
+        echo -e "  ${RED}✗${NC} 未指定 Jenkins 任务全名, 无法清理"
+        echo -e "  ${BLUE}用法${NC}: ./disk-clean.sh --jenkins --jenkins-jobs 任务全名 [--dry-run]"
+        echo -e "  ${BLUE}示例${NC}: ./disk-clean.sh --jenkins --jenkins-jobs my-folder/my-job --dry-run"
+        return 1
+    fi
+    if [[ "${DRY_RUN:-0}" == 1 ]]; then
+        run_jenkins_cleanup --dry-run
+    else
+        if [[ "${BATCH_MODE:-0}" == 0 ]]; then
+            confirm_action '清理指定 Jenkins 任务的历史记录和制品（保留最近成功及永久保留记录）' '' || return 0
+        fi
+        run_jenkins_cleanup --apply
+    fi
+}
+
+# 24. 清废纸篓与大型开发缓存
+# macOS: ~/.Trash; Linux: ~/.local/share/Trash
+# Playwright/Ollama/HuggingFace/Rustup: 大型可重建缓存/模型
+cleanup_trash_dev_caches() {
+    echo -e "\n${YELLOW}正在清理废纸篓与大型开发缓存...${NC}"
+    local cleaned=0 kb total=0
+
+    # 废纸篓
+    local trash_dir=""
+    if [[ "$OS_TYPE" == "macOS" ]]; then
+        trash_dir="$HOME/.Trash"
+    else
+        trash_dir="$HOME/.local/share/Trash"
+    fi
+    if [[ -d "$trash_dir" ]]; then
+        kb=$(du -sk "$trash_dir" 2>/dev/null | cut -f1)
+        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
+        if [[ "$kb" -gt 0 ]]; then
+            # 废纸篓内容不可恢复: 整体确认后也不自动清空, 必须单独确认
+            if confirm_action_always "清空废纸篓 ($trash_dir, 不可恢复)" "$(format_size_kb "$kb")"; then
+                rm -rf "${trash_dir:?}/"* 2>/dev/null && { echo -e "  ${GREEN}✓${NC} 已清空废纸篓 ($(format_size_kb "$kb"))"; total=$((total + kb)); ((cleaned++)); }
+            else
+                echo -e "  ${YELLOW}-${NC} 已跳过废纸篓"
+            fi
+        fi
+    fi
+
+    # Playwright 浏览器 (~/.cache/ms-playwright)
+    local pw_dir="$HOME/.cache/ms-playwright"
+    if [[ -d "$pw_dir" ]]; then
+        kb=$(du -sk "$pw_dir" 2>/dev/null | cut -f1)
+        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
+        if [[ "$kb" -gt 0 ]]; then
+            if [[ $BATCH_MODE -eq 0 ]]; then
+                if ! confirm_action "清理 Playwright 浏览器 ($pw_dir)" "$(format_size_kb "$kb")"; then
+                    echo -e "  ${YELLOW}-${NC} 已跳过 Playwright"
+                else
+                    rm -rf "${pw_dir:?}" 2>/dev/null && { echo -e "  ${GREEN}✓${NC} 已清理 Playwright ($(format_size_kb "$kb"))"; total=$((total + kb)); ((cleaned++)); }
+                fi
+            else
+                rm -rf "${pw_dir:?}" 2>/dev/null && { echo -e "  ${GREEN}✓${NC} 已清理 Playwright ($(format_size_kb "$kb"))"; total=$((total + kb)); ((cleaned++)); }
+            fi
+        fi
+    fi
+
+    # Ollama 模型 (~/.ollama) - 体积大, 强制确认
+    local ollama_dir="$HOME/.ollama"
+    if [[ -d "$ollama_dir" ]]; then
+        kb=$(du -sk "$ollama_dir" 2>/dev/null | cut -f1)
+        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
+        if [[ "$kb" -gt 0 ]]; then
+            if ! confirm_action "清理 Ollama 模型 ($ollama_dir, 需重新下载)" "$(format_size_kb "$kb")"; then
+                echo -e "  ${YELLOW}-${NC} 已跳过 Ollama"
+            else
+                rm -rf "${ollama_dir:?}/models" 2>/dev/null && { echo -e "  ${GREEN}✓${NC} 已清理 Ollama 模型 ($(format_size_kb "$kb"))"; total=$((total + kb)); ((cleaned++)); }
+            fi
+        fi
+    fi
+
+    # HuggingFace 缓存 (~/.cache/huggingface)
+    local hf_dir="$HOME/.cache/huggingface"
+    if [[ -d "$hf_dir" ]]; then
+        kb=$(du -sk "$hf_dir" 2>/dev/null | cut -f1)
+        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
+        if [[ "$kb" -gt 0 ]]; then
+            if ! confirm_action "清理 HuggingFace 缓存 ($hf_dir)" "$(format_size_kb "$kb")"; then
+                echo -e "  ${YELLOW}-${NC} 已跳过 HuggingFace"
+            else
+                rm -rf "${hf_dir:?}/hub" 2>/dev/null && { echo -e "  ${GREEN}✓${NC} 已清理 HuggingFace hub ($(format_size_kb "$kb"))"; total=$((total + kb)); ((cleaned++)); }
+            fi
+        fi
+    fi
+
+    # Rustup 工具链下载缓存 (~/.rustup/downloads)
+    local rustup_dir="$HOME/.rustup/downloads"
+    if [[ -d "$rustup_dir" ]]; then
+        kb=$(du -sk "$rustup_dir" 2>/dev/null | cut -f1)
+        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
+        if [[ "$kb" -gt 0 ]]; then
+            rm -rf "${rustup_dir:?}/"* 2>/dev/null && { echo -e "  ${GREEN}✓${NC} 已清理 Rustup 下载缓存 ($(format_size_kb "$kb"))"; total=$((total + kb)); ((cleaned++)); }
+        fi
+    fi
+
+    # Spotify 缓存
+    local spotify_cache="$HOME/Library/Application Support/Spotify/Cache"
+    if [[ -d "$spotify_cache" ]]; then
+        kb=$(du -sk "$spotify_cache" 2>/dev/null | cut -f1)
+        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
+        if [[ "$kb" -gt 0 ]]; then
+            rm -rf "${spotify_cache:?}/"* 2>/dev/null && { echo -e "  ${GREEN}✓${NC} 已清理 Spotify 缓存 ($(format_size_kb "$kb"))"; total=$((total + kb)); ((cleaned++)); }
+        fi
+    fi
+
+    (( cleaned == 0 )) && echo -e "  ${YELLOW}-${NC} 无可清理的废纸篓或大型开发缓存"
+    return 0
+}
+
+# Linux: 应用残留与旧配置（保守：只提示+确认已知安全缓存目录）
+cleanup_linux_app_residue() {
+    echo -e "\n${YELLOW}正在扫描 Linux 应用残留/缓存...${NC}"
+    local found=0
+
+    # JetBrains 旧版本缓存/日志（保留当前配置，清理 system/log/caches）
+    if [[ -d "$HOME/.cache/JetBrains" ]]; then
+        local sz; sz=$(get_dir_size "$HOME/.cache/JetBrains")
+        if [[ "$sz" != "0KB" && "$sz" != "N/A" ]]; then
+            echo -e "  - JetBrains 缓存: ${YELLOW}$sz${NC} ($HOME/.cache/JetBrains)"
+            if confirm_internal "清理 JetBrains 缓存"; then
+                rm -rf "${HOME}/.cache/JetBrains/"* 2>/dev/null && echo -e "  ${GREEN}✓${NC} 已清理 JetBrains 缓存"
+                found=1
+            fi
+        fi
+    fi
+    # JetBrains 系统索引/缓存（~/.local/share/JetBrains/*/system）
+    local jb_sys_kb=0
+    while IFS= read -r -d '' d; do
+        local k; k=$(du -sk "$d" 2>/dev/null | cut -f1)
+        [[ "$k" =~ ^[0-9]+$ ]] && jb_sys_kb=$((jb_sys_kb + k))
+    done < <(find "$HOME/.local/share/JetBrains" -maxdepth 2 -type d -name "system" -print0 2>/dev/null)
+    if [[ $jb_sys_kb -gt 102400 ]]; then
+        echo -e "  - JetBrains IDE system 缓存/索引: ${YELLOW}$(format_size_kb "$jb_sys_kb")${NC} (可重建，但下次打开项目会重建索引)"
+        if [[ $BATCH_MODE -eq 0 ]]; then
+            if confirm_action "清理 JetBrains system 缓存 (会触发重建索引)" "$(format_size_kb "$jb_sys_kb")"; then
+                find "$HOME/.local/share/JetBrains" -maxdepth 2 -type d -name "system" -exec rm -rf {} + 2>/dev/null
+                echo -e "  ${GREEN}✓${NC} 已清理 JetBrains system 缓存"
+                found=1
+            fi
+        else
+            echo -e "  ${YELLOW}-${NC} 非交互模式跳过 JetBrains system 缓存（影响索引）"
+        fi
+    fi
+
+    # Wine/Deepin-Wine 缓存
+    for wdir in "$HOME/.deepinwine" "$HOME/.cache/wine" "$HOME/.wine/drive_c/users/$USER/Temp"; do
+        [[ -d "$wdir" ]] || continue
+        local wsz; wsz=$(get_dir_size "$wdir")
+        [[ "$wsz" == "0KB" || "$wsz" == "N/A" ]] && continue
+        echo -e "  - Wine 目录: ${YELLOW}$wsz${NC} $wdir (可能含应用数据，请谨慎)"
+        if [[ $BATCH_MODE -eq 0 ]]; then
+            if confirm_action "清理 $wdir (仅清理缓存/临时内容)" "$wsz"; then
+                # 只清理明显的缓存/临时子目录
+                find "$wdir" -type d \( -name "Cache" -o -name "cache" -o -name "Temp" -o -name "tmp" \) -exec rm -rf {} + 2>/dev/null
+                echo -e "  ${GREEN}✓${NC} 已清理 $wdir 中的缓存/临时目录"
+                found=1
+            fi
+        fi
+    done
+
+    # 旧的下载残留安装包（保守：只列出，不自动删）
+    local -a pkg_files=()
+    while IFS= read -r -d '' f; do pkg_files+=("$f"); done < <(find "$HOME/Downloads" -maxdepth 1 -type f \( -name "*.deb" -o -name "*.rpm" -o -name "*.AppImage" -o -name "*.tar.gz" -o -name "*.zip" \) -mtime +30 -print0 2>/dev/null)
+    if [[ ${#pkg_files[@]} -gt 0 ]]; then
+        local pkg_kb=0
+        for f in "${pkg_files[@]}"; do
+            local k; k=$(du -k "$f" 2>/dev/null | cut -f1); [[ "$k" =~ ^[0-9]+$ ]] && pkg_kb=$((pkg_kb + k))
+        done
+        echo -e "  - 下载目录中 ${YELLOW}${#pkg_files[@]}${NC} 个超过 30 天的安装包/压缩包: ${YELLOW}$(format_size_kb "$pkg_kb")${NC}"
+        echo -e "    ${YELLOW}提示:${NC} 可通过菜单 3(清理下载文件夹) 或手动清理"
+        found=1
+    fi
+
+    [[ $found -eq 0 ]] && echo -e "  ${YELLOW}-${NC} 未发现明显的可安全清理的应用残留"
+    return 0
+}
+
+# Linux: Snap/Flatpak 残留
+cleanup_snap_flatpak_residue() {
+    echo -e "\n${YELLOW}正在清理 Snap/Flatpak 残留...${NC}"
+    local did=0
+
+    if command -v snap &> /dev/null; then
+        echo -e "  - 检测到 Snap"
+        # 禁用旧版本保留
+        local snap_cache="/var/lib/snapd/cache"
+        [[ -d /opt/var/lib/snapd/cache ]] && snap_cache="/opt/var/lib/snapd/cache"
+        if [[ -d "$snap_cache" ]]; then
+            local ssize; ssize=$(du -sh "$snap_cache" 2>/dev/null | awk '{print $1}')
+            echo -e "  - Snap cache: ${YELLOW}${ssize:-0}${NC}"
+        fi
+        if confirm_internal "清理 Snap 旧修订版本并精简缓存"; then
+            ensure_sudo "snap cleanup" && {
+                # 保留 2 个修订
+                sudo snap set system refresh.retain=2 >/dev/null 2>&1 || true
+                # 删除 disabled revisions
+                local disabled
+                disabled=$(snap list --all 2>/dev/null | awk '/disabled/{print $1, $3}')
+                if [[ -n "$disabled" ]]; then
+                    while read -r name rev; do
+                        [[ -z "$name" || -z "$rev" ]] && continue
+                        sudo snap remove "$name" --revision="$rev" >/dev/null 2>&1 && echo -e "    已移除 $name rev $rev"
+                    done <<< "$disabled"
+                fi
+                # 清理 snapd cache
+                for sc in /var/lib/snapd/cache /opt/var/lib/snapd/cache; do
+                    [[ -d "$sc" ]] && sudo rm -rf "${sc:?}/"* 2>/dev/null
+                done
+                echo -e "  ${GREEN}✓${NC} 已清理 Snap 残留"
+                did=1
+            }
+        fi
+    fi
+
+    if command -v flatpak &> /dev/null; then
+        echo -e "  - 检测到 Flatpak"
+        local fsize; fsize=$(du -sh "$HOME/.local/share/flatpak" 2>/dev/null | awk '{print $1}')
+        [[ -n "$fsize" ]] && echo -e "  - Flatpak 用户数据: ${YELLOW}$fsize${NC}"
+        if confirm_internal "清理 Flatpak 未使用的运行时/应用"; then
+            flatpak uninstall --unused -y >/dev/null 2>&1 && echo -e "  ${GREEN}✓${NC} 已清理 Flatpak 未使用运行时"
+            # 清理 flatpak 缓存
+            rm -rf "$HOME/.cache/flatpak"/* 2>/dev/null || true
+            did=1
+        fi
+    fi
+
+    [[ $did -eq 0 ]] && echo -e "  ${YELLOW}-${NC} 未检测到 Snap/Flatpak 或已跳过"
+    return 0
+}
+
+# 清理 PNPM 缓存
+cleanup_pnpm() {
+    if ! command -v pnpm &> /dev/null; then
+        echo -e "  - 未检测到 PNPM，跳过"
+        return 0
+    fi
+    echo -e "  - ${GREEN}检测到 PNPM${NC}，准备清理 Store..."
+
+    # 批量模式下跳过确认
+    if [[ $BATCH_MODE -eq 0 ]]; then
+        read -r -p "  - 确认清理 PNPM 无效包 (store prune)? [y/N] " response
+        if [[ ! "$response" =~ ^[Yy]$ ]]; then
+            echo -e "  ${YELLOW}-${NC} 已跳过 PNPM 缓存清理"
+            return
+        fi
+    fi
+
+    # pnpm 常由 corepack 代理；离线/网络受限时 corepack 会直接抛 Node 堆栈。
+    # 这里把输出重定向到临时文件，失败时只给简洁提示，避免刷屏。
+    local out rc
+    out=$(mktemp 2>/dev/null || echo "/tmp/pnpm_prune.$$")
+    run_with_timeout 30 env COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm store prune >"$out" 2>&1
+    rc=$?
+    if [[ $rc -eq 0 ]]; then
+        echo -e "  ${GREEN}✓${NC} 已清理 PNPM 孤儿包"
+    elif [[ $rc -eq 124 ]]; then
+        echo -e "  ${YELLOW}⚠${NC} PNPM store prune 超时（30s），已跳过"
+        echo -e "     可手动执行: pnpm store prune"
+    elif grep -qiE 'corepack|registry\.npmjs|fetch failed|ECONN|ENOTFOUND|ETIMEDOUT|ConnectTimeout' "$out" 2>/dev/null; then
+        echo -e "  ${YELLOW}⚠${NC} pnpm 由 corepack 代理且无法访问网络，已跳过"
+        echo -e "     可安装独立 pnpm 或联网后手动执行: pnpm store prune"
+    else
+        echo -e "  ${RED}✗${NC} 清理 PNPM 时出现错误 (exit=$rc)"
+        tail -n 1 "$out" 2>/dev/null | sed 's/^/     /'
+    fi
+    rm -f "$out"
+}
+
+# 清理 Docker 缓存
+# 安全边界: 清单整体确认/批量模式只做保守 prune (不动卷和所有未使用镜像);
+# 带 -a --volumes 或清空虚拟机数据属于高风险, 必须单独确认。
+cleanup_docker() {
+    if ! command -v docker &> /dev/null; then
+        echo -e "  - 未检测到 Docker，跳过"
+        return 0
+    fi
+
+    if docker info > /dev/null 2>&1; then
+        echo -e "  - Docker 系统信息:"
+        docker system df 2>/dev/null || true
+        if [[ "${CLEANUP_CONFIRMED:-0}" == "1" || $BATCH_MODE -eq 1 ]]; then
+            echo -e "  ${BLUE}批量模式使用保守清理: 保留卷与未使用镜像${NC}"
+            if run_with_timeout 120 docker system prune --force 2>&1; then
+                echo -e "  ${GREEN}✓${NC} 已清理 Docker 悬空镜像/停止容器/网络/构建缓存"
+            else
+                local rc=$?
+                if [[ $rc -eq 124 ]]; then
+                    echo -e "  ${YELLOW}⚠${NC} Docker prune 超时（120s），已跳过"
+                else
+                    echo -e "  ${RED}✗${NC} Docker 保守清理失败 (exit=$rc)"
+                fi
+            fi
+        elif confirm_action_always "彻底清理 Docker 镜像/容器/卷 (prune -a --volumes, 会删除未使用卷数据)"; then
+            if run_with_timeout 120 docker system prune -a --volumes --force 2>&1; then
+                echo -e "  ${GREEN}✓${NC} 已彻底清理 Docker 缓存"
+            else
+                local rc=$?
+                if [[ $rc -eq 124 ]]; then
+                    echo -e "  ${YELLOW}⚠${NC} Docker prune 超时（120s），已跳过"
+                    echo -e "     可手动执行: docker system prune -a --volumes --force"
+                else
+                    echo -e "  ${RED}✗${NC} 清理 Docker 缓存时出现错误 (exit=$rc)"
+                fi
+            fi
+        else
+            echo -e "  ${YELLOW}-${NC} 已跳过 Docker 高风险清理"
+        fi
+    else
+        echo -e "  ${YELLOW}!${NC} Docker 服务未运行，无法执行常规瘦身清理(prune)。"
+        if [[ $BATCH_MODE -eq 0 && "${CLEANUP_CONFIRMED:-0}" != "1" ]]; then
+            if confirm_action_always "彻底删除所有 Docker 虚拟机数据 (将清空所有镜像和容器!)"; then
+                echo -e "  - 正在清空 Docker 虚拟机数据..."
+                rm -rf "$HOME/Library/Containers/com.docker.docker/Data/vms"/* 2>/dev/null
+                rm -rf "$HOME/.docker/machine"/* 2>/dev/null
+                echo -e "  ${GREEN}✓${NC} 已彻底清空 Docker 数据"
+            else
+                echo -e "  ${YELLOW}-${NC} 已跳过 Docker 清理"
+            fi
+        else
+            echo -e "  ${YELLOW}-${NC} Docker 未运行且处于非交互/整体确认模式，已跳过高风险清理"
+        fi
+    fi
+}
+
+# ===== 业务函数：配置解析、扫描与规则执行 =====
 # 允许的动作白名单：任何不在其中的 action 都会被拒绝，避免配置写错导致误删
 cfg_action_allowed() {
     case "$1" in
@@ -3138,8 +2727,10 @@ cfg_menu_row() {
 
 # 按 id 加载规则字段到全局变量 R_*
 cfg_rule_load() {
+    local -a CFG_FIELDS=()
     local want="$1" line
     for line in "${CFG_RULE_ROWS[@]}"; do
+        [[ "$line" == $'R\t'"$want"$'\t'* ]] || continue
         cfg_split_tsv "$line"
         R_ID="${CFG_FIELDS[1]}"
         R_NAME="${CFG_FIELDS[2]}"
@@ -3159,7 +2750,20 @@ cfg_rule_load() {
         R_PATTERN="${CFG_FIELDS[16]}"
         R_MATCH_TYPE="${CFG_FIELDS[17]:-dir}"
         R_ROOTS="${CFG_FIELDS[18]}"
-        [[ "$R_ID" == "$want" ]] && return 0
+        # 路径只解析一次。扫描、提权判断与执行都使用相同的根目录。
+        R_ROOT_LIST=()
+        if [[ -z "$R_ROOTS" ]]; then
+            R_ROOT_LIST=("$R_PATH")
+        else
+            local root
+            local -a roots=()
+            IFS=',' read -r -a roots <<< "$R_ROOTS"
+            for root in "${roots[@]}"; do
+                [[ -n "$root" ]] && R_ROOT_LIST+=("$root")
+            done
+            [[ ${#R_ROOT_LIST[@]} -gt 0 ]] || return 1
+        fi
+        return 0
     done
     return 1
 }
@@ -3237,139 +2841,122 @@ cfg_file_match() {
 
 # 收集规则命中的文件（NUL 分隔输出）
 cfg_rule_match_files() {
-    local id="$1" f base prefix suffix age file_row depth
-    # 外层已经选定当前根目录，不能在此重新加载规则覆盖它。
-    local path
-    path=$(cfg_expand_path "$R_PATH")
-    [[ -d "$path" ]] || return 0
-    depth="${R_DEPTH:-1}"
+    local id="$1" path="$2" row f age i count=0 common_age="" depth="${R_DEPTH:-1}"
+    local -a prefixes=() suffixes=() ages=() filters=() CFG_FIELDS=()
+    # 保留 TSV 的空列，环境变量覆盖只需在遍历文件前读取一次。
+    while IFS= read -r row; do
+        [[ -n "$row" ]] || continue
+        cfg_split_tsv "$row"
+        age=$(cfg_rule_age "${CFG_FIELDS[5]}" "${CFG_FIELDS[6]}")
+        [[ "$age" =~ ^[0-9]+$ ]] || continue
+        prefixes[count]="${CFG_FIELDS[2]}"
+        suffixes[count]="${CFG_FIELDS[3]}"
+        ages[count]="$age"
+        if (( count == 0 )); then
+            common_age=$age
+        elif [[ "$age" != "$common_age" ]]; then
+            common_age=""
+        fi
+        count=$((count + 1))
+    done <<< "$(cfg_rule_files "$id")"
+    (( count > 0 )) || return 0
     [[ "$depth" =~ ^[0-9]+$ ]] || depth=1
-    while IFS= read -r -d '' f; do
-        base=$(basename "$f")
-        local matched=0
-        while IFS= read -r file_row; do
-            [[ -n "$file_row" ]] || continue
-            cfg_split_tsv "$file_row"
-            prefix=${CFG_FIELDS[2]}
-            suffix=${CFG_FIELDS[3]}
-            age=$(cfg_rule_age "${CFG_FIELDS[5]}" "${CFG_FIELDS[6]}")
-            [[ "$age" =~ ^[0-9]+$ ]] || continue
-            if cfg_file_match "$base" "$prefix" "$suffix"; then
-                if [[ "$age" -gt 0 ]]; then
-                    find "$f" -maxdepth 0 -mtime +"$age" -print -quit 2>/dev/null | grep -q . || continue
-                fi
-                matched=1
-                break
-            fi
-        done <<< "$(cfg_rule_files "$id")"
-        [[ $matched -eq 1 ]] && printf '%s\0' "$f"
-    done < <(find "$path" -maxdepth "$depth" -type f -print0 2>/dev/null)
-}
 
-# 规则体积估算（KB）
-# find_pattern 的匹配结果：在规则根目录下按 -path 通配匹配
-# -mindepth 1 保证不会命中根目录自身，pattern 已在配置校验阶段拒绝 / 开头与 ..
-cfg_rule_find_targets() {
-    local root pattern mtype
-    root=$(cfg_expand_path "$R_PATH")
-    pattern="$R_PATTERN"
-    case "${R_MATCH_TYPE:-dir}" in
-        file) mtype="f" ;;
-        *) mtype="d" ;;
-    esac
-    [[ -d "$root" && -n "$pattern" ]] || return 0
-    find "$root" -mindepth 1 -path "$root/$pattern" -type "$mtype" -print0 2>/dev/null
-}
-
-# 规则入口：rules 只需填写一个路径时走单根分支；
-# 配置了 roots 数组时依次把 R_PATH 指向每个根目录再复用同一套 action 实现
-cfg_rule_size_kb() {
-    local id="$1" kb total=0 saved
-    cfg_rule_load "$id" || { printf '0\n'; return 0; }
-    if [[ -z "$R_ROOTS" ]]; then
-        cfg_rule_size_kb_one "$id"
-        return 0
+    # 同一保留期直接交给 find，避免为每个文件再启动一次进程。
+    if [[ -n "$common_age" ]] && (( 10#$common_age > 0 )); then
+        filters=(-mtime "+$common_age")
     fi
-    saved="$R_PATH"
-    local root
-    local -a roots=()
-    IFS=',' read -r -a roots <<< "$R_ROOTS"
-    for root in "${roots[@]}"; do
-        [[ -n "$root" ]] || continue
-        R_PATH="$root"
+    while IFS= read -r -d '' f; do
+        for ((i=0; i<count; i++)); do
+            cfg_file_match "${f##*/}" "${prefixes[i]}" "${suffixes[i]}" || continue
+            age=${ages[i]}
+            if [[ -z "$common_age" ]] && (( 10#$age > 0 )); then
+                # 不同保留期不能共用同一个 -mtime，逐条检查，命中一次即停止。
+                [[ -n "$(find "$f" -maxdepth 0 -mtime "+$age" -print 2>/dev/null)" ]] || continue
+            fi
+            printf '%s\0' "$f"
+            break
+        done
+    done < <(find "$path" -maxdepth "$depth" -type f "${filters[@]}" -print0 2>/dev/null)
+}
+
+# 只枚举命中目标，不执行删除。路径用 NUL 分隔，允许空格、制表符和换行。
+cfg_rule_targets() {
+    local id="$1" path="$2"
+    cfg_target_safe "$path" || return 1
+    [[ -d "$path" ]] || return 0
+    case "$R_ACTION" in
+        match_files) cfg_rule_match_files "$id" "$path" ;;
+        find_pattern)
+            local pattern="$R_PATTERN" mtype
+            [[ -n "$pattern" ]] || return 1
+            case "${R_MATCH_TYPE:-dir}" in
+                file) mtype="f" ;;
+                *) mtype="d" ;;
+            esac
+            find "$path" -mindepth 1 -path "$path/$pattern" -type "$mtype" -print0 2>/dev/null
+            ;;
+        purge_named_children)
+            local d name parent depth="${R_DEPTH:-1}"
+            [[ "$depth" =~ ^[1-9][0-9]*$ ]] || return 1
+            while IFS= read -r -d '' d; do
+                name=${d##*/}
+                [[ ",$R_CHILDREN," == *",$name,"* ]] || continue
+                if [[ -n "$R_PARENT_ALLOW" ]]; then
+                    parent=${d%/*}
+                    [[ ",$R_PARENT_ALLOW," == *",${parent##*/},"* ]] || continue
+                fi
+                printf '%s\0' "$d"
+            done < <(find "$path" -mindepth "$depth" -maxdepth "$depth" -type d -print0 2>/dev/null)
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+# 累加同一规则各根目录的估算值（KB）。
+cfg_rule_size_kb() {
+    local id="$1" kb total=0
+    cfg_rule_load "$id" || { printf '0\n'; return 0; }
+    # Bash 的局部变量对被调函数可见，函数返回即自动恢复原始 R_PATH。
+    local R_PATH
+    for R_PATH in "${R_ROOT_LIST[@]}"; do
         kb=$(cfg_rule_size_kb_one "$id")
         [[ "$kb" =~ ^[0-9]+$ ]] && total=$((total + kb))
     done
-    R_PATH="$saved"
     printf '%s\n' "$total"
+}
+
+# 清空整个目录时，体积估算只统计子项，删除自身时才计入根目录。
+cfg_rule_size_targets() {
+    local id="$1" path="$2"
+    case "$R_ACTION" in
+        purge_children)
+            [[ -d "$path" ]] || return 0
+            find "$path" -mindepth 1 -maxdepth 1 -print0 2>/dev/null ;;
+        run_command)
+            [[ "$R_SIZE_COMMAND" == 'du -sk ~/'* ]] || return 0
+            path=$(cfg_expand_path "${R_SIZE_COMMAND#du -sk }")
+            cfg_target_safe "$path" || return 0
+            [[ -e "$path" ]] && printf '%s\0' "$path" ;;
+        delete_self)
+            [[ -e "$path" ]] && printf '%s\0' "$path" ;;
+        *) cfg_rule_targets "$id" "$path" ;;
+    esac
 }
 
 # 单根目录估算：依赖调用方已 cfg_rule_load（roots 规则由 cfg_rule_size_kb 逐个根目录调用）
 cfg_rule_size_kb_one() {
-    local id="$1" kb=0 d f sz
-    local path
+    local id="$1" path target kb=0 sz
     path=$(cfg_expand_path "$R_PATH")
     if [[ "$R_ACTION" != run_command ]] && ! cfg_target_safe "$path"; then
         printf '0\n'
         return 0
     fi
-    case "$R_ACTION" in
-        match_files)
-            while IFS= read -r -d '' f; do
-                sz=$(du -sk "$f" 2>/dev/null | cut -f1)
-                [[ "$sz" =~ ^[0-9]+$ ]] && kb=$((kb + sz))
-            done < <(cfg_rule_match_files "$id")
-            ;;
-        delete_self)
-            [[ -e "$path" ]] && { sz=$(du -sk "$path" 2>/dev/null | cut -f1); [[ "$sz" =~ ^[0-9]+$ ]] && kb=$sz; }
-            ;;
-        purge_children)
-            if [[ -d "$path" ]]; then
-                while IFS= read -r -d '' d; do
-                    sz=$(du -sk "$d" 2>/dev/null | cut -f1)
-                    [[ "$sz" =~ ^[0-9]+$ ]] && kb=$((kb + sz))
-                done < <(find "$path" -mindepth 1 -maxdepth 1 -print0 2>/dev/null)
-            fi
-            ;;
-        purge_named_children)
-            local depth="${R_DEPTH:-1}" name parent
-            [[ "$depth" =~ ^[0-9]+$ ]] || depth=1
-            [[ -d "$path" ]] && while IFS= read -r -d '' d; do
-                name=$(basename "$d")
-                case ",${R_CHILDREN}," in
-                    *",$name,"*) ;;
-                    *) continue ;;
-                esac
-                if [[ -n "$R_PARENT_ALLOW" ]]; then
-                    parent=$(basename "$(dirname "$d")")
-                    case ",${R_PARENT_ALLOW}," in
-                        *",$parent,"*) ;;
-                        *) continue ;;
-                    esac
-                fi
-                sz=$(du -sk "$d" 2>/dev/null | cut -f1)
-                [[ "$sz" =~ ^[0-9]+$ ]] && kb=$((kb + sz))
-            done < <(find "$path" -mindepth "$depth" -maxdepth "$depth" -type d -print0 2>/dev/null)
-            ;;
-        run_command)
-            if [[ -n "$R_SIZE_COMMAND" ]]; then
-                local out
-                # 只读取 du 的第一列；路径中的数字不是容量，扫描时不执行 shell 命令。
-                [[ "$R_SIZE_COMMAND" == 'du -sk ~/'* ]] || { printf '0\n'; return 0; }
-                local size_path
-                size_path=$(cfg_expand_path "${R_SIZE_COMMAND#du -sk }")
-                cfg_target_safe "$size_path" || { printf '0\n'; return 0; }
-                out=$(du -sk "$size_path" 2>/dev/null | cut -f1)
-                [[ "$out" =~ ^[0-9]+$ ]] && kb=$out
-            fi
-            ;;
-        find_pattern)
-            [[ -n "$R_PATTERN" && -d "$path" ]] && while IFS= read -r -d '' d; do
-                sz=$(du -sk "$d" 2>/dev/null | cut -f1)
-                [[ "$sz" =~ ^[0-9]+$ ]] && kb=$((kb + sz))
-            done < <(cfg_rule_find_targets)
-            ;;
-    esac
+    while IFS= read -r -d '' target; do
+        sz=$(du -sk "$target" 2>/dev/null) || continue
+        sz=${sz%%$'\t'*}
+        [[ "$sz" =~ ^[0-9]+$ ]] && kb=$((kb + sz))
+    done < <(cfg_rule_size_targets "$id" "$path")
     printf '%s\n' "$kb"
 }
 
@@ -3382,7 +2969,7 @@ cfg_menu_size_kb() {
         [[ "$r" =~ ^[0-9]+$ ]] && kb=$((kb + r))
     done <<< "$(cfg_menu_rule_ids "$num")"
     # 补充体积钩子：钩子实现的可清项（如 Chrome 临时签名副本）也要计入预估
-    hooks=$(cfg_menu_size_hooks "$num")
+    hooks=$(cfg_menu_hooks "$num" "${CFG_MENU_SIZEHOOK_ROWS[@]}")
     if [[ -n "$hooks" ]]; then
         local -a hlist=()
         IFS=',' read -r -a hlist <<< "$hooks"
@@ -3397,16 +2984,9 @@ cfg_menu_size_kb() {
 
 # 规则是否需要管理员权限：required 恒真；auto 探测可写性；never 恒假
 cfg_rule_needs_sudo() {
-    local id="$1" root
-    cfg_rule_load "$id" || return 1
-    if [[ -z "$R_ROOTS" ]]; then
-        cfg_root_needs_sudo "$R_PATH"
-        return $?
-    fi
-    local -a roots=()
-    IFS=',' read -r -a roots <<< "$R_ROOTS"
-    for root in "${roots[@]}"; do
-        [[ -n "$root" ]] || continue
+    local root
+    cfg_rule_load "$1" || return 1
+    for root in "${R_ROOT_LIST[@]}"; do
         cfg_root_needs_sudo "$root" && return 0
     done
     return 1
@@ -3467,22 +3047,41 @@ cfg_bulk_remove() {
     fi
 }
 
-# 执行单条规则
-# 规则入口（apply）：roots 规则逐个根目录执行
+# 每个根目录独立执行，一个失败不影响其他根目录，最终汇总失败状态。
 cfg_rule_apply() {
-    local id="$1"
+    local id="$1" rc=0
     cfg_rule_load "$id" || return 1
-    [[ -n "$R_ROOTS" ]] || { cfg_rule_apply_one "$id"; return $?; }
-    local rc=0 saved="$R_PATH" root
-    local -a roots=()
-    IFS=',' read -r -a roots <<< "$R_ROOTS"
-    for root in "${roots[@]}"; do
-        [[ -n "$root" ]] || continue
-        R_PATH="$root"
+    local R_PATH
+    for R_PATH in "${R_ROOT_LIST[@]}"; do
         cfg_rule_apply_one "$id" || rc=1
     done
-    R_PATH="$saved"
-    return $rc
+    return "$rc"
+}
+
+# 清空选定目录的子项，绝不删除目标目录本身。
+cfg_clear_children() {
+    local path="$1" reason rc
+    cfg_target_safe "$path" || {
+        printf '  - 已拒绝不安全路径或符号链接。\n' >&2
+        return 1
+    }
+    [[ -d "$path" ]] || return 0
+    local -a cmd=(find)
+    if [[ "$2" == 1 ]]; then cmd=(sudo -n find); fi
+    # 限制诊断输出，不把文件清单写进日志。pipefail 保留 find 的失败状态。
+    reason=$(LC_ALL=C "${cmd[@]}" "$path" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>&1 | LC_ALL=C sed -n '1p')
+    rc=$?
+    (( rc != 0 )) || return 0
+    case "$reason" in
+        *"a password is required"*|*"authentication is required"*) reason="管理员授权未生效或已过期" ;;
+        *"Operation not permitted"*) reason="系统拒绝操作，目录可能受保护" ;;
+        *"Permission denied"*) reason="当前权限不足" ;;
+        *"Read-only file system"*) reason="目标文件系统为只读" ;;
+        *"Resource busy"*|*"Device or resource busy"*) reason="文件或目录正在使用" ;;
+        *) reason="目录遍历或删除失败（退出码 $rc）" ;;
+    esac
+    printf '  - 失败原因：%s\n' "$reason" >&2
+    return "$rc"
 }
 
 # 单根目录执行：依赖调用方已 cfg_rule_load
@@ -3519,6 +3118,35 @@ cfg_rule_apply_one() {
     fi
     printf '  - 可清理大小: %s%s%s\n' "${YELLOW}" "$(format_size_kb "$kb")" "${NC}"
 
+    # 预演在确认与权限探测前返回，仅输出命中目标。
+    if is_preview_mode; then
+        local shown=0
+        case "$R_ACTION" in
+            match_files|find_pattern|purge_named_children)
+                local _f verb="删除"
+                [[ "$R_ACTION" == purge_named_children ]] && verb="清空目录内容："
+                while IFS= read -r -d '' _f; do
+                    printf '  %s[DRY-RUN]%s %s %s\n' "${YELLOW}" "${NC}" "$verb" "${_f/#$HOME/~}"
+                    shown=$((shown + 1))
+                done < <(cfg_rule_targets "$id" "$path")
+                ;;
+            delete_self)
+                printf '  %s[DRY-RUN]%s 删除 %s\n' "${YELLOW}" "${NC}" "${path/#$HOME/~}"
+                shown=1
+                ;;
+            purge_children)
+                printf '  %s[DRY-RUN]%s 清空 %s 下全部内容\n' "${YELLOW}" "${NC}" "${path/#$HOME/~}"
+                shown=1
+                ;;
+            run_command)
+                printf '  %s[DRY-RUN]%s 执行命令: %s\n' "${YELLOW}" "${NC}" "$R_COMMAND"
+                shown=1
+                ;;
+        esac
+        [[ $shown -eq 0 ]] && printf '  %s-%s 无命中目标\n' "${YELLOW}" "${NC}"
+        return 0
+    fi
+
     # 规则级确认：批量模式或整体确认后不再逐条询问
     if [[ "$R_CONFIRM" == "true" && $BATCH_MODE -eq 0 && "${CLEANUP_CONFIRMED:-0}" != "1" ]]; then
         if ! confirm_action "清理 ${R_NAME}" "$(format_size_kb "$kb")"; then
@@ -3529,46 +3157,10 @@ cfg_rule_apply_one() {
 
     cfg_root_needs_sudo "$R_PATH" && use_sudo=1
 
-    # 预演：只打印将被删除的目标，不执行删除
-    if [[ "${DRY_RUN:-0}" == "true" || "${DRY_RUN:-0}" == "1" || "${DISK_CLEAN_SCAN_ONLY:-0}" == "1" ]]; then
-        local shown=0
-        case "$R_ACTION" in
-            match_files)
-                while IFS= read -r -d '' _f; do
-                    printf '  %s[DRY-RUN]%s 删除 %s\n' "${YELLOW}" "${NC}" "${_f/#$HOME/~}"
-                    shown=$((shown + 1))
-                done < <(cfg_rule_match_files "$id")
-                ;;
-            delete_self)
-                printf '  %s[DRY-RUN]%s 删除 %s\n' "${YELLOW}" "${NC}" "${path/#$HOME/~}"
-                shown=1
-                ;;
-            purge_children)
-                printf '  %s[DRY-RUN]%s 清空 %s 下全部内容\n' "${YELLOW}" "${NC}" "${path/#$HOME/~}"
-                shown=1
-                ;;
-            purge_named_children)
-                printf '  %s[DRY-RUN]%s 清空 %s 下匹配子目录的内容\n' "${YELLOW}" "${NC}" "${path/#$HOME/~}"
-                shown=1
-                ;;
-            run_command)
-                printf '  %s[DRY-RUN]%s 执行命令: %s\n' "${YELLOW}" "${NC}" "$R_COMMAND"
-                shown=1
-                ;;
-            find_pattern)
-                while IFS= read -r -d '' _f; do
-                    printf '  %s[DRY-RUN]%s 删除 %s\n' "${YELLOW}" "${NC}" "${_f/#$HOME/~}"
-                    shown=$((shown + 1))
-                done < <(cfg_rule_find_targets)
-                ;;
-        esac
-        [[ $shown -eq 0 ]] && printf '  %s-%s 无命中目标\n' "${YELLOW}" "${NC}"
-        return 0
-    fi
 
     case "$R_ACTION" in
         match_files)
-            cfg_rule_match_files "$id" | cfg_bulk_remove "$use_sudo" || rc=1
+            cfg_rule_targets "$id" "$path" | cfg_bulk_remove "$use_sudo" || rc=1
             ;;
         delete_self)
             if [[ -e "$path" ]]; then
@@ -3580,44 +3172,13 @@ cfg_rule_apply_one() {
             fi
             ;;
         purge_children)
-            if [[ -d "$path" ]]; then
-                if [[ "$use_sudo" == "1" ]]; then
-                    sudo -n find "$path" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null || rc=1
-                else
-                    find "$path" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null || rc=1
-                fi
-            fi
+            cfg_clear_children "$path" "$use_sudo" || rc=1
             ;;
         purge_named_children)
-            local depth="${R_DEPTH:-1}" d name parent
-            [[ "$depth" =~ ^[0-9]+$ ]] || depth=1
-            local -a targets=()
-            if [[ -d "$path" ]]; then
-                while IFS= read -r -d '' d; do
-                    name=$(basename "$d")
-                    case ",${R_CHILDREN}," in
-                        *",$name,"*) ;;
-                        *) continue ;;
-                    esac
-                    if [[ -n "$R_PARENT_ALLOW" ]]; then
-                        parent=$(basename "$(dirname "$d")")
-                        case ",${R_PARENT_ALLOW}," in
-                            *",$parent,"*) ;;
-                            *) continue ;;
-                        esac
-                    fi
-                    targets+=("$d")
-                done < <(find "$path" -mindepth "$depth" -maxdepth "$depth" -type d -print0 2>/dev/null)
-            fi
-            # 清空匹配子目录的内容但保留子目录本身（部分应用要求目录存在）
-            local t
-            for t in "${targets[@]}"; do
-                if [[ "$use_sudo" == "1" ]]; then
-                    sudo -n find "$t" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null || rc=1
-                else
-                    find "$t" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null || rc=1
-                fi
-            done
+            local target
+            while IFS= read -r -d '' target; do
+                cfg_clear_children "$target" "$use_sudo" || rc=1
+            done < <(cfg_rule_targets "$id" "$path")
             ;;
         find_pattern)
             local ft
@@ -3629,7 +3190,7 @@ cfg_rule_apply_one() {
                 else
                     rm -rf -- "$ft" 2>/dev/null || rc=1
                 fi
-            done < <(cfg_rule_find_targets)
+            done < <(cfg_rule_targets "$id" "$path")
             ;;
         run_command)
             if [[ -z "$R_COMMAND" ]]; then
@@ -3683,11 +3244,11 @@ cfg_menu_apply() {
         cfg_rule_apply "$id" || failed=$((failed + 1))
     done <<< "$(cfg_menu_rule_ids "$num")"
     # 需要多步编排/智能判断的部分以钩子形式保留在代码中，执行完配置规则后调用
-    hooks=$(cfg_menu_hooks "$num")
+    hooks=$(cfg_menu_hooks "$num" "${CFG_MENU_HOOK_ROWS[@]}")
     if [[ -n "$hooks" ]]; then
         IFS=',' read -r -a hook_list <<< "$hooks"
         for hook in "${hook_list[@]}"; do
-            if [[ "${DRY_RUN:-0}" == "1" || "${DRY_RUN:-0}" == true || "${DISK_CLEAN_SCAN_ONLY:-0}" == 1 ]]; then
+            if is_preview_mode; then
                 printf '  %s[DRY-RUN]%s 跳过补充钩子: %s\n' "${YELLOW}" "${NC}" "$hook"
             else
                 cfg_hook_run "$hook" || failed=$((failed+1))
@@ -3702,23 +3263,11 @@ cfg_menu_apply() {
     return 1
 }
 
-# 将配置菜单追加到 MENU_ITEMS（保持"退出"始终在最后）
-# 读取某配置菜单绑定的补充钩子（逗号分隔）
+# 按菜单编号查询传入的清理或估算钩子（逗号分隔）。
 cfg_menu_hooks() {
     local num="$1" line n h
-    [[ ${#CFG_MENU_HOOK_ROWS[@]} -eq 0 ]] && return 0
-    for line in "${CFG_MENU_HOOK_ROWS[@]}"; do
-        IFS=$'\t' read -r n h <<< "$line"
-        [[ "$n" == "$num" ]] && { printf '%s' "$h"; return 0; }
-    done
-    return 0
-}
-
-# 读取某配置菜单绑定的体积估算钩子（逗号分隔）
-cfg_menu_size_hooks() {
-    local num="$1" line n h
-    [[ ${#CFG_MENU_SIZEHOOK_ROWS[@]} -eq 0 ]] && return 0
-    for line in "${CFG_MENU_SIZEHOOK_ROWS[@]}"; do
+    shift
+    for line in "$@"; do
         IFS=$'\t' read -r n h <<< "$line"
         [[ "$n" == "$num" ]] && { printf '%s' "$h"; return 0; }
     done
@@ -3776,9 +3325,8 @@ cfg_hook_run() {
 
 config_append_menus() {
     config_load || return 1
-    local os_lc line num title cat default platforms refs hooks func sys_field
+    local line num title cat default platforms refs hooks func sys_field
     local -a keep_items=() new_items=() tail_items=() item
-    os_lc=$(printf '%s' "$OS_TYPE" | tr '[:upper:]' '[:lower:]')
     for line in "${CFG_MENU_ROWS[@]}"; do
         cfg_split_tsv "$line"
         num="${CFG_FIELDS[1]}"
@@ -3792,8 +3340,8 @@ config_append_menus() {
         local shooks="${CFG_FIELDS[9]}"
         if [[ ",$platforms," == *",both,"* ]]; then
             sys_field="both"
-        elif [[ ",$platforms," == *",$os_lc,"* ]]; then
-            sys_field="$os_lc"
+        elif [[ ",$platforms," == *",$OS_PLATFORM,"* ]]; then
+            sys_field="$OS_PLATFORM"
         else
             continue
         fi
@@ -3871,78 +3419,12 @@ show_config() {
     return 0
 }
 
-# 定义菜单项数组（编号 名称 默认选中 适用系统 执行函数 分类）
-# 适用系统: both/macos/linux
-declare -a MENU_ITEMS=(
-    "1|清理用户缓存|true|both|cleanup_user_cache_menu|缓存垃圾"
-    "2|清理临时文件|true|both|cleanup_temp_menu|系统垃圾"
-    "3|清理下载文件夹|false|both|cleanup_downloads|深度清理"
-)
-
-# macOS 专用菜单项
-if [[ "$OS_TYPE" == "macOS" ]]; then
-    MENU_ITEMS=(
-        # 一、应用缓存 (可重建, 默认勾选)
-        "7|清理 AI 客户端缓存|true|macos|cleanup_ai_clients|缓存垃圾"
-        # 二、开发缓存 (可重建, 默认勾选)
-        # 三、系统清理 (默认勾选)
-        "10|按配置清理扩展目录|true|macos|cleanup_custom_rules|系统垃圾"
-        "15|清理更新器残留与旧版本备份|true|macos|cleanup_updater_and_backup_residue|系统垃圾"
-        # 四、存储整理 (默认勾选)
-        "8|清理过期备份与残留数据|true|macos|cleanup_residue_all_macos|存储整理"
-        "13|清理 Git 仓库垃圾|true|both|cleanup_git_repos|存储整理"
-        "14|清理空目录|true|both|cleanup_empty_dirs|存储整理"
-        "25|扫描大文件与重复文件|false|both|scan_large_and_duplicates|存储整理"
-        # 五、深度清理 (默认不勾选, 需重装/重建)
-        "20|清理大型开发缓存|false|both|cleanup_trash_dev_caches|深度清理"
-        "17|清理 Xcode 缓存与组件|false|macos|cleanup_xcode_all|深度清理"
-        "21|清理项目依赖与编译产物|false|macos|cleanup_rebuildable_artifacts|深度清理"
-        "24|清理开发工具安装残留|false|macos|cleanup_hermes_all|深度清理"
-        "22|清理旧版 Python 运行时|false|macos|cleanup_python_versions|深度清理"
-        "27|清理孤儿 IDE 配置残留|false|macos|cleanup_orphan_ide_configs|深度清理"
-        # 六、数据与历史 (默认不勾选)
-        "18|清理下载目录与浏览历史|false|both|cleanup_downloads_history|隐私与数据"
-        "19|清理音乐创作资源库|false|macos|cleanup_garageband_logic|隐私与数据"
-        "23|清理 Jenkins 任务历史|false|both|cleanup_jenkins|隐私与数据"
-        # 组合操作
-        "26|执行全部清理|false|both|cleanup_all_macos|控制"
-        "0|退出|false|both|exit_script|控制"
-    )
-else
-    # Linux 专用菜单项（通用名称，按系统/依赖自动隐藏不适用项）
-    MENU_ITEMS+=(
-        "4|清理系统缓存|true|linux|cleanup_linux_system_cache|系统垃圾"
-        "5|清理包管理器缓存|true|linux|cleanup_package_manager_cache|系统垃圾"
-        "6|清理系统日志与崩溃转储|true|linux|cleanup_linux_logs_crash|系统垃圾"
-        "9|清理临时目录|true|linux|cleanup_system_tmp_linux|系统垃圾"
-        "7|清理用户缩略图缓存|true|linux|cleanup_linux_user_caches|缓存垃圾"
-        "8|清理开发工具缓存|true|both|cleanup_npm_docker|缓存垃圾"
-        "10|清理应用残留缓存|false|linux|cleanup_linux_app_residue|缓存垃圾"
-        "18|清理 Maven 过期下载标记|false|linux|cleanup_maven_old_versions|缓存垃圾"
-        "11|清理 Snap/Flatpak 残留|false|linux|cleanup_snap_flatpak_residue|存储整理"
-        "12|扫描大文件与重复文件|false|both|scan_large_and_duplicates|存储整理"
-        "13|清理空目录|false|both|cleanup_empty_dirs|存储整理"
-        "14|清理 Git 仓库垃圾|false|both|cleanup_git_repos|存储整理"
-        "17|清理失效启动器入口|false|linux|cleanup_desktop_entries|存储整理"
-        "15|清理回收站与大型开发缓存|false|both|cleanup_trash_dev_caches|深度清理"
-        "16|清理 Jenkins 任务历史|false|both|cleanup_jenkins|深度清理"
-        "20|执行全部清理|false|both|cleanup_all_linux|控制"
-        "0|退出|false|both|exit_script|控制"
-    )
-fi
-
-# 追加配置驱动菜单（配置解析失败时降级为只用内置菜单，并给出明确告警）
-if ! config_append_menus; then
-    echo -e "${RED}警告: 配置菜单加载失败，本次仅使用内置菜单${NC}" >&2
-fi
-
+# ===== 业务函数：菜单与分类清理 =====
 # 菜单项在当前系统是否可用（系统匹配 + 依赖存在）
 menu_item_available() {
     local system="$1"
     local func="$2"
-    local os_lc
-    os_lc=$(echo "$OS_TYPE" | tr '[:upper:]' '[:lower:]')
-    [[ "$system" != "both" && "$system" != "$os_lc" ]] && return 1
+    [[ "$system" != "both" && "$system" != "$OS_PLATFORM" ]] && return 1
     case "$func" in
         # 配置菜单：可用性由配置中的 platforms 字段决定，已在加载时过滤
         cfgmenu:*) return 0 ;;
@@ -3963,7 +3445,7 @@ menu_item_available() {
             command -v sqlite3 >/dev/null 2>&1 || return 1
             ;;
         cleanup_maven_old_versions)
-            [[ -d "${MAVEN_REPO:-$HOME/.m2/repository}" ]] || return 1
+            [[ -d "$MAVEN_REPO" ]] || return 1
             ;;
         cleanup_npm_docker)
             command -v npm >/dev/null 2>&1 || command -v pnpm >/dev/null 2>&1 || \
@@ -3975,73 +3457,6 @@ menu_item_available() {
     esac
     return 0
 }
-
-# 显示菜单
-show_menu() {
-    echo -e "\\n${YELLOW}请选择要清理的项目 (多选用逗号或空格分隔, 如: 1,2,3 或 1 2 3):${NC}"
-    echo -e "${YELLOW}带 * 的为默认选中项目，直接回车将执行所有带 * 的项目${NC}\\n"
-    
-    local idx=0
-    for item in "${MENU_ITEMS[@]}"; do
-        IFS='|' read -r num name default system func cat <<< "$item"
-        
-        # 只显示适用于当前系统且依赖存在的选项
-        menu_item_available "$system" "$func" || continue
-        
-        # 显示默认选中标记
-        local marker=" "
-        [[ "$default" == "true" ]] && marker="*"
-        
-        printf " [%s] %-2s %s\\n" "$marker" "$num" "$name"
-        ((idx++))
-    done
-    
-    echo ""
-    echo -e "${BLUE}提示: 输入 'a' 或 'all' 执行所有项目，输入 'q' 或 '0' 退出${NC}"
-}
-
-# 全局数组用于存储解析后的选择
-SELECTED_ITEMS=()
-
-# 解析用户输入的选择
-parse_selection() {
-    local input="$1"
-    
-    # 清空全局数组
-    SELECTED_ITEMS=()
-    
-    # 处理特殊输入
-    if [[ -z "$input" ]]; then
-        # 空输入，返回所有默认选中的项目
-        for item in "${MENU_ITEMS[@]}"; do
-            IFS='|' read -r num name default system func cat <<< "$item"
-            menu_item_available "$system" "$func" || continue
-            [[ "$default" == "true" ]] && SELECTED_ITEMS+=("$num")
-        done
-        return
-    fi
-    
-    # 处理 all
-    if [[ "$input" == "a" || "$input" == "all" ]]; then
-        for item in "${MENU_ITEMS[@]}"; do
-            IFS='|' read -r num name default system func cat <<< "$item"
-            menu_item_available "$system" "$func" || continue
-            [[ "$num" != "0" ]] && SELECTED_ITEMS+=("$num")
-        done
-        return
-    fi
-    
-    # 处理逗号或空格分隔的输入
-    local IFS=', '
-    for choice in $input; do
-        # 验证是否为有效数字
-        if [[ "$choice" =~ ^[0-9]+$ ]]; then
-            SELECTED_ITEMS+=("$choice")
-        fi
-    done
-}
-
-# 菜单项执行函数
 
 # 1. 清理用户缓存
 cleanup_user_cache_menu() {
@@ -4969,7 +4384,7 @@ cleanup_desktop_entries() {
 # 可调: MAVEN_REPO、MAVEN_CLEAN_MIN_DAYS(默认 60)
 # 输出: kind<TAB>path<TAB>size_kb<TAB>reason
 maven_old_candidates() {
-    local repo="${MAVEN_REPO:-$HOME/.m2/repository}" days="${MAVEN_CLEAN_MIN_DAYS:-60}"
+    local repo="$MAVEN_REPO" days="$MAVEN_CLEAN_MIN_DAYS"
     [[ -d "$repo" ]] || return 0
     [[ "$days" =~ ^[0-9]{1,4}$ ]] || { echo "MAVEN_CLEAN_MIN_DAYS 必须为 0 到 9999 的整数" >&2; return 1; }
     days=$((10#$days))
@@ -5469,16 +4884,6 @@ cleanup_vscode_extension_cache() {
 }
 
 # Electron 类应用的运行时缓存子目录白名单 (均为引擎缓存, 删除后自动重建)
-# 注意: macOS 默认大小写不敏感, 只保留 logs 一个条目, 避免重复统计/重复删除
-ELECTRON_SAFE_SUBS=("Cache" "CachedData" "CachedExtensions" "CachedExtensionVSIXs" "Code Cache" "GPUCache" "DawnGraphiteCache" "DawnWebGPUCache" "GrShaderCache" "GraphiteDawnCache" "ShaderCache" "logs" "Crashpad")
-# IDE 类 (VS Code 系 / Cursor / TRAE 等)
-IDE_ELECTRON_APPS=("TRAE SOLO CN" "Trae CN" "Code" "Code - Insiders" "Windsurf" "Cursor" "VSCodium")
-# AI 客户端类 (Codex/Comate/ChatGPT/豆包等)
-AI_ELECTRON_APPS=("Codex" "cloud-code" "Comate" "CodeBuddy" "chatglm" "ChatGPT" "Doubao")
-# 其他常用软件 (办公/输入法/网盘/代理/游戏启动器): 只清运行时缓存子目录, 未安装则自动跳过
-MISC_ELECTRON_APPS=("Xmind" "Notion" "Obsidian" "Devin" "Sogou" "com.baidu.BaiduNetdisk-mac" \
-    "io.github.clash-verge-rev.clash-verge-rev" "com.metacubex.ClashX.meta" "Surge" "Tailscale" \
-    "Steam" "Epic Games" "com.epicgames.EpicGamesLauncher")
 
 # 清理指定 Electron 应用的运行时缓存子目录
 # 参数: 标签 IDE/AI 以及应用名列表
@@ -5746,9 +5151,6 @@ cleanup_chrome_appdata_cache() {
 }
 
 # 浏览器缓存 (Chrome/Edge/Brave/Arc/Vivaldi/Chromium/Opera/Safari/Firefox)
-# 只清理缓存与临时副本, 不触碰历史记录/书签/Cookie/登录态
-CHROMIUM_ROOT_CACHE_SUBS=("component_crx_cache" "extensions_crx_cache" "optimization_guide_model_store" "screen_ai" "WasmTtsEngine" "ShaderCache" "GrShaderCache" "GraphiteDawnCache" "DawnGraphiteCache" "DawnWebGPUCache")
-CHROMIUM_PROFILE_CACHE_SUBS=("Cache" "Code Cache" "GPUCache" "Media Cache" "Service Worker/CacheStorage" "Service Worker/ScriptCache" "DawnGraphiteCache" "DawnWebGPUCache" "GrShaderCache" "ShaderCache")
 
 # 列出 Chromium 系浏览器的 profile 目录
 chromium_browser_profiles() {
@@ -6320,7 +5722,7 @@ cleanup_orphan_appdata() {
     #   - 非交互执行（--auto/--safe/--run/cron/管道）：默认不清理（跳过），绝不静默删除
     #   - 扫描阶段（scan_component_size 子 shell 设 DISK_CLEAN_SCAN_ONLY=1）：只计算大小，不弹 TUI、不删
     # 用户要求：默认不清理；已卸载可能只是临时卸载，之后会重装
-    local min_kb=$(( ${UNINSTALLED_RESIDUE_MIN_MB:-100} * 1024 ))
+    local min_kb=$(( $UNINSTALLED_RESIDUE_MIN_MB * 1024 ))
     local found=0 total_freed=0
     local -a candidates=()
     local app_dir=""
@@ -6402,10 +5804,10 @@ cleanup_orphan_appdata() {
 
     echo -e "\n${YELLOW}正在扫描残留的卸载应用数据 (僵尸文件)...${NC}"
     if [[ $found -eq 0 ]]; then
-        echo -e "  ${GREEN}未发现明显的大型残留应用数据 (阈值: ${UNINSTALLED_RESIDUE_MIN_MB:-100}MB)${NC}"
+        echo -e "  ${GREEN}未发现明显的大型残留应用数据 (阈值: $UNINSTALLED_RESIDUE_MIN_MBMB)${NC}"
         return
     fi
-    echo -e "  - 发现 ${YELLOW}${#candidates[@]}${NC} 个已卸载应用的残留数据 (>${UNINSTALLED_RESIDUE_MIN_MB:-100}MB):"
+    echo -e "  - 发现 ${YELLOW}${#candidates[@]}${NC} 个已卸载应用的残留数据 (>$UNINSTALLED_RESIDUE_MIN_MBMB):"
     local entry app_name size_kb human
     for entry in "${candidates[@]}"; do
         app_dir="${entry%%|*}"; size_kb="${entry##*|}"
@@ -6997,7 +6399,6 @@ cleanup_audit_logs() {
         log_action "ERROR" "清理审计日志失败"
     fi
 }
-
 
 # 清理 Hermes 数据: 缓存/git 历史/pm 暂存残留/移走备份/过期配置备份/大日志截断
 # 全部为可重建产物; 用户配置 (config.yaml/auth.json/skills/gateway) 不在清理范围
@@ -7882,7 +7283,7 @@ cleanup_updater_and_backup_residue() {
 
 # 旧安装包（Downloads/Desktop 下超过 N 天的 dmg/pkg；默认 30 天，可调 OLD_INSTALLER_DAYS）
 old_installer_files() {
-    local days="${OLD_INSTALLER_DAYS:-30}"
+    local days="$OLD_INSTALLER_DAYS"
     [[ "$days" =~ ^[0-9]+$ ]] || days=30
     find "$HOME/Downloads" "$HOME/Desktop" -maxdepth 2 -type f \
         \( -iname '*.dmg' -o -iname '*.pkg' -o -iname '*.mpkg' \) \
@@ -7890,7 +7291,7 @@ old_installer_files() {
 }
 
 cleanup_old_installers() {
-    local days="${OLD_INSTALLER_DAYS:-30}"
+    local days="$OLD_INSTALLER_DAYS"
     [[ "$days" =~ ^[0-9]+$ ]] || days=30
     echo -e "\n${YELLOW}正在清理 ${days} 天前的旧安装包...${NC}"
     local p kb total=0 total_kb=0 cleaned=0
@@ -7984,7 +7385,7 @@ cleanup_rebuildable_artifacts() {
 #   5) 无对应应用: 由目录名推导关键字，在 /Applications、~/Applications、应用支持目录均找不到
 # 只读输出候选目录的绝对路径，每行一个。
 orphan_ide_config_dirs() {
-    local max_kb="${ORPHAN_IDE_MAX_KB:-1024}" idle_days="${ORPHAN_IDE_IDLE_DAYS:-90}"
+    local max_kb="$ORPHAN_IDE_MAX_KB" idle_days="$ORPHAN_IDE_IDLE_DAYS"
     [[ "$max_kb" =~ ^[0-9]+$ ]] || max_kb=1024
     [[ "$idle_days" =~ ^[0-9]+$ ]] || idle_days=90
     local dir argv ext key short app_root kb
@@ -8027,7 +7428,7 @@ orphan_ide_config_dirs() {
 
 cleanup_orphan_ide_configs() {
     echo -e "\n${YELLOW}正在按规则清理孤儿 IDE 配置残留...${NC}"
-    echo -e "  ${BLUE}规则: VS Code 系骨架 + 空扩展 + 小于 ${ORPHAN_IDE_MAX_KB:-1024}KB + ${ORPHAN_IDE_IDLE_DAYS:-90} 天未写入 + 无对应应用${NC}"
+    echo -e "  ${BLUE}规则: VS Code 系骨架 + 空扩展 + 小于 $ORPHAN_IDE_MAX_KBKB + $ORPHAN_IDE_IDLE_DAYS 天未写入 + 无对应应用${NC}"
     local p kb total_kb=0 total=0 cleaned=0
     local -a dirs=()
     while IFS= read -r p; do
@@ -8196,9 +7597,6 @@ cleanup_orphans_backups() {
 }
 
 # 扩展缓存: IDE / 构建工具 / AI 客户端
-
-# JetBrains 可重建目录白名单: 只列索引/缓存/日志/临时目录, 不含 config/plugins/项目文件
-JETBRAINS_CACHE_SUBS=(caches index log logs tmp compile-server system)
 
 # 清理与扫描共用同一份目录清单, 避免“扫描说有、清理没删”或重复统计。
 # 输出换行分隔的路径 (路径本身不含换行)。
@@ -8614,7 +8012,6 @@ composite_scan_size() {
     fi
 }
 
-
 # 组合项: 应用缓存与容器 + 壁纸缓存
 cleanup_app_caches_all_macos() {
     cleanup_all_app_caches_macos
@@ -8758,19 +8155,13 @@ exit_script() {
     exit 0
 }
 
-# 扫描功能 - 获取所有可清理项目的大小
-
-# 使用普通数组存储扫描结果（兼容 macOS 旧版 bash）
-# 索引对应菜单编号，值对应大小
-declare -a SCAN_RESULT_NAMES
-declare -a SCAN_RESULT_SIZES
-
 # 获取数组索引（将菜单编号映射到数组索引）
 get_scan_index() {
     local num="$1"
     echo "$((num))"
 }
 
+# ===== 业务函数：项目扫描与容量统计 =====
 # 扫描单个项目
 scan_item() {
     local num="$1"
@@ -8796,7 +8187,7 @@ scan_item() {
 
         "cleanup_jenkins")
             # 需要外部指定任务全名 (JENKINS_CLEAN_JOBS) 才能估算; 未配置时显示提示而非"扫描失败"
-            if [[ -z "${JENKINS_CLEAN_JOBS:-}" ]]; then
+            if [[ -z "$JENKINS_CLEAN_JOBS" ]]; then
                 SCAN_RESULT_SIZES[$idx]="需配置"
             else
                 SCAN_RESULT_SIZES[$idx]=$(run_jenkins_cleanup --dry-run --summary 2>/dev/null) || SCAN_RESULT_SIZES[$idx]='扫描失败'
@@ -9740,311 +9131,6 @@ scan_item() {
     return 0
 }
 
-# 扫描所有项目
-scan_all_items() {
-    echo -e "${YELLOW}正在扫描可清理项目...${NC}"
-    SCAN_RESULT_NAMES=()
-    SCAN_RESULT_SIZES=()
-    
-    # 清理过期缓存
-    clean_expired_cache
-    
-    for item in "${MENU_ITEMS[@]}"; do
-        IFS='|' read -r num name default system func cat <<< "$item"
-        [[ "$system" != "both" && "$system" != "$(echo "$OS_TYPE" | tr '[:upper:]' '[:lower:]')" ]] && continue
-        [[ "$num" == "0" ]] && continue  # 跳过退出选项
-        
-        echo -n "."
-        scan_item "$num" "$func" "$name"
-    done
-    echo ""
-    echo -e "${GREEN}扫描完成!${NC}\n"
-}
-
-# 并行扫描功能 - 提升扫描速度
-
-# 并行扫描项目（使用后台进程）
-scan_items_parallel() {
-    local items=("$@")
-    local pids=()
-    local tmp_dir="/tmp/disk_cleanup_scan_$$"
-    
-    mkdir -p "$tmp_dir"
-    
-    # 启动并行扫描
-    for item in "${items[@]}"; do
-        IFS='|' read -r num name default system func cat <<< "$item"
-        [[ "$system" != "both" && "$system" != "$(echo "$OS_TYPE" | tr '[:upper:]' '[:lower:]')" ]] && continue
-        [[ "$num" == "0" ]] && continue
-        
-        (
-            local idx=$(get_scan_index "$num")
-            local size="0KB"
-            
-            # 根据函数获取大小
-            case "$func" in
-                "cleanup_user_cache_menu")
-                    if [[ "$OS_TYPE" == "macOS" ]]; then
-                        size=$(get_dir_size "$HOME/Library/Caches")
-                    else
-                        size=$(get_dir_size "$HOME/.cache")
-                    fi
-                    ;;
-                "cleanup_temp_menu")
-                    size=$(get_dir_size "/tmp")
-                    ;;
-                "cleanup_downloads")
-                    size=$(get_dir_size "$HOME/Downloads")
-                    ;;
-                *)
-                    size=$(scan_item_and_get_size "$num" "$func")
-                    ;;
-            esac
-            
-            echo "$num|$size" > "$tmp_dir/$num"
-        ) &
-        pids+=($!)
-    done
-    
-    # 等待所有扫描完成
-    for pid in "${pids[@]}"; do
-        wait "$pid" 2>/dev/null
-    done
-    
-    # 收集结果
-    for item in "${items[@]}"; do
-        IFS='|' read -r num name default system func cat <<< "$item"
-        [[ -f "$tmp_dir/$num" ]] || continue
-        
-        local result=$(cat "$tmp_dir/$num")
-        local result_num="${result%%|*}"
-        local result_size="${result##*|}"
-        
-        local idx=$(get_scan_index "$num")
-        SCAN_RESULT_NAMES[$idx]="$name"
-        SCAN_RESULT_SIZES[$idx]="$result_size"
-    done
-    
-    # 清理临时文件
-    rm -rf "$tmp_dir"
-}
-
-# 扫描单项并返回大小
-scan_item_and_get_size() {
-    local num="$1"
-    local func="$2"
-    
-    case "$func" in
-        "cleanup_user_cache_menu")
-            if [[ "$OS_TYPE" == "macOS" ]]; then
-                get_dir_size "$HOME/Library/Caches"
-            else
-                get_dir_size "$HOME/.cache"
-            fi
-            ;;
-        "cleanup_temp_menu")
-            get_dir_size "/tmp"
-            ;;
-        "cleanup_downloads")
-            get_dir_size "$HOME/Downloads"
-            ;;
-        "cleanup_homebrew")
-            if command -v brew &> /dev/null; then
-                local brew_cache
-                brew_cache=$(brew --cache 2>/dev/null)
-                if [[ -n "$brew_cache" && -e "$brew_cache" ]]; then
-                    get_dir_size "$brew_cache"
-                else
-                    echo "0KB"
-                fi
-            else
-                echo "0KB"
-            fi
-            ;;
-        "cleanup_python_versions")
-            python_versions_total_size
-            ;;
-        *)
-            echo "0KB"
-            ;;
-    esac
-}
-
-# 智能排序功能 - 优先显示大文件
-
-# 按大小排序扫描结果（从大到小）
-sort_scan_results_by_size() {
-    local sorted_indices=()
-    
-    # 创建临时数组用于排序
-    declare -a size_values
-    declare -a item_indices
-    
-    for item in "${MENU_ITEMS[@]}"; do
-        IFS='|' read -r num name default system func cat <<< "$item"
-        [[ "$system" != "both" && "$system" != "$(echo "$OS_TYPE" | tr '[:upper:]' '[:lower:]')" ]] && continue
-        [[ "$num" == "0" ]] && continue
-        
-        local idx=$(get_scan_index "$num")
-        local size="${SCAN_RESULT_SIZES[$idx]:-0KB}"
-        
-        # 转换为 KB 数值用于排序
-        local size_kb=0
-        if [[ "$size" =~ ^([0-9.]+)(GB|MB|KB)$ ]]; then
-            local num_part="${BASH_REMATCH[1]}"
-            local unit="${BASH_REMATCH[2]}"
-            case "$unit" in
-                GB) size_kb=$(awk -v n="$num_part" 'BEGIN {printf "%.0f", n*1048576}') ;;
-                MB) size_kb=$(awk -v n="$num_part" 'BEGIN {printf "%.0f", n*1024}') ;;
-                KB) size_kb=$(awk -v n="$num_part" 'BEGIN {printf "%.0f", n}') ;;
-            esac
-        fi
-        
-        size_values+=("$size_kb")
-        item_indices+=("$num")
-    done
-    
-    # 冒泡排序（从大到小）
-    local n=${#size_values[@]}
-    for ((i=0; i<n-1; i++)); do
-        for ((j=0; j<n-i-1; j++)); do
-            if (( size_values[j] < size_values[j+1] )); then
-                # 交换
-                local tmp="${size_values[j]}"
-                size_values[j]="${size_values[j+1]}"
-                size_values[j+1]="$tmp"
-                
-                tmp="${item_indices[j]}"
-                item_indices[j]="${item_indices[j+1]}"
-                item_indices[j+1]="$tmp"
-            fi
-        done
-    done
-    
-    # 返回排序后的索引
-    SORTED_ITEM_INDICES=("${item_indices[@]}")
-}
-
-# 显示排序后的扫描结果
-display_sorted_scan_results() {
-    sort_scan_results_by_size
-    
-    echo -e "${YELLOW}扫描结果 (按大小排序，大文件优先):${NC}\n"
-    
-    SELECTED_ITEMS=()
-    
-    for num in "${SORTED_ITEM_INDICES[@]}"; do
-        local idx=$(get_scan_index "$num")
-        local name="${SCAN_RESULT_NAMES[$idx]}"
-        local size="${SCAN_RESULT_SIZES[$idx]}"
-        local marker=" "
-        
-        # 有内容的默认勾选
-        if is_selectable_scan_size "$size"; then
-            # 查找对应的 func
-            for item in "${MENU_ITEMS[@]}"; do
-                IFS='|' read -r item_num item_name item_default item_system item_func <<< "$item"
-                if [[ "$item_num" == "$num" ]]; then
-                    case "$item_func" in
-                        "cleanup_all_macos"|"cleanup_all_linux"|"launch_ncdu_menu")
-                            ;;
-                        *)
-                            marker="*"
-                            SELECTED_ITEMS+=($num)
-                            ;;
-                    esac
-                    break
-                fi
-            done
-        fi
-        
-        printf " [%s] %-2s %-40s " "$marker" "$num" "$name"
-        echo -e "${YELLOW}${size}${NC}"
-    done
-    
-    echo ""
-    echo -e "${BLUE}提示:${NC}"
-    echo "  • 输入数字切换勾选状态 (如: 1,3,5 或 1 3 5)"
-    echo "  • 输入 a 全选, 输入 n 取消全选"
-    echo "  • 直接回车开始清理已勾选项目"
-    echo "  • 输入 q 退出"
-}
-
-# 显示扫描结果并让用户选择
-display_scan_results() {
-    echo -e "${YELLOW}扫描结果 (带 * 的将被清理):${NC}\n"
-    
-    # 清空之前的选择
-    SELECTED_ITEMS=()
-    
-    local idx=0
-    for item in "${MENU_ITEMS[@]}"; do
-        IFS='|' read -r num name default system func cat <<< "$item"
-        [[ "$system" != "both" && "$system" != "$(echo "$OS_TYPE" | tr '[:upper:]' '[:lower:]')" ]] && continue
-        [[ "$num" == "0" ]] && continue
-        
-        local idx2=$(get_scan_index "$num")
-        local size="${SCAN_RESULT_SIZES[$idx2]}"
-        local marker=" "
-        
-        # 有内容的默认勾选，但排除特殊选项（清理所有、ncdu工具等）
-        local should_select=0
-        if is_selectable_scan_size "$size"; then
-            # 排除"清理所有"和"ncdu"等特殊选项
-            case "$func" in
-                "cleanup_all_macos"|"cleanup_all_linux"|"launch_ncdu_menu")
-                    should_select=0
-                    ;;
-                *)
-                    should_select=1
-                    ;;
-            esac
-        fi
-        
-        if [[ $should_select -eq 1 ]]; then
-            marker="*"
-            SELECTED_ITEMS+=($num)
-        fi
-        
-        # 先打印基本信息，再单独打印带颜色的大小
-        printf " [%s] %-2s %-40s " "$marker" "$num" "$name"
-        echo -e "${YELLOW}${size}${NC}"
-        ((idx++))
-    done
-    
-    echo ""
-    echo -e "${BLUE}提示:${NC}"
-    echo "  • 输入数字切换勾选状态 (如: 1,3,5 或 1 3 5)"
-    echo "  • 输入 a 全选, 输入 n 取消全选"
-    echo "  • 直接回车开始清理已勾选项目"
-    echo "  • 输入 q 退出"
-}
-
-# 切换项目的勾选状态
-toggle_selection() {
-    local num="$1"
-    local found=0
-    local new_selection=()
-    
-    # 检查是否已在选择列表中
-    for item in "${SELECTED_ITEMS[@]}"; do
-        if [[ "$item" == "$num" ]]; then
-            found=1
-        else
-            new_selection+=($item)
-        fi
-    done
-    
-    # 如果未找到，添加；如果找到，移除（上面已处理）
-    if [[ $found -eq 0 ]]; then
-        new_selection+=($num)
-    fi
-    
-    SELECTED_ITEMS=(${new_selection[@]})
-}
-
-# TUI 交互式菜单系统
-
 # 扫描选中的项目 (并行加速)
 scan_selected_workers() (
     local tmp_dir="$1" timeout="$2" max_jobs="$3" pid item item_num num name default system func idx elapsed
@@ -10075,7 +9161,7 @@ scan_selected_workers() (
     total=${#numbers[@]}
     remaining=0
     local scan_start=$SECONDS last_output=$SECONDS
-    local progress_interval="${SCAN_PROGRESS_INTERVAL:-60}"
+    local progress_interval="$SCAN_PROGRESS_INTERVAL"
     [[ "$progress_interval" =~ ^[0-9]{1,5}$ ]] || progress_interval=60
     printf '并行扫描: %s 项，最多 %s 个任务同时运行\n' "$total" "$max_jobs"
 
@@ -10162,7 +9248,7 @@ scan_selected_items() {
     SCAN_RESULT_NAMES=()
     SCAN_RESULT_SIZES=()
 
-    local tmp_dir timeout="${SCAN_ITEM_TIMEOUT:-300}" max_jobs="${SCAN_MAX_JOBS:-$(default_scan_jobs)}" scan_rc=0 scan_started=$SECONDS
+    local tmp_dir timeout="$SCAN_ITEM_TIMEOUT" max_jobs="$SCAN_MAX_JOBS" scan_rc=0 scan_started=$SECONDS
     local item_num item num name default system func
     if [[ ! "$timeout" =~ ^[1-9][0-9]{0,5}$ ]]; then
         echo "SCAN_ITEM_TIMEOUT 必须为正整数" >&2
@@ -10199,15 +9285,8 @@ scan_selected_items() {
     echo ""
     echo -e "${GREEN}扫描完成! 总耗时 $((SECONDS - scan_started)) 秒${NC}\n"
 }
-# 批量执行模式标志
-BATCH_MODE=0
-# 预演模式（只扫描不删除）
-DRY_RUN=0
-# JSON 摘要输出（仅 stdout 输出单行 JSON，其他输出走 stderr）
-JSON_OUTPUT=0
-# cron 任务唯一标识（用于 install/remove/list 匹配）
-CRON_MARKER="disk-clean.sh-auto"
 
+# ===== 业务函数：命令行、批处理与定时任务 =====
 # 显示帮助
 show_help() {
     cat <<'EOF'
@@ -10306,26 +9385,23 @@ list_menu_items() {
 collect_selected_items() {
     local mode="$1"  # default | safe | all | "1,2,6"
     SELECTED_ITEMS=()
-    if [[ "$mode" == "safe" || "$mode" == "default" ]]; then
+    local item num name default system func cat
+    if [[ "$mode" == "safe" || "$mode" == "default" || "$mode" == "all" ]]; then
         for item in "${MENU_ITEMS[@]}"; do
             IFS='|' read -r num name default system func cat <<< "$item"
+            [[ "$num" == 0 ]] && continue
+            if [[ "$mode" == all ]]; then
+                # 组合项已经包含单项，不能重复执行。
+                [[ "$func" == "cleanup_all_macos" || "$func" == "cleanup_all_linux" ]] && continue
+            elif [[ "$default" != true ]]; then
+                continue
+            fi
             menu_item_available "$system" "$func" || continue
-            [[ "$num" == "0" ]] && continue
-            [[ "$default" == "true" ]] && SELECTED_ITEMS+=("$num")
-        done
-    elif [[ "$mode" == "all" ]]; then
-        for item in "${MENU_ITEMS[@]}"; do
-            IFS='|' read -r num name default system func cat <<< "$item"
-            menu_item_available "$system" "$func" || continue
-            [[ "$num" == "0" ]] && continue
-            # 组合项已包含全部单项，避免 --all 时重复执行
-            [[ "$func" == "cleanup_all_macos" || "$func" == "cleanup_all_linux" ]] && continue
             SELECTED_ITEMS+=("$num")
         done
     else
         # 自定义编号: "1,2,6" 或 "1 2 6"；未知编号仅告警并跳过
         local IFS=', '
-        local item num known=()
         for item in "${MENU_ITEMS[@]}"; do
             IFS='|' read -r num _ <<< "$item"
             known+=("$num")
@@ -10440,11 +9516,6 @@ output_json_summary() {
     printf '%s\n' "$json"
 }
 
-# 非交互执行核心 (BATCH_MODE=1, 逐项执行, 不进 TUI)
-CLEAN_REQUESTED_MODE=""
-declare -a CLEAN_ITEM_STATUS
-JSON_SUMMARY_EMITTED=0
-
 record_item_status() {
     local item_num="$1" status="$2" idx
     idx=$(get_scan_index "$item_num")
@@ -10489,17 +9560,24 @@ run_non_interactive() {
     local total_size_str="0 MB"
     local sizes_to_sum=""
     local has_real=0
+    local -a empty_items=()
     for item_num in "${SELECTED_ITEMS[@]}"; do
         local idx=$(get_scan_index "$item_num")
         local name="${SCAN_RESULT_NAMES[$idx]}"
         local size="${SCAN_RESULT_SIZES[$idx]}"
-        printf "  %-3s %-55s %s\n" "[$item_num]" "$name" "${size}"
-        sizes_to_sum+="${size} "
-        if [[ "$size" != "0KB" && "$size" != "N/A" && "$size" != "0B" ]]; then
+        # 无内容的项不逐行打印，最后合并成一行，避免长列表被大量 0KB 刷屏
+        if [[ "$size" == "0KB" || "$size" == "N/A" || "$size" == "0B" ]]; then
+            empty_items+=("$item_num")
+        else
+            printf "  %-3s %-55s %s\n" "[$item_num]" "$name" "${size}"
             has_real=1
         fi
+        sizes_to_sum+="${size} "
         record_item_status "$item_num" "skip"
     done
+    if [[ ${#empty_items[@]} -gt 0 ]]; then
+        printf "  %s 项无可清理内容: %s\n" "${#empty_items[@]}" "$(IFS=,; echo "${empty_items[*]}")"
+    fi
     if [[ -n "$sizes_to_sum" ]]; then
         total_size_str=$(sum_scan_sizes $sizes_to_sum)
     fi
@@ -10558,10 +9636,6 @@ run_non_interactive() {
     emit_json_summary_once "$COUNT_SUCCESS" "$COUNT_FAIL" "$freed_kb" "$COUNT_SKIPPED"
     [[ "$COUNT_FAIL" -eq 0 ]] && return 0 || return 1
 }
-
-# cron 定时任务管理
-CRON_SCHEDULE_DEFAULT="0 3 * * 0"   # 默认: 每周日 03:00
-CRON_MODE_DEFAULT="safe"            # 默认: --safe 模式 (最保守)
 
 _install_cron_comment() {
     echo "# disk-clean.sh-auto (managed by disk-clean.sh --install-cron / --remove-cron, DO NOT EDIT MANUALLY)"
@@ -10654,13 +9728,6 @@ remove_cron() {
     fi
 }
 
-# CLI 参数解析
-CLI_MODE=""        # auto | safe | all | <编号列表> | "" (交互)
-CLI_QUIET=0
-ACTION=""          # "" | install-cron | remove-cron | list-cron | list-menu | help
-CRON_SCHEDULE="$CRON_SCHEDULE_DEFAULT"
-CRON_MODE="$CRON_MODE_DEFAULT"
-
 parse_cli_args() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -10723,61 +9790,7 @@ parse_cli_args() {
     return 0
 }
 
-# 静默模式下减少颜色 (重定向到文件时自动降级)
-if [[ "$CLI_QUIET" -eq 1 || ! -t 1 ]]; then
-    RED=""; GREEN=""; YELLOW=""; BLUE=""; NC=""
-fi
-
-if [[ "$CLI_QUIET" -eq 1 ]]; then
-    show_disk_usage() { :; }
-fi
-
-parse_cli_args "$@"
-cli_ret=$?
-if [[ "$cli_ret" -ne 0 ]]; then
-    exit "$cli_ret"
-fi
-
-# JSON 模式: stdout 保留给单行 JSON, 人类可读输出全部转到 stderr
-# 仅对实际清理/预演流程生效，避免影响 help/list/install/remove 等管理命令输出。
-if [[ "$JSON_OUTPUT" -eq 1 ]]; then
-    case "$ACTION" in
-        help|list-menu|list-cron|remove-cron|install-cron|check-config) ;;
-        *) exec 3>&1; exec 1>&2 ;;
-    esac
-fi
-
-# 按 ACTION 分派: cron 管理 / help / list 等在交互菜单前执行
-case "$ACTION" in
-    jenkins)
-        init_log
-        BATCH_MODE=1
-        cleanup_jenkins
-        jenkins_ret=$?
-        show_disk_usage
-        exit "$jenkins_ret" ;;
-    help)
-        show_help
-        exit 0 ;;
-    check-config)
-        show_config
-        exit $? ;;
-    list-menu)
-        list_menu_items
-        exit 0 ;;
-    list-cron)
-        list_cron
-        exit 0 ;;
-    remove-cron)
-        remove_cron
-        exit $? ;;
-    install-cron)
-        install_cron "$CRON_SCHEDULE" "$CRON_MODE"
-        exit $? ;;
-esac
-
 # 执行单个清理项（必须在非交互分支调用前定义）
-LAST_ITEM_STATUS="ok"
 execute_single_item() {
     local choice="$1"
     LAST_ITEM_STATUS="ok"
@@ -10923,29 +9936,7 @@ selected_items_need_sudo() {
     return 1
 }
 
-# 非交互清理
-if [[ -n "$CLI_MODE" ]]; then
-    collect_selected_items "$CLI_MODE"
-    init_log
-    run_non_interactive
-    exit $?
-fi
-
-# 无参数/非终端时: 若有终端进交互; 若 cron/管道触发但未指定模式, 自动退化为 --safe
-if [[ ! -t 0 || ! -t 1 ]]; then
-    echo -e "${YELLOW}未在终端中运行, 自动使用 --safe 模式${NC}"
-    collect_selected_items "safe"
-    CLEANUP_CONFIRMED=1   # 无人值守模式: 安全项自动放行, 不逐项询问
-    init_log
-    run_non_interactive
-    exit $?
-fi
-
-# 初始化日志（函数已定义后调用）
-init_log
-
-
-# 交互式 TUI 菜单
+# ===== 业务函数：交互式菜单 =====
 # --- TUI 树形菜单辅助 ---
 # 某分类下当前系统可用的清理项编号
 tui_cat_items() {
@@ -11218,135 +10209,195 @@ interactive_tui_menu() {
     return 0
 }
 
-# 主循环
-while true; do
-    # 初始化推荐选择
-    if [[ ${#SELECTED_ITEMS[@]} -eq 0 ]]; then
-        for item in "${MENU_ITEMS[@]}"; do
-            IFS='|' read -r num name default system func cat <<< "$item"
-            [[ "$system" != "both" && "$system" != "$(echo "$OS_TYPE" | tr '[:upper:]' '[:lower:]')" ]] && continue
-            [[ "$num" == "0" ]] && continue
-            # 使用 default 字段判断是否默认选中（true=安全自动选中）
-            [[ "$default" == "true" ]] && SELECTED_ITEMS+=($num)
-        done
-    fi
-
-    # 步骤1: 显示初始菜单
-    interactive_tui_menu "请选择要扫描的项目 (带 * 为推荐清理项):" "initial"
-    if [[ ${#SELECTED_ITEMS[@]} -eq 0 ]]; then
-        echo -e "${RED}未选择任何项目，请至少选择一个${NC}"
-        sleep 1
-        continue
-    fi
-    
-    # 步骤2: 扫描选中的项目
-    scan_selected_items || { echo -e "${RED}扫描已中止，请重新选择。${NC}"; continue; }
-    
-    # 步骤3: 保留所有选中的项（含扫描为 0/空 的项），
-    # 显示阶段统一以 0KB 呈现，避免勾选项从清单中消失。
-    # （原逻辑按大小过滤会隐藏 0KB 项，用户要求全部显示）
-    filtered_items=()
-    for item_num in "${SELECTED_ITEMS[@]}"; do
-        idx=$(get_scan_index "$item_num")
-        scan_size="${SCAN_RESULT_SIZES[$idx]:-}"
-        if is_selectable_scan_size "$scan_size"; then
-            filtered_items+=("$item_num")
-        elif [[ "$scan_size" == "执行时扫描" ]]; then
-            filtered_items+=("$item_num")
-        else
-            # 0KB/空/无效大小：仍保留显示，执行阶段自然跳过
-            filtered_items+=("$item_num")
+run_interactive_menu() {
+    while true; do
+        # 初始化推荐选择
+        if [[ ${#SELECTED_ITEMS[@]} -eq 0 ]]; then
+            collect_selected_items safe
         fi
-    done
-    if [[ ${#filtered_items[@]} -eq 0 ]]; then
-        echo -e "${YELLOW}所有选中的项目均为空，无需清理${NC}"
-        sleep 1
-        continue
-    fi
-    SELECTED_ITEMS=("${filtered_items[@]}")
 
-    # 步骤4: 显示将要清理的项目清单
-    echo -e "\n${YELLOW}扫描完成，以下项目将被清理:${NC}\n"
-    
-    items_to_clean=("${SELECTED_ITEMS[@]}")
-
-    # 提前判断本轮是否需要管理员授权，供确认提示与前置授权复用
-    NEED_SUDO_FOR_BATCH=false
-    if selected_items_need_sudo "${items_to_clean[@]}"; then
-        NEED_SUDO_FOR_BATCH=true
-    fi
-    
-    # 显示将要清理的项目
-    for item_num in "${items_to_clean[@]}"; do
-        idx=$(get_scan_index "$item_num")
-        name="${SCAN_RESULT_NAMES[$idx]}"
-        size="${SCAN_RESULT_SIZES[$idx]:-}"
-        # 保留超时、权限不足及失败等状态，不伪装成 0KB。
-        size=$(normalize_scan_size "$size")
-        printf "  ✓ %-2s %-40s " "$item_num" "$name"
-        echo -e "${YELLOW}${size}${NC}"
-    done
-    echo ""
-    
-    # 计算清理前的总大小
-    sizes_to_sum=""
-    for item_num in "${items_to_clean[@]}"; do
-        idx=$(get_scan_index "$item_num")
-        sizes_to_sum+="${SCAN_RESULT_SIZES[$idx]} "
-    done
-    total_size_str="0 MB"
-    if [[ -n "$sizes_to_sum" ]]; then
-        total_size_str=$(sum_scan_sizes $sizes_to_sum)
-    fi
-    
-    # 步骤3.5: 执行前确认。清单已列出，提示合并为一行：回车执行、q 取消。
-    sudo_hint=""
-    if [[ "$NEED_SUDO_FOR_BATCH" == "true" ]]; then
-        sudo_hint=" ${YELLOW}(含需提权项, 回车后将请求管理员密码)${NC}"
-    fi
-    echo ""
-    show_disk_usage
-    echo -ne "  - 共 ${#items_to_clean[@]} 项，预计释放 ${GREEN}${total_size_str}${NC}${sudo_hint}，按 ${GREEN}回车${NC} 执行，按 ${YELLOW}q${NC} 取消: "
-    read -r confirm_input
-    if [[ "$confirm_input" == "q" || "$confirm_input" == "Q" ]]; then
-        echo -e "${YELLOW}已取消执行，返回主菜单${NC}"
-        sleep 1
-        continue
-    fi
-    # 只认空回车执行，其它输入一律视为取消，避免误触直接删除
-    if [[ -n "$confirm_input" ]]; then
-        echo -e "${YELLOW}已取消执行，返回主菜单${NC}"
-        sleep 1
-        continue
-    fi
-
-    # 前置提权: 勾选项含需管理员权限的操作时, 在"回车确认"后、执行循环前
-    # 一次性完成授权, 避免清理执行到一半才弹出密码提示。
-    # 各清理函数内的 ensure_sudo 仍然保留, 预认证成功时直接复用 SUDO_READY。
-    if [[ "$NEED_SUDO_FOR_BATCH" == "true" ]]; then
-        if ! ensure_sudo; then
-            echo -e "${YELLOW}授权失败或已跳过，取消本轮执行，返回主菜单${NC}"
+        # 步骤1: 显示初始菜单
+        interactive_tui_menu "请选择要扫描的项目 (带 * 为推荐清理项):" "initial"
+        if [[ ${#SELECTED_ITEMS[@]} -eq 0 ]]; then
+            echo -e "${RED}未选择任何项目，请至少选择一个${NC}"
             sleep 1
             continue
         fi
-    fi
 
-    BATCH_MODE=1
-    CLEANUP_CONFIRMED=1   # 扫描结果已整体确认, 执行阶段 confirm_action 不再逐项重复询问
-    success_count=0
-    fail_count=0
-    
-    for item_num in "${items_to_clean[@]}"; do
-        if execute_single_item "$item_num"; then
-            ((success_count++))
-        else
-            ((fail_count++))
+        # 步骤2: 扫描选中的项目
+        scan_selected_items || { echo -e "${RED}扫描已中止，请重新选择。${NC}"; continue; }
+
+        # 步骤3: 保留所有选中的项（含扫描为 0/空 的项），
+        # 显示阶段统一以 0KB 呈现，避免勾选项从清单中消失。
+        # （原逻辑按大小过滤会隐藏 0KB 项，用户要求全部显示）
+        filtered_items=()
+        for item_num in "${SELECTED_ITEMS[@]}"; do
+            idx=$(get_scan_index "$item_num")
+            scan_size="${SCAN_RESULT_SIZES[$idx]:-}"
+            if is_selectable_scan_size "$scan_size"; then
+                filtered_items+=("$item_num")
+            elif [[ "$scan_size" == "执行时扫描" ]]; then
+                filtered_items+=("$item_num")
+            else
+                # 0KB/空/无效大小：仍保留显示，执行阶段自然跳过
+                filtered_items+=("$item_num")
+            fi
+        done
+        if [[ ${#filtered_items[@]} -eq 0 ]]; then
+            echo -e "${YELLOW}所有选中的项目均为空，无需清理${NC}"
+            sleep 1
+            continue
         fi
+        SELECTED_ITEMS=("${filtered_items[@]}")
+
+        # 步骤4: 显示将要清理的项目清单
+        echo -e "\n${YELLOW}扫描完成，以下项目将被清理:${NC}\n"
+
+        items_to_clean=("${SELECTED_ITEMS[@]}")
+
+        # 提前判断本轮是否需要管理员授权，供确认提示与前置授权复用
+        NEED_SUDO_FOR_BATCH=false
+        if selected_items_need_sudo "${items_to_clean[@]}"; then
+            NEED_SUDO_FOR_BATCH=true
+        fi
+
+        # 显示将要清理的项目
+        for item_num in "${items_to_clean[@]}"; do
+            idx=$(get_scan_index "$item_num")
+            name="${SCAN_RESULT_NAMES[$idx]}"
+            size="${SCAN_RESULT_SIZES[$idx]:-}"
+            # 保留超时、权限不足及失败等状态，不伪装成 0KB。
+            size=$(normalize_scan_size "$size")
+            printf "  ✓ %-2s %-40s " "$item_num" "$name"
+            echo -e "${YELLOW}${size}${NC}"
+        done
+        echo ""
+
+        # 计算清理前的总大小
+        sizes_to_sum=""
+        for item_num in "${items_to_clean[@]}"; do
+            idx=$(get_scan_index "$item_num")
+            sizes_to_sum+="${SCAN_RESULT_SIZES[$idx]} "
+        done
+        total_size_str="0 MB"
+        if [[ -n "$sizes_to_sum" ]]; then
+            total_size_str=$(sum_scan_sizes $sizes_to_sum)
+        fi
+
+        # 步骤3.5: 执行前确认。清单已列出，提示合并为一行：回车执行、q 取消。
+        sudo_hint=""
+        if [[ "$NEED_SUDO_FOR_BATCH" == "true" ]]; then
+            sudo_hint=" ${YELLOW}(含需提权项, 回车后将请求管理员密码)${NC}"
+        fi
+        echo ""
+        show_disk_usage
+        echo -ne "  - 共 ${#items_to_clean[@]} 项，预计释放 ${GREEN}${total_size_str}${NC}${sudo_hint}，按 ${GREEN}回车${NC} 执行，按 ${YELLOW}q${NC} 取消: "
+        read -r confirm_input
+        if [[ "$confirm_input" == "q" || "$confirm_input" == "Q" ]]; then
+            echo -e "${YELLOW}已取消执行，返回主菜单${NC}"
+            sleep 1
+            continue
+        fi
+        # 只认空回车执行，其它输入一律视为取消，避免误触直接删除
+        if [[ -n "$confirm_input" ]]; then
+            echo -e "${YELLOW}已取消执行，返回主菜单${NC}"
+            sleep 1
+            continue
+        fi
+
+        # 前置提权: 勾选项含需管理员权限的操作时, 在"回车确认"后、执行循环前
+        # 一次性完成授权, 避免清理执行到一半才弹出密码提示。
+        # 各清理函数内的 ensure_sudo 仍然保留, 预认证成功时直接复用 SUDO_READY。
+        if [[ "$NEED_SUDO_FOR_BATCH" == "true" ]]; then
+            if ! ensure_sudo; then
+                echo -e "${YELLOW}授权失败或已跳过，取消本轮执行，返回主菜单${NC}"
+                sleep 1
+                continue
+            fi
+        fi
+
+        BATCH_MODE=1
+        CLEANUP_CONFIRMED=1   # 扫描结果已整体确认, 执行阶段 confirm_action 不再逐项重复询问
+        success_count=0
+        fail_count=0
+
+        for item_num in "${items_to_clean[@]}"; do
+            if execute_single_item "$item_num"; then
+                ((success_count++))
+            else
+                ((fail_count++))
+            fi
+        done
+
+        BATCH_MODE=0
+
+        echo -e "\n${GREEN}执行完成${NC}: 成功=${success_count}, 失败=${fail_count}"
+        show_disk_usage
+        continue
     done
-    
-    BATCH_MODE=0
-    
-    echo -e "\n${GREEN}执行完成${NC}: 成功=${success_count}, 失败=${fail_count}"
-    show_disk_usage
-    continue
-done
+}
+
+# ===== 主入口 =====
+main() {
+    local jenkins_ret
+    OS_TYPE=$(detect_os)
+    OS_PLATFORM=$(printf "%s" "$OS_TYPE" | tr "[:upper:]" "[:lower:]")
+    DISTRO=$(detect_distro || echo "unknown")  # 确保即使函数返回非零值也不会导致脚本退出
+    parse_cli_args "$@" || return $?
+    if [[ "$CLI_QUIET" -eq 1 || ! -t 1 || -n "${NO_COLOR:-}" || "${TERM:-}" == dumb ]]; then
+        RED=""; GREEN=""; YELLOW=""; BLUE=""; NC=""
+    fi
+    case "$ACTION" in
+        help)
+            show_help
+            return ;;
+        check-config)
+            init_menu
+            show_config
+            return ;;
+        list-menu)
+            init_menu
+            list_menu_items
+            return ;;
+        list-cron)
+            list_cron
+            return ;;
+        remove-cron)
+            remove_cron
+            return ;;
+        install-cron)
+            install_cron "$CRON_SCHEDULE" "$CRON_MODE"
+            return ;;
+    esac
+
+    if [[ "$JSON_OUTPUT" == 1 ]]; then exec 3>&1; exec 1>&2; fi
+    if [[ "$CLI_QUIET" != 1 && "$JSON_OUTPUT" != 1 ]]; then
+        echo -e "${BLUE}${SCRIPT_NAME}${NC}"
+    fi
+    init_runtime || return 1
+    init_log
+    if [[ "$ACTION" == jenkins ]]; then
+        BATCH_MODE=1
+        cleanup_jenkins
+        jenkins_ret=$?
+        show_disk_usage
+        return "$jenkins_ret"
+    fi
+    init_menu
+    if [[ -z "$CLI_MODE" && -t 0 && -t 1 ]]; then
+        run_interactive_menu
+        return $?
+    fi
+    # 定时任务和管道未指定清理范围时沿用保守预设。
+    if [[ -z "$CLI_MODE" ]]; then
+        echo -e "${YELLOW}未在终端中运行, 自动使用 --safe 模式${NC}"
+        CLI_MODE="safe"
+        CLEANUP_CONFIRMED=1
+    fi
+    collect_selected_items "$CLI_MODE"
+    run_non_interactive
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi

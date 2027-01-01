@@ -492,7 +492,7 @@ verify_installation() {
     if command -v curl &> /dev/null; then
         if curl -s --connect-timeout 10 http://localhost:$DEFAULT_JETTY_PORT > /dev/null; then
             log_info "$(get_mq_name)管理界面可访问: http://localhost:$DEFAULT_JETTY_PORT"
-            log_info "默认用户名/密码: admin/admin (请在生产环境中修改)"
+            log_info "默认用户名/密码: admin（首次登录时按部署说明设置密码） (请在生产环境中修改)"
         else
             log_warn "无法连接到管理界面，请检查配置"
         fi

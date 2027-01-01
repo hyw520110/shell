@@ -570,7 +570,7 @@ check_port() {
 ```bash
 # 禁止在脚本中硬编码密码
 # 错误示例 ❌
-# DB_PASSWORD="my_password"
+# DB_PASSWORD=<通过环境变量注入>
 
 # 正确示例 ✅
 DB_PASSWORD="${DB_PASSWORD:-$(read -sp '请输入数据库密码: ' pwd && echo $pwd)}"

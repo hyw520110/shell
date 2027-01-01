@@ -6,11 +6,11 @@
 sshm --gui sky
 sshm --gui dev1
 sshm --gui-check sky         # 显示选路，只读两次协议头
-sshm --gui sky-home          # 强制使用 VPN，不尝试内网
-sshm --gui-check dev1-home
+sshm --gui sky-remote          # 强制使用 VPN，不尝试内网
+sshm --gui-check dev1-remote
 ```
 
-**怎样选择路径**：先读取已有 SSH 别名对应的私网 IPv4。路由显示为本地直连时，尝试使用已信任的主机密钥免密连接，连接超时设为 2 秒。成功就直接走内网，不要求 VPN 在线。不符合直连条件或 SSH 不可达时改查对应的 `-home` 设备；只有组网在线、地址与 SSH 配置相符才连接。登录后还会再次核对主机名，不符立即停止。内网跨路由器、隧道网卡等不算同一链路。每次发起图形连接重新判断，不在已打开的会话中途切换。普通 `sshm sky` 等命令不变。
+**怎样选择路径**：先读取已有 SSH 别名对应的私网 IPv4。路由显示为本地直连时，尝试使用已信任的主机密钥免密连接，连接超时设为 2 秒。成功就直接走内网，不要求 VPN 在线。不符合直连条件或 SSH 不可达时改查对应的 `-remote` 设备；只有组网在线、地址与 SSH 配置相符才连接。登录后还会再次核对主机名，不符立即停止。内网跨路由器、隧道网卡等不算同一链路。每次发起图形连接重新判断，不在已打开的会话中途切换。普通 `sshm sky` 等命令不变。
 
 **为什么仍有 SSH 隧道**：VNC 共享的是已登录的同一桌面，没有独立的网络访问密码。两种路径都保留 SSH 身份验证和加密。服务端只创建本人可访问的临时 Unix 套接字，不开放 5900 或 3389；本机只监听随机回环端口，避免在多人共用的客户端运行。退出后自动清理，也可按 Ctrl+C 断开。重启后本人需先登录 X11 桌面；可锁屏，不要注销。
 
@@ -32,8 +32,8 @@ bash network/rdp/x11vnc.sh --uninstall
 
 ### 连接失败时
 
-1. 只有跨网别名失败：执行 `bash network/tailscale/tailscale.sh --peer-ip sky`，与 `ssh -G sky-home | awk '$1=="hostname"{print $2}'` 比对。需要 jq。先核实设备身份，不要关闭主机密钥检查。
-2. SSH 失败：先用 `sshm sky-home` 验证。能登录但共享失败时，在目标端运行 `bash network/rdp/x11vnc.sh --check`。
+1. 只有跨网别名失败：执行 `bash network/tailscale/tailscale.sh --peer-ip sky`，与 `ssh -G sky-remote | awk '$1=="hostname"{print $2}'` 比对。需要 jq。先核实设备身份，不要关闭主机密钥检查。
+2. SSH 失败：先用 `sshm sky-remote` 验证。能登录但共享失败时，在目标端运行 `bash network/rdp/x11vnc.sh --check`。
 3. RFB 第二次问候失败：客户端可能先探测再连接。脚本用短时间重连和进程锁串行处理，不同时共享给多个客户端。若检查通过但看不到画面，继续核实本机查看器与已登录会话。
 
 # Microsoft Remote Desktop（macOS RDP 客户端）

@@ -90,7 +90,7 @@ sudo -u ${AIRFLOW_USER} airflow users create \
     --lastname User \
     --role Admin \
     --email admin@example.com \
-    --password admin
+    --use-random-password
 
 # 创建配置文件
 cat << 'EOF' | sudo tee ${AIRFLOW_HOME}/airflow.cfg > /dev/null
@@ -348,7 +348,7 @@ services:
     container_name: airflow-postgres
     environment:
       POSTGRES_USER: airflow
-      POSTGRES_PASSWORD: airflow
+      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD:?请设置 AIRFLOW_DB_PASSWORD}
       POSTGRES_DB: airflow
     ports:
       - "5432:5432"
@@ -371,10 +371,10 @@ services:
       - redis
     environment:
       - AIRFLOW__CORE__EXECUTOR=CeleryExecutor
-      - AIRFLOW__CORE__SQL_ALCHEMY_CONN=postgresql+psycopg2://airflow:airflow@postgres/airflow
+      - AIRFLOW__CORE__SQL_ALCHEMY_CONN=postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:?请设置 AIRFLOW_DB_PASSWORD}@postgres/airflow
       - AIRFLOW__CELERY__BROKER_URL=redis://:@redis:6379/0
-      - AIRFLOW__CELERY__RESULT_BACKEND=db+postgresql://airflow:airflow@postgres/airflow
-      - AIRFLOW__WEBSERVER__SECRET_KEY=secret_key
+      - AIRFLOW__CELERY__RESULT_BACKEND=db+postgresql://airflow:${AIRFLOW_DB_PASSWORD:?请设置 AIRFLOW_DB_PASSWORD}@postgres/airflow
+      - AIRFLOW__WEBSERVER__SECRET_KEY=${AIRFLOW_WEB_SECRET:?请设置 AIRFLOW_WEB_SECRET}
     ports:
       - "8080:8080"
     volumes:
@@ -392,10 +392,10 @@ services:
       - redis
     environment:
       - AIRFLOW__CORE__EXECUTOR=CeleryExecutor
-      - AIRFLOW__CORE__SQL_ALCHEMY_CONN=postgresql+psycopg2://airflow:airflow@postgres/airflow
+      - AIRFLOW__CORE__SQL_ALCHEMY_CONN=postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:?请设置 AIRFLOW_DB_PASSWORD}@postgres/airflow
       - AIRFLOW__CELERY__BROKER_URL=redis://:@redis:6379/0
-      - AIRFLOW__CELERY__RESULT_BACKEND=db+postgresql://airflow:airflow@postgres/airflow
-      - AIRFLOW__WEBSERVER__SECRET_KEY=secret_key
+      - AIRFLOW__CELERY__RESULT_BACKEND=db+postgresql://airflow:${AIRFLOW_DB_PASSWORD:?请设置 AIRFLOW_DB_PASSWORD}@postgres/airflow
+      - AIRFLOW__WEBSERVER__SECRET_KEY=${AIRFLOW_WEB_SECRET:?请设置 AIRFLOW_WEB_SECRET}
     volumes:
       - ./dags:/opt/airflow/dags
       - ./logs:/opt/airflow/logs
@@ -411,10 +411,10 @@ services:
       - redis
     environment:
       - AIRFLOW__CORE__EXECUTOR=CeleryExecutor
-      - AIRFLOW__CORE__SQL_ALCHEMY_CONN=postgresql+psycopg2://airflow:airflow@postgres/airflow
+      - AIRFLOW__CORE__SQL_ALCHEMY_CONN=postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:?请设置 AIRFLOW_DB_PASSWORD}@postgres/airflow
       - AIRFLOW__CELERY__BROKER_URL=redis://:@redis:6379/0
-      - AIRFLOW__CELERY__RESULT_BACKEND=db+postgresql://airflow:airflow@postgres/airflow
-      - AIRFLOW__WEBSERVER__SECRET_KEY=secret_key
+      - AIRFLOW__CELERY__RESULT_BACKEND=db+postgresql://airflow:${AIRFLOW_DB_PASSWORD:?请设置 AIRFLOW_DB_PASSWORD}@postgres/airflow
+      - AIRFLOW__WEBSERVER__SECRET_KEY=${AIRFLOW_WEB_SECRET:?请设置 AIRFLOW_WEB_SECRET}
     volumes:
       - ./dags:/opt/airflow/dags
       - ./logs:/opt/airflow/logs
@@ -444,7 +444,7 @@ echo -e "日志目录: ${AIRFLOW_HOME}/logs"
 echo ""
 echo "用户信息:"
 echo "  用户名: admin"
-echo "  密码: admin"
+echo "  首次登录前请使用 airflow users reset-password 设置管理员密码"
 echo ""
 echo "启动方式:"
 echo "  单机模式:"

@@ -42,7 +42,7 @@ systemctl is-active tailscaled
     Get-Service Tailscale,sshd,TermService
     Get-NetTCPConnection -State Listen -LocalPort 22,3389
 
-核对 win10-home 对应的地址。公司内先验证 sshm win10，再用手机热点断开公司 Wi-Fi 验证 sshm win10-home 和 Windows App 远程桌面。两种连接分别用局域网地址和组网地址保存。接电时避免睡眠，并在重启后复测。仅授权指定设备访问必要端口，保留网络级身份验证，不开放公网端口。
+核对 win10-remote 对应的地址。公司内先验证 sshm win10，再用手机热点断开公司 Wi-Fi 验证 sshm win10-remote 和 Windows App 远程桌面。两种连接分别用局域网地址和组网地址保存。接电时避免睡眠，并在重启后复测。仅授权指定设备访问必要端口，保留网络级身份验证，不开放公网端口。
 
 ## 适用场景（对应本次需求）
 

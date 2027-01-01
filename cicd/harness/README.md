@@ -63,7 +63,7 @@ docker run -d \
 
 **默认账号**:
 - 用户名: `admin`
-- 密码: `changeit`
+- 密码: `首次登录时按安装说明配置`
 
 ## 数据位置
 
@@ -97,7 +97,7 @@ sudo ln -sf ~/.colima/default/docker.sock /var/run/docker.sock
 # 登录
 ./gitness login
 # 用户名: admin
-# 密码: changeit
+# 密码: 首次登录时按安装说明配置
 
 # 生成 PAT
 ./gitness user pat "my-pat-uid" 2592000

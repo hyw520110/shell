@@ -177,7 +177,7 @@ services:
       - "${PORT}:5432"
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: \${POSTGRES_PASSWORD:?请提供 POSTGRES_PASSWORD}
       POSTGRES_DB: postgres
       TZ: Asia/Shanghai
     volumes:

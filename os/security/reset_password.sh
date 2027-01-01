@@ -194,7 +194,6 @@ if [ "$NEW_PASSWORD" != "$CONFIRM_PASSWORD" ]; then
 fi
 
 # 生成密码哈希 (使用openssl，兼容所有Linux发行版)
-# sudo python3 -c 'import crypt; print(crypt.crypt("123456", "$6$"))'
 echo "正在生成密码哈希..."
 HASH=$(echo -n "$NEW_PASSWORD" | openssl passwd -6 -stdin 2>/dev/null)
 

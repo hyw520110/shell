@@ -196,7 +196,7 @@ parse_args() {
     --yes                   确认卸载已停止的用户实例（完整备份，不删除数据库）
     --repair-db             仅校验、修复现有安装的数据库配置，不重装、不启停服务
     --auto-start            安装后自动启动（非交互模式）
-    --install-service       只安装/刷新自启动服务，不重新安装
+    --install-service       补齐自启动服务（保留已有配置），不重新安装
     --uninstall-service     只卸载自启动服务，不删除安装目录
     --uninstall             卸载 Nacos
     -h, --help              显示此帮助
@@ -253,7 +253,7 @@ if [[ "$UNINSTALL_MODE" = true || -n "$RESTORE_NACOS$LOCAL_PACKAGE" ]]; then
 fi
 
 # 确定安装模式（auto 时自动检测 Docker）
-determine_install_mode
+if [[ "$INSTALL_SERVICE_ONLY" == true ]]; then INSTALL_MODE=host; else determine_install_mode; fi
 
 # 获取当前脚本所在目录和项目根目录
 CURRENT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
@@ -476,12 +476,12 @@ services:
       - MYSQL_SERVICE_PORT=3306
       - MYSQL_SERVICE_DB_NAME=nacos_config
       - MYSQL_SERVICE_USER=root
-      - MYSQL_SERVICE_PASSWORD=root
+      - MYSQL_SERVICE_PASSWORD=\${NACOS_MYSQL_PASSWORD:?请提供 NACOS_MYSQL_PASSWORD}
       - MYSQL_SERVICE_DB_PARAM=characterEncoding=utf8&connectTimeout=1000&socketTimeout=3000&autoReconnect=true&useSSL=false&allowPublicKeyRetrieval=true
       - NACOS_AUTH_ENABLE=true
       - NACOS_AUTH_TOKEN=${NACOS_AUTH_TOKEN}
       - NACOS_AUTH_IDENTITY_KEY=nacos
-      - NACOS_AUTH_IDENTITY_VALUE=nacos
+      - NACOS_AUTH_IDENTITY_VALUE=\${NACOS_AUTH_IDENTITY_VALUE:?请提供 NACOS_AUTH_IDENTITY_VALUE}
       - TZ=Asia/Shanghai
     volumes:
       - ./conf:/home/nacos/conf
@@ -503,7 +503,7 @@ services:
     container_name: nacos-mysql
     restart: always
     environment:
-      - MYSQL_ROOT_PASSWORD=root
+      - MYSQL_ROOT_PASSWORD=\${NACOS_MYSQL_PASSWORD:?请提供 NACOS_MYSQL_PASSWORD}
       - MYSQL_DATABASE=nacos_config
       - TZ=Asia/Shanghai
     volumes:
@@ -742,22 +742,76 @@ remove_nacos_systemd_service() {
     fi
 }
 
+ensure_nacos_user_service() {
+    local dir="$HOME/.config/systemd/user" file="$HOME/.config/systemd/user/nacos.service"
+    [[ "$INSTALL_DIR" == "$HOME/nacos" && -O "$INSTALL_DIR" && ! -L "$INSTALL_DIR" ]] || return 1
+    [[ -f "$INSTALL_DIR/bin/startup.sh" && -s "$INSTALL_DIR/target/nacos-server.jar" && -x "$HOME/jdk/current/bin/java" ]] || { echo "nacos 实例不完整或配置异常，不注册服务" >&2; return 1; }
+    systemctl --user is-active --quiet default.target || return 1
+    mkdir -p "$dir" || return 1
+    if [[ ! -e "$file" && ! -L "$file" ]]; then
+        (umask 077; set -C; cat > "$file" <<EOF
+[Unit]
+Description=nacos (user)
+After=mysql.service
+[Service]
+WorkingDirectory=%h/nacos
+UMask=0077
+Type=forking
+Environment=JAVA_HOME=%h/jdk/current
+ExecStart=/bin/bash %h/nacos/bin/startup.sh -m standalone
+TimeoutStopSec=100
+[Install]
+WantedBy=default.target
+EOF
+        ) || return 1
+        systemctl --user daemon-reload || return 1
+    fi
+    systemctl --user is-enabled --quiet nacos.service || systemctl --user enable nacos.service || return 1
+    systemctl --user is-active --quiet nacos.service || systemctl --user start nacos.service || return 1
+}
+
 install_nacos_autostart_service() {
     local start_script="$INSTALL_DIR/bin/start.sh"
     local log_dir="$INSTALL_DIR/logs"
 
-    if [ ! -x "$start_script" ]; then
-        echo "错误：Nacos 启动脚本不存在或不可执行: $start_script" >&2
-        return 1
-    fi
-    mkdir -p "$log_dir"
 
     if [ "$OS_TYPE" = "Linux" ]; then
         if ! command -v systemctl >/dev/null 2>&1; then
             echo "错误：当前 Linux 系统未检测到 systemctl" >&2
             return 1
         fi
-        cat <<EOF | sudo tee "$s_file" >/dev/null
+        local unit state rc
+        for unit in nacos.service; do
+            state=$(systemctl show -p LoadState --value "$unit") || {
+                rc=$?
+                [[ "$rc" == 4 && "$state" == not-found ]] || return "$rc"
+            }
+            case "$state" in
+                not-found)
+                    if [[ -e "$HOME/.config/systemd/user/$unit" || -L "$HOME/.config/systemd/user/$unit" ]]; then
+                        systemctl --user daemon-reload || return 1
+                        systemctl --user is-enabled --quiet "$unit" || systemctl --user enable "$unit" || return 1
+                        systemctl --user is-active --quiet "$unit" || systemctl --user start "$unit" || return 1
+                        return 0
+                    fi
+                    continue ;;
+                loaded) ;;
+                *) echo "$unit 状态异常：$state，不覆盖" >&2; return 1 ;;
+            esac
+            if ! systemctl is-enabled --quiet "$unit"; then sudo systemctl enable "$unit" || return 1; fi
+            if ! systemctl is-active --quiet "$unit"; then sudo systemctl start "$unit" || return 1; fi
+            return 0
+        done
+        if [[ "$INSTALL_DIR" == "$HOME/nacos" && $EUID != 0 ]]; then
+            ensure_nacos_user_service
+            return $?
+        fi
+        [[ -x "$start_script" && -x "$INSTALL_DIR/bin/shutdown.sh" ]] || {
+            echo "缺少可执行的 Nacos 启停脚本：$INSTALL_DIR/bin" >&2
+            return 1
+        }
+        mkdir -p "$log_dir" || return 1
+        sudo bash -c 'set -C; cat > "$1"' _ "$s_file" <<EOF || return 1
 [Unit]
 Description=Nacos Server
 After=network-online.target mysql.service mysqld.service
@@ -765,6 +819,7 @@ Wants=network-online.target
 
 [Service]
 Type=forking
+User=$(id -un)
 WorkingDirectory=$INSTALL_DIR
 ExecStart=$start_script
 ExecStop=$INSTALL_DIR/bin/shutdown.sh
@@ -774,13 +829,28 @@ RestartSec=10
 [Install]
 WantedBy=multi-user.target
 EOF
-        sudo systemctl daemon-reload
-        sudo systemctl enable nacos.service
+        sudo systemctl daemon-reload || return 1
+        sudo systemctl enable --now nacos.service || return 1
         echo "Linux systemd 服务已安装: $s_file"
         return 0
     fi
 
     if [ "$OS_TYPE" = "Darwin" ]; then
+        if [[ -e "$launchagent_file" || -L "$launchagent_file" ]]; then
+            [[ -f "$launchagent_file" && ! -L "$launchagent_file" ]] || return 1
+            local domain="gui/$(id -u)"
+            launchctl enable "$domain/$launchagent_label" || return 1
+            launchctl print "$domain/$launchagent_label" >/dev/null 2>&1 || launchctl bootstrap "$domain" "$launchagent_file" || return 1
+            if ! launchctl print "$domain/$launchagent_label" | grep -q 'state = running'; then
+                launchctl kickstart "$domain/$launchagent_label" || return 1
+            fi
+            return 0
+        fi
+        if [ ! -x "$start_script" ]; then
+            echo "错误：Nacos 启动脚本不存在或不可执行: $start_script" >&2
+            return 1
+        fi
+        mkdir -p "$log_dir"
         local runtime_root="$HOME/Library/LaunchAgents/runtime/$launchagent_label"
         local runtime_bin="$runtime_root/bin"
         local runtime_conf="$runtime_root/conf"

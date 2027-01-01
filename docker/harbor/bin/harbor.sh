@@ -96,7 +96,7 @@ Harbor 是一个开源的容器镜像仓库，支持：
     sudo ./bin/harbor.sh
     
     # 指定域名和密码
-    sudo ./bin/harbor.sh --domain registry.example.com --password MyPwd123
+    sudo ./bin/harbor.sh --domain registry.example.com --password "<外部提供的密码>"
     
     # 不安装漏洞扫描
     sudo ./bin/harbor.sh --without-trivy

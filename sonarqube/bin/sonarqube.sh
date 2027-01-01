@@ -178,7 +178,7 @@ SonarQube是一个开源的代码质量平台，用于检测代码中的bug、�
     主机模式:
       1. 启动SonarQube: cd $INSTALL_DIR && ./bin/startup.sh
       2. 访问控制台: http://localhost:9000
-    默认账号密码: admin / admin
+    默认账号密码: admin（首次登录时按部署说明设置密码）
 
 更多信息: https://www.sonarqube.org/
 EOF
@@ -403,7 +403,7 @@ services:
     environment:
       - SONAR_JDBC_URL=jdbc:postgresql://postgres:5432/sonar
       - SONAR_JDBC_USERNAME=sonar
-      - SONAR_JDBC_PASSWORD=sonar
+      - SONAR_JDBC_PASSWORD=\${SONAR_DB_PASSWORD:?请提供 SONAR_DB_PASSWORD}
       - SONAR_WEB_CONTEXT=/
       - SONAR_WEB_JAVAOPTS=-Xmx2048m -Xms2048m
     volumes:
@@ -428,7 +428,7 @@ services:
     restart: always
     environment:
       - POSTGRES_USER=sonar
-      - POSTGRES_PASSWORD=sonar
+      - POSTGRES_PASSWORD=\${SONAR_DB_PASSWORD:?请提供 SONAR_DB_PASSWORD}
       - POSTGRES_DB=sonar
       - TZ=Asia/Shanghai
     volumes:
@@ -740,7 +740,7 @@ verify_installation() {
     print_header "使用说明"
     print_info "1. 启动SonarQube: cd $INSTALL_DIR && ./bin/startup.sh"
     print_info "2. 访问控制台: http://localhost:$SONARQUBE_PORT"
-    print_info "3. 默认账号密码: admin / admin"
+    print_info "3. 默认账号密码: admin（首次登录时按部署说明设置密码）"
     print_info "4. 首次登录会要求修改密码"
     print_info "5. 配置数据库连接、创建项目、进行代码扫描"
     print_info "6. 查看日志: docker logs -f sonarqube (Docker模式)"

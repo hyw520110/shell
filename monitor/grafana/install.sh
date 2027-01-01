@@ -302,7 +302,7 @@ EOF
         "$INSTALL_DIR/start.sh"
     fi
 
-    echo "Grafana 安装完成，默认账号密码: admin / admin"
+    echo "Grafana 安装完成，默认账号密码: admin（首次登录时按部署说明设置密码）"
 }
 
 # Docker 模式安装
@@ -321,7 +321,7 @@ services:
     ports:
       - "3000:3000"
     environment:
-      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_SECURITY_ADMIN_PASSWORD=\${GRAFANA_ADMIN_PASSWORD:?请提供 GRAFANA_ADMIN_PASSWORD}
       - GF_USERS_ALLOW_SIGN_UP=false
     volumes:
       - grafana-data:/var/lib/grafana

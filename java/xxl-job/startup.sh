@@ -121,7 +121,7 @@ start_xxl_job() {
     PORT=$(docker compose -f "$INSTALL_DIR/$DOCKER_COMPOSE_FILE" ps | grep xxl-job-admin | grep -oP '0.0.0.0:\K[0-9]+' | head -1)
     
     print_info "访问地址: http://localhost:${PORT}/xxl-job-admin"
-    print_info "默认账号: admin / 123456"
+    print_info "默认账号: admin（首次登录时按部署说明设置密码）"
     print_info "查看日志: docker compose -f $INSTALL_DIR/$DOCKER_COMPOSE_FILE logs -f"
 }
 

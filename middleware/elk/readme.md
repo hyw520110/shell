@@ -48,7 +48,7 @@ sudo ./bin/elk.sh --mode host
 Elasticsearch: http://localhost:9200
 Kibana: http://localhost:5601
 账号：elastic
-密码：elastic123 (或安装时自定义)
+登录密码请使用安装时单独配置或生成的凭据。
 ```
 
 > ⚠️ **首次登录后请立即修改默认密码！**
@@ -80,7 +80,7 @@ sudo ./bin/unelk.sh --keep-data
 | `--kibana-port PORT` | Kibana 端口 | `5601` |
 | `--ls-port PORT` | Logstash HTTP 端口 | `5044` |
 | `--version VERSION` | ELK 版本 | `8.11.1` |
-| `--es-password PWD` | Elasticsearch 密码 | `elastic123` |
+| `--es-password PWD` | Elasticsearch 密码 | 安装时设置 |
 | `--components COMPS` | 安装组件 (elk\|elk+filebeat\|elk+metricbeat) | `elk` |
 | `--memory-lock` | 锁定内存（提升 ES 性能） | `false` |
 | `--mode MODE` | 安装模式 (auto\|docker\|host) | `auto` |
@@ -400,7 +400,7 @@ curl -u elastic:elastic123 "http://localhost:9200/_cat/indices?v&s=store.size:de
 | `ES_PORT` | Elasticsearch 端口 | `9200` |
 | `KIBANA_PORT` | Kibana 端口 | `5601` |
 | `LS_HTTP_PORT` | Logstash HTTP 端口 | `5044` |
-| `ES_PASSWORD` | Elasticsearch 密码 | `elastic123` |
+| `ES_PASSWORD` | Elasticsearch 密码 | 安装时设置 |
 | `ELK_VERSION` | ELK 版本 | `8.11.1` |
 | `MEMORY_LOCK` | 内存锁定 | `false` |
 

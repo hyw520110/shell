@@ -133,7 +133,7 @@ configure_users_macos() {
 
             # 设置密码为需要首次登录修改
             local temp_password
-            temp_password=$(openssl rand -base64 12 2>/dev/null || echo "ChangeMeNow!")
+            temp_password=$(openssl rand -base64 12 2>/dev/null) || { echo "随机密码生成失败，停止设置账号密码" >&2; return 1; }
             sudo dscl . -passwd "/Users/${user}" "$temp_password" 2>/dev/null || {
                 warn_message "无法为用户 ${user} 设置密码。请手动执行: sudo passwd ${user}"
             }

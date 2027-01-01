@@ -28,7 +28,7 @@ FASTGPT_PORT="${FASTGPT_PORT:-3000}"
 FASTGPT_DATA_DIR="${FASTGPT_DATA_DIR:-${HOME}/.fastgpt}"
 COMPOSE_FILE="${FASTGPT_DATA_DIR}/docker-compose.yml"
 PROJECT_NAME="fastgpt"
-PG_PASSWORD_DEFAULT="fastgpt_pg_2025"
+PG_PASSWORD_DEFAULT="${FASTGPT_PG_PASSWORD:?请设置 FASTGPT_PG_PASSWORD}"
 
 log_info()  { printf '[INFO]  %s - %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
 log_warn()  { printf '[WARN]  %s - %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >&2; }
@@ -73,7 +73,7 @@ services:
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: fastgpt
-      MINIO_ROOT_PASSWORD: fastgpt_minio_2025
+      MINIO_ROOT_PASSWORD: \${FASTGPT_MINIO_PASSWORD:?请提供 FASTGPT_MINIO_PASSWORD}
     volumes:
       - ./minio/data:/data
   fastgpt:
@@ -82,13 +82,13 @@ services:
     ports:
       - "127.0.0.1:${FASTGPT_PORT}:3000"
     environment:
-      DEFAULT_ROOT_PSW: fastgpt2025
+      DEFAULT_ROOT_PSW: \${FASTGPT_ADMIN_PASSWORD:?请设置 FASTGPT_ADMIN_PASSWORD}
       MONGODB_URI: mongodb://mongo:27017/fastgpt
       PG_URL: postgresql://fastgpt:${PG_PASSWORD_DEFAULT}@pg:5432/fastgpt
       MINIO_ENDPOINT: minio
       MINIO_PORT: 9000
       MINIO_ACCESS_KEY: fastgpt
-      MINIO_SECRET_KEY: fastgpt_minio_2025
+      MINIO_SECRET_KEY: \${FASTGPT_MINIO_PASSWORD:?请设置 FASTGPT_MINIO_PASSWORD}
     depends_on:
       - mongo
       - pg
@@ -154,7 +154,7 @@ do_install() {
     log_info "启动 FastGPT（版本 ${FASTGPT_VERSION}）"
     compose_cmd -f "$COMPOSE_FILE" -p "$PROJECT_NAME" up -d
     health_wait
-    log_info "完成。首次登录账号 root，初始密码见 compose 中 DEFAULT_ROOT_PSW"
+    log_info "首次登录账号 root，密码由 FASTGPT_ADMIN_PASSWORD 提供"
 }
 
 do_start() {

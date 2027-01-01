@@ -24,7 +24,7 @@ cd ../grafana
 
 # 3. 访问监控界面
 # Prometheus: http://localhost:9090
-# Grafana: http://localhost:3000 (默认用户名/密码: admin/admin)
+# Grafana: http://localhost:3000 (请查阅首次登录配置)
 ```
 
 ## 🔧 详细说明
@@ -134,7 +134,7 @@ systemctl stop grafana
 # 访问界面
 # http://localhost:3000
 # 默认用户名: admin
-# 默认密码: admin
+# 登录密码请使用安装时单独配置或生成的凭据。
 ```
 
 **配置 Prometheus 数据源**:

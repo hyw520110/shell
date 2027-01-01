@@ -44,9 +44,11 @@ ops_external_dir() {
     home=$(jenkins_real_path "$HOME") || return 1
     [[ "$target" != / && "$target" != "$home" ]] || { echo '拒绝使用根目录或用户主目录' >&2; return 1; }
     case "$JENKINS_SCRIPT_DIR/" in "$target/"*) echo '目标包含安装脚本源码，拒绝覆盖或删除' >&2; return 1 ;; esac
+    # 部分机器把 AGENTS.md 与 ai/ 放在 $HOME 下，此时 $HOME 只是用户主目录、
+    # 不是运维仓库根；逐层探测时排除 $HOME（与 sonarqube/rocketmq 的目录保护一致）。
     for probe in "$JENKINS_SCRIPT_DIR" "$target"; do
         while [[ "$probe" != / ]]; do
-            if [[ -f "$probe/AGENTS.md" && -f "$probe/ai/ai-hub.sh" ]]; then
+            if [[ "$probe" != "$home" && -f "$probe/AGENTS.md" && -f "$probe/ai/ai-hub.sh" ]]; then
                 case "$target/" in "$probe/"*) echo '拒绝将运行数据写入运维源码目录' >&2; return 1 ;; esac
                 case "$probe/" in "$target/"*) echo '目标包含运维源码目录，拒绝操作' >&2; return 1 ;; esac
             fi
@@ -132,6 +134,7 @@ Jenkins 安装脚本
     --reset-password [PASSWORD] 重置管理员密码（可指定密码，回车随机生成）
     --fix-permissions           修复安装目录权限
     --auto-start                安装完成后自动启动
+    --install-service           检查或注册 Linux 用户服务，保留已有配置
     --auto                      非交互模式（自动解决端口冲突）
     --dry-run                   试运行
 
@@ -222,6 +225,7 @@ parse_args() {
                 shift ;;
             --reset-password=*) RESET_PASSWORD_MODE=true; RESET_PASSWORD_VALUE="${1#*=}"; shift ;;
             --fix-permissions) FIX_PERMISSIONS=true; shift ;;
+            --install-service) SERVICE_ONLY=true; shift ;;
             --auto-start) AUTO_START=true; shift ;;
             --auto) AUTO_INSTALL=true; shift ;;
             --dry-run) DRY_RUN=true; shift ;;
@@ -1177,10 +1181,17 @@ install_host() {
         local url="https://get.jenkins.io/war-stable/${JENKINS_VERSION}/${war_name}"
         info "下载 Jenkins WAR: $url"
         mkdir -p "$INSTALL_DIR/home"
-        if ! download_file "$url" "$war_path"; then
-            error "下载失败"
-            exit 1
+        local tmp digest
+        tmp=$(mktemp "$INSTALL_DIR/.jenkins.war.XXXXXX") || return 1
+        if ! digest=$(curl -q -fsSL --proto '=https' --max-time 30 "$url.sha256" | awk 'NR==1{print $1}') ||
+           [[ ! "$digest" =~ ^[0-9a-fA-F]{64}$ ]] ||
+           ! curl -q -fLsS --proto '=https' --connect-timeout 10 --max-time 300 -o "$tmp" "$url" ||
+           ! printf '%s  %s\n' "$digest" "$tmp" | shasum -a 256 -c - >/dev/null; then
+            rm -f -- "$tmp"
+            error "Jenkins WAR 下载或 SHA-256 校验失败"
+            return 1
         fi
+        mv "$tmp" "$war_path" || return 1
     fi
 
     # 检测 Java
@@ -1746,8 +1757,55 @@ stop_jenkins() {
     ok "Jenkins 已停止"
 }
 
+ensure_jenkins_service() {
+    local state rc
+    [[ "$(uname -s)" == Linux ]] || { echo 'Jenkins 用户自启需要 Linux systemd' >&2; return 1; }
+    state=$(systemctl show -p LoadState --value jenkins.service) || {
+        rc=$?
+        [[ "$rc" == 4 && "$state" == not-found ]] || return "$rc"
+    }
+    case "$state" in
+        loaded)
+            systemctl is-enabled --quiet jenkins.service || sudo systemctl enable jenkins.service || return 1
+            systemctl is-active --quiet jenkins.service || sudo systemctl start jenkins.service || return 1
+            return 0 ;;
+        not-found) ;;
+        *) echo "Jenkins 服务状态异常：$state，保留原配置" >&2; return 1 ;;
+    esac
+    local dir="$HOME/.config/systemd/user" file="$HOME/.config/systemd/user/jenkins.service"
+    [[ "$INSTALL_DIR" == "$HOME/jenkins" && -O "$INSTALL_DIR" && ! -L "$INSTALL_DIR" ]] || return 1
+    [[ -s "$INSTALL_DIR/jenkins.war" && -x "$HOME/jdk/current/bin/java" && "$HTTP_LISTEN_ADDRESS" == 127.0.0.1 && "$HTTP_PORT" =~ ^[0-9]{1,5}$ ]] && ((10#$HTTP_PORT > 1023 && 10#$HTTP_PORT <= 65535)) || { echo "jenkins 实例不完整或配置异常，不注册服务" >&2; return 1; }
+    systemctl --user is-active --quiet default.target || return 1
+    mkdir -p "$dir" || return 1
+    if [[ ! -e "$file" && ! -L "$file" ]]; then
+        (umask 077; set -C; cat > "$file" <<EOF
+[Unit]
+Description=jenkins (user)
+[Service]
+WorkingDirectory=%h/jenkins
+UMask=0077
+Type=simple
+Environment=JENKINS_HOME=%h/jenkins/home
+ExecStart=%h/jdk/current/bin/java -Xms128m -Xmx768m -jar %h/jenkins/jenkins.war --httpListenAddress=$HTTP_LISTEN_ADDRESS --httpPort=$HTTP_PORT
+TimeoutStopSec=90
+[Install]
+WantedBy=default.target
+EOF
+        ) || return 1
+        systemctl --user daemon-reload || return 1
+    fi
+    systemctl --user is-enabled --quiet jenkins.service || systemctl --user enable jenkins.service || return 1
+    systemctl --user is-active --quiet jenkins.service || systemctl --user start jenkins.service || return 1
+}
+
 main() {
+    local SERVICE_ONLY=false
     parse_args "$@"
+    if [[ "$SERVICE_ONLY" == true ]]; then
+        [[ "$DRY_RUN" == false && "$UNINSTALL_MODE" == false && "$UPGRADE_MODE" == false && "$PURGE_MODE" == false ]] || return 2
+        ensure_jenkins_service
+        return $?
+    fi
     # 未指定版本时自动检测最新 LTS（仅安装/升级需要；管理命令如卸载/停止/重置密码不需要）
     # 需要版本的模式：安装（默认）和升级（--upgrade 需要检测最新）。纯管理命令全部跳过检测，避免多余网络请求。
     if [[ -z "$JENKINS_VERSION" && \

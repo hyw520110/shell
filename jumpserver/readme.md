@@ -39,7 +39,7 @@ sudo ./bin/jumpserver.sh --auto-start
 ```
 访问地址：http://<domain>:<port>
 管理员账号：admin
-默认密码：admin123
+登录密码请使用安装时单独配置或生成的凭据。
 ```
 
 > ⚠️ **首次登录后请立即修改管理员密码！**
@@ -69,8 +69,8 @@ sudo ./bin/unjumpserver.sh --keep-data
 | `-d, --dir DIR` | 安装目录 | `/data/jumpserver` |
 | `--domain DOMAIN` | JumpServer 访问域名 | `jumpserver.local` |
 | `--port PORT` | 访问端口 | `8080` |
-| `--db-password PWD` | 数据库密码 | `jumpserver123` |
-| `--redis-password PWD` | Redis 密码 | `jumpserver123` |
+| `--db-password PWD` | 数据库密码 | 安装时设置 |
+| `--redis-password PWD` | Redis 密码 | 安装时设置 |
 | `--secret-key KEY` | SECRET_KEY | 随机生成 |
 | `--bootstrap-token TOKEN` | BOOTSTRAP_TOKEN | 随机生成 |
 | `--auto-start` | 配置自启动服务 | `false` |
@@ -243,8 +243,8 @@ docker exec -i jms_mysql mysql -ujumpserver -p jumpserver < jumpserver_backup.sq
 |------|------|--------|
 | `JUMPSERVER_DOMAIN` | JumpServer 访问域名 | `jumpserver.local` |
 | `JUMPSERVER_PORT` | 访问端口 | `8080` |
-| `DB_PASSWORD` | 数据库密码 | `jumpserver123` |
-| `REDIS_PASSWORD` | Redis 密码 | `jumpserver123` |
+| `DB_PASSWORD` | 数据库密码 | 安装时设置 |
+| `REDIS_PASSWORD` | Redis 密码 | 安装时设置 |
 | `SECRET_KEY` | 加密密钥 | 随机生成 |
 | `BOOTSTRAP_TOKEN` | 注册令牌 | 随机生成 |
 

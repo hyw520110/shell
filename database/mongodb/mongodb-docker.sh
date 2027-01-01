@@ -162,7 +162,7 @@ services:
       - "${PORT}:27017"
     environment:
       MONGO_INITDB_ROOT_USERNAME: root
-      MONGO_INITDB_ROOT_PASSWORD: root
+      MONGO_INITDB_ROOT_PASSWORD: \${MONGO_ROOT_PASSWORD:?请提供 MONGO_ROOT_PASSWORD}
     volumes:
       - mongodb-data:/data/db
       - ./init:/docker-entrypoint-initdb.d

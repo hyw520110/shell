@@ -107,7 +107,7 @@ show_access_info() {
     echo ""
     log_info "默认账号:"
     log_info "  用户名:     admin"
-    log_info "  密码:      changeit"
+    log_info "  密码：请查阅安装时配置，首次登录后立即修改"
     echo ""
     log_info "数据目录:    ${HARNESS_DATA_DIR}"
     echo ""
